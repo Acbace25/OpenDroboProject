@@ -52,6 +52,8 @@ Single authoritative roadmap for **`Acbace25/OpenDroboProject`**, ordered by imp
 
 ## Phase 5 — Drobo 5N/5D/Pro Custom Firmware, Mainline Linux & Open Dashboard
 
-- [ ] **Drobo 5N Front-Panel LED Control ("North Star"):** Extract `TWSI1 0x20` + capacity gauge logic from unstripped `vxWorks` DWARF (`devices/drobo-5n/firmware/4.2.1/unpacked/vxWorks`) and ship a clean mainline Linux LED controller (`devices/drobo-5n/custom-linux/`).
-- [ ] **Complete MSP430 PMU Daemon & Mainline Debian 13 Kit:** Full power-button shutdown, hardware power-off, fan control, mSATA validation, and repeatable headless install kit.
+- [x] **Drobo 5N `.tdf` Signing & Repacking ([`tools/tdf_pack.py`](tools/tdf_pack.py)):** Proved `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), verified **5/5 byte-for-byte SHA-256 round-trip** across `3.1.1`–`4.3.1`, and documented custom root-SSH / SMB2+ `.tdf` roadmap ([`devices/drobo-5n/custom-firmware-feasibility.md`](devices/drobo-5n/custom-firmware-feasibility.md)).
+- [x] **Drobo 5N Front-Panel LEDs, I²C & PMU Hardware Reverse Engineering ("North Star"):** Decoded all 5 drive-bay LEDs (`TWSI1 0x20`, active-LOW), all 10 blue capacity-gauge LEDs (`TWSI0 0x21`, active-HIGH), 8 KiB 2-byte SEEPROM (`TWSI0 0x50`), Power/Activity LEDs (`GPIO 26/28/35`), Power Button (`GPIO 40`), mSATA Detect (`GPIO 56`), full MSP430 PMU UART2 variable map, and `S\n` hardware power-off ([`devices/drobo-5n/leds-and-i2c.md`](devices/drobo-5n/leds-and-i2c.md), [`devices/drobo-5n/pmu-msp430-protocol.md`](devices/drobo-5n/pmu-msp430-protocol.md), [`devices/drobo-5n/dom/README.md`](devices/drobo-5n/dom/README.md)).
+- [ ] **Hardware Validation & Daemons on Mainline Debian 13:** Test LED controller, `GPIO 40` + `S\n` power-off hook, and `sata_mv` port 1 mSATA live on hardware (`devices/drobo-5n/custom-linux/`).
+- [ ] **Custom Hardened `.tdf` Build (Stock BeyondRAID + Root SSH + SMB2+):** Repack `4.2.1`/`4.3.1` `rootfs.jffs2` (`LXFS`) with hardened SSH & SMB2+ and test in inactive A/B NOR slot.
 - [ ] **Open Drobo Dashboard (`dashboard/`):** Cross-platform CLI/web replacement for legacy Drobo Dashboard over LAN (`TCP 5000–5001` / `UDP 5002`).

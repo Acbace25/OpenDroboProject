@@ -1,6 +1,6 @@
 # Running Custom Mainline Linux (Debian 13) on the Drobo 5N
 
-The Drobo 5N can ditch its end-of-life dual-OS stack (VxWorks 6.8 + Linux 3.2.96) entirely and boot **modern mainline Linux across all 4 ARMv7 cores** with full Gigabit Ethernet, 5 SATA bays, and fan control — thanks to the open-source **`george-debian-drobo-5n`** kit included right inside [`george-debian-drobo-5n/`](george-debian-drobo-5n/README.md).
+The Drobo 5N can ditch its end-of-life dual-OS stack (VxWorks 6.8 + Linux 3.2.96) entirely and boot **modern mainline Linux across all 4 ARMv7 cores** with full Gigabit Ethernet, 5 SATA bays, and fan control — thanks to the open-source **`george-debian-drobo-5n`** kit by **[georgestephanis/drobo-5n](https://github.com/georgestephanis/drobo-5n)** (archived snapshot included right inside [`george-debian-drobo-5n/`](./george-debian-drobo-5n/README.md); please check the upstream GitHub repo for the latest updates!).
 
 ---
 
@@ -30,16 +30,18 @@ Because stock U-Boot `2009.08` only supports ATAGs (no Device Tree), has an 8 MB
 
 ---
 
-## 3. Phase 4 Goals — Completing 100% Hardware Support (`firmware/custom-os/`)
+## 3. Phase 5 Goals — Completing 100% Hardware Support ("North Star")
 
-What `george-debian-drobo-5n` leaves unfinished — and what we will solve using our unstripped `vxWorks` DWARF symbols & MSP430 PMU firmware:
+What `george-debian-drobo-5n` left unfinished — and what we have now **completely reverse-engineered from unstripped `vxWorks` & `runesa.vxe`** (full register/GPIO tables and Linux `i2cset` commands in **[`../leds-and-i2c.md`](../leds-and-i2c.md)** and **[`../pmu-msp430-protocol.md`](../pmu-msp430-protocol.md)**):
 
-1. **Front-Panel LED Control (Project "North Star"):**
-   - Map exact `TWSI1 0x20` PCA9555 bay LED color/blink lines (green, yellow, red, alternating) + identify control of the 10 blue capacity-gauge LEDs & activity/power LEDs.
-2. **Power Button & Real Hardware Power-Off:**
-   - Decode VxWorks's `ISR: PMU PowerDownReq` (GPIO 40) + PMU shutdown UART2 command sequence so pressing the front power button triggers clean Linux `shutdown -h now` and actually cuts chassis power.
-3. **mSATA Verification & Unknown I²C Chips:**
-   - Verify `sata_mv` port 1 + GPIO 66 with a real mSATA SSD under Debian 13.
-   - Identify `TWSI0` devices at `0x21` and `0x6E`.
+1. **Front-Panel LED Control (Project "North Star") — ✅ Reverse-Engineered (Ready for Live Debian 13 Testing):**
+   - **5 Drive Bay LEDs (`TWSI1 0x20`):** Active-LOW (`0 = ON`), even bit = Green_n, odd bit = Red_n (`0 = Yellow`, `1 = Red`, `2 = Green`, `3 = Off`).
+   - **10 Blue Capacity-Gauge LEDs (`TWSI0 0x21`):** Mystery `0x21` chip **SOLVED** — it is a PCA9555 driving all 10 blue LEDs (**active-HIGH**) via `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`!
+   - **Power & Activity LEDs:** SoC `GPIO 28` (Power Green_n), `GPIO 35` (Power Red_n), and `GPIO 26` (Activity LED_n) — all active-LOW, with master brightness PWM via PMU `LT00`–`LT31` (`25` default).
+2. **Power Button & Real Hardware Power-Off — ✅ Reverse-Engineered (Ready for Live Debian 13 Testing):**
+   - Monitor SoC **`GPIO 40`** (`PMU PowerDownReq`, active-HIGH) → run clean `systemctl poweroff` → power down drive bays (`i2c-1 0x23` P0 = `0x00`) → send **`S\n`** on `/dev/ttyS2` (`38400 8N1`, `pmuShutdownNow` expecting `'s'`) to cut chassis power cleanly!
+3. **mSATA Verification & I²C Chips:**
+   - `TWSI0 0x21` = **Solved** (10 Blue Capacity LEDs); `TWSI0 0x50` = **Solved** (8 KiB 2-byte-addressed AT24C64 SEEPROM); `TWSI0 0x6E` = unreferenced by `vxWorks` (not needed for LEDs/storage/power).
+   - mSATA Present Detect = SoC `GPIO 56` (active-LOW); Power Enable = SoC `GPIO 66` (active-HIGH). Next: verify `sata_mv` port 1 with a real mSATA SSD under Debian 13.
 4. **Drobo 5N2 Exploration:**
-   - Compare 5N vs 5N2 internal SSD dumps (`LxImage`, `vxWorks`, `runesa.vxe`) to evaluate extending mainline Linux to the dual-GbE 5N2.
+   - Compare 5N vs 5N2 internal DOM dumps (`LxImage`, `vxWorks`, `runesa.vxe`) to evaluate extending mainline Linux to the dual-GbE 5N2.

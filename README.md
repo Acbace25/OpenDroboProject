@@ -107,6 +107,7 @@ open-drobo-project/
 ## Documentation Starting Points
 
 - [**Master Documentation Index**](docs/INDEX.md) — Complete map of all specs, device folders, and guides.
+- [**Complete Recovery CLI & Dumper Command Reference**](docs/guides/recovery-cli-reference.md) — Copy-pasteable 2-, 3-, 4-, 5-, and 8-bay recipes plus every CLI option and flag.
 - [**Compatibility Matrix**](docs/beyondraid/compatibility-matrix.md) — Exact status by Device Model × Firmware × Drive Count × Redundancy Mode.
 - [**BeyondRAID On-Disk Format (Verified Spec)**](docs/beyondraid/on-disk-format.md) — Byte-verified `DIS v19`, `RMMD`, `ZoneTabl`, `Z0IT`, `CATLooku`, 7-byte `CATEntry`, striping & parity math, and CRC-32 algorithms.
 - [**Reverse-Engineering Methodology & Proof Ledger**](docs/beyondraid/reverse-engineering-methodology.md) — Exact `runesa.vxe` symbol addresses, ARM32 proofs, and reproducible stdlib-only tools.

@@ -75,7 +75,7 @@ python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recover
 python -m beyondraid.recovery dump-lun --offset 0x100000 --length 0x40000000 -o part_slice.img disk1.img disk2.img disk3.img disk4.img
 ```
 
-See the full [**Compatibility Matrix**](../beyondraid/compatibility-matrix.md) for verified models, firmware versions, and disk-pack configurations.
+See the full [**Compatibility Matrix**](../beyondraid/compatibility-matrix.md) for verified models, firmware versions, and disk-pack configurations, and the [**Complete Recovery CLI & Dumper Command Reference**](recovery-cli-reference.md) for copy-pasteable 2-, 3-, 4-, 5-, and 8-bay commands plus every supported flag and option.
 
 ---
 

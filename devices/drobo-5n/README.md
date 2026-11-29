@@ -17,9 +17,10 @@
 ## Folder Contents
 
 ### Hardware, OS & Recovery Docs
-- [**Hardware Map**](hardware.md) — Armada XP SoC, DDR3 `<16 MB` write hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA controllers, PCA9555 I²C expanders (`0x20`/`0x23`), GPIOs, UARTs, fan & power button.
+- [**Hardware Map**](hardware.md) — Armada XP SoC, DDR3 `<16 MB` write hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA controllers, PCA9555 I²C expanders (`TWSI0 0x21`/`0x50`, `TWSI1 0x20`/`0x23`), GPIOs & UARTs.
+- [**Front-Panel LEDs, I²C Map & Power-Off ("North Star")**](leds-and-i2c.md) — Complete byte-verified bit maps for all 5 bay Red/Green LEDs (`i2c-1 0x20`, active-LOW), all 10 Blue capacity-gauge LEDs (`i2c-0 0x21`, active-HIGH), Power/Activity LEDs (`GPIO 26/28/35`), buttons (`GPIO 40/65`), and mainline Linux PMU power-off (`S\n`).
 - [**Dual-OS AMP Architecture**](dual-os-amp.md) — Core 0 VxWorks + Cores 1–3 Linux split, `SHMQueue` (`VxToLx`/`LxToVx`) IPC, shared-memory arenas, and NOR flash rootfs slots.
-- [**MSP430 PMU UART2 Protocol**](pmu-msp430-protocol.md) — 38400 8N1 ASCII commands (`V`, `Y`, `FD`/`FTnn`/`FA`, `LD`/`LTnn`/`LA`, etc.).
+- [**MSP430 PMU UART2 Protocol**](pmu-msp430-protocol.md) — Complete 38400 8N1 ASCII commands (`V`, `Y`, `B`, `D`, `R`, `S`, `K`, `A`, `T`, `FD`/`FT`/`FA`, `LD`/`LT`/`LA`) and decoded variable tokens (`a`, `v`, `Cd/Cc/Cp`, `Sd/Sc/Sp`, `Td/Tc/Tp`, `w`, `X`, `s`, `L`).
 - [**Serial Console & U-Boot Guide**](serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps (`flinfo`, `tdsetup`).
 - [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt`.
 - [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](custom-firmware-feasibility.md) — Proof of `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), built-in `dropbear` root SSH, Samba `4.4.16`/`4.10.6` hardening, and safe A/B custom `.tdf` roadmap.

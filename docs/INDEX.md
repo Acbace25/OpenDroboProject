@@ -20,14 +20,15 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 
 - [**All Drobo Devices Overview**](../devices/README.md) — Model comparison across owned test hardware (**Drobo 5N**, **Drobo 5D**, **DroboPro**).
 - [**Drobo 5N Hub (5-Bay NAS — Active & Verified)**](../devices/drobo-5n/README.md):
-  - [**Hardware Map**](../devices/drobo-5n/hardware.md) — Marvell Armada XP MV78460 SoC, DDR3 `<16 MB` hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA bays, PCA9555 I²C expanders (`0x20`/`0x23`), GPIOs & UARTs.
+  - [**Hardware Map**](../devices/drobo-5n/hardware.md) — Marvell Armada XP MV78460 SoC, DDR3 `<16 MB` hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA bays, PCA9555 I²C expanders (`TWSI0 0x21`/`0x50`, `TWSI1 0x20`/`0x23`), GPIOs & UARTs.
+  - [**Front-Panel LEDs, I²C Map & Power-Off ("North Star")**](../devices/drobo-5n/leds-and-i2c.md) — Complete byte-verified bit tables for all 5 bay Red/Green LEDs (`i2c-1 0x20`), all 10 Blue capacity-gauge LEDs (`i2c-0 0x21`), Power/Activity LEDs (`GPIO 26/28/35`), buttons (`GPIO 40/65`), and mainline Linux PMU power-off (`S\n`).
   - [**Dual-OS AMP Architecture**](../devices/drobo-5n/dual-os-amp.md) — Core 0 VxWorks 6.8 + Cores 1–3 Linux 3.2.96, `SHMQueue` (`VxToLx`/`LxToVx`) IPC, shared-memory arenas, and NOR rootfs slots.
   - [**Firmware Archive (`3.1.1` – `4.3.1` + PMU)**](../devices/drobo-5n/firmware/README.md) — All 5 `.tdf` releases, IEEE CRC-32 verified unpacked binaries (`vxWorks`, `runesa.vxe`, `LxImage`, `rootfs.jffs2`), exported `runesa.vxe` symbols (`4.2.1` & `4.3.1`), [TDIH container spec](../devices/drobo-5n/firmware/containers.md), and [MSP430 PMU firmware](../devices/drobo-5n/firmware/pmu/README.md).
-  - [**Internal USB Disk-on-Module (`dom/`)**](../devices/drobo-5n/dom/README.md) — Extracted FAT16 OS files, `UBSW.bin`, headers, and crashlogs from our live 5N DOM.
-  - [**MSP430 PMU UART2 Protocol**](../devices/drobo-5n/pmu-msp430-protocol.md) — 38400 8N1 ASCII commands (`V`, `Y`, `FD`/`FTnn`/`FA`, `LD`/`LTnn`/`LA`, etc.).
+  - [**Internal USB Disk-on-Module (`dom/`)**](../devices/drobo-5n/dom/README.md) — Complete byte-verified spec & extracted files (`bootCount`, `RebootReason`, `hibHdr` 4-region DRAM hibernation table, `amitLog` legend, `eventLog`/`userEventLog`, `UBSW.bin`, A/B OS pairs, crashlogs).
+  - [**MSP430 PMU UART2 Protocol**](../devices/drobo-5n/pmu-msp430-protocol.md) — Complete decoded 38400 8N1 ASCII commands (`V`, `Y`, `B`, `D`, `R`, `S`, `K`, `A`, `T`, `FD`/`FT`/`FA`, `LD`/`LT`/`LA`) and PMU variable tokens (`a`, `v`, `Cd/Cc/Cp`, `Sd/Sc/Sp`, `Td/Tc/Tp`, `w`, `X`, `s`, `L`).
   - [**Serial Console & U-Boot Guide**](../devices/drobo-5n/serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps.
   - [**PMU Failure & MSP430 Reflash Guide**](../devices/drobo-5n/pmu-recovery.md) — Diagnosing dead-PMU boot loops and reflashing with a TI LaunchPad.
-  - [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](../devices/drobo-5n/custom-firmware-feasibility.md) — Proof of `.tdf` `imageKey = 0x18812005` (no RSA), stock Dropbear root SSH, Samba hardening, and dual-OS root access paths.
+  - [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](../devices/drobo-5n/custom-firmware-feasibility.md) — Proof of `.tdf` `imageKey = 0x18812005` (no RSA), verified `tools/tdf_pack.py` (5/5 SHA-256 round-trip), stock Dropbear root SSH, Samba hardening, and dual-OS root access paths.
   - [**Custom Mainline Linux (Debian 13)**](../devices/drobo-5n/custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
 - [**Drobo 5D Hub (5-Bay DAS — Queued)**](../devices/drobo-5d/README.md)
 - [**DroboPro Hub (8-Bay — Queued)**](../devices/drobo-pro/README.md)
@@ -37,6 +38,7 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 ## 3. Shared Guides, Protocols, Tools & Legal
 
 - [**Hardware-Free Data Recovery & Safe Imaging Guide**](guides/data-recovery.md) — Mandatory cloning rules, CLI walkthrough for dead Drobos, and our verified testbed catalog.
+- [**Complete Recovery CLI & Dumper Command Reference**](guides/recovery-cli-reference.md) — Copy-pasteable 2-, 3-, 4-, 5-, and 8-bay commands plus every subcommand, option, and flag for `beyondraid.recovery` and `dump_drobo_disks.py`.
 - [**LAN Management Protocol**](protocols/network-protocol.md) — UDP 5002 discovery (`DRINETTM`), TCP 5000 notify (`DRINASD\0`), and TCP 5001 `<TMCmd>` XML commands.
-- [**Shared RE Tools (`tools/`)**](../tools/README.md) — `tdf_unpack.py`, `dump_elf_symbols.py`, and `disasm_arm32.py`.
+- [**Shared RE Tools (`tools/`)**](../tools/README.md) — `dump_drobo_disks.py`, `tdf_unpack.py`, `tdf_pack.py`, `dump_elf_symbols.py`, `disasm_arm32.py`, and `decrypt-drobo-diags/`.
 - [**IP, Patents & StorCentric Bankruptcy**](legal/ip-and-patents.md) — Core BeyondRAID patents, StorCentric Chapter 11 sale records, and vendor outreach history.

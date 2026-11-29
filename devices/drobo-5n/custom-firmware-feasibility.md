@@ -30,7 +30,7 @@ header_sig   = IMAGE_KEY ^ payload_crc ^ payload_size ^ build_tag  # stored BE u
 | `4.3.0` | `0x007dca98` | `53,607,167` | `0x154a9e36` | `0x0e878e54` | ✅ **EXACT** |
 | `4.3.1` | `0x007ecaf9` | `53,607,167` | `0xca5f185a` | `0xd1910859` | ✅ **EXACT** |
 
-**What this means:** We can build a clean Python `.tdf` packer (`tools/tdf_pack.py`) that produces 100% valid `.tdf` images accepted by Drobo Dashboard and `vxWorks` without hardware mods or bootloader flashing!
+**What this means:** Our zero-dependency Python packer **[`tools/tdf_pack.py`](../../tools/tdf_pack.py)** is **built and verified** — it reproduces **all 5 official `.tdf` releases (`3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, `4.3.1`) byte-for-byte with identical SHA-256 hashes**, can replace individual segments (such as `LXFS` = `rootfs.jffs2`, 240 × `128 KiB` LE JFFS2 eraseblocks = `30 MiB`), and blocks `UBSW` (U-Boot) modifications unless `--allow-uboot` is explicitly supplied!
 
 ---
 
@@ -82,9 +82,9 @@ Therefore, getting root/shell access on VxWorks has two paths:
    - Pull the internal eUSB DOM and keep a byte-for-byte backup image safe (already done!).
    - Back up NOR `mtd0`–`mtd3` (`nor_hdr`, `var`, `rfs0`, `rfs1`) over `JP2` serial/network (`cat /dev/mtdN | nc ...`), and **never include a `UBSW` (U-Boot) segment** in custom `.tdf` builds so U-Boot stays 100% untouched!
 2. **Milestone 1 — Minimal "Root & Security" Custom `.tdf` (`4.2.1` or `4.3.1` base):**
-   - Build `tools/tdf_pack.py` implementing the verified `imageKey = 0x18812005` + IEEE CRC-32 spec (validated by round-tripping official `4.2.1` & `4.3.1` byte-for-byte first!).
-   - Unpack `rootfs.jffs2`, enable hardened `dropbear` SSH with Ed25519 key auth + root password, enforce `server min protocol = SMB2` (disabling SMBv1), strip UDP `4999`, repack JFFS2 with matching eraseblock size, and flash cleanly into the inactive A/B slot (`rfs0`/`rfs1`).
+   - ✅ **[`tools/tdf_pack.py`](../../tools/tdf_pack.py) built & 5/5 SHA-256 round-trip verified** on `3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, and `4.3.1` (covered by [`tools/test_tdf_pack.py`](../../tools/test_tdf_pack.py)).
+   - Next: Unpack `rootfs.jffs2`, enable hardened `dropbear` SSH with Ed25519 key auth + root password, enforce `server min protocol = SMB2` (disabling SMBv1), strip UDP `4999`, repack with `mkfs.jffs2 -l -e 0x20000 --pad=0x1e00000`, patch `LXFS` via `tools/tdf_pack.py patch`, and test safely in the inactive A/B slot (`rfs0`/`rfs1`).
 3. **Milestone 2 — VxWorks Intercore Console Bridge & Front-Panel LEDs:**
-   - Extract exact `TWSI1 0x20` LED register logic from unstripped `vxWorks` DWARF.
-   - Explore bridging `[vxWorks *]#` over `intercoreDrv` so an SSH root session on Linux can inspect/control VxWorks & BeyondRAID live with no serial cable!
+   - ✅ **All front-panel LEDs, 10 Blue capacity-gauge LEDs, buttons & PMU dimming/power-off completely decoded** from unstripped `vxWorks` & `runesa.vxe` — see [`leds-and-i2c.md`](leds-and-i2c.md) and [`pmu-msp430-protocol.md`](pmu-msp430-protocol.md).
+   - Next: Explore bridging `[vxWorks *]#` over `intercoreDrv` so an SSH root session on Linux can inspect/control VxWorks & BeyondRAID live with no serial cable!
 4. **Long-Term Maximum Security:** Pair **Mainline Debian 13 (Linux 6.12)** ([`custom-linux/`](custom-linux/README.md)) with our front-panel LED/PMU daemons and (ultimately) the Phase 4 clean-room Open BeyondRAID engine.

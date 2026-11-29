@@ -47,35 +47,39 @@ Verified hardware documentation for the **Drobo 5N** (internal codename **"Shock
 
 ## 4. Backplane, Drive Bays, I²C & GPIOs
 
-### I²C Buses
-- **`TWSI0` (`0xD0011000`):**
-  - `0x50`: Board ID / config EEPROM.
-  - `0x21`: **TBD** — unidentified device (likely LED driver / thermal sensor / clock — check `vxWorks` DWARF in Phase 4).
-  - `0x6E`: **TBD** — unidentified device (check `vxWorks` DWARF in Phase 4).
-- **`TWSI1` (`0xD0011100`):** Only responds when backplane is attached:
-  - **`0x20` (PCA9555 16-bit I²C GPIO expander):** Drive bay LEDs (2 lines `a`/`b` per bay; color/polarity mapping TBD from `vxWorks` DWARF).
-  - **`0x23` (PCA9555 16-bit I²C GPIO expander):** Port 0 (`reg 0x02`) = **Bay Power (active-high, all bays OFF at boot)**; Port 1 (`reg 0x01`) = **Disk Detect (active-low, `0` = drive inserted)**.
+### I²C Buses *(Full bit-level tables in [`leds-and-i2c.md`](leds-and-i2c.md))*
+- **`TWSI0` (`0xD0011000`, `i2c-0`):**
+  - **`0x21` (PCA9555 16-bit I²C GPIO expander):** **All 10 Blue Capacity-Gauge LEDs** (`mvBoardBlueLedTwsiAddrGet`, `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`, **active-HIGH**).
+  - **`0x50` (8 KiB AT24C64-class SEEPROM):** Board ID / serial / config EEPROM using **2-byte** offset addressing (`seepromInstalledList`: `addrWidth=2, size=0x2000`).
+  - `0x6E`: Unreferenced by `vxWorks` (zero `mvTwsiRead`/`mvTwsiWrite` callers; likely an SMBus clock buffer or power/charger IC).
+- **`TWSI1` (`0xD0011100`, `i2c-1`):** Only responds when backplane is attached:
+  - **`0x20` (PCA9555 16-bit I²C GPIO expander):** **5 Drive-Bay Bi-Color Red/Green LEDs** — **active-LOW (`0 = ON`)**: even bit = Green_n, odd bit = Red_n (`0 = Yellow`, `1 = Red`, `2 = Green`, `3 = Off`).
+  - **`0x23` (PCA9555 16-bit I²C GPIO expander):** Port 0 (`reg 0x02`) = **Bay Power (active-HIGH, all bays OFF at boot)**; Port 1 (`reg 0x01`) = **Disk Detect (active-LOW, `0` = drive inserted)**.
 
 ### Verified Bay-to-Hardware Mapping
 
-| Bay | LEDs (`TWSI1 0x20`) | Power (`TWSI1 0x23` P0) | Detect (`TWSI1 0x23` P1) | SATA Controller & Port |
+| Bay | LEDs (`TWSI1 0x20`, Green_n / Red_n) | Power (`TWSI1 0x23` P0) | Detect (`TWSI1 0x23` P1) | SATA Controller & Port |
 |---|---|---|---|---|
 | **Bay 0 (top)** | Port 0 bits 6, 7 | bit 3 (`0x08`) | bit 3 | SoC `sata_mv` (`d00a0000.sata`) port 0 (3 Gbps) |
 | **Bay 1** | Port 0 bits 4, 5 | bit 2 (`0x04`) | bit 2 | 88SE9122 `pcie@9,0` (`02:00.0`) port 0 (6 Gbps) |
 | **Bay 2** | Port 0 bits 2, 3 | bit 1 (`0x02`) | bit 1 | 88SE9122 `pcie@9,0` (`02:00.0`) port 1 (6 Gbps) |
 | **Bay 3** | Port 0 bits 0, 1 | bit 0 (`0x01`) | bit 0 | 88SE9122 `pcie@8,0` (`01:00.0`) port 0 (6 Gbps) |
 | **Bay 4 (bot)** | Port 1 bits 0, 1 | bit 4 (`0x10`) | bit 4 | 88SE9122 `pcie@8,0` (`01:00.0`) port 1 (6 Gbps) |
-| **mSATA** | *(none)* | **SoC GPIO 66** (bank 2, line 2, active-high) | *(none — not hot-swap)* | Expected `sata_mv` port 1 *(TBD verify)* |
+| **mSATA** | *(none)* | **SoC GPIO 66** (bank 2, line 2, active-HIGH) | **SoC GPIO 56** (bank 1, bit 24, active-LOW) | Expected `sata_mv` port 1 *(TBD verify under Debian 13)* |
 
 *Note: Power bays up sequentially (e.g., 4-second stagger) to avoid 12 V spin-up inrush tripping the PSU.*
 
-### SoC GPIOs & Interrupts (Verified from `george-debian-drobo-5n` & `Serial_LOG3.txt`)
+### SoC GPIOs & Interrupts (Verified from `vxWorks`, `george-debian-drobo-5n` & `Serial_LOG3.txt`)
+- **GPIO 26:** Front-panel Activity LED (output, **active-LOW**, `bspSetHDActivity`)
+- **GPIO 28:** Power LED — Green channel (output, **active-LOW**, `bspSetPowerLED`)
 - **GPIO 29:** Disk Detected interrupt
 - **GPIO 32:** PMU Panic interrupt
-- **GPIO 40:** PMU PowerDownReq interrupt
+- **GPIO 35:** Power LED — Red channel (output, **active-LOW**, `bspSetPowerLED`)
+- **GPIO 40:** Front Power Button / `PMU PowerDownReq` interrupt (input, **active-HIGH**, `bspIsPowerDownReq`)
+- **GPIO 56:** mSATA Accelerator SSD Present Detect (input, **active-LOW**, `bspIsMsataPresent`)
 - **GPIO 57:** PMU OverTemp interrupt
-- **GPIO 65:** Rear pinhole Reset / Clear Disk Button (active-low, `0xD0018190` bit 1)
-- **GPIO 66:** mSATA SSD power enable (active-high, `0xD00181AC` / `0xD00181B0`)
+- **GPIO 65:** Rear pinhole Reset / Clear Disk Button (input, **active-LOW**, `0xD0018190` bit 1, `bspGetClearDiskButtonState`)
+- **GPIO 66:** mSATA SSD power enable (output, **active-HIGH**, `0xD00181AC` / `0xD00181B0`)
 
 ---
 
@@ -93,9 +97,8 @@ Verified hardware documentation for the **Drobo 5N** (internal codename **"Shock
 
 ---
 
-## 6. Open Hardware Research Items (Phase 4)
+## 6. Hardware Research Status (Phase 5)
 
-- [ ] Identify how the **10 blue capacity-gauge LEDs** and **activity/power LEDs** are driven (via `TWSI0` `0x21`/`0x6E` and/or PMU UART2).
-- [ ] Extract exact `TWSI1 0x20` PCA9555 LED color/blink truth table from `vxWorks` DWARF.
-- [ ] Confirm `sata_mv` port 1 mSATA operation under mainline Linux.
+- [x] **Decoded all front-panel LEDs & I²C chips ([`leds-and-i2c.md`](leds-and-i2c.md)):** 10 Blue capacity-gauge LEDs (`TWSI0 0x21`, active-HIGH), 8 KiB 2-byte SEEPROM (`TWSI0 0x50`), 5 Drive-Bay Red/Green LEDs (`TWSI1 0x20`, active-LOW), Power/Activity LEDs (`GPIO 26/28/35`, active-LOW), mSATA Detect (`GPIO 56`), and MSP430 PMU dimming + power-off (`S\n` on `/dev/ttyS2`).
+- [ ] Hardware-verify mainline Linux LED scripts, `GPIO 40` + `S\n` power-off hook, and `sata_mv` port 1 mSATA under Debian 13.
 - [ ] Map 5N vs **5N2** hardware deltas (dual-GbE, internal SSD dump differences).

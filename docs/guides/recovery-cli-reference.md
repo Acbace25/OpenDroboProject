@@ -1,0 +1,204 @@
+# BeyondRAID Recovery CLI & Disk Dumper — Complete Command Reference
+
+This page lists **every command, flag, option, and ready-to-run recipe** for:
+1. **`tools/dump_drobo_disks.py`** — safe read-only parallel Windows disk dumper (any bay count)
+2. **`python -m beyondraid.recovery`** — hardware-free read-only BeyondRAID inspector, degraded RAID reconstructor, and native GPT + ext4 extractor
+3. **`beyondraid/tests/verify_live_pack.py`** — end-to-end SHA-256 verification suite
+
+> **Golden Rule:** Always dump your physical Drobo drives to `.img` files first, disconnect your original drives, and run `beyondraid.recovery` **strictly against the `.img` copies**. See the [Data Recovery & Safe Imaging Guide](data-recovery.md) for full safety rules.
+
+---
+
+## 1. Ready-Made Recipes by Drive Count (1, 2, 3, 4, 5, and 8 Bays)
+
+Bay order **never matters** — every drive's LBA 0 `DIS` header identifies its `Pack UUID` and `Logical Disk (LD)` ID automatically. You can pass `.img` files in any order.
+
+### Step A — Dump Physical Drives Read-Only to `.img` (Windows Administrator PowerShell)
+
+```powershell
+# Always list drives first to verify which PhysicalDrive numbers are BeyondRAID disks (0 writes!):
+python tools/dump_drobo_disks.py --list
+
+# EASIEST (Works for ANY bay count — 2, 3, 4, 5, or 8 drives automatically!):
+python tools/dump_drobo_disks.py --auto --dest D:\DroboDump
+
+# Same, plus underside mSATA cache SSD AND saved .sha256 verification files:
+python tools/dump_drobo_disks.py --auto --include-cache --sha256 --dest D:\DroboDump
+```
+
+**Explicit `--drives` examples by bay count** *(replace the drive numbers with those shown by `--list`; never include your Windows OS drive, usually `0`)*:
+
+| Array Size | Explicit Windows Parallel Dump Command |
+|---|---|
+| **2-Bay** | `python tools/dump_drobo_disks.py --drives 1 2 --dest D:\DroboDump` |
+| **3-Bay** | `python tools/dump_drobo_disks.py --drives 1 2 3 --dest D:\DroboDump` |
+| **4-Bay** | `python tools/dump_drobo_disks.py --drives 1 2 3 4 --dest D:\DroboDump` |
+| **5-Bay (Drobo 5N / 5D)** | `python tools/dump_drobo_disks.py --drives 1 2 3 4 5 --dest D:\DroboDump` |
+| **5-Bay + mSATA Cache SSD** | `python tools/dump_drobo_disks.py --drives 1 2 3 4 5 6 --dest D:\DroboDump` |
+| **8-Bay (DroboPro / B800)** | `python tools/dump_drobo_disks.py --drives 1 2 3 4 5 6 7 8 --dest D:\DroboDump` |
+
+---
+
+### Step B — Inspect, Browse & Recover by Drive Count (`python -m beyondraid.recovery`)
+
+Run all commands below from inside `open-drobo-project/` using Python 3.10+ (zero external dependencies):
+
+#### 2-Drive Array (`Mirrored` SDR)
+```powershell
+# Inspect pack metadata, CRCs, GPT & ext4 volume
+python -m beyondraid.recovery inspect disk1.img disk2.img
+
+# Browse files inside the Drobo share
+python -m beyondraid.recovery ls -r -p /Shares/Public disk1.img disk2.img
+
+# Extract an entire share to D:\Recovered
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img
+
+# Degraded 1-disk failure (just pass the 1 surviving disk!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img
+```
+
+#### 3-Drive Array (`Mirrored` / `HStripe3` SDR, or `Mirrored3` DDR)
+```powershell
+# Inspect
+python -m beyondraid.recovery inspect disk1.img disk2.img disk3.img
+
+# Browse
+python -m beyondraid.recovery ls -r -p /Shares/Public disk1.img disk2.img disk3.img
+
+# Extract
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img
+
+# Degraded 1-disk failure (pass the 2 surviving disks — XOR / mirror recovery is automatic!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img
+
+# Degraded 2-disk failure on 3-drive DDR (Mirrored3 — pass even 1 single surviving disk!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img
+```
+
+#### 4-Drive Array (`MStripe4` / `HStripe4` SDR, or `DRStripe4` / `Mirrored3` DDR)
+```powershell
+# Inspect
+python -m beyondraid.recovery inspect disk1.img disk2.img disk3.img disk4.img
+
+# Browse
+python -m beyondraid.recovery ls -r -p /Shares/Public disk1.img disk2.img disk3.img disk4.img
+
+# Extract
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img disk4.img
+
+# Degraded 1-disk failure (pass any 3 surviving disks — P XOR / MStripe4 mirror is automatic!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img
+
+# Degraded 2-disk failure on 4-drive DDR (DRStripe4 RDP P+Q — pass ANY 2 surviving disks!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk3.img disk4.img
+```
+
+#### 5-Drive Array — Full Drobo 5N (`HStripe5` SDR, or `DRStripe5` `12 KiB` DDR, or Mixed Zones)
+```powershell
+# Inspect all 5 drives (add cachessd.img too if dumped)
+python -m beyondraid.recovery inspect disk1.img disk2.img disk3.img disk4.img disk5.img
+
+# List all active BeyondRAID zones & redundancy modes (HStripe5, DRStripe5, Mirrored3, etc.)
+python -m beyondraid.recovery zones disk1.img disk2.img disk3.img disk4.img disk5.img
+
+# Browse files inside /Shares/Public
+python -m beyondraid.recovery ls -r -p /Shares/Public disk1.img disk2.img disk3.img disk4.img disk5.img
+
+# Extract an entire folder safely to D:\Recovered
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img disk4.img disk5.img
+
+# Degraded 1-disk failure (pass any 4 surviving disks — automatic HStripe5 / DRStripe5 P XOR!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img disk4.img
+
+# Degraded 2-disk failure on 5-drive DDR (pass ANY 3 surviving disks — automatic DRStripe5 12 KiB RDP Q!)
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk3.img disk5.img
+```
+
+#### 8-Drive Array (DroboPro / B800 — `HStripe7/9`, `DRStripe8/10`)
+```powershell
+# Scan & inspect all 8 drives (in any order)
+python -m beyondraid.recovery scan d1.img d2.img d3.img d4.img d5.img d6.img d7.img d8.img
+python -m beyondraid.recovery inspect d1.img d2.img d3.img d4.img d5.img d6.img d7.img d8.img
+
+# Export raw virtual LUN slice for NTFS / HFS+ / external filesystem tools
+python -m beyondraid.recovery dump-lun --offset 0x100000 --length 0x40000000 -o lun_slice.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img d8.img
+```
+
+> **PowerShell Tip (Wildcards):** If all your `.img` files live in `D:\DroboDump\Disk * of 5\*.img`, you don't have to type every path manually:
+> ```powershell
+> $imgs = (Get-ChildItem "D:\DroboDump\Disk * of 5\*.img").FullName
+> python -m beyondraid.recovery inspect $imgs
+> python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered $imgs
+> ```
+
+---
+
+## 2. All Subcommands & Flags (`python -m beyondraid.recovery`)
+
+### Common Options (Accepted by Every Subcommand Except `scan`)
+
+| Flag | Type / Default | Purpose |
+|---|---|---|
+| `--drop-ld <N>` | `int` (repeatable) | Simulate a missing Logical Disk ID without removing its `.img` from the command line! Pass twice (`--drop-ld 1 --drop-ld 2`) to test 2-disk DDR recovery. |
+| `--lun <N>` | `int` (default: `0`) | Virtual LUN index to read (multi-LUN packs such as DroboPro / 5D can have LUN 0, 1, ...). |
+| `--partition <N>` | `int` (default: `0`) | GPT partition index for ext4 commands (`ls`, `extract`, `hash`). |
+
+### Subcommand Reference
+
+| Subcommand | Specific Flags | Description |
+|---|---|---|
+| **`scan <disks...>`** | *(none)* | Reads LBA 0 `DIS` + `RMMD` on every file and **groups unlabeled disks by `Pack UUID`**, showing `LD #`, `DATA HDD` vs `CACHE SSD`, stride/padding, CRCs, and expunge status. Safe even when disks from multiple packs or resets are mixed together. |
+| **`inspect <disks...>`** | *(common flags)* | Prints full pack summary: Model, Unit ID, `Pack UUID`, region geometry, ZoneTable sequence/source/CRC, active redundancy counts, per-disk CRC health, Zone 0 `InfoTabl` & `CATLooku` CRCs, virtual LUNs, GPT partitions, and ext4 volume label/UUID. |
+| **`zones <disks...>`** | `--all` | Lists active BeyondRAID zones with redundancy mode, block size, flags, I/O count, and assigned disk LDs. Add `--all` to also print unallocated empty zone slots. |
+| **`eventlog <disks...>`** | `--limit <N>` *(default: `50`; `0` = all)* | Decodes Zone 0 `EventLog` binary records (`[UTC timestamp | msg_id] message`). |
+| **`ls <disks...>`** | `-p / --path <PATH>` *(default: `/`)*<br>`-r / --recursive` | Lists files, sizes, and permissions inside the ext4 partition directly — works natively on Windows, macOS, and Linux without FUSE or mounting. |
+| **`extract <disks...>`** | `--remote-path <PATH>` *(required)*<br>`-o / --output <DIR>` *(required)* | Strictly read-only streaming extraction of a single file or an entire directory tree out of ext4 onto local storage, preserving sparse holes and relative folder structure. |
+| **`hash <disks...>`** | `--remote-path <PATH>` *(required)* | Streams one file or an entire folder and prints SHA-256 digests + byte sizes — ideal for proving byte-for-byte integrity under `--drop-ld` degraded mode without writing anything to disk. |
+| **`dump-lun <disks...>`** | `--offset <BYTES>` *(default: `0`, accepts `0x...` hex)*<br>`--length <BYTES>` *(required, accepts `0x...` hex)*<br>`-o / --output <FILE>` *(required)* | Exports a raw virtual LUN byte range (thin unallocated clusters return zeros) for external tools (`7-Zip`, `SleuthKit`, Linux loop mount, NTFS/HFS+ recovery). |
+| **`verify-parity <disks...>`** | `--zone <N>` *(optional)*<br>`--samples <N>` *(default: `32`)* | Samples mirrors, horizontal `P` XOR (`HStripe*`), and full `P+Q` Row-Diagonal Parity (`DRStripe*`) across all active zones (or one specific `--zone`). Note: unwritten regions in lazily allocated tail/metadata zones normally show mismatches while fully written data zones pass 100%. |
+
+---
+
+## 3. All Options for `tools/dump_drobo_disks.py` (Windows Disk Dumper)
+
+Run from an **Administrator** PowerShell / Command Prompt:
+
+| Flag | Type / Default | Purpose |
+|---|---|---|
+| `--list` | flag | Read-only scan of all attached Windows `PhysicalDrive0..23`; prints size, model, serial, and highlights BeyondRAID drives (`LD #`, `PackUUID`, `DATA HDD` vs `CACHE SSD`). Never writes or dumps. |
+| `--auto` | flag | Automatically selects all detected BeyondRAID data HDDs (safely skips your Windows OS drive and non-BeyondRAID disks). |
+| `--include-cache` | flag | Used with `--auto` to also dump the detected BeyondRAID underside mSATA accelerator cache SSD into `Cache ssd/`. |
+| `--drives <N...>` | `int+` | Manually specify Windows `PhysicalDrive` numbers (e.g., `--drives 1 2 3 4 5`). Still checks for a BeyondRAID LBA 0 `DIS` header and refuses non-BeyondRAID drives unless forced. |
+| `--dest <DIR>` | path | Destination folder where `Disk 1 of N\...img` subdirectories are written. Make sure destination free space ≥ total raw capacity of all selected drives! |
+| `--sha256` | flag | Computes and writes a `.sha256` checksum file alongside every `.img` during the dump pass (no second disk read required). |
+| `--yes` | flag | Skips the interactive `[y/N]` confirmation prompt (for unattended scripts). |
+| `--force-non-beyondraid` | flag | Overrides the LBA 0 `DIS` safety stop when using `--drives` (ONLY use if a drive's LBA 0 header is damaged and you are 100% sure of its `PhysicalDrive` number!). |
+
+---
+
+## 4. End-to-End Ground-Truth Verification Script (`verify_live_pack.py`)
+
+If you are testing your own Drobo disk dumps against a known folder of original files:
+
+```powershell
+# Healthy + all single-disk drops:
+python beyondraid/tests/verify_live_pack.py `
+  --ground-truth D:\Recovery_Test `
+  --remote-root /Shares/Public/Recovery_Test `
+  --disks D:\DroboDump\disk1.img D:\DroboDump\disk2.img D:\DroboDump\disk3.img D:\DroboDump\disk4.img D:\DroboDump\disk5.img
+
+# Add --test-double-drop on Dual Disk Redundancy (DDR) packs to test EVERY 2-disk failure pair:
+python beyondraid/tests/verify_live_pack.py `
+  --ground-truth D:\Recovery_Test `
+  --test-double-drop `
+  --disks D:\DroboDump\disk1.img D:\DroboDump\disk2.img D:\DroboDump\disk3.img D:\DroboDump\disk4.img D:\DroboDump\disk5.img
+```
+
+---
+
+## 5. Related Documentation
+
+- [**Data Recovery & Safe Disk Imaging Guide**](data-recovery.md) — Golden rules & step-by-step walkthrough
+- [**BeyondRAID Compatibility Matrix**](../beyondraid/compatibility-matrix.md) — Verified devices, firmware versions, drive counts & redundancy modes
+- [**BeyondRAID On-Disk Format (Verified Spec)**](../beyondraid/on-disk-format.md) — Complete binary format & RDP `P+Q` math
