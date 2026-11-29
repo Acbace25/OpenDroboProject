@@ -2,6 +2,8 @@
 
 **World-first open-source BeyondRAID reverse-engineering, hardware-free data recovery, and Drobo preservation project** — licensed under **GNU GPL-3.0**.
 
+> **Current Release: `v1.1`** — Full 1–5 bay Drobo 5N SDR & DDR data recovery + verified `.tdf` firmware repacking ([`tools/tdf_pack.py`](tools/tdf_pack.py)), complete Project "North Star" LED/I²C/PMU hardware map ([`devices/drobo-5n/leds-and-i2c.md`](devices/drobo-5n/leds-and-i2c.md)), full internal eUSB DOM specs, and complete 1–8 bay CLI reference ([`CHANGELOG.md`](CHANGELOG.md)).
+
 > ### Disclaimer & AI Transparency Notice
 >
 > Drobo, BeyondRAID, and Drobo device names (such as Drobo 5N, Drobo 5D, DroboPro, etc.) and all related trademarks are the property of Data Robotics, Inc. / their respective owners. This repository is not affiliated with, endorsed by, or supported by Data Robotics, Inc., Drobo, StorCentric, or Nexsan in any way.
@@ -30,7 +32,7 @@ Our zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](beyondraid/
 | **8. 5-HDD Single Disk Redundancy (`HStripe5` + Mixed Zones, SDR)** | Drobo 5N (`4.2.1-8.123.114095`) | 5 × 500 GB HDDs (`LD #1..5`, `11 × HStripe5` + `5 × DRStripe5` + `1 × MStripe4` + `127 × Mirrored3`, `seq=793`) | `38 / 38` files (`3.88 GiB`), healthy + dropping every single HDD (`LD #1`–`#5`) | **100% SHA-256 Match** across all **6/6** runs (`89–202 MiB/s`, `0` warnings) |
 | **9. Offline Synthetic Suite** | Device-independent | `Mirrored`, `Mirrored3`, `HStripe3`, `MStripe4`, **all 104 2-disk failure pairs** across `DRStripe4/5/6/8/10`, 18-bit `CATEntry`, `Pack UUID` mismatch check | `11 / 11` unit tests | **PASS** |
 
-See the full **[Device, Firmware & Disk-Pack Compatibility Matrix](docs/beyondraid/compatibility-matrix.md)** for what is verified today vs. actively being tested next (Dual Disk Redundancy, 1/2/4/5-drive packs, Drobo 5D, DroboPro).
+See the full **[Device, Firmware & Disk-Pack Compatibility Matrix](docs/beyondraid/compatibility-matrix.md)** for what is verified today vs. actively queued next (Drobo 5D, DroboPro, unclean-shutdown journal/cache replay).
 
 ---
 
@@ -72,8 +74,9 @@ This repository is organized cleanly by **what is device-independent software** 
 ```text
 open-drobo-project/
 ├── README.md                          # Project overview, disclaimer & quickstart (this file)
+├── CHANGELOG.md                       # Release history (v0.1 → v1.1)
 ├── LICENSE                            # GNU General Public License v3.0 (GPL-3.0)
-├── ROADMAP.md                         # Phased roadmap (5N Recovery → DDR/4/5-disk → 5D/Pro → Open BeyondRAID → Custom OS)
+├── ROADMAP.md                         # Phased roadmap (5N Recovery → 5D/Pro → Open BeyondRAID → Custom OS)
 ├── CONTRIBUTING.md                    # How to contribute tests, firmware analyses & new device models
 │
 ├── beyondraid/                        # [DEVICE-INDEPENDENT] BeyondRAID core software
@@ -85,19 +88,19 @@ open-drobo-project/
 │   ├── README.md                      # Device family comparison (5N vs 5D vs DroboPro vs 5N2)
 │   ├── drobo-5n/                      # Drobo 5N (5-Bay NAS, Armada XP, ext4) — Active & Verified
 │   │   ├── firmware/                  # Per-version .tdf releases, unpacked binaries & symbols (3.1.1 – 4.3.1 + PMU)
-│   │   ├── dom/                       # Internal USB Disk-on-Module (eUSB DOM) OS files & layout
+│   │   ├── dom/                       # Internal USB Disk-on-Module (eUSB DOM) OS files & decoded binary specs
 │   │   ├── custom-linux/              # Mainline Debian 13, LEDs & PMU daemon work
-│   │   └── *.md                       # Hardware map, dual-OS AMP, PMU UART protocol, UART/U-Boot & PMU recovery
+│   │   └── *.md                       # Hardware map, LEDs/I2C ("North Star"), custom .tdf feasibility, PMU UART protocol
 │   ├── drobo-5d/                      # Drobo 5D (5-Bay DAS USB3/Thunderbolt) — Owned, queued
 │   └── drobo-pro/                     # DroboPro (8-Bay iSCSI/FireWire/USB) — Owned, queued
 │
-├── tools/                             # [SHARED RE TOOLS] .tdf unpacker, ELF symbol dumper & ARM32 disassembler
+├── tools/                             # [SHARED RE TOOLS] Disk dumper, .tdf unpacker/packer, ELF symbol & ARM32 disassembler
 ├── dashboard/                         # Open-source Drobo Dashboard replacement (future)
 │
 └── docs/                              # [CROSS-DEVICE SPECS, GUIDES & LEGAL]
     ├── INDEX.md                       # Master documentation map
     ├── beyondraid/                    # Compatibility matrix, verified on-disk spec, ZoneTable spec, RE proof ledger
-    ├── guides/data-recovery.md        # Hardware-free recovery & safe disk-imaging guide
+    ├── guides/                        # Hardware-free recovery guide + complete 1–8 bay CLI command reference
     ├── protocols/network-protocol.md  # Shared LAN discovery & management protocol
     └── legal/ip-and-patents.md        # BeyondRAID patents & StorCentric bankruptcy history
 ```
