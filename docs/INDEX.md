@@ -27,7 +27,8 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
   - [**MSP430 PMU UART2 Protocol**](../devices/drobo-5n/pmu-msp430-protocol.md) — 38400 8N1 ASCII commands (`V`, `Y`, `FD`/`FTnn`/`FA`, `LD`/`LTnn`/`LA`, etc.).
   - [**Serial Console & U-Boot Guide**](../devices/drobo-5n/serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps.
   - [**PMU Failure & MSP430 Reflash Guide**](../devices/drobo-5n/pmu-recovery.md) — Diagnosing dead-PMU boot loops and reflashing with a TI LaunchPad.
-  - [**Custom Mainline Linux (Debian 13)**](../devices/drobo-5n/custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 4 LED/PMU roadmap.
+  - [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](../devices/drobo-5n/custom-firmware-feasibility.md) — Proof of `.tdf` `imageKey = 0x18812005` (no RSA), stock Dropbear root SSH, Samba hardening, and dual-OS root access paths.
+  - [**Custom Mainline Linux (Debian 13)**](../devices/drobo-5n/custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
 - [**Drobo 5D Hub (5-Bay DAS — Queued)**](../devices/drobo-5d/README.md)
 - [**DroboPro Hub (8-Bay — Queued)**](../devices/drobo-pro/README.md)
 

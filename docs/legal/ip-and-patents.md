@@ -1,6 +1,6 @@
 # IP, Patent Status & StorCentric / Drobo Bankruptcy Records
 
-Factual summary of intellectual property records, bankruptcy filings, and vendor outreach archived right inside [`docs/legal/`](.) (for informational and preservation context; not legal advice).
+Factual summary of intellectual property records, bankruptcy filings, and vendor outreach archived right inside [`docs/legal/`](./) (for informational and preservation context; not legal advice).
 
 ---
 

@@ -17,7 +17,11 @@ Every Drobo 5N `.tdf` firmware package — as well as the standalone header file
 | `0x008` | 4 B | `54 44 49 48` | ASCII Magic **`"TDIH"`** |
 | `0x00C` | 4 B | `00 7b bd af` | Firmware build tag (repeated in every 24-byte segment entry at `+0x10`) |
 | `0x010` | 16 B | `"5N\0..."` | Target model identifier |
+| `0x02C` | 4 B | `03 31 b3 d9` | Total payload size in bytes (`file_size - 0x22C`, Big-Endian `uint32`) |
+| `0x030` | 4 B | `a7 f8 f4 16` | Total payload IEEE CRC-32 (`zlib.crc32(raw[0x22C:])`) |
 | `0x034` | ~32 B | `"Data Robotics Firmware\0..."` | Firmware vendor/type string |
+| `0x134` | 4 B | `07 a2 32 89` | **Header IEEE CRC-32** = `zlib.crc32(hdr[:0x22C] with [0x134:0x138] zeroed)` *(verified 5/5 releases in `flashCheckHeader` @ `0x01289bfc`)* |
+| `0x138` | 4 B | `bc 33 da 65` | **Header "Signature"** = `0x18812005 ^ payload_crc ^ payload_size ^ build_tag` *(verified 5/5 releases in `flashCheckSignature` @ `0x01289dfc`; `imageKey = 0x18812005` @ `0x013b1e24` — **NO RSA/ECDSA cryptographic signature!**)* |
 | `0x168` | 4 B | `00 00 00 04` | **Segment count = `4`** (Big-Endian `uint32`) |
 | `0x16C` | 4 × 24 B | *(Segment Table)* | 4 segment descriptors (24 B each: `tag[4]`, `rel_offset`, `size`, `flags=0`, `build_tag`, **standard IEEE `crc32`**; payload starts at `0x22C`) |
 
@@ -83,6 +87,6 @@ Every Drobo 5N `.tdf` firmware package — as well as the standalone header file
 
 ## 4. Open Research Items (Phase 2 & Phase 5)
 
-- [ ] Confirm exact CRC32 polynomial and byte ranges for `TDIH` header CRC (`0x00C`) and per-segment CRCs, and check whether any cryptographic signature exists in `TDIH` (`0x010`–`0x167`).
-- [ ] Diff `4.3.0` vs `4.3.1` (identical byte length!) to see how minimal firmware updates modify `TDIH` and `LXFS`.
-- [ ] Unpack `LXFS` and inspect JFFS2 endianness/eraseblock parameters.
+- [x] Confirm exact CRC32 polynomial and byte ranges for `TDIH` header CRC (`0x134`), payload CRC (`0x030`), and "signature" (`0x138`) — **PROVEN 5/5** (`flashCheckHeader` @ `0x01289bfc`, `flashCheckSignature` @ `0x01289dfc`, `imageKey = 0x18812005` @ `0x013b1e24`; **no cryptographic signature exists** — see [`../custom-firmware-feasibility.md`](../custom-firmware-feasibility.md)).
+- [x] Inspect `LXFS` (`rootfs.jffs2`) contents (Little-Endian JFFS2, Samba `4.4.16` on `4.2.1` / `4.10.6` on `4.3.1`, built-in `dropbear` SSH commented out in `/etc/init.d/rcS`).
+- [ ] Build `tools/tdf_pack.py` + verify JFFS2 eraseblock size (`mkfs.jffs2 -e ...`) against stock `4.2.1`/`4.3.1` `rootfs.jffs2`.

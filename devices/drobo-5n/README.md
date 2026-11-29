@@ -22,7 +22,8 @@
 - [**MSP430 PMU UART2 Protocol**](pmu-msp430-protocol.md) — 38400 8N1 ASCII commands (`V`, `Y`, `FD`/`FTnn`/`FA`, `LD`/`LTnn`/`LA`, etc.).
 - [**Serial Console & U-Boot Guide**](serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps (`flinfo`, `tdsetup`).
 - [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt`.
-- [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 4 LED/PMU roadmap.
+- [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](custom-firmware-feasibility.md) — Proof of `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), built-in `dropbear` root SSH, Samba `4.4.16`/`4.10.6` hardening, and safe A/B custom `.tdf` roadmap.
+- [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
 
 ### Firmware Releases & Internal DOM OS
 - [**Firmware Archive & Unpacked Binaries (`firmware/`)**](firmware/README.md) — All 5 Drobo 5N `.tdf` releases (`3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, `4.3.1`), IEEE CRC-32 verified unpacked segments (`vxWorks`, `runesa.vxe`, `LxImage`, `rootfs.jffs2`), exported `runesa.vxe` symbol tables (`4.2.1` & `4.3.1`), TDIH container spec ([`firmware/containers.md`](firmware/containers.md)), and MSP430 PMU firmware ([`firmware/pmu/`](firmware/pmu/README.md)).
