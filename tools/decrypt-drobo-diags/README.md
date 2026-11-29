@@ -1,4 +1,4 @@
-# DecryptDiags 6.3.2
+# DecryptDiags 6.3.2 by asonobroin/decryptDroboDiags 
 
 Redeveloped Drobo diag decrypt utility written in go
 
