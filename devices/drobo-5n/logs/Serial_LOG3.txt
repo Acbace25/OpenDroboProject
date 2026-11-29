@@ -1,0 +1,1077 @@
+
+BootROM 1.20
+Booting from SPI flash
+DDR3 Training Sequence - Ver 4.1.0
+  CPU frequency: 0xB
+  Fabric frequency option: 0x05
+  Target frequency: 0xA
+  HCLK frequency: 0x0190
+Enable CPU AVS
+Enable Core AVS
+DDR3 Training Sequence - MC config: db_1600-800
+DDR3 Training Sequence - Enable self-refresh via M_BB
+DDR3 Training Sequence -                Debug step 1
+DDR3 Training Sequence -                Debug step 2
+DDR3 Training Sequence -                Debug step 2b
+DDR3 Training Sequence -                Debug step 2c
+DDR3 Training Sequence -                Debug step 3B
+DDR3 Training Sequence -                Debug step 3C
+DDR3 Training Sequence -                Debug step 3D
+DDR3 Training Sequence - DEBUG - 1
+DDR3 Training Sequence - DEBUG - 2
+DDR3 Training Sequence - DEBUG - 5
+DDR3 Training Sequence - DEBUG - 6
+DDR3 Training Sequence - DEBUG - 7
+DDR3 Training Sequence - DEBUG - 8
+DDR3 Training Sequence - DEBUG - 9
+DDR3 Training Sequence - DEBUG - 10
+DDR3 Training Sequence - DEBUG - 5
+DDR3 Training Sequence - DEBUG - 6
+DDR3 Training Sequence - DEBUG - 7
+DDR3 Training Sequence - DEBUG - 8
+DDR3 Training Sequence - DEBUG - 11
+DDR3 Training Sequence - DEBUG - 12
+DDR3 Training Sequence -                Debug step 4
+DDR3 Training Sequence -                Debug step 5
+DDR3 Training Sequence -                CPU is revision B0. Enabling DLB
+DDR3 Training Sequence -                Debug step 6
+DDR3 Training Sequence - Ended Successfully
+DDR3 Config Reg IS     in SelfRefresh Mode
+Status = MV_OK
+BootROM: Image checksum verification PASSED
+Patching registers...done
+Verifying patched registers...done
+12345...5 1/2...6! and 7
+ __  __                      _ _
+|  \/  | __ _ _ ____   _____| | |
+| |\/| |/ _` | '__\ \ / / _ \ | |
+| |  | | (_| | |   \ V /  __/ | |
+|_|  |_|\__,_|_|    \_/ \___|_|_|
+         _   _     ____              _
+        | | | |   | __ )  ___   ___ | |_
+        | | | |___|  _ \ / _ \ / _ \| __|
+        | |_| |___| |_) | (_) | (_) | |_
+         \___/    |____/ \___/ \___/ \__|
+ ** LOADER **
+
+
+U-Boot 2009.08-svn104096 (Sep 09 2018 - 22:27:53) Marvell version: 2.3.4
+Drobo version: marvin-uboot-2.55
+U-Boot Addressing:
+       Code:            00600000:006BFFF0
+       BSS:             00708140
+       Stack:           0x5fff70
+       PageTable:       0x8e0000
+       Heap address:    0x900000:0xe00000
+Board: DB-78460-BP rev 2.0
+SoC:   MV88F7826 Rev 8
+       running 4 CPUs
+       Custom configuration
+CPU:   Marvell PJ4B (584) v7 (Rev 2) LE
+       CPU # 0
+       CPU @ 1600Mhz, L2 @ 800Mhz
+       DDR @ 800Mhz, TClock @ 250Mhz
+       DDR 64Bit Width, FastPath Memory Access
+       DDR ECC Disabled
+pci_init_board: pexIf = 0, pre set pexIfMode = EP
+No more config for PEX0
+PEX0 interface detected no Link.
+PEX 0.0(0): Detected No Link.
+pci_init_board: pexIf = 1, pre set pexIfMode = RC
+PEX 1.0(1): Root Complex Interface, Detected Link X1, GEN 2.0
+pci_init_board: pexIf = 2, pre set pexIfMode = RC
+PEX 1.3(2): Root Complex Interface, Detected Link X1, GEN 2.0
+pci_init_board: pexIf = 3, pre set pexIfMode = RC
+PEX 2.0(3): Root Complex Interface, Detected Link X1, GEN 2.0
+DRAM:   2 GB
+       CS 0: base 0x00000000 size  2 GB
+       Addresses 14M - 0M are saved for the U-Boot usage.
+## Unknown FLASH on Bank 1 - Size = 0x00000000 = 0 MB
+Flash:  0 kB
+SF: Detected MX25L6405D with page size 256, total 8388608 bytes
+FPU initialized to Run Fast Mode.
+USB 0: Host Mode
+USB 1: Host Mode
+USB 2: Device Mode
+Modules Detected:
+       LVDS module.
+Not Marvell PHY id1 ffff id2 ffff
+Not Marvell PHY id1 ffff id2 ffff
+Checking PMU Version and Status...
+pmuCmd: "V" --> ""
+pmuCmd: "Y" --> ""
+Checking for ENV Updates...
+Env Var 'vxEnvUpdateFile' has value "ENVY.bin"
+ ... Checking for File "ENVY.bin" on eUSB Device
+Executing: usb start
+(Re)start USB...
+USB:   Active port:     0
+Register 10011 NbrPorts 1
+USB EHCI 1.00
+scanning bus for devices... 2 USB Device(s) found
+Waiting for storage device(s) to settle before scanning...
+Scanning bus for storage devices...
+1 Storage Device(s) found
+USB device init SUCCESS.
+Executing: fatload usb 0 2000000 ENVY.bin
+reading ENVY.bin
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+
+** Unable to read "ENVY.bin" from usb 0:1 **
+No Changes to Environment Variables, NOT Saving
+Checking for Any Required uboot Image Update...
+Env Var 'ubootNeedsUpgrade' == '0' (Set to '1' for Upgrade) ... No UBOOT Update will be performed
+MMC:   MRVL_MMC: 0
+Net:   egiga0 [PRIME], egiga1
+HDrealconnect = 0x8
+Hit any key to stop autoboot:  0
+Env Var skipConfabulation=0
+Skip Confabulation: NONE
+  ... skipConfabulation: 0x1 skips Vx confab, 0x2 skips Lx confab
+Current Value of Vx bootargs:
+==================================================
+bootargs=neta(0,1) f=0x6000 o=MAC0-00:1A:62:06:26:AD;SER-DRC181602600276;UBOOT-2.55 s=#/romfs/runesa.vxe
+==================================================
+EnvVar bootargsStart=neta(0,1)
+EnvVar vxFlags=f=0x6000
+EnvVar vxDev=<NULL>
+EnvVar ethact=egiga0
+EnvVar ethaddr=00:1A:62:06:26:AD
+EnvVar droboSER=DRC181602600276
+EnvVar vxCmd=s=#/romfs/runesa.vxe
+Confabulated Value of bootargs:
+==================================================
+bootargs=neta(0,1) f=0x6000 o=MAC0-00:1A:62:06:26:AD;SER-DRC181602600276;UBOOT-2.55 s=#/romfs/runesa.vxe
+==================================================
+Current bootargs perfectly match the Confabulated bootargs
+No Need to Update the Environment
+
+==================================================
+        Drobo eUSB Vx Boot
+
+==================================================
+Loading Primary Image into Memory 0x08000000 from eUSB File "vxWorks"
+Extracting CRC from file "hdr"
+Executing: fatload usb 0 8000000 hdr
+reading hdr
+.
+.
+.
+.
+.
+.
+.
+.
+.
+
+556 bytes read
+Found Segment VXIM in Header File "hdr" ... Grabbing CRC
+Found CRC of 0x483130ef
+Copying Image into Memory from file "vxWorks"
+Executing: fatload usb 0 8000000 vxWorks
+reading vxWorks
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+......................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+
+20775109 bytes read
+filesize EnvVar is "13D00C5" ... so imageLen==0x013d00c5 (20775109)
+Verifying the Image CRC: Expecting  0x483130ef ...
+Verifying the Image CRC: Calculated 0x483130ef
+Selecting Validated Primary Image
+
+==================================================
+        Booting with Validated Primary Image
+        From eUSB File: "vxWorks"
+
+==================================================
+Executing: bootvx 0x08000000
+## Ethernet MAC address not copied to NV RAM
+## Using bootline (@ 0x1100): neta(0,1) f=0x6000 o=MAC0-00:1A:62:06:26:AD;SER-DRC181602600276;UBOOT-2.55 s=#/romfs/runesa.vxe
+## Starting vxWorks at 0x01000000 ...
+MPP33 Config (0xd0018010) == 0x11110040 (Should be: 0xXXXXXX4X)
+SDRAM Config (0xd0001400) == 0x7209cc30 (Should be: 0x72XXXXXX)
+DRAM TBsAddr (0xd0001580) == 0x20000000 (Should be: 0x??????]
+SDRAM Mbus Arbiter: 0x76543210, 0xfedcba98, 0x76543210, 0xfedcba98
+Booting from CPU 0
+Detected board Marvin 1.0
+DRAM env init....... Done.
+
+
+Detected DRAM size   2GB
+TWSI init Channel 0....... Done. Actual freq = 97656Hz
+Skipping serdes configuration.
+Ctrl env init....... Done.
+mvCpuIfInit: mvCpuIfInit()
+CP15 mrvl dbgr  0x000109A7
+CP15 mrvl dbgr2 0xEA008208
+CP15 mrvl ctrl  0x000001B6
+CP15 mrvl dbgr  0x000109A7
+CP15 mrvl dbgr2 0xEA008208
+CP15 mrvl ctrl  0x000001B6
+CPU if init......... Done.
+GPP init............ Done.
+DRAM env init....... Done.
+
+
+Using DRAM size   2GB
+Detected Board: Marvin MVT, Spin 5 (Stuff??)
+
+Detect:  Tclk    250MHz
+         SysClk  800MHz
+         L2Clk   800MHz
+         pClk   1600MHz
+
+Marvell Controller initialization Done.
+Modules Detected:
+       LVDS module.
+
+SPI flash based addr on 0xD4000000=
+SPI Flash 8MB detected
+
+esaXORSystemInit
+
+esaXORSystemInit...done
+pcieHookMethodTable: Connecting with PCIe Function Table at 0x01FD6448
+
+esaDMASystemInit
+Initialising SEEPROM Interface
+Checking Bootline.......0x00001100 [0x6e]
+
+
+Bootline params = neta(0,1) f=0x6000 o=MAC0-00:1A:62:06:26:AD;SER-DRC181602600276;UBOOT-2.55 s=#/romfs/runesa.vxe
+
+Searching Bootline for UBOOT Version ...
+Found UBOOT Version @0x0000113f
+Found UBOOT Version End @0x0000114a
+UBOOT Version Found in Bootline: UBOOT-2.55
+DRAM int Ctrl....... Done
+Setting Control Hi for channel 0 to 0x00000002
+Setting Control Hi for channel 1 to 0x00000002
+Setting Control Hi for channel 2 to 0x00000002
+Setting Control Hi for channel 3 to 0x00000002
+IDMA init........... Done
+IDMA init........... Done
+NETA Err int Ctrl... Done
+Neta int Ctrl....... Done
+GPIO int Ctrl....... Done
+PCI int Ctrl........ Done
+mvPexIntfInit() ENTER mvCtrlPexMaxIfGet: 10
+mvPexIntfInit() process pexHWInf: 0
+mvPexIntfInit() ENDPOINT Init pexHWInf: 0
+
+
+installedEndpointInit: Starting PCIe Transport Initialisation
+installedEndpointInit: Interface configured to use Multi-issue RTP Interface
+
+mv78X60AttachTBCableDetectInt: Attaching handler
+mv78X60AttachTBCableDetectInt:
+mv78X60AttachTBPCIeResetInt: Attaching handler
+mv78X60AttachTBPCIeResetInt:
+mv78X60AttachTBSleepDetectInt: Attaching handler
+mv78X60AttachTBSleepDetectInt:
+
+Found info on , size = 0, addr = 0x0
+mvCommonInitialiseChipsetInterface: Thunderbolt transport is using the XOR engine
+pcieStubInitialiseConfigTable:
+mvCommonInitialiseChipsetInterface: shared memory created for physical address 0x00000000B8000000 and virtual address 0x00000000D0100000 (SD_ID = 0xA2897DC)
+
+
+mvCommonInitialiseChipsetInterface: Register BAR 0 mapped to host address 0x00000000D0000000
+mvCommonInitialiseChipsetInterface: DroboPort BAR 1 mapped to host address 0x0000000000000000
+mvCommonInitialiseChipsetInterface: Spare BAR 2 mapped to host address 0x0000000000000000
+RegisterPort Window size 1048576 Bytes; Base address in DDR 0xD0000000
+
+Min Window size 3108 bytes; number of pages to map 1
+Skipping BAR 2 initialisation because it looks like we don't want it on this platform. Pages = 1
+
+
+Size of DroboPort: 3108 at address: 0x0A370000
+
+mvInitialiseDMAForPCIeIO: Enter with usingScatterGather = 1, threadCount = 4
+Allocated DMA channel 3 to incoming data
+Allocated DMA channel 0 to outgoing data
+mvInitialiseDMAForPCIeIO: Allocating 2080 DMA Sgl entries
+Leaving initialiseDMAForPCIeIO
+DMA Configuration Success.
+pcieAttachIncomingInterrupts: in
+
+
+Doorbell Registers:
+0xD0021878 = 0x00000000
+0xD002187C = 0x00000000
+Incoming (Host to Adapter) Interrupts:
+        IN_INT_ID_DRIVER_DATA_PACKET_READY    Inactive    Disabled
+        IN_INT_ID_HOST_HW_RESET_REQUEST    Inactive    Disabled
+        IN_INT_ID_DRIVER_INIT_COMPLETE    Inactive    Disabled
+        IN_INT_ID_SYS_CONTROL_REQUEST_READY    Inactive    Disabled
+        IN_INT_ID_TRANS_MAN_REQUEST_READY    Inactive    Disabled
+        IN_INT_ID_DRIVER_INIT_READY    Inactive    Disabled
+        IN_INT_ID_HOST_BAR_READY    Inactive    Disabled
+
+0xD0021870 = 0x00000000
+Outgoing (Adapter to Host) Interrupts:
+        OUT_INT_ID_ADAPTER_DATA_PACKET_READY    Inactive    Disabled
+        OUT_INT_ID_TRANS_MAN_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_SYS_CONTROL_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_FORCE_DRIVER_LOAD_FAILURE    Inactive    Disabled
+        OUT_INT_ID_ADAPTER_INIT_READY    Inactive    Disabled
+        OUT_INT_ID_INTERRUPT    Inactive    Disabled
+
+pcieAttachIncomingInterrupts: out
+
+
+Doorbell Registers:
+0xD0021878 = 0x00000000
+0xD002187C = 0x00000000
+Incoming (Host to Adapter) Interrupts:
+        IN_INT_ID_DRIVER_DATA_PACKET_READY    Inactive    Disabled
+        IN_INT_ID_HOST_HW_RESET_REQUEST    Inactive    Disabled
+        IN_INT_ID_DRIVER_INIT_COMPLETE    Inactive    Disabled
+        IN_INT_ID_SYS_CONTROL_REQUEST_READY    Inactive    Disabled
+        IN_INT_ID_TRANS_MAN_REQUEST_READY    Inactive    Disabled
+        IN_INT_ID_DRIVER_INIT_READY    Inactive    Disabled
+        IN_INT_ID_HOST_BAR_READY    Inactive    Disabled
+
+0xD0021870 = 0x00000000
+Outgoing (Adapter to Host) Interrupts:
+        OUT_INT_ID_ADAPTER_DATA_PACKET_READY    Inactive    Disabled
+        OUT_INT_ID_TRANS_MAN_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_SYS_CONTROL_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_FORCE_DRIVER_LOAD_FAILURE    Inactive    Disabled
+        OUT_INT_ID_ADAPTER_INIT_READY    Inactive    Disabled
+        OUT_INT_ID_INTERRUPT    Inactive    Disabled
+
+
+DroboPort address: 0x0A370000
+DroboPortHeader:
+Signature = 'DroboPort'
+Serial No. = DRC181602600276
+Vendor ID = Drobo
+Product ID = 5D3 - TB
+Drobo Port Size = 0x000000C24 (3108)
+Message offset to Drobo = 0x00000774
+Message offset from Drobo = 0x000007FC
+Lun Table offset = 0x00000048
+System Request offset = 0x00000904
+System Response offset = 0x0000098C
+Transport Request offset = 0x00000A94
+Transport Response offset = 0x00000B1C
+Capabilities structure offset = 0x00000248
+Drobo Unit Serial Number = DRC181602600276
+
+Drobo Port Capabilities:
+Interface Version = 6
+Transfer Mode = 3
+Max Transfer Size = 0x00080000
+Max Outstanding Transactions = 64
+Max LUNs = 32
+Drobo Port Flags = 0x000000FF
+Max Burst Size = 0x00000008
+Stall Size = 0x00000008
+Max SGL Entries = 0x00000400
+Host Interface Version = 0
+Size of BaseSrbExtension = 32
+Size of TransportManagerSrbExtension = 16472
+Size of SystemControlSrbExtension = 40
+Size of DroboSCSISrbExtension = 16512
+Size of DroboSCSIResponse = 24
+Size of DroboSCSIRequest = 56
+Size of QueueEntry = 16
+Size of ResponseList = 264
+
+
+pcieCarrierDump: Current Status
+         Total Carriers Available: 200
+         Index of next free carrier: 200
+         Total Carriers Allocated: 0
+         Carriers Available:
+                        0x0A36B000 0x0A399000 0x0A39E000 0x0A3A3000 0x0A3A8000 0x0A3AD000 0x0A3B2000 0x0A3B7000
+                        0x0A3BC000 0x0A3C1000 0x0A3C6000 0x0A3CB000 0x0A3D0000 0x0A3D5000 0x0A3DA000 0x0A3DF000
+                        0x0A3E4000 0x0A3E9000 0x0A3EE000 0x0A3F3000 0x0A3F8000 0x0A3FD000 0x0A402000 0x0A407000
+                        0x0A40C000 0x0A411000 0x0A416000 0x0A41B000 0x0A420000 0x0A425000 0x0A42A000 0x0A42F000
+                        0x0A434000 0x0A439000 0x0A43E000 0x0A443000 0x0A448000 0x0A44D000 0x0A452000 0x0A457000
+                        0x0A45C000 0x0A461000 0x0A466000 0x0A46B000 0x0A470000 0x0A475000 0x0A47A000 0x0A47F000
+                        0x0A484000 0x0A489000 0x0A48E000 0x0A493000 0x0A498000 0x0A49D000 0x0A4A2000 0x0A4A7000
+                        0x0A4AC000 0x0A4B1000 0x0A4B6000 0x0A4BB000 0x0A4C0000 0x0A4C5000 0x0A4CA000 0x0A4CF000
+                        0x0A4D4000 0x0A4D9000 0x0A4DE000 0x0A4E3000 0x0A4E8000 0x0A4ED000 0x0A4F2000 0x0A4F7000
+                        0x0A4FC000 0x0A501000 0x0A506000 0x0A50B000 0x0A510000 0x0A515000 0x0A51A000 0x0A51F000
+                        0x0A524000 0x0A529000 0x0A52E000 0x0A533000 0x0A538000 0x0A53D000 0x0A542000 0x0A547000
+                        0x0A54C000 0x0A551000 0x0A556000 0x0A55B000 0x0A560000 0x0A565000 0x0A56A000 0x0A56F000
+                        0x0A574000 0x0A579000 0x0A57E000 0x0A583000 0x0A588000 0x0A58D000 0x0A592000 0x0A597000
+                        0x0A59C000 0x0A5A1000 0x0A5A6000 0x0A5AB000 0x0A5B0000 0x0A5B5000 0x0A5BA000 0x0A5BF000
+                        0x0A5C4000 0x0A5C9000 0x0A5CE000 0x0A5D3000 0x0A5D8000 0x0A5DD000 0x0A5E2000 0x0A5E7000
+                        0x0A5EC000 0x0A5F1000 0x0A5F6000 0x0A5FB000 0x0A600000 0x0A605000 0x0A60A000 0x0A60F000
+                        0x0A614000 0x0A619000 0x0A61E000 0x0A623000 0x0A628000 0x0A62D000 0x0A632000 0x0A637000
+                        0x0A63C000 0x0A641000 0x0A646000 0x0A64B000 0x0A650000 0x0A655000 0x0A65A000 0x0A65F000
+                        0x0A664000 0x0A669000 0x0A66E000 0x0A673000 0x0A678000 0x0A67D000 0x0A682000 0x0A687000
+                        0x0A68C000 0x0A691000 0x0A696000 0x0A69B000 0x0A6A0000 0x0A6A5000 0x0A6AA000 0x0A6AF000
+                        0x0A6B4000 0x0A6B9000 0x0A6BE000 0x0A6C3000 0x0A6C8000 0x0A6CD000 0x0A6D2000 0x0A6D7000
+                        0x0A6DC000 0x0A6E1000 0x0A6E6000 0x0A6EB000 0x0A6F0000 0x0A6F5000 0x0A6FA000 0x0A6FF000
+                        0x0A704000 0x0A709000 0x0A70E000 0x0A713000 0x0A718000 0x0A71D000 0x0A722000 0x0A727000
+                        0x0A72C000 0x0A731000 0x0A736000 0x0A73B000 0x0A740000 0x0A745000 0x0A74A000 0x0A74F000
+                        0x0A754000 0x0A759000 0x0A75E000 0x0A763000 0x0A768000 0x0A76D000 0x0A772000 0x0A777000
+
+
+
+Stat monitoring is Off.
+
+
+Stat gather period 4294967295 s
+Transactions in 0
+Transactions out 0
+Max queue length 0
+
+Number of Read Transaction processed 0
+Average Read transaction time 4294967295 s
+Shortest Read transaction time 4294967295 s
+Longest Read transaction time 4294967295 s
+
+Average RTP Read transaction time 4294967295 s
+Shortest RTP Read transaction time 4294967295 s
+Longest RTP Read transaction time 4294967295 s
+
+Average DMA Read transfer time 4294967295 s
+Shortest DMA Read transfer time 4294967295 s
+Longest DMA Read transfer time 4294967295 s
+
+Number of Write Transaction processed 0
+Average Write transaction time 4294967295 s
+Shortest Write transaction time 4294967295 s
+Longest Write transaction time 4294967295 s
+
+Average RTP Write transaction time 4294967295 s
+Shortest RTP Write transaction time 4294967295 s
+Longest RTP Write transaction time 4294967295 s
+
+Average DMA Write transfer time 4294967295 s
+Shortest DMA Write transfer time 4294967295 s
+Longest DMA Write transfer time 4294967295 s
+
+Number of Transactions processed 0
+Number of Non-Data Transactions processed 0
+Number of SCSI Transactions processed 0
+Average transaction time 4294967295 s
+Shortest transaction time 4294967295 s
+Longest transaction time 4294967295 s
+
+Total ticks in interrupt semaphore 0
+Total times in interrupt semaphore 0
+Average time in interrupt semaphore 4294967295 s
+Shortest time in interrupt semaphore 4294967295 s
+Longest time in interrupt semaphore 4294967295 s
+
+Max. payload 0 Bytes
+PCIe Endpoint Mode Initialisation Success
+mvPexIntfInit() checking if we should set the localBus  pex0flg: 0  pexHWInf: 0
+PCI-E 0/10: Done.
+mvPexIntfInit() process pexHWInf: 1
+PCI-E 1/10: is powered off
+mvPexIntfInit() process pexHWInf: 2
+PCI-E 2/10: is powered off
+mvPexIntfInit() process pexHWInf: 3
+PCI-E 3/10: is powered off
+mvPexIntfInit() process pexHWInf: 4
+mvPexIntfInit() ROOT COMPLEX Init pexHWInf: 4
+mvSysPexInit() called pexIf: 4  type: 0  MAX_TARGETS: 44
+mvSysPexInit() OK from mvCtrlAddrWinMapBuild()
+mvSysPexInit() OK from mvPexWinInit()
+mvPexInit() configuring as ROOT
+mvPexLocalBusNumSet() called for pexIf: 4  busNum: 0 localBus: 1  localDev: 0
+*******************mvPexLocalDevNumSet(4) localBus: 0  localDev: 0 pexStatus: 0 *****************
+PEX4 interface detected Link X1
+mvSysPexInit() returning: 0  reg: 0x4014032e
+mvPexIntfInit() checking if we should set the localBus  pex0flg: 0  pexHWInf: 4
+mvPexIntfInit() setting localBusNum to 0 for pexHWInf 4
+mvPexLocalBusNumSet() called for pexIf: 4  busNum: 0 localBus: 0  localDev: 0
+PCI-E 4/10: Done.
+mvPexIntfInit() process pexHWInf: 5
+PCI-E 5/10: is powered off
+mvPexIntfInit() process pexHWInf: 6
+PCI-E 6/10: is powered off
+mvPexIntfInit() process pexHWInf: 7
+mvPexIntfInit() ROOT COMPLEX Init pexHWInf: 7
+mvSysPexInit() called pexIf: 7  type: 0  MAX_TARGETS: 44
+mvSysPexInit() OK from mvCtrlAddrWinMapBuild()
+mvSysPexInit() OK from mvPexWinInit()
+mvPexInit() configuring as ROOT
+mvPexLocalBusNumSet() called for pexIf: 7  busNum: 0 localBus: 2  localDev: 0
+*******************mvPexLocalDevNumSet(7) localBus: 0  localDev: 0 pexStatus: 0 *****************
+PEX7 interface detected Link X1
+mvSysPexInit() returning: 0  reg: 0x4014032e
+mvPexIntfInit() checking if we should set the localBus  pex0flg: 1  pexHWInf: 7
+PCI-E 7/10: Done.
+mvPexIntfInit() process pexHWInf: 8
+mvPexIntfInit() ROOT COMPLEX Init pexHWInf: 8
+mvSysPexInit() called pexIf: 8  type: 0  MAX_TARGETS: 44
+mvSysPexInit() OK from mvCtrlAddrWinMapBuild()
+mvSysPexInit() OK from mvPexWinInit()
+mvPexInit() configuring as ROOT
+mvPexLocalBusNumSet() called for pexIf: 8  busNum: 0 localBus: 3  localDev: 0
+*******************mvPexLocalDevNumSet(8) localBus: 0  localDev: 0 pexStatus: 0 *****************
+PEX8 interface detected Link X1
+mvSysPexInit() returning: 0  reg: 0x4014032e
+mvPexIntfInit() checking if we should set the localBus  pex0flg: 1  pexHWInf: 8
+PCI-E 8/10: Done.
+mvPexIntfInit() process pexHWInf: 9
+PCI-E 9/10: is powered off
+USB0 init........... Done. HOST   type selected
+USB1 init........... Done. HOST   type selected
+USB2 init........... Done. DEVICE type selected
+USB Err int Ctrl.... Done
+XOR Err int Ctrl.... Done
+mvSysXorInit: done
+XOR init............ Done
+mvCtrlInit2......... done
+reg0: 0x12211111  reg1: 0x11111111
+-------------------------------------------------------
+------------------PEX Interface 0----------------------
+-------------------------------------------------------
+
+-------------------------------------------------------
+------------------PEX Interface 4----------------------
+-------------------------------------------------------
+
+-------------------------------------------------------
+------------------PEX Interface 7----------------------
+-------------------------------------------------------
+
+-------------------------------------------------------
+------------------PEX Interface 8----------------------
+-------------------------------------------------------
+
+vxbDevInit.........done
+sysSerialConnectAll.........done
+Serial Ports...Attached
+UART2...Baud Rate Adjusted to 38.4K
+VxBus Loaded.... done
+bspConfigureI2CTable: Configuring I2C tables for 5-Slot (Bumblebee/Marvin/Shockwave/Bev)
+[tRootTask] 1970-01-01 00:00:00: drDrvLaunch
+---->> drDrv() <<----
+Allocated temp buffer 0xa9d7968
+[tRootTask] 1970-01-01 00:00:00: Diagnostic Re-Route Device Driver - Version 1.0 - Installed.
+[tRootTask] 1970-01-01 00:00:00: drStartLogging() started
+_DEF_STD_OUT = 3 _DEF_STD_ERR = 3 _DR_FD = 4
+Host Name: bootHost
+Target Name: vxTarget
+User: target
+Ethernet port #0 initialized
+neta0 Interface Loaded; MAC: 00:1A:62:06:26:AD
+neta0 Interface Started
+neta0 Interface - Link Up, 1000 Full
+Attempting to register custom syscalls group
+CPU 0 Waking up CPU 1
+CPU 0 waking up CPU 1, sysMPCoreStartup=1fbd8e0, sizeof(sysMPCoreStartup)=40, stackPtr=a06c98c, ROOT_STACK_SIZE=4000
+CPU 0 Waking up CPU 2
+CPU 0 waking up CPU 2, sysMPCoreStartup=1fbd8e0, sizeof(sysMPCoreStartup)=40, stackPtr=a070bdc, ROOT_STACK_SIZE=4000
+CPU 0 Waking up CPU 3
+CPU 0 waking up CPU 3, sysMPCoreStartup=1fbd8e0, sizeof(sysMPCoreStartup)=40, stackPtr=a074e2c, ROOT_STACK_SIZE=4000
+Detected Marvell USB. SettiipAttached to interface neta0 ip=
+Can't Set IP address to <neta0> interface..bootline does not have ethernet ipAddress
+
+Adding 10936 symbols for standalone.
+ng MV_USB_MODE_RwdbConfig: error configuring WDB communication interface
+
+
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+      ]]]]]]]]]]]  ]]]]     ]]]]]]]]]]       ]]              ]]]]         (R)
+ ]     ]]]]]]]]]  ]]]]]]     ]]]]]]]]       ]]               ]]]]
+ ]]     ]]]]]]]  ]]]]]]]]     ]]]]]] ]     ]]                ]]]]
+ ]]]     ]]]]] ]    ]]]  ]     ]]]] ]]]   ]]]]]]]]]  ]]]] ]] ]]]]  ]]   ]]]]]
+ ]]]]     ]]]  ]]    ]  ]]]     ]] ]]]]] ]]]]]]   ]] ]]]]]]] ]]]] ]]   ]]]]
+ ]]]]]     ]  ]]]]     ]]]]]      ]]]]]]]] ]]]]   ]] ]]]]    ]]]]]]]    ]]]]
+ ]]]]]]      ]]]]]     ]]]]]]    ]  ]]]]]  ]]]]   ]] ]]]]    ]]]]]]]]    ]]]]
+ ]]]]]]]    ]]]]]  ]    ]]]]]]  ]    ]]]   ]]]]   ]] ]]]]    ]]]] ]]]]    ]]]]
+ ]]]]]]]]  ]]]]]  ]]]    ]]]]]]]      ]     ]]]]]]]  ]]]]    ]]]]  ]]]] ]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]       Development System
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]       VxWorks 6.8 SMP
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]       KERNEL: WIND version 2.13
+ ]]]]]]]]]]]]]]]]]]]]]]]]]       Copyright Wind River Systems, Inc., 1984-2012
+
+ CPU: Marvell Sheeva 88SV584x, Board= Marvin 1.0 ARMARCHV7 LE core SMP mode CPU Revision B0.  Processor #1.
+ Memory Size: 0x7fe70000.  BSP version 2.1.1.
+ Created: Apr 15 2021, 08:02:22
+ ED&R Policy Mode: Deployed
+ WDB Comm Type: WDB_COMM_END
+ WDB: Agent configuration failed.
+[tTBhotplug] 1970-01-01 00:00:00: pcieHotplugThread
+[tRootTask] 1970-01-01 00:00:00: kCmdInit: Initialising kernel command line 'k' Command handler
+[tRootTask] 1970-01-01 00:00:00: diskCmdRegister: Installing k disk Commands
+
+EG = 0x3
+Starting PCIe Transport Thread thread number 0 and ID 0xA3985F8
+Successfully registered PCIe Interface with L&I manager
+
+
+Doorbell Registers:
+0xD0021878 = 0x0000000ESA Register Driver Found Board version 2, stuffing option 6
+I[nitialising boot SEEPROM handler
+Checking boot register values in serialEEPROM ...
+<<<<Flash Upgrade Driver vxWorks- version 1.0 - installed.
+IsFlashForDroboPro: We are NOT running on Drobo Pro deal with flash accordingly
+Failed to get flash layout...this is expected for Optimus Prime, which does not have NOR Flash.
+
+System Configuration
+
+CHIP   : MV88F7846 Rev 2
+CPU    : Marvell PJ4B (584) v7 (Rev 2)
+BOARD  : Marvin 1.0 (0x0)
+CLOCKs : tClk  =  250MHz, sysClk =  800MHz
+         L2Clk =  800MHz  pClk   = 1600MHz
+
+ETH_JUMBO_SUPPORT   = Disabled
+BRIDGING_SUPPORT    = Enabled
+MULTI_Q_SUPPORT     = Disabled
+NAT_SUPPORT         = Disabled
+VFP_SUPPORT         = Enabled
+L2 Cache            = Enabled
+IO coherency        = Enabled
+Get DATE: 2004-02-17 (Tuesday)  TIME:  7:26:06
+ *]# 0
+0xD002187C = 0xFFFFFFFF
+Incoming (Host to Adapter) Interrupts:
+        IN_INT_ID_DRIVER_DATA_PACKET_READY    Inactive     Enabled
+        IN_INT_ID_HOST_HW_RESET_REQUEST    Inactive     Enabled
+        IN_INT_ID_DRIVER_INIT_COMPLETE    Inactive     Enabled
+        IN_INT_
+
+=======================> HW Revision Register == 0x000000ae
+
+Board Type 0, Rev 2 (Marvin MVT), Spin = 5
+Stuffing Opt = 6 (Stuff??), DevDebugBitz = 0x0
+
+
+        Drobo 5D3
+        Marvin
+        Life? Don't talk to me about life!
+
+==============================================================================
+Initializing PMU...
+Reading PMU Version...
+Detected Marvell USB. Setting MV_USB_MODE_REG = 0x3
+ID_SYS_CONTROL_REQUEST_READY    Inactive     Enabled
+        IN_INT_ID_TRANS_MAN_REQUEST_READY    Inactive     Enabled
+        IN_INT_ID_DRIVER_INIT_READY    Inactive     Enabled
+        IN_INT_ID_HOST_BAR_READY    Inactive     Enabled
+
+0xD0021870 = 0x00000000
+Outgoing (Adapter to Host) Interrupts:
+        OUT_INT_ID_ADAPTER_DATA_PACKET_READY    Inactive    Disabled
+        OUT_INT_ID_TRANS_MAN_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_SYS_CONTROL_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_FORCE_DRIVER_LOAD_FAILURE    Inactive    Disabled
+        OUT_INT_ID_ADAPTER_INIT_READY    Inactive    Disabled
+        OUT_INT_ID_INTERRUPT    Inactive    Disabled
+
+esaInitXORTransfer for channel 3
+---------------- CONNECTING XOR COMPLETE ROUTINE for CHANNEL 3
+esaInitXORTransfer for channel 0
+---------------- CONNECTING XOR COMPLETE ROUTINE for CHANNEL 0
+esaInitXORTransfer for channel 2
+---------------- CONNECTING XOR COMPLETE ROUTINE for CHANNEL 2
+[tTBhwif] 2004-02-17 07:26:06: pcieEnableAllIncomingInterrupts:
+
+
+Doorbell Registers:
+0xD0021878 = 0x00000000
+0xD002187C = 0xFFFFFFFF
+Incoming (Host to Adapter) Interrupts:
+        IN_INT_ID_DRIVER_DATA_PACKET_READY    Inactive     Enabled
+        IN_INT_ID_HOST_HW_RESET_REQUEST    Inactive     Enabled
+        IN_INT_ID_DRIVER_INIT_COMPLETE    Inactive     Enabled
+        IN_INT_ID_SYS_CONTROL_REQUEST_READY    Inactive     Enabled
+        IN_INT_ID_TRANS_MAN_REQUEST_READY    Inactive     Enabled
+        IN_INT_ID_DRIVER_INIT_READY    Inactive     Enabled
+        IN_INT_ID_HOST_BAR_READY    Ina...pmuVersionGet() Failed
+ctive     Enabled
+
+0xD0021870 = 0x00000000
+Outgoing (Adapter to Host) Interrupts:
+        OUT_INT_ID_ADAPTER_DATA_PACKET_READY    Inactive    Disabled
+        OUT_INT_ID_TRANS_MAN_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_SYS_CONTROL_RESPONSE_READY    Inactive    Disabled
+        OUT_INT_ID_FORCE_DRIVER_LOAD_FAILURE    Inactive    Disabled
+        OUT_INT_ID_ADAPTER_INIT_READY    Inactive    Disabled
+        OUT_INT_ID_INTERRUPT    Inactive    Disabled
+
+Starting PCIe Processing Thread - Thread number 1, ID 0xA3988B0
+pcieResponseThread: Starting thread number 2 and ID 0xA398B6C
+pcieHotplugThread: Semaphore given with reasons: 0x0 (latest: 0x0)
+pcieHotplugThread: Ignoring all events since the Thunderbolt interface is disabled (clearing events: 0x0)
+Starting PCIe Completion Thread with number 3 and ID 0xA27F840
+Setting 9.23 SSTX errata
+USB offset 0x00001b80 = 0x30130720
+USB offset 0x00001be0 = 0x02800000
+USB offset 0x00000718 = 0x19800000
+[tDevConn] 2004-02-17 07:26:06: Rerouted core ISR 0x12dabf0 for pDev 0x2146218 to CPU 0
+[tDevConn] 2004-02-17 07:26:06: usbTgtTcdCreate: usbTgtDataOUTErpCallback=12ec304, usbTgtDataINErpCallback=12ec5fc, usbTgtStatusErpCallback=12ec90c, usbTgtS
+Called usbTgtTcdSoftConnect 0
+uUsbCtrl = 0x00003841
+0xa3acbe4 (tDevConn): 0xa3acbe4 (tDevConn): disconnect first
+disconnect first
+[tDevConn] 2004-02-17 07:26:06: usbPlxTcdCreatePipe: creating pipe (control), uEpAddr 80, uPhyEpAddr 0, uDmaChannel 0, uMaxPacketSize 40
+[tDevConn] 2004-02-17 07:26:06: __usbTgtSubmitControlErp: Submitting control ERP with callback 0x12ebd58 (usbTgt.c:3177), bfrList[0].pid 2d, bfrList[0].bfrL
+[tDevConn] 2004-02-17 07:26:06: Skip usbPlxTcdEnableDataEpsAsZero
+0xa30b700 (BusM A): 0xa30b700 (BusM A): INFO: usb2Msc - Storage driver got a device attach notification.
+INFO: usb2Msc - Storage driver got a device attach notification.
+Attempt to Send PMU Debug Cmd "=6000" has Failed (-2000)
+0xa30b700 (BusM A): 0xa30b700 (BusM A): INFO: usb2Msc - Mounting device (PDT 0x0 PQ 0x0 RMB 0x0) VID =          : PID = USB DISK MODULE  : REV = PMAP
+INFO: usb2Msc - Mounting device (PDT 0x0 PQ 0x0 RMB 0x0) VID =          : PID = USB DISK MODULE  : REV = PMAP
+0xa30b700 (BusM A): 0xa30b700 (BusM A): INFO: usb2Msc - Device 0x2 LUN 0 of 1005568 (KB) will be mounted with base name /bd0
+INFO: usb2Msc - Device 0x2 LUN 0 of 1005568 (KB) will be mounted with base name /bd0
+Attempt to Send PMU Debug Cmd "X~20" has Failed (-2000)
+/bd0/  - disk check in progress ...
+/bd0/J2                                          Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+
+/bd0/$RECYCLE.BIN/$IBJKJB1     Attempt to Send PMU Debug Cmd "X~28" has Failed (-2000)
+/bd0/runesa_prev.vxeAttempt to Send PMU Debug Cmd "x." has Failed (-2000)
+
+"/bd0/J1" too many clusters in file, adjusted.@0x0028 ]
+Attempt to Send PMU Debug Cmd "X~18" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+
+    Reading 0xffffffff from PMU GPIO Port 3 [ @0x0018 ]Attempt to Send PMU Debug Cmd "X~1c" has Failed (-2000)
+Errors detected. All corrections stored to disk and lost chains recovered.
+
+          total # of clusters:  62,580
+         # of free clusters:  47,932
+          # of bad clusters:  0
+           total free space:  766,912 Kb
+Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+
+    Reading 0xffffffff from PMU GPIO Port 4 [ @0x001c ]
+    max contiguous free space:  249,544,704 bytes
+                 # of files:  131
+               # of folders:  4
+       total bytes in files:  232,828 Kb
+           # of lost chains:  1
+   total bytes in lost chains:  49,152
+Attempt to Send PMU Debug Cmd "@." has Failed (-2000)
+==============================================================================
+        ******PMU is Running on DC Power !!!!!! X-{
+==============================================================================
+==============================================================================
+Attempt to Send PMU Debug Cmd "@." has Failed (-2000)
+This Optimus Prime PMU is configured for Early-Follow of DDR3 Reset
+This Optimus Prime Board Supports Self-Refresh only with VRM_EN
+Attempt to Send PMU Debug Cmd "@.+" has Failed (-2000)
+        ...PMU will ENABLE VRM_EN during a reboot/shutdown cycle.
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+        Changing PMU BootOnBatt Counter DEFAULT from -1 to 1
+Attempt to Send PMU Debug Cmd "=1" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+        PMU BootOnBatt Counter DEFAULT is now -1
+0xa3de10c (tErfTask): 0xa3de10c (tErfTask): INFO: usb2Msc - Device /bd0 has been claimed by filesystem
+INFO: usb2Msc - Device /bd0 has been claimed by filesystem
+NOTIFY: hDevice 0x2 lun 0 medium changed (mediumInsert = 1)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+        PMU BootOnBatt Counter ACTUAL is now -1
+==============================================================================
+Attempt to Send PMU Debug Cmd "~88" has Failed (-2000)
+PMU Disk Temp Deltas:  Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x7" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x.+" has Failed (-2000)
+ -1, Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x1" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x.+" has Failed (-2000)
+ -1, Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "xfe" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x.+" has Failed (-2000)
+ -1, Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "xfc" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x.+" has Failed (-2000)
+ -1, Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "xfc" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "x.+" has Failed (-2000)
+ -1, Attempt to Send PMU Debug Cmd "x." has Failed (-2000)
+
+Attempt to Send PMU Debug Cmd "@." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "@fffff4ff" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "@." has Failed (-2000)
+PMU Skip-OverTemp Setting: 0x0f00
+Attempt to Send PMU Debug Cmd "~99" has Failed (-2000)
+Failed to write State command to the PMU
+pmuShutdownReasonShow Failed
+PMUCmd: "A" --> PMUCmd: "A" --> PMUCmd: "A" --> "Y" --> "B" --> Failed to write State/BattStat command to the PMU
+.. pmuStateGet() Failed
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+PMU Reports Voltages:  (AC ==  0.-01V)    (Batt ==  0.-01V)
+Attempt to Send PMU Debug Cmd "LD." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LD25" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT25" has Failed (-2000)
+PMU LED Dimming: Default==25, Current==25
+Attempt to Send PMU Debug Cmd "@." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "@fffffff7" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "@." has Failed (-2000)
+PMU Fan Speed AutoAdjust has been ENABLED
+Attempt to Send PMU Debug Cmd "FD." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "FD10" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "FT1" has Failed (-2000)
+PMU Fan Speed: Default==10, Current== 1
+PMU Init Done
+==============================================================================
+****    ArmadaXP is Type B0
+Launching LED Sequencer...
+LED Sequencer...Launched
+LED Sequencer...Testing...
+Setup Kernel/RTP Messaging Interface
+Initialising kernel<->RTP queues with 80 entries in custom queues and 1024 entries in native VxWorks queues
+USB command/response Q's @ 0xd0112000/0xd0113000
+MULTI ISSUE command/response Q's @ 0x0/0xd0115000
+FAST PATH QUEUING RTP INTERFACE ENABLED
+64-BIT HOST LBAs ENABLED
+Setup Kernel/RTP Resource Release Messaging Interface
+Initialising kernel<->RTP resource release queues with 80 entries in custom queues and 1024 entries in native VxWorks queues
+MULTI ISSUE RESOURCE RELEASE Q @ 0xd0117000
+FAST PATH QUEUING RTP RESOURCE RELEASE INTERFACE ENABLED
+mvXorInit: mvXorNumChannels=1
+IntConnect pISR==0x010790ec was Successful for Cause==32 ("PMU Panic")
+IntConnect pISR==0x010791b0 was Successful for Cause==40 ("PMU PowerDownReq")
+IntConnect pISR==0x01079044 was Successful for Cause==57 ("PMU OverTemp")
+IntConnect pISR==0x010792ec was Successful for Cause==29 ("Disk Detected")
+IntDisable for Cause==65 ("Clear Disk Button")
+
+
+  ***** Initializing the Kernel's Thermal Monitor *****
+        Setting Temperature Interest Threshold for PMU from 78 to 99
+Temperature Thresholds for PMU :  Interest== 99, Warning== 82, Critical== 84 -- Override==OFF
+        Setting Temperature Warning Threshold for PMU from 82 to 99
+Temperature Thresholds for PMU :  Interest== 99, Warning== 99, Critical== 84 -- Override==OFF
+        Setting Temperature Critical Threshold for PMU from 84 to 99
+Temperature Thresholds for PMU :  Interest== 99, Warning== 99, Critical== 99 -- Override==OFF
+Temperature Thresholds for PMU :  Interest== 99, Warning== 99, Critical== 99 -- Override==ON
+   ***** Spawning the Kernel's Thermal Monitor *****
+   ***** Executing Auxilliary Task for the Kernel's Thermal Monitor *****
+Attempt to Send PMU Debug Cmd "LT15" has Failed (-2000)
+Failed to write State/BattStat command to the PMU
+
+KERNEL BOOTUP: usrAppInit: INFO: bootup with backup battery OFF
+
+Not turning the battery ON yet
+PMUCmd: "XCc" --> PMUCmd: "K" --> PMUCmd: "~51" --> PMUCmd: "K" --> PMUCmd: "~51" --> PMUCmd: "K" -->
+
+        Marvin MVT Init Compleat!
+
+[tRootTask] 2004-02-17 07:26:17: diskInterfaceInitialise: Starting Disk Driver(s) Initialisation.
+[tRootTask] 2004-02-17 07:26:17: bspDiskConfigureDiskTable: Running on ****[DC Power]****, so We're declaring our Disk Slot Count to be ZERO
+[tRootTask] 2004-02-17 07:26:17: diskInterfaceInitialise: System has 0 slots
+[tRootTask] 2004-02-17 07:26:17: diskInterfaceInitialise: This System, with 0 slots, is not a very good Storage Array
+[tRootTask] 2004-02-17 07:26:17: diskInterfaceInitialise: ********Skipping Disk Initialization Altogether
+[tRootTask] 2004-02-17 07:26:17: diskVx2InterfaceInitialise: Starting Disk Driver Vx2 Initialisation
+[tRootTask] 2004-02-17 07:26:17: diskVx2InterfaceInitialise: Allocated DiskVx2DeviceStructure for '/disk' at 0x0AF9FD20
+[tRootTask] 2004-02-17 07:26:17: diskDriverInstall:
+[tRootTask] 2004-02-17 07:26:17: diskVx2InterfaceInitialise: Completed Disk Driver Initialisation: SUCCESS
+[tRootTask] 2004-02-17 07:26:17: rtpEventInit: Created message queue /PNPMQ0 with addr 0xa3b110c, size 16
+[tRootTask] 2004-02-17 07:26:17:
+diskEnumerateDrives:80: >>>>    Patiently Waiting for Drives to come up . . .
+[tRootTask] 2004-02-17 07:26:17: diskEnumerateDrives: Enumeration Complete after 0 seconds.  Found and enumerated 0 drives.
+[tRootTask] 2004-02-17 07:26:17: Hardware watchdog enabled : expiry time = 5 seconds
+[tRootTask] 2004-02-17Attempt to Send  07:26:17:
+
+[tRootTask] 2004-02-17 07:26:17: Id                    Absolute    Size In Bytes  Virtual Address  Physical Address   Alignment     Zeroed
+[tRootTask] 2004-02-17 07:26:17: SM_ID_J2              Yes           0x06400000     0xF4100000       0x79A6E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_J1              Yes           0x20000000     0x84000000       0x59A6E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_NV_DRAM_SIM     Yes           0x00100000     0xD0118000       0x5996E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_UNCACHED        Yes           0x00E1F000     0xD0218000       0x58B4F000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_HLBAT           Yes           0x14200000     0xB5000000       0x4494F000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_CRO             Yes           0x03200000     0xFA500000       0x4174F000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_ALLOC           Yes           0x00001000     0xFD700000       0x4174E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_ZMDT            Yes           0x08000000     0xA4000000       0x3974E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_CACHED          Yes           0x01E00000     0xFD701000       0x3794E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_DP              Yes           0x00A00000     0xD1037000       0x36F4E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_DBV             Yes           0x00A00000     0xD1A37000       0x3654E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_DS              Yes           0x00A00000     0xD2437000       0x35B4E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_SBFC            Yes           0x04000000     0xAC000000       0x31B4E000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_MGMTPOOL        Yes           0x00008000     0xFF501000       0x31B46000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_IC_SGL          Yes           0x00100000     0xFF509000       0x31A46000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: SM_ID_AMIT            Yes           0x00800000     0xFF609000       0x31246000      0x00001000       No
+[tRootTask] 2004-02-17 07:26:17: drStartPersistentLogging
+PMU Debug Cmd "~51" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT30" has Failed (-2000)
+[tRootTask] 2004-02-17 07:26:17: found directory entry .
+[tRootTask] 2004-02-17 07:26:17: found directory entry ..
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0631
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0636
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0639
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0642
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0644
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0647
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0650
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0657
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0715
+[tRootTask] 2004-02-17 07:26:17: found directory entry crashlog-20040217-0724
+[tRootTask] 2004-02-17 07:26:17: Found 10 crash log files with total size 296141 bytes
+Existing PM layout:
+Arena base address:   0x7fe70000
+Arena raw size:       0x00190000
+Arena data size:      0x0018f000
+Arena free space:     0x0017b000
+Region 0 [edrErrorLog]
+    offset:           0x00001000
+    size:             0x00014000
+    address:          0x7fe71000
+PM buffer for console log does not exist - creating
+PM buffer for console log has invalid start header - recreating
+Old values: Signature=0xffffffff Size=4294967295 Version=4294967295
+PM buffer for console log has invalid end header - recreating
+Old values: Signature=0xffffffff Size=4294967295 Version=4294967295
+No existing valid header found - using new start header
+Console PM buffer is empty - not writing to flash.
+[tRootTask] 2004-02-17 07:26:17: drDrv - copy temp buffer 0xa9d7968 (23310) to persistent log
+[tRootTask] 2004-02-17 07:26:17: drDrv - PM buffer write pointer now 23309
+[tRootTask] 2004-02-17 07:26:17: Preparing to Analyze Hibernation Status
+[tRootTask] 2004-02-17 07:26:17: Starting Analysis of Hibernation Status
+Failed to write Temp command to the PMU
+Max Disk Temp:  0 C, Ave Disk Temp:  0 C,[tRootTask] 2004-02-17 07:26:17: Creating new log file
+ Fan Speed =  0, Sampling Period =  0 sec
+  Slot 0:  0 C, Slot 1:  0 C, Slot 2:  0 C, Slot 3:  0 C,
+  Slot 4:  0 C, Slot 5:  0 C, Slot 6:  0 C, Slot 7:  0 C,
+  CPU Core Temp:  0 C, PMU Core Temp =  0 C
+Junction Temperature (Tj) = 52 C
+Temperature Thresholds for Disk:  Interest== 53, Warning== 55, Critical== 56 -- Override==OFF
+Temperature Thresholds for CPU :  Interest== 95, Warning==101, Critical==104 -- Override==OFF
+Temperature Thresholds for PMU :  Interest== 99, Warning== 99, Critical== 99 -- Override==ON
+Failed to write State/BattStat command to the PMU
+[tRootTask] 2004-02-17 07:26:18: HIB: Battery stayed ON - no hibernation.
+[tRootTask] 2004-02-17 07:26:18: ==================================================
+[tRootTask] 2004-02-17 07:26:18: J2                      0xF4100000     104857600
+[tRootTask] 2004-02-17 07:26:18: J1                      0x84000000     536870912
+[tRootTask] 2004-02-17 07:26:18: J1TAGS                  0xD0118000     1048576
+[tRootTask] 2004-02-17 07:26:18: AMIT                    0xFF609000     8388608
+[tRootTask] 2004-02-17 07:26:18: HIB: Running on Battery, Must Re-Try Hibernation...
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT15" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+PMU Reports Voltages:  (AC ==  0.-01V)    (Batt ==  0.-01V)
+Failed to write Temp command to the PMU
+.. pmuTempsGet() Failed
+[tRootTask] 2004-02-17 07:26:18: AClossHib: FALSE, Flag: 0x02, bringDownReason: 0, hibHdr.clean: FALSE
+The Battery-backup is disabled.
+[tRootTask] 2004-02-17 07:26:18: bspScuttle: Disabling power to drives
+[tRootTask] 2004-02-17 07:26:18: bspScuttle: Power management
+[tRootTask] 2004-02-17 07:26:18: bspScuttle: POWER_MNG_CTRL_REG changed from 0xF7FFF239 to 0x81040000
+[tRootTask] 2004-02-17 07:26:18: bspScuttle: Spawned tWFI1 on CPU 1
+[tWFI1] 2004-02-17 07:26:18: wfiTask: Executing WFI on CPU 1
+[tRootTask] 2004-02-17 07:26:18: bspScuttle: Spawned tWFI2 on CPU 2
+[tWFI2] 2004-02-17 07:26:19: wfiTask: Executing WFI on CPU 2
+[tRootTask] 2004-02-17 07:26:19: bspScuttle: Spawned tWFI3 on CPU 3
+[tWFI3] 2004-02-17 07:26:19: wfiTask: Executing WFI on CPU 3
+[tRootTask] 2004-02-17 07:26:19: bspScuttle: reserved CPUs: 0xE
+[tRootTask] 2004-02-17 07:26:19:
+Disabling all un-Needed Interrupts (Notably: PMU Panic/PowerDownReq)
+IntDisable for Cause==32 ("PMU Panic")
+IntDisable for Cause==40 ("PMU PowerDownReq")
+IntDisable for Cause==57 ("PMU OverTemp")
+IntDisable for Cause==29 ("Disk Detected")
+IntDisable for Cause==65 ("Clear Disk Button")
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+[tRootTask] 2004-02-17 07:26:19:
+PMU Shutdown Timer:  NOT currently running
+[tRootTask] 2004-02-17 07:26:19: Asking the PMU to Start a Timer to OverWatch Hibernation
+Attempt to Send PMU Debug Cmd "LT1" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=4500" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+[tRootTask] 2004-02-17 07:26:20: PMU Shutdown Timer:  NOT currently running ... Still!! (Proceeding at Risk)
+Attempt to Send PMU Debug Cmd "=1500" has Failed (-2000)
+[tRootTask] 2004-02-17 07:26:20: HIB: hibernate header is marked DIRTY
+ Start the staching..
+Attempt to Send PMU Debug Cmd "LT15" has Failed (-2000)
+Creating a file /bd0/J2
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT30" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT15" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT1" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT15" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT30" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT15" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT1" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "LT25" has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "~50" has Failed (-2000)
+Failed to write Temp command to the PMU
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+[tRootTask] 2004-02-17 07:26:38: Copy to eUSB - Done (CPU temp: 50; batteUpdating Hibernation header on eUSB
+ry:  0.-01V)
+Creating a file /bd0/J1
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "~51" has Failed (-2000)
+Failed to write Temp command to the PMU
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "~51" has Failed (-2000)
+Failed to write Temp command to the PMU
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "~51" has Failed (-2000)
+Failed to write Temp command to the PMUery:  0.-01V)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "~52" has Failed (-2000)
+Failed to write Temp command to the PMU
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+[tRootTask] 2004-02-17 07:28:07: Copy to eUSB - Done (CPU temp: 52; battery:  0.-01V)
+Creating a file /bd0/J1TAGS
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+[tRootTask] 2004-02-17 07:28:08: Copy to eUSB - Done (CPU temp: 52; battery:  0.-01V)
+Creating a file /bd0/AMIT
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+Attempt to Send PMU Debug Cmd "=." has Failed (-2000)
+[tRootTask] 2004-02-17 07:28:10: Copy to eUSB - Done (CPU temp: 52; battery:  0.-01V)
+[tRootTask] 2004-02-17 07:28:10: Hibernation Record Update Completes...
+Writing diagnostics to flash file /bd0/Crashlogs/crashlog-20040217-0728, please wait.
+Writing diagnostics to flash complete. Wrote 30023 bytes (90069 bytes/sec)
+11 crash log files with total size 326164 bytes
+Disabled console redirection to PM, cleared PM buffer
+[tRootTask] 2004-02-17 07:28:11:
+System Hibernation: Invalidating PM arena.
+[tRootTask] 2004-02-17 07:28:11:
+System Hibernation: Stache Success --> Turning Battery OFF
+The Battery-backup is disabled.
+[tRootTask] 2004-02-17 07:28:11: System Hibernation: Asking the PMU to Pay Attention to Battery State
+PMUCmd: "K" --> PMUCmd: "K" --> PMUCmd: "K" --> Attempt to Send PMU Debug Cmd "~52" has Failed (-2000)
+Failed to write Temp command to the PMU
+.. pmuTempsGet() Failed
+[tRootTask] 2004-02-17 07:28:12: System Hibernation: Sending SYS_RESET Signal to PMU
+[tRootTask] 2004-02-17 07:28:12: System Hibernation: bringDownReason = other, via reboot()
+PMUCmd: "A" --> PMUCmd: "A" --> PMUCmd: "A" --> Attempt to Send PMU Debug Cmd "=300" has Failed (-2000)

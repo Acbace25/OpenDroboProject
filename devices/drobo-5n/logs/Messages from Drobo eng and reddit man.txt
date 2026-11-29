@@ -1,0 +1,80 @@
+
+Random, indeed!
+
+Yeah, I worked for Drobo for 9 years and was defacto Engineering Lead from mid 2020 until they fired the remaining 4 of us last summer.  A lot of Drobo fans have been let down by poor company management I'm afraid.  The parent company Storcentric has been trying to find a buyer since then without success hence the liquidation.
+
+It's surprising how quickly you forget this stuff, but I think the MSP430 corruption issue started to become a problem on shutdown when the internal battery was flat or had failed, so if you're already able to reflash it one option might be just to replace it.  I think the batteries are pretty interchangeable and I probably have a spare I could send you, but what model Drobo do you have?
+
+*if you're able to reflash the MSP430, one option might be to replace the battery
+
+No problem, I'll send you a battery when I get a chance and I'll try and find a PMU binary file.
+
+There are slight differences in the binaries.  I thought the batteries were a custom part though - there's a small PCB in the shrink wrap.  I guess you could resolder it on.  I'll send you a couple anyway.
+
+Hi Douglas.. thank you that's very helpful. I did spot the PCB on the battery.. guessing it must be a charge controller or something.. I think a clean bootloader on the PMU will fingers crossed bring it back to  life.. I've got a couple of USB serials to check the outputs for other errors..
+
+Hi Douglas.. I had a good poke around on the MSP yesterday.. it’s not getting past that so it’s just got the fan running nothing else. Is there any lines I can delete to get the MSP to reset to fail safe or anything.. really appreciate your help.
+
+Finally got it past the boot and outputting to the serial on the VX side by clearing 0x1000 segment but complains about writing to the PMU. If I don’t clear it. It shuts down at PMU version status request. No linux serial.. little bit of progress I guess.
+
+here are the PMU images  containing the failsafe and app, plus both combined.  It turns out the most recent build is used for 5D3 and 5N.  Note that 5D3 is vxWorks only - no Linux - so just one serial debug output.  We just used Linux on the NAS products.  Did you manage to replace the battery?
+
+Hi Douglas. Yes got the battery sorted.. 2 for £12 from RS.. they are identical. Thank you so much for the PMU's. It's almost there but goes into a boot loop.. I'm still getting the same errors.. During U-Boot i'm seeing a "## Unknown FLASH on Bank 1 - Size = 0x00000000 = 0 MB" which is a bit worrying.. then later during VX Works there is loads of "Attempt to Send PMU Debug Cmd "@." has Failed (-2000)" etc.. with the final death nail being "Sending SYS_RESET Signal to PMU" I'll attach the output. Thanks again for your help.
+
+Don't worry about the unknown flash message,- that's expected.
+
+More concerning is:
+
+Checking PMU Version and Status...
+pmuCmd: "V" --> ""
+pmuCmd: "Y" --> ""
+
+That should instead look similar to:
+
+Checking PMU Version and Status...
+pmuCmd: "V" --> "1.0.0x307A"
+pmuCmd: "Y" --> "0x0682,11:34.06,0,0,0"
+
+It seems like you are on the failsafe PMU.  Presumably it hasn't transitioned to the app because the MSP430 app image is corrupted?  Did you flash both the failsafe and the app?  How are you flashing the MSP430?
+
+Glad the Unknown flash was expected.. I thought the flash had gone bad.. 
+
+I'm writing the FULL image.. and have also tried breaking it up and adding in segments.. I'm using a Ti Launch Pad with Uniflash GUI .. £8 from ebay 🙂
+
+I've tried all sorts of permitations and checked it's been written correctly .. the drobo then switches off and I push the button to restart..
+
+One thing I have noticed is whenever it comes back on and look at the memory 0x1040 & 0x1070 have been written to.. is this normal?
+
+I have a horrible feeling I’ve accidentally erased something that has caused it.. is that possible on the launch pad? I do have a full memory dump. Can that be put back as it was? Looking at the original and the current the first few segments up to 0x200 are different.
+
+It does store some status info in flash before rebooting, so that's what you could be seeing.  What is the main CPU running when you are flashing the PMU?  You could stop in U-boot(hit Enter a couple of times), to be sure the main CPU isn't talking to the PMU.
+
+I've no idea what the launch pad does, but I thought that everything you'd need was in the combined image file I sent.
+
+Is there any way to hold the PMU in reset after relating until you have turned the Drobo off?
+
+It's always possible the MSP430 flash has failed due to wear I guess.
+
+Thanks again for your help.. I have a feeling it's buggered.. I had a little look through the crash logs.. looks like the CPU got up to 104c.. that can't be good!.. I can't seem to halt Uboot.. only Marvell.. with the launchpad it puts it in some kind of suspend mode nothing running.. then you have the option to run after the write.. but if you don't run it's doesn't switch off.. and if you kill the power it just runs with the fans going with no action..
+
+ALERT: CPU  Temp is CRITICAL!!!
+Max Disk Temp: 42 C, Ave Disk Temp: 37 C, Fan Speed = 31, Sampling Period = 60 sec
+  Slot 0: 41 C, Slot 1: 35 C, Slot 2: 33 C, Slot 3: 35 C, 
+  Slot 4: 42 C, Slot 5:  0 C, Slot 6:  0 C, Slot 7:  0 C, 
+  CPU Core Temp: 104 C, PMU Core Temp = 76 C
+Junction Temperature (Tj) = 104 C
+
+I'm guessing it's fried.. which is such a shame.
+
+So thank you so much for your help.. just unfortunate this time round.. 
+
+Okay, I might have a motherboard I can send you.  Not sure what condition it's in.  I'll try and find time to check tomorrow.
+
+oh wow.. ok. That would be awesome.. Thank you.
+
+Okay so the first board I tried was totally dead, but I have another one that is fine.  You'll just need to switch the Thunderbolt daughter board over from yours.  
+
+Yeah that would be perfect.. thank you so much..
+
+
+Glad to hear it's working.  I hope it gives you many years' more service.  You have the dubious honour of being the last ever customer to receive Drobo support, and posthumous at that!  Happy to help without charge, but yes I do drink beer.

@@ -1,0 +1,78 @@
+# Drobo NAS LAN Management Protocol
+
+Verified wire specification for Drobo 5N/5N2 network discovery, telemetry, and management, sourced from live packet captures in [`dashboard/reference/tsak/drobo_vitals.py`](../../dashboard/reference/tsak/drobo_vitals.py) (tested against Drobo 5N firmware `4.3.1-8.126.117497`).
+
+> **Where It Runs:** All three network listeners run inside **`nasd` on the Linux side (`LXFS`)**, NOT inside `vxWorks` or `runesa.vxe`. Reading vitals requires **no authentication/password**.
+
+---
+
+## 1. Ports & Magic Headers
+
+| Port | Transport | Magic (8 Bytes) | Direction / Role |
+|---:|---|---|---|
+| **UDP 5002** | Broadcast + Unicast | `"DRINETTM"` | **Client Discovery Announce** (306 bytes). **Required before connecting to TCP 5001** — the Drobo registers the announcing client IP and otherwise responds with TCP `RST` on port 5001. |
+| **TCP 5000** | Persistent stream | `"DRINASD\x00"` | **Notify / Push Channel.** Device pushes `<ESATMUpdate>` XML status snapshots. **Must stay open** for the duration of a TCP 5001 session. |
+| **TCP 5001** | Request / Reply | `"DRINETTM"` | **Command Channel.** Login handshake + `<TMCmd>` XML requests and replies. |
+
+---
+
+## 2. 16-Byte Frame Header (Big-Endian)
+
+Used on both TCP 5000 and TCP 5001:
+
+| Offset | Size | Field | Values |
+|---:|---:|---|---|
+| `0..7` | 8 B | `magic` | `"DRINETTM"` (TCP 5001) or `"DRINASD\x00"` (TCP 5000) |
+| `8` | 1 B | `cmd` | `0x07` Login req / `0x87` Login reply; `0x0A` TMCmd req / `0x8A` TMCmd reply; `0x09`/`0x89` Keepalive; `0x01` DRINASD status push |
+| `9` | 1 B | `version` | `0x01` |
+| `10` | 1 B | `sub / status` | Sub-code or reply status |
+| `11` | 1 B | `pad` | `0x00` |
+| `12..15` | 4 B | `payload_len` | Big-Endian `uint32` payload byte count |
+
+---
+
+## 3. Verified Cold-Start Handshake
+
+1. **UDP 5002 Discovery:** Broadcast a **306-byte** `"DRINETTM"` packet (`p[12] = 0xC0`, service ID string `"%x-%d"` at offset `17`) to `255.255.255.255`, subnet broadcast, and the Drobo's unicast IP.
+2. **TCP 5000 Open & Hold:** Connect to TCP 5000 and keep the socket open; read pushed `"DRINASD\x00"` frames containing `<ESATMUpdate>` XML (which gives the device's `ESAID` / serial number, firmware version, capacity totals, thresholds `8500`/`9500` permille, `mRelayoutCount`, and per-slot `mSlotsExp` details).
+3. **TCP 5001 Login (`cmd = 0x07`):** Send a **220-byte** payload with the ASCII `ESAID` placed in bytes `[0..19]` AND repeated in `[20..39]`, zero-padded to 220 bytes. Wait for `cmd = 0x87` acknowledgement.
+4. **TCP 5001 `TMCmd` (`cmd = 0x0A` → `0x8A`):** Send an XML payload **terminated with a trailing NUL byte (`\x00`)** — without `\x00`, `nasd`'s C-string parser returns empty:
+   ```xml
+   <TMCmd><CmdID>61</CmdID><ESAID>DRB134201A01182</ESAID></TMCmd>\x00
+   ```
+
+---
+
+## 4. Verified `CmdID`s (More to Be Mapped in Phase 5)
+
+| `CmdID` | Name | Extra XML `<Params>` | Response |
+|---:|---|---|---|
+| **`30`** | `GetConfig` | `<Params><Network>Network</Network></Params>` | `<DRINasNetworkConfig>` (IP, MAC, link speed/duplex, subnet, gateway, DNS1/2) |
+| **`61`** | `GetSysInfo` | *(none)* | XML-escaped `<SysInfo>` (`UpTime`, `Temperature`) |
+| **`77`** | `GetUpdate` | *(none)* | Returns installed `<DroboApps>` XML on TCP 5001 (`<Stopped>0</Stopped>` = running) and triggers a fresh `<ESATMUpdate>` push on TCP 5000 |
+| **`82`** | `SetTime` | `<Params><Time>epoch</Time><GMTOffset>min</GMTOffset></Params>` | Sets system clock |
+
+---
+
+## 5. Disk Health & Model Identification
+
+### Disk Health Decoding (Verified Against `DDUtils::GetDiskState` in Drobo Dashboard)
+From each slot's `<mSlotsExp>` entry in `<ESATMUpdate>`:
+1. **Check empty slot first:** `int(mStatus) & 0x80 != 0` → Slot is **Empty**.
+2. **Decode health from low nibble of `mDiskState`:** `int(mDiskState) & 0x0F`:
+   - `0` → **Good** (e.g., `16 = 0x10`)
+   - `1` → **Healed** (e.g., `17 = 0x11`)
+   - `2` → **Warning**
+   - `3` → **Failed**
+   *(Upper bits of `mDiskState` are non-label status flags.)*
+
+### Model Identification via Serial Number (`More DroboPro FS fun`)
+Drobo Dashboard identifies the hardware model via the **5th-from-last character** of the device serial number (`ESAID`):
+`0=Drobo`, `1=Drobo S`, `2=5D`, `3=Mini`, `4=DroboPro`, `5=B800i`, `6=DroboElite`, `7=Drobo FS`, **`8=5N`**, `9=B800fs`, `A=DroboPro FS`, `B=B1200i`.
+
+---
+
+## 6. Phase 5 Roadmap Items
+
+- [ ] Extract `nasd` from `LXFS` and inspect `Drobo Dashboard.exe` / `DDService.exe` to catalog **all remaining `CmdID`s** (blink LEDs, diagnostics pull, reboot/shutdown, share/user management, dual-disk redundancy toggle, firmware upload, authentication flow for mutating commands).
+- [ ] Implement a full open-source Dashboard CLI/UI under `dashboard/`.

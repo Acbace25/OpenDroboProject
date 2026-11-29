@@ -1,0 +1,1327 @@
+-------------------- CRASH LOG FLASH FILE START --------------------
+Log Generated: SAT SEP 07 09:57:20 2024
+
+Host Name: bootHost 
+Target Name: vxTarget 
+User: target 
+Ethernet port #1 initialized
+neta1 Interface Loaded; MAC: 00:50:43:24:22:02
+neta1 Interface Started
+neta1 Interface - Link Up, 1000 Full
+Attempting to register custom syscalls group
+ipAttached to interface neta1 ip=
+Can't Set IP address to <neta1> interface..bootline does not have ethernet ipAddress
+
+Adding 10605 symbols for standalone.
+wdbConfig: error configuring WDB communication interface
+ 
+
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]Detected Marvell USB. Setting MV_USB_MODE_REG = 0x
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+      ]]]]]]]]]]]  ]]]]     ]]]]]]]]]]       ]]              ]]]]         (R)
+ ]     ]]]]]]]]]  ]]]]]]     ]]]]]]]]       ]]               ]]]]            
+ ]]     ]]]]]]]  ]]]]]]]]     ]]]]]] ]     ]]                ]]]]            
+ ]]]     ]]]]] ]    ]]]  ]     ]]]] ]]]   ]]]]]]]]]  ]]]] ]] ]]]]  ]]   ]]]]]
+ ]]]]     ]]]  ]]    ]  ]]]     ]] ]]]]] ]]]]]]   ]] ]]]]]]] ]]]] ]]   ]]]]  
+ ]]]]]     ]  ]]]]     ]]]]]      ]]]]]]]] ]]]]   ]] ]]]]    ]]]]]]]    ]]]] 
+ ]]]]]]      ]]]]]     ]]]]]]    ]  ]]]]]  ]]]]   ]] ]]]]    ]]]]]]]]    ]]]]
+ ]]]]]]]    ]]]]]  ]    ]]]]]]  ]    ]]]   ]]]]   ]] ]]]]    ]]]] ]]]]    ]]]]
+ ]]]]]]]]  ]]]]]  ]]]    ]]]]]]]      ]     ]]]]]]]  ]]]]    ]]]]  ]]]] ]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]       Development System
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]]       VxWorks 6.8
+ ]]]]]]]]]]]]]]]]]]]]]]]]]]       KERNEL: WIND version 2.13
+ ]]]]]]]]]]]]]]]]]]]]]]]]]       Copyright Wind River Systems, Inc., 1984-2012
+
+ CPU: Marvell Sheeva 88SV584x, Board= Shockwave 1.0 ARMARCHV7 LE core.  Processor #0.
+ Memory Size: 0x1fe70000.  BSP version 2.3.1.
+ Created: Apr 25 2022, 02:20:34
+ ED&R Policy Mode: Deployed
+ WDB Comm Type: WDB_COMM_END
+ WDB: Agent configuration failed.
+[tRootTask] 1970-01-01 00:00:00: kCmdInit: Initialising kernel command line 'k' Command handler
+[tRootTask] 1970-01-01 00:00:00: diskCmdRegister: Installing k disk Commands
+
+3
+ESA Register Driver Found Board version 2, stuffing option [1
+Initialising boot SEEPROM handler
+vxWorksChecking boot register values in serialEEPROM ...
+<<<<Flash Upgrade Driver - version 1.0 - installed.
+ *IsFlashForDroboPro: We are NOT running on Drobo Pro deal with flash accordingly
+Failed to get flash layout...this is expected for Optimus Prime, which does not have NOR Flash.
+
+System Configuration
+
+CHIP   : MV88F7846 Rev 2
+CPU    : Marvell PJ4B (584) v7 (Rev 2)
+BOARD  : Shockwave 1.0 (0x0)
+CLOCKs : tClk  =  250MHz, sysClk =  600MHz
+         L2Clk =  600MHz  pClk   = 1200MHz
+
+ETH_JUMBO_SUPPORT   = Disabled
+BRIDGING_SUPPORT    = Enabled
+MULTI_Q_SUPPORT     = Disabled
+NAT_SUPPORT         = Disabled
+VFP_SUPPORT         = Enabled
+L2 Cache            = Enabled
+IO coherency        = Enabled
+Get DATE: 2024-09-07 (Saturday)  TIME:  9:50:55
+]# 
+
+=======================> HW Revision Register == 0x00000481
+
+Board Type 2, Rev 2 (Shockwave MVT), Spin = 0
+Stuffing Opt = 1 (No EthDebug), DevDebugBitz = 0x0
+
+
+	Drobo 5N
+	Shockwave
+	I Serve only Files!
+
+==============================================================================
+Initializing PMU...
+Reading PMU Version...
+PMU Version: 1.0.0x0078, Download Version 120 (Variant 0) [Failsafe Ver 3]
+Considering an Update to the PMU ... 
+PMU is up to date for this MVT board.
+
+    Reading 0xa0 from PMU GPIO Port 1 [ @0x0020 ]
+
+    Reading 0x2f from PMU GPIO Port 2 [ @0x0028 ]
+
+    Reading 0x71 from PMU GPIO Port 3 [ @0x0018 ]
+0x40c5c48 (BusM A): INFO: usb2Msc - Storage driver got a device attach notification.
+
+    Reading 0x11 from PMU GPIO Port 4 [ @0x001c ]
+0x40c5c48 (BusM A): INFO: usb2Msc - Mounting device (PDT 0x0 PQ 0x0 RMB 0x1) VID =          : PID = USB DISK MODULE  : REV = PMAP
+0x40c5c48 (BusM A): INFO: usb2Msc - Device 0x2 LUN 0 of 1004544 (KB) will be mounted with base name /bd0
+==============================================================================
+	PMU is Running on AC Power :-)
+==============================================================================
+==============================================================================
+This Optimus Prime PMU is configured for Early-Follow of DDR3 Reset
+This Optimus Prime Board Supports Self-Refresh only with VRM_EN
+/bd0/  - disk check in progress ...
+/bd0/vxWorks/bd0/LxImage /bd0/bootCount/bd0/hibLog    /bd0/hibHdr /bd0/amitLog/bd0/rtphdr_prev/bd0/Crashlogs   /bd0/Crashlogs/crashlog-20210813-0603/bd0/Crashlogs/crashlog-20210831-0603 /bd0/Crashlogs/crashlog-20220124-0155 /bd0/Crashlogs/crashlog-20220226-0408 	...PMU will ENABLE VRM_EN during a reboot/shutdown cycle.
+/bd0/Crashlogs/crashlog-20220302-0617 /bd0/Crashlogs/crashlog-20220304-0542 /bd0/Crashlogs/crashlog-20230528-1503 /bd0/Crashlogs/crashlog-20240605-0636 /bd0/Crashlogs/crashlog-20220210-0538 /bd0/NoCrashMsg                       /bd0/vxWorks_prev/bd0/UBSW.bin     /bd0/UBSW.hdr /bd0/hdr      /bd0/LxHdr/bd0/runesa.vxe/bd0/eventLog   /bd0/FlashConfigData/bd0/hdr_prev        /bd0/runesa_prev.vxe/bd0/RebootReason    /bd0/LxHdr_prev   /bd0/userEventLog/bd0/rtphdr       	PMU BootOnBatt Counter DEFAULT is now 3
+/bd0/LxImage_prev                                                                    	PMU BootOnBatt Counter ACTUAL is now 3
+==============================================================================
+PMU Disk Temp Deltas:  /bd0/  - Volume is OK 
+
+          total # of clusters:  62,516
+         # of free clusters:  59,037
+          # of bad clusters:  0
+           total free space:  944,592 Kb
+  4,   4,     max contiguous free space:  730,775,552 bytes
+                 # of files:  32
+               # of folders:  1
+       total bytes in files:  55,274 Kb
+           # of lost chains:  0
+   total bytes in lost chains:  0
+  4,   1,   0, 
+PMU Skip-OverTemp Setting: 0x0000
+PMU Shutdown Status: 0x00
+	PMU Shutdown IS NOT Pending!
+	PMU Shutdown Reasons are Fully Enabled
+	Disk Array Temp is Within Tolerances
+	CPU Core Temp   is Within Tolerances
+	PMU Core Temp   is Within Tolerances
+PMU Shutdown Reason: 0x00
+PMUCmd: "A" --> "a"
+"Y" --> "0x06E0,57283:18.35,25971,2027,2169"
+"B" --> "105,7,5,1,2,55"
+ Total = 3:36 in 7 cycles
+
+PMU reports Power Switch Shutdown
+PMU state machine current state is 'NORMAL' [0x06]
+PMU reports the DRAM data was INVALID at bootup [0xe0]
+Accumulated Up-time = 39 days: 18 hours: 43 minutes: 18.045 seconds
+  (105 Active cycles, 55 Power cycles)
+  Latest battery backup time      = 432:51 (hhh:mm)
+  Longest battery backup time     = 033:47 (hhh:mm)
+  Accumulated battery backup time = 036:09 (hhh:mm)
+  (7 Backup cycles, 5 Completed cycles, 1 Failed cycles, 2 Backup flags)
+0x3707088 (tErfTask): INFO: usb2Msc - Device /bd0 has been claimed by filesystem
+NOTIFY: hDevice 0x2 lun 0 medium changed (mediumInsert = 1)
+PMU Reports Voltages:  (AC == 12.133V)    (Batt == unknown, probably <=  4.176V)
+PMU LED Dimming: Default==25, Current==25
+PMU Fan Speed AutoAdjust has been ENABLED
+PMU Fan Speed: Default== 1, Current== 1
+PMU Init Done
+==============================================================================
+****	ArmadaXP is Type B0
+Launching LED Sequencer...
+LED Sequencer...Launched
+LED Sequencer...Testing...
+Setup Kernel/RTP Messaging Interface
+Initialising kernel<->RTP queues with 80 entries in custom queues and 1024 entries in native VxWorks queues
+USB command/response Q's @ 0xf4102000/0xf4103000
+MULTI ISSUE command/response Q's @ 0x0/0xf4105000
+FAST PATH QUEUING RTP INTERFACE ENABLED
+64-BIT HOST LBAs ENABLED
+Setup Kernel/RTP Resource Release Messaging Interface
+Initialising kernel<->RTP resource release queues with 80 entries in custom queues and 1024 entries in native VxWorks queues
+MULTI ISSUE RESOURCE RELEASE Q @ 0xf4107000
+FAST PATH QUEUING RTP RESOURCE RELEASE INTERFACE ENABLED
+mvXorInit: mvXorNumChannels=1
+IntConnect pISR==0x01078578 was Successful for Cause==32 ("PMU Panic")
+IntConnect pISR==0x01078624 was Successful for Cause==40 ("PMU PowerDownReq")
+IntConnect pISR==0x010784d0 was Successful for Cause==57 ("PMU OverTemp")
+IntConnect pISR==0x01078750 was Successful for Cause==29 ("Disk Detected")
+IntDisable for Cause==65 ("Clear Disk Button")
+
+
+  ***** Initializing the Kernel's Thermal Monitor *****
+   ***** Spawning the Kernel's Thermal Monitor *****
+   ***** Executing Auxilliary Task for the Kernel's Thermal Monitor *****
+
+KERNEL BOOTUP: usrAppInit: INFO: bootup with backup battery OFF
+
+Not turning the battery ON yet
+PMUCmd: "~55" --> "~55!"
+PMUCmd: "K" --> "k"
+Intercore Access Device Driver - Version 1.0 - Installed.
+
+
+	Shockwave MVT Init Compleat!
+
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Starting Disk Driver(s) Initialisation.
+[tRootTask] 2024-09-07 09:50:58: bspDiskConfigureDiskTable: Configuring drive tables for 5-Slot (BumbleBee/Shockwave/Baymax)
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: System has 6 slots
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: diskSlotTable[0] = 0x43091e0
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: diskSlotTable[1] = 0x4309a84
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: diskSlotTable[2] = 0x430ab38
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: diskSlotTable[3] = 0x430b3dc
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: diskSlotTable[4] = 0x430bc80
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: diskSlotTable[5] = 0x430c524
+[tRootTask] 2024-09-07 09:50:58: diskDriverInstall:
+[New Disk Thread] 2024-09-07 09:50:58: diskConfigureNewDiskThread: Starting thread
+[tRootTask] 2024-09-07 09:50:58: showDiskTbs: Dumping Disk Driver Config Tables:
+Max Disk Temp: [tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58:   Dumping Disk Adapter Table
+[tRootTask] 2024-09-07 09:50:58:     Adapter Instance   Adapter Address   Adapter Data Address
+[tRootTask] 2024-09-07 09:50:58:            0            0x014B4938            0x00000000
+[tRootTask] 2024-09-07 09:50:58:            1            0x014B4938            0x00000000
+[tRootTask] 2024-09-07 09:50:58:            2            0x014B4948            0x00000000
+[tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58:    Dumping Disk Slot Config Table:
+[tRootTask] 2024-09-07 09:50:58:     Adapter Instance   Connection    Physical Slot   Adapter Channel    Initialised    Device Pointer
+[tRootTask] 2024-09-07 09:50:58:         2                DRIVE             0              0                 No           0x043091E0
+[tRootTask] 2024-09-07 09:50:58:         1                DRIVE             1              0                 No           0x04309A84
+[tRootTask] 2024-09-07 09:50:58:         1                DRIVE             2              1                 No           0x0430AB38
+[tRootTask] 2024-09-07 09:50:58:         0                DRIVE             3              0                 No           0x0430B3DC
+[tRootTask] 2024-09-07 09:50:58:         0                DRIVE             4              1                 No           0x0430BC80
+[tRootTask] 2024-09-07 09:50:58:         2                DRIVE             5              1                 No           0x0430C524
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Calling init with adapter 2 (0x01612A38) and slot 0 (0x016116B8)
+[tRootTask] 2024-09-07 09:50:58: mvSataControllerRegister: Initialising Marvell Embedded SATA adapter
+[tRootTask] 2024-09-07 09:50:58: mvSataInterfaceGetAdapaterData:
+[tRootTask] 2024-09-07 09:50:58: mvEmbSataInitItegratedSata: Integrated Sata device found as legacy SATA adapter 0; system adapter 2
+[tRootTask] 2024-09-07 09:50:58: sysMvEmbSataDeviceInit: unit  = 0; mvSataUnits = 1
+[tRootTask] 2024-09-07 09:50:58: sysMvEmbSataDeviceInit: INTEGRATED_SATA
+[tRootTask] 2024-09-07 09:50:58: sysMvEmbSataDeviceInit: Connecting SATA interrupt 55
+[tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58: requestQAlignment 0x1000 responseQAlignment 0x400
+[tRootTask] 2024-09-07 09:50:58:  channel 0 request q phy addr 4321000
+[tRootTask] 2024-09-07 09:50:58:  channel 0 response q phy addr 4322800
+[tRootTask] 2024-09-07 09:50:58:  channel 1 request q phy addr 4323000
+[tRootTask] 2024-09-07 09:50:58:  channel 1 response q phy addr 4325000
+[tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58: mvSataControllerRegister: Initialising Embedded adapter 0 (system adapter 2), channel 0 of 2
+[tRootTask] 2024-09-07 09:50:58: mvSataControllerRegister: data @ 0x04320638, adapter @ 0x016329B8, channels @ 2, semaphores @ 0x04322670
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Creating Slot 0
+[Sata Evnt] 2024-09-07 09:50:58: mvEmbSataEventThread: Starting thread
+[tRootTask] 2024-09-07 09:50:58: diskVxDeviceCreate: Driver 18 for slot 0
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Calling init with adapter 1 (0x01612A30) and slot 1 (0x016116CC)
+[tRootTask] 2024-09-07 09:50:58: ahciPerformPhyConfig: Loading phy regs for 9122-B2 (rev: 0x12)
+0x60c4e4c[ (tRootTask): diskDriAhciStorageRegister: 
+0x60c4e4c (tRootTask): diskDriAhciInstInit: 
+0x60c4e4c (tRootTask): diskDriAhciInstInit2: 
+0x60c4e4c (tRootTask): diskDriAhciInstInit2: Storing 0x0433F304 to adapter table entry 0
+0x60c4e4c (tRootTask): diskDriAhciInstConnect: 
+tAhciCmp] 2024-09-07 09:50:58: diskDriAhciCmp: AHCI completion thread started
+[tRootTask] 2024-09-07 09:50:58: Controller 0x433f304 does NOT support NCQ
+[tRootTask] 2024-09-07 09:50:58: Controller 0x433f304 SATA speed: Gen 1 and Gen 2 and Gen 3
+[tRootTask] 2024-09-07 09:50:58: Initialization time: SATA speed mask for controller 0x433f304 drive 0x435a22c is 0x30
+[tRootTask] 2024-09-07 09:50:58: Initialization time: SATA speed mask for controller 0x433f304 drive 0x435ab40 is 0x30
+[tRootTask] 2024-09-07 09:50:58: ahciPerformPhyConfig: Loading phy regs for 9122-B2 (rev: 0x12)
+0x60c4e4c[ (tRootTask): diskDriAhciInstConnect: Initialising channel 0 of 2 on adapter 0 as slot 3 (queue depth 32)
+0x60c4e4c (tRootTask): diskDriAhciInstConnect: Initialising channel 1 of 2 on adapter 0 as slot 4 (queue depth 32)
+0x60c4e4c (tRootTask): diskDriAhciInstInit: 
+0x60c4e4c (tRootTask): diskDriAhciInstInit2: 
+0x60c4e4c (tRootTask): diskDriAhciInstInit2: Storing 0x043F211C to adapter table entry 1
+0x60c4e4c (tRootTask): diskDriAhciInstConnect: 
+tAhciTmo] 2024-09-07 09:50:58: diskDriAhciTmo: AHCI timeout thread started
+[tRootTask] 2024-09-07 09:50:58: Controller 0x43f211c does NOT support NCQ
+[tRootTask] 2024-09-07 09:50:58: Controller 0x43f211c SATA speed: Gen 1 and Gen 2 and Gen 3
+[tRootTask] 2024-09-07 09:50:58: Initialization time: SATA speed mask for controller 0x43f211c drive 0x43f2b04 is 0x30
+[tRootTask] 2024-09-07 09:50:58: Initialization time: SATA speed mask for controller 0x43f211c drive 0x43f3418 is 0x30
+[tRootTask] 2024-09-07 09:50:58: showDiskTbs: Dumping Disk Driver Config Tables:
+[tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58:   Dumping Disk Adapter Table
+[tRootTask] 2024-09-07 09:50:58:     Adapter Instance   Adapter Address   Adapter Data Address
+[tRootTask] 2024-09-07 09:50:58:            0            0x014B4938            0x0433F304
+[tRootTask] 2024-09-07 09:50:58:            1            0x014B4938            0x043F211C
+[tRootTask] 2024-09-07 09:50:58:            2            0x014B4948            0x04320638
+[tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58:    Dumping Disk Slot Config Table:
+[tRootTask] 2024-09-07 09:50:58:     Adapter Instance   Connection    Physical Slot   Adapter Channel    Initialised    Device Pointer
+[tRootTask] 2024-09-07 09:50:58:         2                DRIVE             0              0                Yes           0x043091E0
+[tRootTask] 2024-09-07 09:50:58:         1                DRIVE             1              0                 No           0x04309A84
+[tRootTask] 2024-09-07 09:50:58:         1                DRIVE             2              1                 No           0x0430AB38
+[tRootTask] 2024-09-07 09:50:58:         0                DRIVE             3              0                 No           0x0430B3DC
+[tRootTask] 2024-09-07 09:50:58:         0                DRIVE             4              1                 No           0x0430BC80
+[tRootTask] 2024-09-07 09:50:58:         2                DRIVE             5              1                 No           0x0430C524
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Creating Slot 1
+[tRootTask] 2024-09-07 09:50:58: diskVxDeviceCreate: Driver 18 for slot 1
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Calling init with adapter 1 (0x01612A30) and slot 2 (0x016116E0)
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Creating Slot 2
+[tRootTask] 2024-09-07 09:50:58: diskVxDeviceCreate: Driver 18 for slot 2
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Calling init with adapter 0 (0x01612A28) and slot 3 (0x016116F4)
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Creating Slot 3
+[tRootTask] 2024-09-07 09:50:58: diskVxDeviceCreate: Driver 18 for slot 3
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Calling init with adapter 0 (0x01612A28) and slot 4 (0x01611708)
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Creating Slot 4
+[tRootTask] 2024-09-07 09:50:58: diskVxDeviceCreate: Driver 18 for slot 4
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Calling init with adapter 2 (0x01612A38) and slot 5 (0x0161171C)
+[tRootTask] 2024-09-07 09:50:58: mvSataControllerRegister: Initialising Marvell Embedded SATA adapter
+[tRootTask] 2024-09-07 09:50:58: mvSataControllerRegister: Initialising Embedded adapter 0 (system adapter 2), channel 1 of 2
+[tRootTask] 2024-09-07 09:50:58: diskInterfaceInitialise: Creating Slot 5
+[tRootTask] 2024-09-07 09:50:58: diskVxDeviceCreate: Driver 18 for slot 5
+[tRootTask] 2024-09-07 09:50:58: showDiskTbs: Dumping Disk Driver Config Tables:
+[tRootTask] 2024-09-07 09:50:58: 
+[tRootTask] 2024-09-07 09:50:58:   Dumping Disk Adapter Table
+[tRootTask] 2024-09-07 09:50:59:     Adapter Instance   Adapter Address   Adapter Data Address
+[tRootTask] 2024-09-07 09:50:59:            0            0x014B4938            0x0433F304
+[tRootTask] 2024-09-07 09:50:59:            1            0x014B4938            0x043F211C
+[tRootTask] 2024-09-07 09:50:59:            2            0x014B4948            0x04320638
+[tRootTask] 2024-09-07 09:50:59: 
+[tRootTask] 2024-09-07 09:50:59:    Dumping Disk Slot Config Table:
+[tRootTask] 2024-09-07 09:50:59:     Adapter Instance   Connection    Physical Slot   Adapter Channel    Initialised    Device Pointer
+[tRootTask] 2024-09-07 09:50:59:         2                DRIVE             0              0                Yes           0x043091E0
+[tRootTask] 2024-09-07 09:50:59:         1                DRIVE             1              0                Yes           0x04309A84
+[tRootTask] 2024-09-07 09:50:59:         1                DRIVE             2              1                Yes           0x0430AB38
+[tRootTask] 2024-09-07 09:50:59:         0                DRIVE             3              0                Yes           0x0430B3DC
+[tRootTask] 2024-09-07 09:50:59:         0                DRIVE             4              1                Yes           0x0430BC80
+[tRootTask] 2024-09-07 09:50:59:         2                DRIVE             5              1                Yes           0x0430C524
+[tRootTask] 2024-09-07 09:50:59: diskInterfaceInitialise: Completed Disk Driver Initialisation: SUCCESS
+[tRootTask] 2024-09-07 09:50:59: diskVx2InterfaceInitialise: Starting Disk Driver Vx2 Initialisation
+[tRootTask] 2024-09-07 09:50:59: diskVx2InterfaceInitialise: Allocated DiskVx2DeviceStructure for '/disk' at 0x044796D8
+[tRootTask] 2024-09-07 09:50:59: diskDriverInstall:
+[tRootTask] 2024-09-07 09:50:59: diskVx2InterfaceInitialise: Completed Disk Driver Initialisation: SUCCESS
+[tRootTask] 2024-09-07 09:50:59: rtpEventInit: Created message queue /PNPMQ0 with addr 0x36f7100, size 16
+[tRootTask] 2024-09-07 09:50:59: 
+diskEnumerateDrives:80: >>>>	Patiently Waiting for Drives to come up . . .
+[tRootTask] 2024-09-07 09:50:59: diskSetDrivePowerModeBySlot: Setting power mode to DISK_POWER_STATE_ON for slot 5
+290x60c4e4c (tRootTask): diskDriAhciInstConnect: Initialising channel 0 of 2 on adapter 1 as slot 1 (queue depth 32)
+0x60c4e4c (tRootTask): diskDriAhciInstConnect: Initialising channel 1 of 2 on adapter 1 as slot 2 (queue depth 32)
+[tRootTask] 2024-09-07 09:50:59: bspDiskSetDrivePowerModeBySlot: slot: 5  mode: DISK_POWER_STATE_ON
+[tRootTask] 2024-09-07 09:50:59: bspSetDrivePower: Set power ON for slot 5  drivesPowered: 0x0
+ C, Ave Disk Temp: [tRootTask] 2024-09-07 09:50:59: diskSetDrivePowerModeBySlot: Leaving with status of DISK_OK(0x0000)
+[tRootTask] 2024-09-07 09:50:59: diskEnumerateDrives: Powering on Slot 5
+[tRootTask] 2024-09-07 09:50:59: Wait 60 ticks after spinning up disk 5
+27 C, Fan Speed =  1, Sampling Period = 60 sec
+  Slot 0: 29 C, Slot 1: 28 C, Slot 2: 28 C, Slot 3: 25 C, 
+  Slot 4: 27 C, Slot 5:  0 C, Slot 6:  0 C, Slot 7:  0 C, 
+  CPU Core Temp: 55 C, PMU Core Temp = 39 C
+Junction Temperature (Tj) = 55 C
+Temperature Thresholds for Disk:  Interest== 53, Warning== 55, Critical== 56 -- Override==OFF
+Temperature Thresholds for CPU :  Interest== 95, Warning==101, Critical==104 -- Override==OFF
+Temperature Thresholds for PMU :  Interest== 78, Warning== 82, Critical== 84 -- Override==OFF
+DriInterrupt: 2024-09-07 09:50:59: mvSataInterruptServiceRoutine: EDMA Error detected on LBA: 0x0
+DriInterrupt: 2024-09-07 09:50:59: ------------------------------------------------
+DriInterrupt: 2024-09-07 09:50:59: SATAHC Int Cause  [0xd00a0014]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: SATAHC Main Cause [0xd00a0020]: 0x00000004
+DriInterrupt: 2024-09-07 09:50:59: Edma Config       [0xd00a2000]: 0x0000101f
+DriInterrupt: 2024-09-07 09:50:59: Edma Int Cause    [0xd00a2008]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: Edma Command      [0xd00a2028]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: Edma Status       [0xd00a2030]: 0x00001140
+DriInterrupt: 2024-09-07 09:50:59: SATA IF Config    [0xd00a2050]: 0x00186095
+DriInterrupt: 2024-09-07 09:50:59: SATA SStatus      [0xd00a2300]: 0x00000004
+DriInterrupt: 2024-09-07 09:50:59: SATA SError       [0xd00a2304]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: Shadow Error      [0xd00a2104]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: Shadow Status     [0xd00a211c]: 0x7f7f7f7f
+DriInterrupt: 2024-09-07 09:50:59: ReqQ in-ptr       [0xd00a2014]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: ReqQ out-ptr      [0xd00a2018]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: RespQ in-ptr      [0xd00a2020]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: RespQ out-ptr     [0xd00a2024]: 0x00000000
+DriInterrupt: 2024-09-07 09:50:59: cmdActive[0]: 0x0  cmdActive[1]: 0x0
+DriInterrupt: 2024-09-07 09:50:59: ------------------------------------------------
+DriInterrupt: 2024-09-07 09:50:59: mvSataInterruptServiceRoutine:  port: 1  deviceInterrupt: 0x0  responseDone: 0x0  edmaError: 0x1
+DriInterrupt: 2024-09-07 09:50:59: 0 1: Edma Error Reg 0x10
+DriInterrupt: 2024-09-07 09:50:59: Device Connect Detected
+DriInterrupt: 2024-09-07 09:50:59: mvSataInterruptServiceRoutine:  Callback NOT ACTIVATED for port 1!  cmdActivated[0]: 0x0  cmdActivated[1]: 0x0 unitCause: 0x0  mainCause: 0x4
+[Sata Evnt] 2024-09-07 09:51:00: mvSataCheckForDriveStart: (slot 5)
+[Sata Evnt] 2024-09-07 09:51:00: mvSataCheckForDriveStart: Drive connected on slot 5 (adapter 2 and channel 1)
+[Sata Evnt] 2024-09-07 09:51:00: mvConfigSataDisk: slot 5 STARTED
+[Sata Evnt] 2024-09-07 09:51:00: activateEdma: channel: 1
+[Sata Evnt] 2024-09-07 09:51:00: mvSataCheckForDriveStart: Completed StartChannel for slot 5 startCheck: 1
+[Sata Evnt] 2024-09-07 09:51:00: mvSataCheckForDriveStart: Completed diskConfigureNewDisk() for slot 5
+[New Disk Thread] 2024-09-07 09:51:00: Set slot 5's last insertion sequence number to 1
+[New Disk Thread] 2024-09-07 09:51:00: mvSataSendCommand: Created single access mutex for slot 5, chan 1
+[New Disk Thread] 2024-09-07 09:51:00: mvSataSendCommand: Non-DMA, cdbLength == 0
+[New Disk Thread] 2024-09-07 09:51:00: -----------------------------
+[New Disk Thread] 2024-09-07 09:51:00: Dumping txPacket at: 0x431d518
+[New Disk Thread] 2024-09-07 09:51:00: -----------------------------
+[New Disk Thread] 2024-09-07 09:51:00: slot             : 5
+[New Disk Thread] 2024-09-07 09:51:00: channel          : 1
+[New Disk Thread] 2024-09-07 09:51:00: cdbLength        : 0
+[New Disk Thread] 2024-09-07 09:51:00: feature          : 0
+[New Disk Thread] 2024-09-07 09:51:00: count            : 0
+[New Disk Thread] 2024-09-07 09:51:00: lba              : 0
+[New Disk Thread] 2024-09-07 09:51:00: device           : 0
+[New Disk Thread] 2024-09-07 09:51:00: command          : MV_ATA_COMMAND_IDENTIFY
+[New Disk Thread] 2024-09-07 09:51:00: dataLengthInBytes: 512
+[New Disk Thread] 2024-09-07 09:51:00: numSglElements   : 1
+[New Disk Thread] 2024-09-07 09:51:00: timeout          : 28
+[New Disk Thread] 2024-09-07 09:51:00: txNumber         : 0
+[New Disk Thread] 2024-09-07 09:51:00: dir              : READ
+[New Disk Thread] 2024-09-07 09:51:00: sglList[0].count : 1
+[New Disk Thread] 2024-09-07 09:51:00: sglList[0].buf   : 0x447e2c0
+[New Disk Thread] 2024-09-07 09:51:00: -----------------------------
+[New Disk Thread] 2024-09-07 09:51:00: enableSaDevInterrupts: chan 1: pAdapter->interruptsAreMasked: 0 mainMask: 0x105  ORing in: 0x8
+[New Disk Thread] 2024-09-07 09:51:00: enableSaDevInterrupts: chan 1: pAdapter->interruptsAreMasked: 0 mainMask: 0x10d  ORing in: 0x8
+[New Disk Thread] 2024-09-07 09:51:00: sendNoneUdmaCommand: cmdType: 1  protocolType: 1  isExt: 0  Features: 0x0  sectorCount: 0x0  lbaLow: 0x0  lbaMid: 0x0  lbaHigh: 0x0 pParams: 0x1633408[New Disk Thread] 2024-09-07 09:51:00: mvSataSendCommand: MV_QUEUE_COMMAND_RESULT_OK  timeout: 1680
+DriInterrupt: 2024-09-07 09:51:00: INTERRUPT received.  mainCause: 0x8 intCause: 0x200 edmaCause: 0x0 edmaCmd0: 0x0 edmaCmd1: 0x0 cmdActive[0]: 0x0 cmdActive[1]: 0xec
+DriInterrupt: 2024-09-07 09:51:00: mvSataInterruptServiceRoutine:  port: 1  deviceInterrupt: 0x200  responseDone: 0x0  edmaError: 0x0
+DriInterrupt: 2024-09-07 09:51:00: handleDeviceInterrupt: port 1
+DriInterrupt: 2024-09-07 09:51:00: handlePIOInterrupt: channel 1: PIO Interrupt: cmd 0xEC, protocolType 1. ATAstatus 0x58
+DriInterrupt: 2024-09-07 09:51:00: mvSataSendCommandCB: chan: 1 complType: 0 eDmaCause: 0x0 pCommandInfo->returnCode: 2064 diskOpReturnVal: 0 errRegister: 0x0 intEnable: 0x10d edmaIntEnable: 0xfddff198
+[New Disk Thread] 2024-09-07 09:51:00: mvSataSendCommand: SemWait COMPLETE for channel: 1 diskOpReturnVal: 0
+[New Disk Thread] 2024-09-07 09:51:00: diskTestWriteCacheFlushIfNecessary: Start cache flush test on slot 5
+[New Disk Thread] 2024-09-07 09:51:00: diskTestWriteCacheFlush: Entering with slot 5 flush.inProgress = FALSE
+[New Disk Thread] 2024-09-07 09:51:00: bspDiskSetDrivePowerModeBySlot: slot: 5  mode: DISK_POWER_STATE_CYCLE
+bspDiskSetDrivePowerModeBySlot: Drive slot power cycle.
+[New Disk Thread] 2024-09-07 09:51:00: bspSetDrivePower: Set power OFF for slot 5  drivesPowered: 0x20
+DriInterrupt: 2024-09-07 09:51:01: mvSataInterruptServiceRoutine: EDMA Error detected on LBA: 0x0
+DriInterrupt: 2024-09-07 09:51:01: ------------------------------------------------
+DriInterrupt: 2024-09-07 09:51:01: SATAHC Int Cause  [0xd00a0014]: 0x00000000
+[DriInterrupt: 2024-09-07 09:51:01: SATAHC Main Cause [0xd00a0020]: 0x00000004
+DriInterrupt: 2024-09-07 09:51:01: Edma Config       [0xd00a2000]: 0x0000101f
+DriInterrupt: 2024-09-07 09:51:01: Edma Int Cause    [0xd00a2008]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: Edma Command      [0xd00a2028]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: Edma Status       [0xd00a2030]: 0x00001140
+DriInterrupt: 2024-09-07 09:51:01: SATA IF Config    [0xd00a2050]: 0x00186095
+DriInterrupt: 2024-09-07 09:51:01: SATA SStatus      [0xd00a2300]: 0x00000004
+DriInterrupt: 2024-09-07 09:51:01: SATA SError       [0xd00a2304]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: Shadow Error      [0xd00a2104]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: Shadow Status     [0xd00a211c]: 0x7f7f7f7f
+DriInterrupt: 2024-09-07 09:51:01: ReqQ in-ptr       [0xd00a2014]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: ReqQ out-ptr      [0xd00a2018]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: RespQ in-ptr      [0xd00a2020]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: RespQ out-ptr     [0xd00a2024]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:01: cmdActive[0]: 0x0  cmdActive[1]: 0x0
+DriInterrupt: 2024-09-07 09:51:01: ------------------------------------------------
+DriInterrupt: 2024-09-07 09:51:01: mvSataInterruptServiceRoutine:  port: 1  deviceInterrupt: 0x0  responseDone: 0x0  edmaError: 0x1
+DriInterrupt: 2024-09-07 09:51:01: 0 1: Edma Error Reg 0x28
+DriInterrupt: 2024-09-07 09:51:01: Disconnect Detected
+DriInterrupt: 2024-09-07 09:51:01: [0, slot 5]: device disconnected event received 
+DriInterrupt: 2024-09-07 09:51:01: mvSataInterruptServiceRoutine:  Callback NOT ACTIVATED for port 1!  cmdActivated[0]: 0x0  cmdActivated[1]: 0x0 unitCause: 0x0  mainCause: 0x4
+Sata Evnt] 2024-09-07 09:51:01: mvSataClearPendingCommand: for slot 5
+[Sata Evnt] 2024-09-07 09:51:01: rtpEventNotifyDiskRemove: *********** DRIVE 5 AREADY REMOVED (eventOrder 0)!!! ******************
+[Sata Evnt] 2024-09-07 09:51:01:     Skipping event send
+![New Disk Thread] 2024-09-07 09:51:01: bspSetDrivePower: Set power ON for slot 5  drivesPowered: 0x0
+[Sata Evnt] 2024-09-07 09:51:01: mvSataCheckForDriveStart: (slot 5)
+[New Disk Thread] 2024-09-07 09:51:01: diskTestWriteCacheFlush: Exiting with slot 5 flush.inProgress = TRUE, retval = FALSE
+[New Disk Thread] 2024-09-07 09:51:01: diskConfigureNewDiskReally: Device in slot 5 is undergoing cache test
+[New Disk Thread] 2024-09-07 09:51:01: diskConfigureNewDiskThread: diskConfigureNewDiskReally() for slot 5 returned 0
+[New Disk Thread] 2024-09-07 09:51:01: diskConfigureNewDiskThread: not informing RTP about disk because flash test is active (slot 5)
+DriInterrupt: 2024-09-07 09:51:02: INTERRUPT received.  mainCause: 0x4 intCause: 0x0 edmaCause: 0x0 edmaCmd0: 0x0 edmaCmd1: 0x0 cmdActive[0]: 0x0 cmdActive[1]: 0x0
+DriInterrupt: 2024-09-07 09:51:02: mvSataInterruptServiceRoutine: EDMA Error detected on LBA: 0x0
+DriInterrupt: 2024-09-07 09:51:02: ------------------------------------------------
+DriInterrupt: 2024-09-07 09:51:02: SATAHC Int Cause  [0xd00a0014]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: SATAHC Main Cause [0xd00a0020]: 0x00000004
+DriInterrupt: 2024-09-07 09:51:02: Edma Config       [0xd00a2000]: 0x0000101f
+DriInterrupt: 2024-09-07 09:51:02: Edma Int Cause    [0xd00a2008]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: Edma Command      [0xd00a2028]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: Edma Status       [0xd00a2030]: 0x00001140
+DriInterrupt: 2024-09-07 09:51:02: SATA IF Config    [0xd00a2050]: 0x00186095
+DriInterrupt: 2024-09-07 09:51:02: SATA SStatus      [0xd00a2300]: 0x00000004
+DriInterrupt: 2024-09-07 09:51:02: SATA SError       [0xd00a2304]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: Shadow Error      [0xd00a2104]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: Shadow Status     [0xd00a211c]: 0x7f7f7f7f
+DriInterrupt: 2024-09-07 09:51:02: ReqQ in-ptr       [0xd00a2014]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: ReqQ out-ptr      [0xd00a2018]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: RespQ in-ptr      [0xd00a2020]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: RespQ out-ptr     [0xd00a2024]: 0x00000000
+DriInterrupt: 2024-09-07 09:51:02: cmdActive[0]: 0x0  cmdActive[1]: 0x0
+DriInterrupt: 2024-09-07 09:51:02: ------------------------------------------------
+DriInterrupt: 2024-09-07 09:51:02: mvSataInterruptServiceRoutine:  port: 1  deviceInterrupt: 0x0  responseDone: 0x0  edmaError: 0x1
+DriInterrupt: 2024-09-07 09:51:02: 0 1: Edma Error Reg 0x10
+DriInterrupt: 2024-09-07 09:51:02: Device Connect Detected
+DriInterrupt: 2024-09-07 09:51:02: mvSataInterruptServiceRoutine:  Callback NOT ACTIVATED for port 1!  cmdActivated[0]: 0x0  cmdActivated[1]: 0x0 unitCause: 0x0  mainCause: 0x4
+![Sata Evnt] 2024-09-07 09:51:02: mvSataCheckForDriveStart: (slot 5)
+[Sata Evnt] 2024-09-07 09:51:02: mvSataCheckForDriveStart: Drive connected on slot 5 (adapter 2 and channel 1)
+[Sata Evnt] 2024-09-07 09:51:02: mvConfigSataDisk: slot 5 STARTED
+[Sata Evnt] 2024-09-07 09:51:03: activateEdma: channel: 1
+[Sata Evnt] 2024-09-07 09:51:03: mvSataCheckForDriveStart: Completed StartChannel for slot 5 startCheck: 1
+[Sata Evnt] 2024-09-07 09:51:03: mvSataCheckForDriveStart: Completed diskConfigureNewDisk() for slot 5
+[New Disk Thread] 2024-09-07 09:51:03: Set slot 5's last insertion sequence number to 2
+[New Disk Thread] 2024-09-07 09:51:03: mvSataSendCommand: Non-DMA, cdbLength == 0
+[New Disk Thread] 2024-09-07 09:51:03: -----------------------------
+[New Disk Thread] 2024-09-07 09:51:03: Dumping txPacket at: 0x431d518
+[New Disk Thread] 2024-09-07 09:51:03: -----------------------------
+[New Disk Thread] 2024-09-07 09:51:03: slot             : 5
+[New Disk Thread] 2024-09-07 09:51:03: channel          : 1
+[New Disk Thread] 2024-09-07 09:51:03: cdbLength        : 0
+[New Disk Thread] 2024-09-07 09:51:03: feature          : 0
+[New Disk Thread] 2024-09-07 09:51:03: count            : 0
+[New Disk Thread] 2024-09-07 09:51:03: lba              : 0
+[New Disk Thread] 2024-09-07 09:51:03: device           : 0
+[New Disk Thread] 2024-09-07 09:51:03: command          : MV_ATA_COMMAND_IDENTIFY
+[New Disk Thread] 2024-09-07 09:51:03: dataLengthInBytes: 512
+[New Disk Thread] 2024-09-07 09:51:03: numSglElements   : 1
+[New Disk Thread] 2024-09-07 09:51:03: timeout          : 28
+[New Disk Thread] 2024-09-07 09:51:03: txNumber         : 0
+[New Disk Thread] 2024-09-07 09:51:03: dir              : READ
+[New Disk Thread] 2024-09-07 09:51:03: sglList[0].count : 1
+[New Disk Thread] 2024-09-07 09:51:03: sglList[0].buf   : 0x44a6280
+[New Disk Thread] 2024-09-07 09:51:03: -----------------------------
+[New Disk Thread] 2024-09-07 09:51:03: mvSataSendCommand: Unexpected semTake success.  chan: 1 unexpSemTake: 0
+[New Disk Thread] 2024-09-07 09:51:03: enableSaDevInterrupts: chan 1: pAdapter->interruptsAreMasked: 0 mainMask: 0x105  ORing in: 0x8
+[New Disk Thread] 2024-09-07 09:51:03: enableSaDevInterrupts: chan 1: pAdapter->interruptsAreMasked: 0 mainMask: 0x10d  ORing in: 0x8
+[New Disk Thread] 2024-09-07 09:51:03: sendNoneUdmaCommand: cmdType: 1  protocolType: 1  isExt: 0  Features: 0x0  sectorCount: 0x0  lbaLow: 0x0  lbaMid: 0x0  lbaHigh: 0x0 pParams: 0x1633408[New Disk Thread] 2024-09-07 09:51:03: mvSataSendCommand: MV_QUEUE_COMMAND_RESULT_OK  timeout: 1680
+DriInterrupt: 2024-09-07 09:51:03: INTERRUPT received.  mainCause: 0x8 intCause: 0x200 edmaCause: 0x0 edmaCmd0: 0x0 edmaCmd1: 0x0 cmdActive[0]: 0x0 cmdActive[1]: 0xec
+DriInterrupt: 2024-09-07 09:51:03: mvSataInterruptServiceRoutine:  port: 1  deviceInterrupt: 0x200  responseDone: 0x0  edmaError: 0x0
+DriInterrupt: 2024-09-07 09:51:03: handleDeviceInterrupt: port 1
+DriInterrupt: 2024-09-07 09:51:03: handlePIOInterrupt: channel 1: PIO Interrupt: cmd 0xEC, protocolType 1. ATAstatus 0x58
+DriInterrupt: 2024-09-07 09:51:03: mvSataSendCommandCB: chan: 1 complType: 0 eDmaCause: 0x0 pCommandInfo->returnCode: 2064 diskOpReturnVal: 0 errRegister: 0x0 intEnable: 0x10d edmaIntEnable: 0xfddff198
+[New Disk Thread] 2024-09-07 09:51:03: mvSataSendCommand: SemWait COMPLETE for channel: 1 diskOpReturnVal: 0
+[New Disk Thread] 2024-09-07 09:51:03: diskTestWriteCacheFlushIfNecessary: Start cache flush test on slot 5
+[New Disk Thread] 2024-09-07 09:51:03: diskTestWriteCacheFlush: Entering with slot 5 flush.inProgress = TRUE
+[New Disk Thread] 2024-09-07 09:51:03: diskTestWriteCacheFlush: Exiting with slot 5 flush.inProgress = FALSE, retval = TRUE
+[New Disk Thread] 2024-09-07 09:51:03: diskConfigureNewDiskThread: diskConfigureNewDiskReally() for slot 5 returned 0
+[New Disk Thread] 2024-09-07 09:51:03: 
+**************************
+rtpEventNotifyDiskInsert: Device connection event received. Adapter 0, Slot 5
+Total inserts: 1, Total removes: 1, Sequence number: 2
+**************************
+[New Disk Thread] 2024-09-07 09:51:03: rtpEventNotifyDiskInsert: new eventOrder 0x20
+![tRootTask] 2024-09-07 09:51:03: diskEnumerateDrives: Drive in slot 5 enumerated after 4 seconds
+![tRootTask] 2024-09-07 09:51:04: diskEnumerateDrives: Enumeration Complete after 5 seconds.  Found and enumerated 1 drive.
+[tRootTask] 2024-09-07 09:51:04: Hardware watchdog enabled : expiry time = 5 seconds
+[tRootTask] 2024-09-07 09:51:05: 
+
+[tRootTask] 2024-09-07 09:51:05: Id                    Absolute    Size In Bytes  Virtual Address  Physical Address   Alignment     Zeroed
+[tRootTask] 2024-09-07 09:51:05: SM_ID_HEADER          Yes           0x00002000     0xF4108000       0x7BFFC000      0x00001000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_J2              Yes           0x00A00000     0xD0100000       0x7B5F8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_J1              Yes           0x0CE00000     0xB6000000       0x6E7F8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_NV_DRAM_SIM     Yes           0x00100000     0xF410A000       0x6E6F8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_UNCACHED        Yes           0x00E1F000     0xD0B00000       0x6D8D8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_HLBAT           Yes           0x0A100000     0xF4600000       0x637D8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_CRO             Yes           0x03200000     0xC2E00000       0x605D8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_ALLOC           Yes           0x00001000     0xF420A000       0x605D0000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_ZMDT            Yes           0x08000000     0xC6000000       0x585D0000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_SBFC            Yes           0x04000000     0xD4800000       0x545D0000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_MGMTPOOL        Yes           0x00008000     0xF420B000       0x545C8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_IC_SGL          Yes           0x00100000     0xF4213000       0x544C8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_AMIT            Yes           0x00800000     0xFE700000       0x53CC8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_SHMQ            Yes           0x00200000     0xFEF00000       0x53AC8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_SHLX            Yes           0x00200000     0xFF100000       0x538C8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_SHVX            Yes           0x00200000     0xFF300000       0x536C8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: SM_ID_LX_PANIC        Yes           0x00300000     0xFF500000       0x533C8000      0x00008000       No 
+[tRootTask] 2024-09-07 09:51:05: drStartPersistentLogging
+[tRootTask] 2024-09-07 09:51:05: found directory entry .
+[tRootTask] 2024-09-07 09:51:05: found directory entry ..
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20210813-0603
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20210831-0603
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20220124-0155
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20220226-0408
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20220302-0617
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20220304-0542
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20230528-1503
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20240605-0636
+[tRootTask] 2024-09-07 09:51:05: found directory entry crashlog-20220210-0538
+[tRootTask] 2024-09-07 09:51:05: Found 9 crash log files with total size 9446529 bytes[tRootTask] 2024-09-07 09:51:05: Preparing to Analyze Hibernation Status
+[tRootTask] 2024-09-07 09:51:05: Starting Analysis of Hibernation Status
+[tRootTask] 2024-09-07 09:51:05: Creating new log file
+[tRootTask] 2024-09-07 09:51:05: HIB: Flags for J2 are isComplete: 0, isDirty: 0
+[tRootTask] 2024-09-07 09:51:05: HIB: Flags for J1 are isComplete: 0, isDirty: 0
+[tRootTask] 2024-09-07 09:51:05: HIB: Flags for J1TAGS are isComplete: 0, isDirty: 0
+[tRootTask] 2024-09-07 09:51:05: HIB: Flags for AMIT are isComplete: 0, isDirty: 0
+[tRootTask] 2024-09-07 09:51:05: Hibernation Status is now Nominal
+[tRootTask] 2024-09-07 09:51:05: Hibernation Status will be written to eUSB
+==============================================================================
+Vx Kernel (A)utomated (M)emory (I)ntegrity (T)est ...
+==============================================================================
+NVS Data:
+	@ 0	0xffffffff
+	@ 1	0xffffffff
+	@ 2	0xffffffff
+	@ 3	0xffffffff
+pHdr1==0xfe700010, pHdr2==0xfe700020, pPattern==0xfe700030, Pattern Size==0x007fffd0
+AMIT Found DRAM Battery OFF and NO Valid Hibernation Record: Valid AMIT Pattern NOT available
+AMIT History Updated with "o"
+AMIT Hdr-Mirror has been Fixed-Up
+HDR: (@0xfe700010) MAGIC==0x4afacade, Start==0xb4a54a1d, Step==0x3f07031f, ChkSum==0x3ea7181a
+AMIT Pattern Write for 0x007fffd0 Bytes...
+AMIT Pattern Established
+AMIT Pattern is Ready for the Next Iteration
+==============================================================================
+==============================================================================
+AMIT HISTORY:
+o...oooooooooooooooooooo_oooooo..oooooooooooooo........o.o..ooo.o.oooooooooooooooooooooooo.oo.o
+==============================================================================
+[tRootTask] 2024-09-07 09:51:06: j1Init: J1 [virt 0xB6000000 for 0x0CE00000]
+[tHibernate] 2024-09-07 09:51:06: Hibernate task starting
+[tHibernate] 2024-09-07 09:51:06:  ******* BOOT COUNT: 95 *******
+[tHibernate] 2024-09-07 09:51:06: restoreRebootReason: Creating RBRES PM region
+[tRootTask] 2024-09-07 09:51:06: j1Init: Wiping J1 [virt 0xB6000000 for 0x0CE00000] because the backup battery and HIB are OFF
+[tRootTask] 2024-09-07 09:51:06: j1Init: Wiping J1 Tags [virt 0xF410A000 for 0x00100000] because the backup battery and HIB are OFF
+[tRootTask] 2024-09-07 09:51:06: j1Init: J1 and J1 Tags Wipe succeeded
+[tRootTask] 2024-09-07 09:51:06: journalValid: J1 has been Wiped...is marked as Valid
+j1DualPoolInit: 
+J1 region size is 216006656 bytes, totalBuffers = 2742
+J1 transBufCount is 2048, bulkBufCount is 694
+J1 Bulk buf size is 262144 bytes, trans buf size is 16384 bytes
+J1 sizeof (WriteBufferDescriptor) is 128
+J1 TransBufferAreaSize is 33816576, BulkBufferAreaSize is 182190080
+wbJ1PoolInit: 106 - Init J1 Transactional Pool
+wbJ1PoolInit: 106 - Init J1 Bulk Pool
+--------Buffer Pool: Trans
+Buffer start address: 0xb6000200 (0)
+Descriptor start address: 0xc2d80200 (cd80000)
+NumBuffers: 2048
+Free singles: 0
+	Single head: 0x00000000
+Free doubles: 1024
+	Double head: 0xC2D80200
+Free total: 2048
+VxPrivate : 0x04308790
+--------Buffer Pool: Bulk
+Buffer start address: 0xb8000200 (2000000)
+Descriptor start address: 0xc2dc0200 (cdc0000)
+NumBuffers: 694
+Free singles: 0
+	Single head: 0x00000000
+Free doubles: 347
+	Double head: 0xC2DC0200
+Free total: 694
+VxPrivate : 0x03B01440
+[tRootTask] 2024-09-07 09:51:06: j2Init: Wiping J2 [virt 0xD0100000 for 0x00A00000] because the backup battery and HIB were OFF
+[tRootTask] 2024-09-07 09:51:07: j2Init: J2 Wipe succeeded
+[tRootTask] 2024-09-07 09:51:07: journalValid: J2 has been Wiped...is marked as Valid
+[tRootTask] 2024-09-07 09:51:07: journalValid: J1 & J2 are now protectable
+SHARED_MEM TABLE
+id 1 abs 1 size 0x2000 virtAddr f4108000 phyAddr 7bffc000 alignment 1000 attr db options 1 zero 0 
+id 6 abs 1 size 0xa00000 virtAddr d0100000 phyAddr 7b5f8000 alignment 8000 attr db options 1 zero 0 
+id 5 abs 1 size 0xce00000 virtAddr b6000000 phyAddr 6e7f8000 alignment 8000 attr db options 1 zero 0 
+id 3 abs 1 size 0x100000 virtAddr f410a000 phyAddr 6e6f8000 alignment 8000 attr db options 1 zero 0 
+id 11 abs 1 size 0xe1f000 virtAddr d0b00000 phyAddr 6d8d8000 alignment 8000 attr db options 1 zero 0 
+id 7 abs 1 size 0xa100000 virtAddr f4600000 phyAddr 637d8000 alignment 8000 attr db options 1 zero 0 
+id 16 abs 1 size 0x3200000 virtAddr c2e00000 phyAddr 605d8000 alignment 8000 attr 15b options 1 zero 0 
+id 8 abs 1 size 0x1000 virtAddr f420a000 phyAddr 605d0000 alignment 8000 attr 15b options 1 zero 0 
+id 9 abs 1 size 0x8000000 virtAddr c6000000 phyAddr 585d0000 alignment 8000 attr 15b options 1 zero 0 
+id 10 abs 1 size 0x4000000 virtAddr d4800000 phyAddr 545d0000 alignment 8000 attr 15b options 1 zero 0 
+id 2 abs 1 size 0x8000 virtAddr f420b000 phyAddr 545c8000 alignment 8000 attr 1db options 0 zero 0 
+id 4 abs 1 size 0x100000 virtAddr f4213000 phyAddr 544c8000 alignment 8000 attr db options 1 zero 0 
+id 12 abs 1 size 0x800000 virtAddr fe700000 phyAddr 53cc8000 alignment 8000 attr db options 1 zero 0 
+id 13 abs 1 size 0x200000 virtAddr fef00000 phyAddr 53ac8000 alignment 8000 attr db options 1 zero 0 
+id 14 abs 1 size 0x200000 virtAddr ff100000 phyAddr 538c8000 alignment 8000 attr db options 1 zero 0 
+id 15 abs 1 size 0x200000 virtAddr ff300000 phyAddr 536c8000 alignment 8000 attr db options 1 zero 0 
+id 21 abs 1 size 0x300000 virtAddr ff500000 phyAddr 533c8000 alignment 8000 attr db options 1 zero 0 
+id 17 abs 19876192 size 0xd0012000 virtAddr d0012000 phyAddr d0012000 alignment d0012004 attr d0012008 options d001200c zero d0012010 
+id -805232620 abs -805232628 size 0xd0012000 virtAddr ee6b280 phyAddr 12f4970 alignment d0012100 attr d0012100 options d0012100 zero d0012104 
+id -805232376 abs -805232372 size 0xd0012110 virtAddr d0012114 phyAddr d001210c alignment d0012100 attr ee6b280 options 11ab zero 3 
+id 0 abs 0 size 0x107ca30 virtAddr 1 phyAddr 12f5220 alignment 0 attr 107ca74 options 2 zero 12f522c 
+id 0 abs 17288488 size 0x1 virtAddr 12f5238 phyAddr 0 alignment 107d228 attr 1 options 12f5244 zero 0 
+SHARED_MEM: CPU0: READY TO WAIT FOR CPU1 TO COME ONLINE
+SHARED_MEM: CPU0: CPU1 ONLINE. STARTING INIT AND REPLAY
+CopySDRegionFromPartitionScheme: INFO: Copy /HEAD to HEAD id=0 Shared Data Region at phy addr: 0x7bffc000 virt addr: 0xf4108000 size 0x2000
+CopySDRegionFromPartitionScheme: INFO: Copy /nvramPSRAM to nvra id=1 Shared Data Region at phy addr: 0x7b5f8000 virt addr: 0xd0100000 size 0xa00000
+CopySDRegionFromPartitionScheme: INFO: Copy /SHJ1 to SHJ1 id=2 Shared Data Region at phy addr: 0x6e7f8000 virt addr: 0xb6000000 size 0xce00000
+CopySDRegionFromPartitionScheme: INFO: Copy /nvramDRAMSim to nvra id=3 Shared Data Region at phy addr: 0x6e6f8000 virt addr: 0xf410a000 size 0x100000
+CopySDRegionFromPartitionScheme: INFO: Copy /UncachedPool to Unca id=4 Shared Data Region at phy addr: 0x6d8d8000 virt addr: 0xd0b00000 size 0xe1f000
+CopySDRegionFromPartitionScheme: INFO: Copy /readbuffer to read id=5 Shared Data Region at phy addr: 0x637d8000 virt addr: 0xf4600000 size 0xa100000
+CopySDRegionFromPartitionScheme: INFO: Copy /crobuffer to crob id=6 Shared Data Region at phy addr: 0x605d8000 virt addr: 0xc2e00000 size 0x3200000
+CopySDRegionFromPartitionScheme: INFO: Copy /allocator to allo id=7 Shared Data Region at phy addr: 0x605d0000 virt addr: 0xf420a000 size 0x1000
+CopySDRegionFromPartitionScheme: INFO: Copy /ZMDT to ZMDT id=8 Shared Data Region at phy addr: 0x585d0000 virt addr: 0xc6000000 size 0x8000000
+CopySDRegionFromPartitionScheme: INFO: Copy /SBFC to SBFC id=9 Shared Data Region at phy addr: 0x545d0000 virt addr: 0xd4800000 size 0x4000000
+CopySDRegionFromPartitionScheme: INFO: Copy /mgmtpool to mgmt id=10 Shared Data Region at phy addr: 0x545c8000 virt addr: 0xf420b000 size 0x8000
+CopySDRegionFromPartitionScheme: INFO: Copy /SGLD to SGLD id=11 Shared Data Region at phy addr: 0x544c8000 virt addr: 0xf4213000 size 0x100000
+CopySDRegionFromPartitionScheme: INFO: Copy /AMIT to AMIT id=12 Shared Data Region at phy addr: 0x53cc8000 virt addr: 0xfe700000 size 0x800000
+CopySDRegionFromPartitionScheme: INFO: Copy /SHMQ to SHMQ id=13 Shared Data Region at phy addr: 0x53ac8000 virt addr: 0xfef00000 size 0x200000
+CopySDRegionFromPartitionScheme: INFO: Copy /SHLX to SHLX id=14 Shared Data Region at phy addr: 0x538c8000 virt addr: 0xff100000 size 0x200000
+CopySDRegionFromPartitionScheme: INFO: Copy /SHVX to SHVX id=15 Shared Data Region at phy addr: 0x536c8000 virt addr: 0xff300000 size 0x200000
+CopySDRegionFromPartitionScheme: INFO: Copy /LXPM to LXPM id=16 Shared Data Region at phy addr: 0x533c8000 virt addr: 0xff500000 size 0x300000
+FindSharedMemPartition: tag. SHMQ regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xfef00000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xfef00000
+SHARED_MEM: INITIALIZED SHARED MEMORY @addr 0x0xf4108000
+SHARED_MEM: CPU0: INITIALIZATION OF SHARED MEMORY BY CPU0 DONE
+icLinuxPanic: Starting Linux Panic Thread
+FindSharedMemPartition: tag. SHMQ regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xfef00000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xfef00000
+[iscsiCmd] 2024-09-07 09:51:07: SHMQueueInit: CPU0: Ready to wait for CPU1 to come online for queue init wait
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueInit: CPU0: CPU1 online. It is now waiting for queue init
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueInit: CPU0: Starting queue init.
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueInitOSInfo: sizeof(InterCoreBufferId)=12
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueInitOSInfo: sizeof(InterCoreCmdTag)=4
+[iscsiCmd] 2024-09-07 09:51:08: SHARED_MEM: CPU0: Queue Init done by CPU0
+FindSharedMemPartition: tag. SGLD regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xf4213000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xf4213000
+FindSharedMemPartition: tag. read regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xf4600000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xf4600000
+FindSharedMemPartition: tag. SHJ1 regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xb6000000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xb6000000
+FindSharedMemPartition: tag. SHLX regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xff100000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xff100000
+FindSharedMemPartition: tag. SHVX regions# 17 
+FindSharedMemPartition: Found tag. Virt Addr: 0xff300000
+FindSharedMemPartition: Found tag. Copied Virt Addr: 0xff300000
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueCreate: Creating queue pair ScsiQPair; original sizeof()s: Vx->Lx=44 (64 slots), Lx->Vx=44 (64 slots) (will add 4 to each slot size for CRC)
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueCreate: Creating queue pair ResMsgQPair; original sizeof()s: Vx->Lx=32 (32 slots), Lx->Vx=36 (32 slots) (will add 4 to each slot size for CRC)
+[iscsiCmd] 2024-09-07 09:51:08: SHMQueueCreate: Creating queue pair CoreMsgQPair; original sizeof()s: Vx->Lx=44 (8 slots), Lx->Vx=24 (8 slots) (will add 4 to each slot size for CRC)
+vxDynFreeListInit: Vx dyn free list has 56 entries.
+Waiting on SHMQueue
+iscsiResourceReleaseThread: Starting
+iscsiResponseThread: Starting
+interCoreGeneralCommThread: Starting
+mgmtCmdThread: Starting
+[iscsiCmd] 2024-09-07 09:51:08: icNetworkIoctl: SET_LX_COMMON_INFO: Setting values: serial number: DRB134201A01182
+[tMgmtCmd] 2024-09-07 09:51:08: Bound mgmtCmdThread to cpu 0
+usrRtpAppInit: Setting nvram allocator base address to 0xF420A000
+Attempting to spawn RTP: /romfs/runesa.vxe 
+RTP not found on romfs, so trying eUSB.
+Waiting for i/f enable
+CRC is good for image /bd0/runesa.vxe.
+Attempting to spawn RTP: /bd0/runesa.vxe 
+0x60c4e4c (tRootTask): 
+KERNEL FULLY INITIALIZED: IT IS SAFE TO RUN RTPs NOW
+Trace created enabled: zonemanager:info:flow
+Trace created enabled: zonemanager:error:flow
+Trace created enabled: layoutmanager:error:flow
+Trace created enabled: layoutmanager:info:flow
+Trace created enabled: rmdtracker:error:flow
+Trace created enabled: ledman:error:flow
+Trace created enabled: dlbamdtracker:error:flow
+Trace created enabled: diskhotplug:vrbl:flow
+Trace created enabled: deadlockwd:error:flow
+Trace created enabled: scrub:error:flow
+Trace created enabled: scrub:info:flow
+Trace created enabled: databuf:all:flow
+Trace created enabled: scavenger:error:flow
+Trace created enabled: scavenger:info:flow
+Trace created enabled: scavenger:debug:flow
+Trace created enabled: cpmanager:vrbl:flow
+Trace created enabled: cpmanager:vrbm:flow
+Trace created enabled: cpmanager:error:flow
+Trace created enabled: cmzone:error:flow
+Trace created enabled: clustermanager:error:flow
+Trace created enabled: clustermanager:info:flow
+RTP getting ED&R state - currently set to Deployed mode
+Trace created enabled: catmanager:error:flow
+Trace created enabled: catmanager:info:flow
+Trace created enabled: cal:error:flow
+Trace created enabled: cal:info:flow
+Trace created enabled: cachemanager:error:flow
+Trace created enabled: catmscanner:info:target
+Trace created enabled: catmscanner:error:flow
+Trace created enabled: catmscanner:corrupt:flow
+Trace created enabled: clt:error:flow
+Trace created enabled: clt:info:flow
+Trace created enabled: binarydiaginfo:error:flow
+Trace created enabled: binarydiaginfo:error:vrbl
+Trace created enabled: bfc:metaIO:error
+Trace created enabled: bfc:startup:flow
+Trace created enabled: bfc:corruption:error
+Trace created enabled: bfc:vsmap:flow
+Trace created enabled: bfc:disk:flow
+Trace created enabled: bfc:esa:lookup
+Trace created enabled: hrm:flush:flow
+Trace created enabled: hrm:warn:flow
+Trace created enabled: hrm:error:flow
+Trace created enabled: hrm:info:flow
+Trace created enabled: Sched:warn:flow
+Trace created enabled: Sched:error:flow
+Trace created enabled: nvram:info:flow
+Trace created enabled: nvram:error:flow
+Trace created enabled: hrm:vrbl:flow
+Trace created enabled: hrm:warn:flow
+Trace created enabled: hrm:error:flow
+Trace created enabled: hrm:info:flow
+Trace created enabled: J2Manager:vrbl:flow
+Trace created enabled: J2Manager:error:flow
+Trace created enabled: J2Manager:info:flow
+Trace created enabled: J2Manager:test:atomicity
+Trace created enabled: hlbatracker:error:flow
+Trace created enabled: Firmwareupg:vrbl:flow
+Trace created enabled: Firmwareupg:error:flow
+Trace created enabled: bgsched:info:default
+Trace created enabled: bgsched:warn:default
+Trace created enabled: bgsched:error:default
+Trace created enabled: zmdtracker:info:flow
+Trace created enabled: zmdtracker:error:flow
+Trace created enabled: z0it:error:flow
+Trace created enabled: j1:vrbl:journal
+Trace created enabled: j1:vrbl:info
+Trace created enabled: j1:error:flow
+Trace created enabled: usereventlog:error:flow
+Trace created enabled: std:cout:data
+Trace created enabled: topend:info:flow
+Trace created enabled: ssp:error:flow
+Trace created enabled: systemmanager:vrbl:flow
+Trace created enabled: systemmanager:info:flow
+Trace created enabled: systemmanager:error:flow
+Trace created enabled: systemmanager:vrbl:dpm
+Trace created enabled: spmm:vrbl:flow
+Trace created enabled: spmm:error:flow
+Trace created enabled: rm:warn:flow
+Trace created enabled: rm:error:flow
+Trace created enabled: rm:info:flow
+Trace created enabled: perflog:info:default
+Trace created enabled: perflog:warn:default
+Trace created enabled: perflog:error:default
+Trace created enabled: pauser:info:flow
+Trace created enabled: pauser:warn:flow
+Trace created enabled: pauser:error:flow
+Trace created enabled: memorypool:info:flow
+Trace created enabled: memorypool:error:flow
+Trace created enabled: mlfq:info:default
+Trace created enabled: mlfq:warn:default
+Trace created enabled: mlfq:error:default
+Trace created enabled: luninfo:error:flow
+Trace created enabled: j1:error:flow
+Trace created enabled: j1:tagallocate:flow
+Trace created enabled: j1r:vrbl:flow
+Trace created enabled: j1r:warn:flow
+Trace created enabled: j1r:error:flow
+Trace created enabled: j1r:info:flow
+Trace created enabled: j1r:info2:flow
+Trace created enabled: idlemonitor:error:flow
+Trace created enabled: hostappmanager:vrbh:dload
+Trace created enabled: hostappmanager:info:flow
+Trace created enabled: hostappmanager:error:flow
+Trace created enabled: hostappmanager:error:reply
+Trace created enabled: event:vrbl:flow
+Trace created enabled: eventlog:error:flow
+Trace created enabled: epm:error:flow
+Trace created enabled: epm:info:flow
+Trace created enabled: ErrorInjection:error:flow
+Trace created enabled: dud:vrbl:flow
+Trace created enabled: dud:error:flow
+Trace created enabled: powermanager:error:flow
+Trace created enabled: dpm:vrbl:flow
+Trace created enabled: dpm:warn:flow
+Trace created enabled: dpm:error:flow
+Trace created enabled: dpm:info:flow
+Trace created enabled: dm:error:flow
+Trace created enabled: dm:info:all
+Trace created enabled: diaginfo:error:flow
+Trace created enabled: diaginfo:vrbl:flow
+Trace created enabled: diaginfo:vrbm:flow
+Trace created enabled: defragmenter:info:target
+Trace created enabled: defragmenter:error:flow
+Trace created enabled: default:error:flow
+Trace created enabled: diags:vrbl:flow
+FlashConfigData: DemoMode = 0
+CLEAR_CONFIG button: 0
+FlashConfigData: ClearDisk = 0
+2024-09-07,09:51:17.04: Binaries built with ENABLE_BRICK = 0
+2024-09-07,09:51:17.04: Kernel diag handlers : 
+2024-09-07,09:51:17.04: /proc/drobo/disk/show
+2024-09-07,09:51:17.04: /proc/drobo/disk/smart
+2024-09-07,09:51:17.04: /proc/drobo/disk/log
+2024-09-07,09:51:17.04: /proc/drobo/perf/j1
+2024-09-07,09:51:17.04: /proc/drobo/uboot
+2024-09-07,09:51:17.04: /proc/drobo/../kernel/meminfo
+2024-09-07,09:51:17.04: /proc/drobo/../kernel/version
+2024-09-07,09:51:17.04: /proc/drobo/../kernel/bootline
+2024-09-07,09:51:17.04: Kernel diags buffer size = 65536
+2024-09-07,09:51:17.04: Initializing object pools and slabs
+2024-09-07,09:51:17.04: Slab pool <7STLSlabILj12EE> created empty (perCore[0] = 0xce6f7f40; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.06: Slab pool <7STLSlabILj16EE> created empty (perCore[0] = 0xce6f7f80; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.08: Slab pool <7STLSlabILj20EE> created empty (perCore[0] = 0xce6f7fc0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.08: Slab pool <7STLSlabILj24EE> created empty (perCore[0] = 0xce6f8000; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.09: Slab pool <7STLSlabILj28EE> created empty (perCore[0] = 0xce6f8040; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.11: Slab pool <7STLSlabILj36EE> created empty (perCore[0] = 0xce6f8080; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.11: Slab pool <7STLSlabILj40EE> created empty (perCore[0] = 0xce6f80c0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.13: Slab pool <7STLSlabILj44EE> created empty (perCore[0] = 0xce6f8100; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.13: Slab pool <7STLSlabILj48EE> created empty (perCore[0] = 0xce6f8140; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.14: Slab pool <7STLSlabILj56EE> created empty (perCore[0] = 0xce6f8180; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.16: Slab pool <7STLSlabILj64EE> created empty (perCore[0] = 0xce6f81c0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.16: Slab pool <7STLSlabILj68EE> created empty (perCore[0] = 0xce6f8200; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.18: Slab pool <7STLSlabILj72EE> created empty (perCore[0] = 0xce6f8240; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.19: Slab pool <7STLSlabILj100EE> created empty (perCore[0] = 0xce6f8280; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.19: Slab pool <7STLSlabILj272EE> created empty (perCore[0] = 0xce6f82c0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.21: Slab pool <7STLSlabILj284EE> created empty (perCore[0] = 0xce6f8300; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.23: Slab pool <7STLSlabILj288EE> created empty (perCore[0] = 0xce6f8340; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.23: Slab pool <7STLSlabILj296EE> created empty (perCore[0] = 0xce6f8380; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.24: Slab pool <7STLSlabILj304EE> created empty (perCore[0] = 0xce6f83c0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.24: Slab pool <24SlabLightweightSemaphore> created empty (perCore[0] = 0xce6f9ae0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.26: Slab pool <N19ExtendingLockObject11SharedOwnerE> created empty (perCore[0] = 0xce6f84c0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.29: obj pool <12VxWorksMutexIXadL_Z18vxworks_mutex_initEEXadL_Z15vxworks_destroyEEXadL_Z12vxworks_lockEEXadL_Z16vxworks_try_lockEEXadL_Z14vxworks_unlockEEXadL_Z22vxworks_mutex_getownerEEXadL_Z26vxworks_getnumblockedtasksEEE> entries = 3000, baseAddress = 0x00000000
+2024-09-07,09:51:17.34: Slab pool <23SlabReentrantLockObject> created empty (perCore[0] = 0xce6f8600; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.34: Slab pool <16SlabAtomicOpLock> created empty (perCore[0] = 0xce6f8440; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.34: obj pool <12VxWorksMutexIXadL_Z20vxworks_rwmutex_initEEXadL_Z15vxworks_destroyEEXadL_Z13vxworks_wlockEEXadL_Z17vxworks_try_wlockEEXadL_Z14vxworks_unlockEEXadL_Z22vxworks_mutex_getownerEEXadL_Z26vxworks_getnumblockedtasksEEE> entries = 3000, baseAddress = 0x00000000
+2024-09-07,09:51:17.39: Slab pool <N14LockObjectBase17PendingLockObjectE> created empty (perCore[0] = 0xce6f8400; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.41: Slab pool <N10LockObject11SharedOwnerE> created empty (perCore[0] = 0xce6f8480; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.41: Slab pool <N8SlabListIN12SlabListPtrsIN17CacheRangeTracker16CacheRangeObjectEE10PtrWrapperEE9node_typeE> created empty (perCore[0] = 0xce6f9ee0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.41: Slab pool <N8SlabListIN12SlabListPtrsI18CacheTrackerObjectE10PtrWrapperEE9node_typeE> created empty (perCore[0] = 0xce6f9f20; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.41: Slab pool <18CacheTrackerObject> created empty (perCore[0] = 0xce6f9b20; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.43: obj pool <14USBHostRequest> entries = 4000, baseAddress = 0x00000000
+2024-09-07,09:51:17.44: obj pool <16MultiHostRequest> entries = 5000, baseAddress = 0x00000000
+2024-09-07,09:51:17.44: Slab pool <N9DataBlock14DataBlockValueE> created empty (perCore[0] = 0xce6f7f00; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.46: Slab pool <9DataStore> created empty (perCore[0] = 0xce6f9b60; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.46: Slab pool <N8SlabListI9DataBlockE9node_typeE> created empty (perCore[0] = 0xce6f85a0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.48: obj pool <7DiskSGL> entries = 144, baseAddress = 0x00000000
+2024-09-07,09:51:17.49: Slab pool <N11clidTracker4elemE> created empty (perCore[0] = 0xce6f9ba0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.49: Slab pool <9J2subTran> created empty (perCore[0] = 0xce6f9a60; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.51: Slab pool <5J2set> created empty (perCore[0] = 0xce6f9aa0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.51: Slab pool <N4J2io4elemE> created empty (perCore[0] = 0xce6f9be0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.53: Slab pool <N10DataWindow8DataPaneE> created empty (perCore[0] = 0xce6f8560; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.54: obj pool <11MemoryBlock> entries = 300, baseAddress = 0x00000000
+2024-09-07,09:51:17.56: obj pool <15WriteCATEntries> entries = 36, baseAddress = 0x00000000
+2024-09-07,09:51:17.56: Slab pool <11BitmapRange> created empty (perCore[0] = 0xce6f9c60; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.56: Slab pool <15ClusterRunIndex> created empty (perCore[0] = 0xce6f9c20; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.58: Slab pool <N8SlabListIN10Dispatcher16PerCpuWorkerList12THREAD_STATEEE9node_typeE> created empty (perCore[0] = 0xce6f9ea0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.59: Slab pool <N9IOTracker12ExtendedLockE> created empty (perCore[0] = 0xce6f8500; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.59: Slab pool <N9IOTracker20ExtendingLockObjectsE> created empty (perCore[0] = 0xce6f9ca0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.61: Slab pool <N9IOTracker15ioTrackerPoliceE> created empty (perCore[0] = 0xce6f9ce0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.63: Slab pool <N9IOTracker20TransactionIDWrapperE> created empty (perCore[0] = 0xce6f9d20; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.64: Slab pool <16IOTrackerWrapper> created empty (perCore[0] = 0xce6f9d60; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.64: Slab pool <9SlabArrayIP18CacheTrackerObjectLj6EE> created empty (perCore[0] = 0xce6f9da0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.66: Slab pool <7Orderer> created empty (perCore[0] = 0xce6f9e20; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.68: Slab pool <N7Orderer13OrderInstanceE> created empty (perCore[0] = 0xce6f9e60; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:17.68: Slab pool <17SlabPostWriteElem> created empty (perCore[0] = 0xce6f9de0; sizeof(perCore) = 0x00000040
+ClearDisk(final) = 0
+
+fast ticks per us = 25
+2024-09-07,09:51:17.69: Output redirected to stdout & log
+2024-09-07,09:51:17.69: *** Someone is setting 'Blade' to '0' ***
+2024-09-07,09:51:17.71: *** Someone is setting 'Node' to '0' ***
+2024-09-07,09:51:17.71: Console configured	[*.........]
+2024-09-07,09:51:17.74: 
+2024-09-07,09:51:17.74: SHOCKWAVE PLATFORM SOFTWARE BUILD
+2024-09-07,09:51:17.74: 
+2024-09-07,09:51:17.74: Build Date/Time: Apr 25 2022,02:09:30
+2024-09-07,09:51:17.74: Version Number: 8.126.117497(4.3.1) NODEBUG BUILD (GCC) (Marvell Sheeva 88SV584x, Board= Shockwave 1.0 ARMARCHV7 LE core)
+2024-09-07,09:51:17.74: 
+2024-09-07,09:51:17.74: LABMODE is DISABLED
+2024-09-07,09:51:17.76: 
+2024-09-07,09:51:17.76: Enabled board features:
+2024-09-07,09:51:17.76: -----------------------
+2024-09-07,09:51:17.76: Transport fathpath code ENABLED
+2024-09-07,09:51:17.76: Diagnostics log code ENABLED
+2024-09-07,09:51:17.78: TDFeaturelib code ENABLED
+2024-09-07,09:51:17.78: Flash image code ENABLED
+2024-09-07,09:51:17.78: Disk presence detect ENABLED
+2024-09-07,09:51:17.79: PMU ENABLED
+2024-09-07,09:51:17.79: LX Core ENABLED
+2024-09-07,09:51:17.79: RealTimeClock ENABLED
+2024-09-07,09:51:17.79: MV78X00 CPU ENABLED
+2024-09-07,09:51:17.79: Number of vxWorks cores is 1
+2024-09-07,09:51:17.81: Shutdown LED ENABLED
+2024-09-07,09:51:17.81: LED dimming ENABLED
+2024-09-07,09:51:17.81: Max drives supported : 6
+2024-09-07,09:51:17.81: 
+2024-09-07,09:51:17.83: Features enabled in this build:
+2024-09-07,09:51:17.83: -------------------------------
+2024-09-07,09:51:17.83: Clear disk on reboot in demomode is ENABLED
+2024-09-07,09:51:17.84: Cluster Scavenger feature ENABLED
+2024-09-07,09:51:17.84: Striping feature ENABLED
+2024-09-07,09:51:17.84: Async ClusterManager bitmap parsing feature ENABLED
+2024-09-07,09:51:17.86: Extending lock support feature ENABLED
+2024-09-07,09:51:17.86: Diags bypass locks feature is ENABLED
+2024-09-07,09:51:17.86: J2 dual buffer feature ENABLED
+2024-09-07,09:51:17.86: J2 parallel spill feature is ENABLED
+2024-09-07,09:51:17.88: J1 replay tagging is ENABLED
+2024-09-07,09:51:17.88: HRM dropping of HLBAT locks is ENABLED
+2024-09-07,09:51:17.88: ErrorInjection is ENABLED
+2024-09-07,09:51:17.89: RTP Heap usage tripwire set at 0x08000000 bytes
+2024-09-07,09:51:17.89: Write journal support ENABLED with 16 writer threads and 16 reader threads
+2024-09-07,09:51:17.91: WRITESAME0/UNMAP support is ENABLED
+2024-09-07,09:51:17.91: Readahead support enabled with support for 10 streams
+2024-09-07,09:51:17.91: Exclusive reliance on uber-readahead is ENABLED
+2024-09-07,09:51:17.93: System standby is ENABLED
+2024-09-07,09:51:17.93: Event log recording ENABLED
+2024-09-07,09:51:17.93: SMART monitoring ENABLED
+2024-09-07,09:51:17.93: Data Scrubber scrubbing METADATA and USERDATA
+2024-09-07,09:51:17.94: Calendar Server ENABLED
+2024-09-07,09:51:17.94: PSRAM battery power off in standby is ENABLED
+2024-09-07,09:51:17.94: On-Proc monitor is ENABLED
+2024-09-07,09:51:17.96: Read Prioritization queuing is ENABLED
+2024-09-07,09:51:17.96: Multi I/O issue transport is ENABLED
+2024-09-07,09:51:17.96: Use of Zone Patching is ENABLED
+2024-09-07,09:51:17.98: Use of DRStripe relayout readahead is ENABLED
+2024-09-07,09:51:17.98: Use of fast Mirrored Zone reads is ENABLED
+2024-09-07,09:51:17.98: Write coalescing min request set to 2304KiB
+2024-09-07,09:51:18.00: Reboot after LUN change is ENABLED
+2024-09-07,09:51:18.00: ClusterManager multiple bitmap segments are ENABLED
+2024-09-07,09:51:18.01: Defragmenter is ENABLED
+2024-09-07,09:51:18.01: CATM Scanner is ENABLED
+2024-09-07,09:51:18.01: Use of MStripeX and M3StripeX Zones is ENABLED
+2024-09-07,09:51:18.01: Ordered lock pending queues are ENABLED
+2024-09-07,09:51:18.03: Dynamic WorkerThread priorities are ENABLED
+2024-09-07,09:51:18.03: LockObject based priority inheritance is ENABLED
+2024-09-07,09:51:18.03: CRO splitting is ENABLED
+2024-09-07,09:51:18.04: Bypass of CATM lock is ENABLED
+2024-09-07,09:51:18.04: Hold lock on SyncOnCRO is ENABLED
+2024-09-07,09:51:18.04: Stripe alignment of writes is ENABLED
+2024-09-07,09:51:18.06: Aggressive background threads ENABLED
+2024-09-07,09:51:18.06: Tiering is ENABLED
+2024-09-07,09:51:18.06: ZMDT snapshotting is ENABLED
+2024-09-07,09:51:18.06: BFC is ENABLED
+2024-09-07,09:51:18.08: Aggressive BFC population is ENABLED
+2024-09-07,09:51:18.08: CONSUMER platform build
+2024-09-07,09:51:18.08: Write-worker interlock is ENABLED
+2024-09-07,09:51:18.09: 4KiB alignment is ENABLED without assertions
+2024-09-07,09:51:18.09: User event log is ENABLED
+2024-09-07,09:51:18.09: 
+2024-09-07,09:51:18.09: Features disabled in this build:
+2024-09-07,09:51:18.11: --------------------------------
+2024-09-07,09:51:18.11: Checked features are disabled
+2024-09-07,09:51:18.11: Custom Windview events disabled
+2024-09-07,09:51:18.13: Reduced Region Size feature disabled
+2024-09-07,09:51:18.13: J1 disk flushing feature disabled
+2024-09-07,09:51:18.13: Reduced Thresholds feature disabled
+2024-09-07,09:51:18.13: Stats Gathering feature disabled
+2024-09-07,09:51:18.14: Capacity Console Display feature disabled
+2024-09-07,09:51:18.14: Read-after-write verify feature disabled
+2024-09-07,09:51:18.14: Verify redundancy after writes feature disabled
+2024-09-07,09:51:18.16: Always Zero Init new Zones feature disabled
+2024-09-07,09:51:18.16: Lock heirarchy enforcement feature disabled
+2024-09-07,09:51:18.18: One I/O at a time feature is disabled
+2024-09-07,09:51:18.18: J2 journal pass through mode is disabled
+2024-09-07,09:51:18.18: J2 journal copy to DRAM is disabled
+2024-09-07,09:51:18.19: J2 journal mirroring to DRAM is disabled
+2024-09-07,09:51:18.19: ZoneManager MirrorOnly Zone pool is disabled
+2024-09-07,09:51:18.19: ZoneManager prefer Mirrored Zones is disabled
+2024-09-07,09:51:18.21: SMART testing disabled
+2024-09-07,09:51:18.21: Auto format LUNs as FAT32 disabled
+2024-09-07,09:51:18.21: Spin on bad J2 signature is disabled
+2024-09-07,09:51:18.23: Scheduler watchdog is disabled
+2024-09-07,09:51:18.23: Scheduler watchdog monitor is disabled
+2024-09-07,09:51:18.23: Lock duration monitor is disabled
+2024-09-07,09:51:18.23: ReadAhead ZM queuing is disabled
+2024-09-07,09:51:18.24: ClientRequest diags contexts are disabled
+2024-09-07,09:51:18.24: Use of Dual Disk Redundancy by default is disabled
+2024-09-07,09:51:18.26: Prefer diagonal parity for recovery is disabled
+2024-09-07,09:51:18.26: Use of small Regions for Demo Mode is disabled
+2024-09-07,09:51:18.26: Automatic LUN management is disabled
+2024-09-07,09:51:18.28: Backup LUN management is disabled
+2024-09-07,09:51:18.28: Physical tiering is disabled
+2024-09-07,09:51:18.28: Buffer marking is disabled
+2024-09-07,09:51:18.28: Buffer mark checking is disabled
+2024-09-07,09:51:18.29: Prefer DDR metadata is disabled
+2024-09-07,09:51:18.29: Packed on-disk zone table entry is disabled
+2024-09-07,09:51:18.29: 
+2024-09-07,09:51:18.31: After signals	[.*........]
+Flash Configuration Values
+
+leddimminglevel: 1
+
+2024-09-07,09:51:18.34:  ====%%%%==== FW-Download: Helper Thread Created!!  Asking it to check CRC & fixup System Images ... 
+2024-09-07,09:51:18.39: Debug init	[..*.......]
+2024-09-07,09:51:18.41: [iRunesa] Calling sdOpen() on shared data region /UncachedPool
+2024-09-07,09:51:18.43: [iRunesa] sdOpen() on shared data region /UncachedPool returned 529932125; *pVirtAddress=0xd0b00000
+2024-09-07,09:51:18.43: [iRunesa] sdInfoGet() on shared data region /UncachedPool returned
+2024-09-07,09:51:18.43: Added shared data region /UncachedPool to core dump mem filter : 0xd0b00000 length 0x00e1f000
+2024-09-07,09:51:18.43: obj pool <19MemoryBlockUncached> entries = 450, baseAddress = 0xd0b00000
+Creating MemoryBlockUncached pool at baseAddress d0b00000 to d191e100
+2024-09-07,09:51:18.79: Number of CRO's:204800
+2024-09-07,09:51:18.79: [iRunesa] Calling sdOpen() on shared data region /crobuffer
+2024-09-07,09:51:18.81: [iRunesa] sdOpen() on shared data region /crobuffer returned 529997662; *pVirtAddress=0xc2e00000
+2024-09-07,09:51:18.81: [iRunesa] sdInfoGet() on shared data region /crobuffer returned
+2024-09-07,09:51:18.81: Added shared data region /crobuffer to core dump mem filter : 0xc2e00000 length 0x03200000
+2024-09-07,09:51:18.81: obj pool <N17CacheRangeTracker16CacheRangeObjectE> entries = 204800, baseAddress = 0xc2e00000
+2024-09-07,09:51:18.96: [iRunesa] Calling sdOpen() on shared data region /SHJ1
+2024-09-07,09:51:19.23: [iRunesa] sdOpen() on shared data region /SHJ1 returned 530063199; *pVirtAddress=0xb6000000
+2024-09-07,09:51:19.23: [iRunesa] sdInfoGet() on shared data region /SHJ1 returned
+2024-09-07,09:51:19.23: Added shared data region /SHJ1 to core dump mem filter : 0xb6000000 length 0x0ce00000
+SHJ1 @ 0xb6000000
+2024-09-07,09:51:19.23: [iRunesa] Calling sdOpen() on shared data region /SHMQ
+2024-09-07,09:51:19.24: [iRunesa] sdOpen() on shared data region /SHMQ returned 530128736; *pVirtAddress=0xfef00000
+2024-09-07,09:51:19.24: [iRunesa] sdInfoGet() on shared data region /SHMQ returned
+2024-09-07,09:51:19.24: Added shared data region /SHMQ to core dump mem filter : 0xfef00000 length 0x00200000
+SHMQ @ 0xfef00000
+2024-09-07,09:51:19.26: [iRunesa] Calling sdOpen() on shared data region /SHLX
+2024-09-07,09:51:19.26: [iRunesa] sdOpen() on shared data region /SHLX returned 530194273; *pVirtAddress=0xff100000
+2024-09-07,09:51:19.28: [iRunesa] sdInfoGet() on shared data region /SHLX returned
+2024-09-07,09:51:19.28: Added shared data region /SHLX to core dump mem filter : 0xff100000 length 0x00200000
+SHLX @ 0xff100000
+2024-09-07,09:51:19.29: [iRunesa] Calling sdOpen() on shared data region /SHVX
+2024-09-07,09:51:19.29: [iRunesa] sdOpen() on shared data region /SHVX returned 530259810; *pVirtAddress=0xff300000
+2024-09-07,09:51:19.31: [iRunesa] sdInfoGet() on shared data region /SHVX returned
+2024-09-07,09:51:19.31: Added shared data region /SHVX to core dump mem filter : 0xff300000 length 0x00200000
+SHVX @ 0xff300000
+2024-09-07,09:51:19.33: Idle loop for core 0 bound; physical CPU ID 1
+2024-09-07,09:51:22.73: Could not Open File "/bd0/LXFS.hdr".  May be missing?
+2024-09-07,09:51:26.33: CPU 0 reports a loop rate of 583750000
+2024-09-07,09:51:26.33: IdleMonitor reports a total loop rate of 583750000 loops per second
+2024-09-07,09:51:26.34: IdleMonitor Initialize passed	[...*......]
+2024-09-07,09:51:26.36: [iRunesa] Calling sdOpen() on shared data region /usbSgList
+2024-09-07,09:51:26.36: [iRunesa] sdOpen() on shared data region /usbSgList returned 534585252; *pVirtAddress=0xf4100000
+2024-09-07,09:51:26.36: [iRunesa] sdInfoGet() on shared data region /usbSgList returned
+2024-09-07,09:51:26.36: Added shared data region /usbSgList to core dump mem filter : 0xf4100000 length 0x00002000
+2024-09-07,09:51:26.36: [iRunesa] Calling sdOpen() on shared data region /usbCmdResp
+2024-09-07,09:51:26.36: [iRunesa] sdOpen() on shared data region /usbCmdResp returned 534650789; *pVirtAddress=0xf4102000
+2024-09-07,09:51:26.38: [iRunesa] sdInfoGet() on shared data region /usbCmdResp returned
+2024-09-07,09:51:26.38: Added shared data region /usbCmdResp to core dump mem filter : 0xf4102000 length 0x00004000
+HibernateSc called ...with 3 
+2024-09-07,09:51:26.49: ELM: Sat Sep 07 09:51:26 2024: 
+2024-09-07,09:51:26.49: SYSTEM BOOTING:
+2024-09-07,09:51:26.49: ELM: Sat Sep 07 09:51:26 2024: ELM: Boot 5N DRB134201A01182 Flags: 0xe0 bat OFF HIB OFF AMIT 'o' ver: 8.126.117497(4.3.1)
+2024-09-07,09:51:26.49: EventLogManager Initialize passed	[....*.....]
+2024-09-07,09:51:26.51: UserEventLogManager Initialize passed
+2024-09-07,09:51:26.51: ELM: Sat Sep 07 09:51:26 2024: RebootReason: 20240907 09:49 Power switch shutdown request completed
+2024-09-07,09:51:26.61: ELM: Sat Sep 07 09:51:26 2024: 100:VERSION="4.3.1"
+2024-09-07,09:51:26.66: SM: PMU current version = 1.000.00078 desired version = 1.000.00078
+2024-09-07,09:51:26.86: SystemStatusPool.cpp:89 SystemStatusPool: Init compleat
+2024-09-07,09:51:26.91: [iRunesa] Calling sdOpen() on shared data region /nvramDRAMSim
+2024-09-07,09:51:26.91: [iRunesa] sdOpen() on shared data region /nvramDRAMSim returned 535830455; *pVirtAddress=0xf410a000
+2024-09-07,09:51:26.91: [iRunesa] sdInfoGet() on shared data region /nvramDRAMSim returned
+2024-09-07,09:51:26.91: Added shared data region /nvramDRAMSim to core dump mem filter : 0xf410a000 length 0x00100000
+2024-09-07,09:51:26.91: [iRunesa] Calling sdOpen() on shared data region /nvramPSRAM
+2024-09-07,09:51:26.93: [iRunesa] sdOpen() on shared data region /nvramPSRAM returned 535895992; *pVirtAddress=0xd0100000
+2024-09-07,09:51:26.93: [iRunesa] sdInfoGet() on shared data region /nvramPSRAM returned
+2024-09-07,09:51:26.93: Added shared data region /nvramPSRAM to core dump mem filter : 0xd0100000 length 0x00a00000
+2024-09-07,09:51:27.01: nvram.cpp:187 NVRAM was wiped, initializing region 0
+2024-09-07,09:51:27.71: nvram.cpp:187 NVRAM was wiped, initializing region 1
+2024-09-07,09:51:27.71: NVRAM Initialize passed	[.....*....]
+2024-09-07,09:51:27.73: [iRunesa] Calling sdOpen() on shared data region /ZMDT
+2024-09-07,09:51:27.78: [iRunesa] sdOpen() on shared data region /ZMDT returned 536223677; *pVirtAddress=0xc6000000
+2024-09-07,09:51:27.78: [iRunesa] sdInfoGet() on shared data region /ZMDT returned
+2024-09-07,09:51:27.78: Added shared data region /ZMDT to core dump mem filter : 0xc6000000 length 0x08000000
+2024-09-07,09:51:27.88: [iRunesa] Calling sdOpen() on shared data region /readbuffer
+2024-09-07,09:51:28.08: [iRunesa] sdOpen() on shared data region /readbuffer returned 536354751; *pVirtAddress=0xf4600000
+2024-09-07,09:51:28.08: [iRunesa] sdInfoGet() on shared data region /readbuffer returned
+2024-09-07,09:51:28.08: Added shared data region /readbuffer to core dump mem filter : 0xf4600000 length 0x0a100000
+2024-09-07,09:51:28.09: [iRunesa] Calling sdOpen() on shared data region /readbuffer
+2024-09-07,09:51:28.13: [iRunesa] sdOpen() on shared data region /readbuffer returned 537141195; *pVirtAddress=0xf4600000
+2024-09-07,09:51:28.13: [iRunesa] sdInfoGet() on shared data region /readbuffer returned
+2024-09-07,09:51:28.13: Added shared data region /readbuffer to core dump mem filter : 0xf4600000 length 0x0a100000
+2024-09-07,09:51:28.13: Cache init complete	[......*...]
+2024-09-07,09:51:28.14: [iRunesa] Calling sdOpen() on shared data region /usbCmdResp
+2024-09-07,09:51:28.14: [iRunesa] sdOpen() on shared data region /usbCmdResp returned 559948008; *pVirtAddress=0xf4102000
+2024-09-07,09:51:28.14: [iRunesa] sdInfoGet() on shared data region /usbCmdResp returned
+2024-09-07,09:51:28.14: Added shared data region /usbCmdResp to core dump mem filter : 0xf4102000 length 0x00004000
+2024-09-07,09:51:28.14: [iRunesa] Calling sdOpen() on shared data region /resRel
+2024-09-07,09:51:28.14: [iRunesa] sdOpen() on shared data region /resRel returned 560013545; *pVirtAddress=0xf4106000
+2024-09-07,09:51:28.16: [iRunesa] sdInfoGet() on shared data region /resRel returned
+2024-09-07,09:51:28.18: Added shared data region /resRel to core dump mem filter : 0xf4106000 length 0x00002000
+2024-09-07,09:51:28.18: [iRunesa] Calling sdOpen() on shared data region /SGLD
+2024-09-07,09:51:28.19: [iRunesa] sdOpen() on shared data region /SGLD returned 560079082; *pVirtAddress=0xf4213000
+2024-09-07,09:51:28.19: [iRunesa] sdInfoGet() on shared data region /SGLD returned
+2024-09-07,09:51:28.21: Added shared data region /SGLD to core dump mem filter : 0xf4213000 length 0x00100000
+2024-09-07,09:51:28.21: HRM:Multi: found 167 icore SGLs
+2024-09-07,09:51:28.23: [iRunesa] Calling sdOpen() on shared data region /SHJ1
+2024-09-07,09:51:28.26: [iRunesa] sdOpen() on shared data region /SHJ1 returned 560144619; *pVirtAddress=0xb6000000
+2024-09-07,09:51:28.26: [iRunesa] sdInfoGet() on shared data region /SHJ1 returned
+2024-09-07,09:51:28.26: Added shared data region /SHJ1 to core dump mem filter : 0xb6000000 length 0x0ce00000
+2024-09-07,09:51:28.26: [iRunesa] Calling sdOpen() on shared data region /readbuffer
+2024-09-07,09:51:28.29: [iRunesa] sdOpen() on shared data region /readbuffer returned 560210156; *pVirtAddress=0xf4600000
+2024-09-07,09:51:28.29: [iRunesa] sdInfoGet() on shared data region /readbuffer returned
+2024-09-07,09:51:28.29: Added shared data region /readbuffer to core dump mem filter : 0xf4600000 length 0x0a100000
+2024-09-07,09:51:28.33: HRManager Initialize passed	[.......*..]
+2024-09-07,09:51:28.34: TopEnd Initialize passed	[........*.]
+2024-09-07,09:51:28.38: Dispatcher Initialize passed	[.........*]
+2024-09-07,09:51:28.39: J2 is in ASYNCHRONOUS I/O MODE
+GetBuffer for 0x10011001
+GetBuffer: base region address 0xd0100000 offset of partition 0x00000040
+GetBuffer 0xd0100040
+2024-09-07,09:51:28.39: J2Manager::initialize: locating j2soft at 0xd0100040
+2024-09-07,09:51:28.39: J2::initialize: J2 signature missing initialising NVRAM for 6 disks.
+2024-09-07,09:51:28.39: ELM: Sat Sep 07 09:51:28 2024: J2::initialize: signature Read from NVRAM: 0x55555555 signature expected: 0x4a323130 [CONTROLLED PSRAM WIPE]
+2024-09-07,09:51:28.54: J2::Init: NVRAM quick test PASSED on journal 0
+2024-09-07,09:51:28.54: J2Manager::initialize: initialised disk 0 with journalette at 0xd0100440, next at 0xd02aad40
+2024-09-07,09:51:28.68: J2::Init: NVRAM quick test PASSED on journal 1
+2024-09-07,09:51:28.68: J2Manager::initialize: initialised disk 1 with journalette at 0xd02aad40, next at 0xd0455640
+2024-09-07,09:51:28.86: J2::Init: NVRAM quick test PASSED on journal 2
+2024-09-07,09:51:28.86: J2Manager::initialize: initialised disk 2 with journalette at 0xd0455640, next at 0xd05fff40
+2024-09-07,09:51:29.00: J2::Init: NVRAM quick test PASSED on journal 3
+2024-09-07,09:51:29.00: J2Manager::initialize: initialised disk 3 with journalette at 0xd05fff40, next at 0xd07aa840
+2024-09-07,09:51:29.13: J2::Init: NVRAM quick test PASSED on journal 4
+2024-09-07,09:51:29.13: J2Manager::initialize: initialised disk 4 with journalette at 0xd07aa840, next at 0xd0955140
+2024-09-07,09:51:29.28: J2::Init: NVRAM quick test PASSED on journal 5
+2024-09-07,09:51:29.28: J2Manager::initialize: initialised disk 5 with journalette at 0xd0955140, next at 0xd0affa40
+2024-09-07,09:51:29.28: J2 Initialize passed	[*........*]
+2024-09-07,09:51:29.29: EPM Initialize passed	[.*.......*]
+2024-09-07,09:51:29.31: Driver "/disk" opened OK with handle 8
+2024-09-07,09:51:29.31: Disk Interface Capabilities:
+2024-09-07,09:51:29.31: 	Number of Slots: 6
+2024-09-07,09:51:29.31: 	Capabilities bitmap: 0x0000000000000000
+2024-09-07,09:51:29.31: 	Max SGL length: 128
+2024-09-07,09:51:29.31: 	Default timeout in seconds: 28
+SetupHotPlug
+mvCheckHotPlug: Dropping pre-enumeration disk insert event for drive 5
+mvCheckHotPlug: Msg Rcvd; Adapter 20326244 Drive 20326046 Event 9 
+2024-09-07,09:51:29.51: [tHotPlug] MainLoop: mvCheckHotPlug() returned; eventID=9; adapterID=20326244; driveID=20326046
+2024-09-07,09:51:29.51: DiskManager Initialize passed	[..*......*]
+2024-09-07,09:51:29.53: DiskPackManager Initialize passed	[...*.....*]
+2024-09-07,09:51:29.54: RegionManager Initialize passed	[....*....*]
+2024-09-07,09:51:29.56: ZoneManager Initialize passed	[.....*...*]
+2024-09-07,09:51:29.59: LayoutManager Initialize passed	[......*..*]
+2024-09-07,09:51:29.61: Zone0InfoTable Initialize passed	[.......*.*]
+2024-09-07,09:51:29.66: CAL::Initialize: read wall clock of Sat Sep  7 09:51:29 2024
+2024-09-07,09:51:29.66: Calendar Server Initialize passed	[........**]
+2024-09-07,09:51:29.68: Reset state for ClusterPool BULK
+2024-09-07,09:51:29.68: Reset state for ClusterPool TRANS
+2024-09-07,09:51:29.68: ClusterManager Initialize passed	[*.......**]
+2024-09-07,09:51:29.69: CatManager Initialize passed	[.*......**]
+2024-09-07,09:51:29.71: DiskUtilizationDaemon Initialize passed	[..*.....**]
+2024-09-07,09:51:29.74: J1tag Initialize passed	[...*....**]
+GetBuffer for 0x10012001
+GetBuffer: base region address 0xf410a000 offset of partition 0x00000040
+GetBuffer 0xf410a040
+2024-09-07,09:51:29.76: Writejournal Initialize passed	[....*...**]
+2024-09-07,09:51:29.78: [iRunesa] Calling sdOpen() on shared data region /mgmtpool
+2024-09-07,09:51:29.78: [iRunesa] sdOpen() on shared data region /mgmtpool returned 598680348; *pVirtAddress=0xf420b000
+2024-09-07,09:51:29.78: [iRunesa] sdInfoGet() on shared data region /mgmtpool returned
+2024-09-07,09:51:29.78: Added shared data region /mgmtpool to core dump mem filter : 0xf420b000 length 0x00008000
+2024-09-07,09:51:29.78: Host App Manager Initialize passed	[.....*..**]
+2024-09-07,09:51:29.79: DeadlockWatchdog Initialize passed	[......*.**]
+2024-09-07,09:51:29.83: DataScrubber Initialize passed	[.......***]
+2024-09-07,09:51:29.84: tDefrag thread created
+2024-09-07,09:51:29.84: tCATMScan thread created
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.84: HLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.86: HLBAT::cachePrefillThread: startedHLBAT::cachePrefillThread: startedHLBAT::cachePrefillThread: started
+2024-09-07,09:51:29.86: 
+2024-09-07,09:51:29.86: 
+2024-09-07,09:51:29.86: Slab pool <Created relayout thread number Created relayout thread number Created relayout thread number Created relayout thread number N3BFCI19BFCProductionParamsE14RangeListEntryINS1_11VirtualAddrEEE0123> created empty (perCore[0] = 
+2024-09-07,09:51:29.89: 
+2024-09-07,09:51:29.89: 
+2024-09-07,09:51:29.89: 
+2024-09-07,09:51:29.89: 0xce72c4c0; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:29.91: Slab pool <N3BFCI19BFCProductionParamsE14RangeListEntryINS1_12PhysicalAddrEEE> created empty (perCore[0] = 0xce72c500; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:29.91: Slab pool <N3BFCI19BFCProductionParamsE14RangeListEntryINS1_10RegionAddrEEE> created empty (perCore[0] = 0xce72c540; sizeof(perCore) = 0x00000040
+2024-09-07,09:51:29.94: disabling event handling	[*......***]
+2024-09-07,09:51:29.96: DiskManager LoadDiskPack called
+Number of adapters 3
+Number of drives 6
+Adapter 0 has 2 channels
+Adapter 0 channel 0 = /sata00
+Adapter 0 channel 1 = /sata01
+Adapter 1 has 2 channels
+Adapter 1 channel 0 = /sata02
+Adapter 1 channel 1 = /sata03
+Adapter 2 has 2 channels
+Adapter 2 channel 0 = /sata04
+Adapter 2 channel 1 = /sata05
+2024-09-07,09:51:29.98: DM::UpdateMap
+getDrivesPresentBitmap() drivemap = 0x20 number_of_drives = 1
+2024-09-07,09:51:29.98: [iRunesa] DM::UpdateMap phys drive map now 0x20 (1 disks)
+2024-09-07,09:51:30.00: [iRunesa] LoadDiskPack: slot 5's initial insertion sequence number is 2
+2024-09-07,09:51:30.00: [iRunesa] SetLastInsertSeqno: setting slot 5's last insertion sequence number to 2
+DO::Initialize 5
+DO::SetupDiskQueue
+targetDrive: OpenDrive 5: devname = /sata05
+Opened drive 5, devname = '/sata05', Handle = 11
+2024-09-07,09:51:30.01: [iRunesa] Acknowledging slot 5's insertion sequence number of 2
+[iRunesa] 2024-09-07 09:51:30: diskSetInsertionResponse: RTP updated insertion response number to 2 on slot 5 (last device insertion sequence number 2)
+ResetDrive 5
+Drive 5 features: setSupported=0x0000, setsSupported=0x0000, featureExtension=0x0000
+  featureEnabled85=0x0000, featureEnabled86=0x0000, featureDefault=0x0000
+  AAM is disabled
+2024-09-07,09:51:30.06: Drive '5' Model '        Samsung SSD 860 SATA            ' Rev 'RVT41B6Q' Serial 'S41MNB0K302195T     '
+2024-09-07,09:51:30.06: Number bytes per native sector = 512; number of native sectors = 488397168
+2024-09-07,09:51:30.08: J2Manager::startSoft: disk 5=>[S41MNB0K302195T SamsungSSD860SATA RVT41B6Q]
+2024-09-07,09:51:30.08: DiskManager LoadDiskPack passed
+2024-09-07,09:51:30.09: enabling event handling	[.*.....***]
+2024-09-07,09:51:30.11: CAL::registerAlarm: added
+2024-09-07,09:51:30.11: 	startTime	:Sat Sep  7 09:51:30 2024
+2024-09-07,09:51:30.11: 	expiryTime	:Sat Sep  7 10:01:30 2024
+2024-09-07,09:51:30.11: 	deliveryTime	:Thu Jan  1 00:00:00 1970
+2024-09-07,09:51:30.11: 	duration	:10Mins
+2024-09-07,09:51:30.11: 	remaining	:10Mins
+2024-09-07,09:51:30.13: 	source		:0x534d4c44 [DLMS]
+2024-09-07,09:51:30.13: 	type		:ONE SHOT SINGLE BOOT
+2024-09-07,09:51:30.13: CAL::registerAlarm: added
+2024-09-07,09:51:30.14: 	startTime	:Sat Sep  7 09:51:30 2024
+2024-09-07,09:51:30.14: 	expiryTime	:Sat Sep  7 10:01:30 2024
+2024-09-07,09:51:30.14: 	deliveryTime	:Thu Jan  1 00:00:00 1970
+2024-09-07,09:51:30.16: 	duration	:10Mins
+2024-09-07,09:51:30.16: 	remaining	:10Mins
+2024-09-07,09:51:30.16: 	source		:0x50494e48 [HNIP]
+2024-09-07,09:51:30.16: 	type		:ONE SHOT SINGLE BOOT
+2024-09-07,09:51:30.18: DLBAT flushed	[..*....***]
+2024-09-07,09:51:30.19: DPM::discoverDis: DIS ranges are 0x0-0x80/0xe8ddc00-0xe8ddc80/0x1d1c58f0-0x1d1c5970
+2024-09-07,09:51:30.34: DPM: Disk 5 seek time average = 295us
+2024-09-07,09:51:30.34: DPM::isDiskTransactional: seekTime = 295, threshold = 1000
+2024-09-07,09:51:30.34: discoverDis: disk in slot 5 is still transactional and rotatingMedia = false
+2024-09-07,09:51:30.34: DPM::discoverDis: slot 5 is 0x1d1c5970 sectors (232.88GiB) FAST-DISK HARD-CACHE-DISK
+2024-09-07,09:51:30.34: 	=> Setting DIS LBAs to 0x0/0xe8ddc00/0x1d1c58f0
+2024-09-07,09:51:30.34: 	=> PackId = 0x176d84a2374dab75/0x46 [LD #4] layout = 2/18
+2024-09-07,09:51:30.34: DIS discovery complete	[...*...***]
+2024-09-07,09:51:30.36: Candidate pack chosen for load	[....*..***]
+2024-09-07,09:51:30.38: DPM::understandLayout: disk pack layout 2/18 is UNDERSTOOD
+2024-09-07,09:51:30.38: RegionManager LoadDiskPackReadOnly called
+2024-09-07,09:51:30.38: *** Someone is setting 'RegionSize' to '44728320' ***
+2024-09-07,09:51:30.38: RM::LoadDiskPack: Logical Disk: 4 Total Regions: 5587 Free Regions: 0 Padding: 64 Version: 8
+2024-09-07,09:51:30.38: RM::LoadDiskPack: DiskPack has inter-Region recovery space ENABLED; generation number: 88228
+2024-09-07,09:51:30.39: RegionManager LoadDiskPackReadOnly passed
+2024-09-07,09:51:30.39: ZoneManager LoadDiskPackReadOnly called
+2024-09-07,09:51:30.41: ZoneTable read-only status is true
+2024-09-07,09:51:30.41: LoadZoneTable: got Primary location (5:30763)
+2024-09-07,09:51:30.41: LoadZoneTable: got Secondary location (2:30215)
+2024-09-07,09:51:30.43: LoadZoneTable: got Tertiary location (1:29026)
+2024-09-07,09:51:30.43: CacheManager.cpp:4564 LockAndLookupRange: LookupRange failed (StatusCode::DiskNotPresent) - unlocking
+2024-09-07,09:51:30.44: ZoneTable.cpp:2045 Error during cache lookup of ZIS - StatusCode::DiskNotPresent
+2024-09-07,09:51:30.44: ZoneTable.cpp:3355 PrimaryZIS generation unavailable - StatusCode::DiskNotPresent
+2024-09-07,09:51:30.46: LoadZoneTable: Primary generation number is 0
+2024-09-07,09:51:30.46: CacheManager.cpp:4564 LockAndLookupRange: LookupRange failed (StatusCode::DiskNotPresent) - unlocking
+2024-09-07,09:51:30.48: ZoneTable.cpp:2045 Error during cache lookup of ZIS - StatusCode::DiskNotPresent
+2024-09-07,09:51:30.48: ZoneTable.cpp:3368 SecondaryZIS generation unavailable - StatusCode::DiskNotPresent
+2024-09-07,09:51:30.49: LoadZoneTable: Secondary generation number is 0
+2024-09-07,09:51:30.49: CacheManager.cpp:4564 LockAndLookupRange: LookupRange failed (StatusCode::DiskNotPresent) - unlocking
+2024-09-07,09:51:30.51: ZoneTable.cpp:2045 Error during cache lookup of ZIS - StatusCode::DiskNotPresent
+2024-09-07,09:51:30.51: ZoneTable.cpp:3381 TertiaryZIS generation unavailable - StatusCode::DiskNotPresent
+2024-09-07,09:51:30.53: LoadZoneTable: Tertiary generation number is 0
+2024-09-07,09:51:30.53: ZoneTable.cpp:3391 No copy of the ZIS produced a good generation number
+2024-09-07,09:51:30.54: ZoneManager LoadDiskPackReadOnly failed
+2024-09-07,09:51:30.54: ELM: Sat Sep 07 09:51:30 2024: DPM::packViable: READ ONLY load failed, pack NOT viable.
+2024-09-07,09:51:30.59: ELM: Sat Sep 07 09:51:30 2024: DPM::doColdStart: NO LOADABLE DISK PACK FOUND
+2024-09-07,09:51:30.63: Canceling SM boot alarm
+2024-09-07,09:51:30.63: Notifying SPMM of system initialization
+IoSc: state = 0, serial = 0x0
+Interfaces enabled from the RTP ... bringing up No Interface first ...
+iSCSI ENABLED
+Interface ENABLED via syscall
+2024-09-07,09:51:30.63: Load failure, clearing LEDs
+[icCmd] 2024-09-07 09:51:30: interCoreGeneralCommThread: iSCSI stack UP message received
+[icCmd] 2024-09-07 09:51:30: ACTIVATING iSCSI INTERFACE WITH LUN&INTERFACES
+[icCmd] 2024-09-07 09:51:30: interfaceMakeActive: RTP up
+interfaceMakeActive called with int: iSCSI, active_int = No Interface
+Sending stack UP state up to the RTP.
+
+iSCSI interface is ENABLED
+!!! NO active J1 manager recorded !!!
+rtp_interface_status = 1 rtp_interface_down_sent = 2024-09-07,09:51:30.64: DISK PACK FAILED TO LOAD! USB IS UP BUT YOU CAN'T WRITE UNTIL PROBLEMS RECTIFIED!
+0 first_make_active = 1 reset_count = 0
+takeDownOtherInterfaces:
+Interface iSCSI state is: ENABLED
+Setting active_interface to iSCSI
+[icCmd] 2024-09-07 09:51:30: iSCSIMSChangeState: Called. New State: 2
+iSCSI ACTIVE
+2024-09-07,09:51:30.64: [USBtxShim] rxCmd: interface stack state command: flags 0x00000048; interface number 4; old state 1
+2024-09-07,09:51:30.68: USBHostRequest::rxCmd: iSCSI Stack Connected
+2024-09-07,09:51:30.69: [USBtxShim] transportUpdate: updating stack state for interface iSCSI from 1 to 0
+2024-09-07,09:51:36.68: LoadAbubs lun 0
+2024-09-07,09:52:27.43: DPM::discoverDis: DIS ranges are 0x0-0x80/0xe8ddc00-0xe8ddc80/0x1d1c58f0-0x1d1c5970
+2024-09-07,09:52:27.53: DPM::discoverDis: slot 5 is 0x1d1c5970 sectors (232.88GiB) FAST-DISK HARD-CACHE-DISK
+2024-09-07,09:52:27.53: 	=> Setting DIS LBAs to 0x0/0xe8ddc00/0x1d1c58f0
+2024-09-07,09:52:27.53: 	=> PackId = 0x176d84a2374dab75/0x46 [LD #4] layout = 2/18
+[tHibernate] 2024-09-07 09:57:19: System Hibernation: bringDownReason = other
+[tHibernate] 2024-09-07 09:57:19: bspScuttle: Disabling power to drives
+[tHibernate] 2024-09-07 09:57:19: 
+Disabling all un-Needed Interrupts (Notably: PMU Panic/PowerDownReq)
+[tHibernate] 2024-09-07 09:57:20: PMU Shutdown Timer: 119.83 seconds (7189 sysTicks) Remaining
+[tHibernate] 2024-09-07 09:57:20: HIB: hibernate header is marked CLEAN 
+Writing diagnostics to flash file /bd0/Crashlogs/crashlog-20240907-0957, please wait.
+
+Log Generated: SAT SEP 07 09:57:20 2024
+-------------------- CRASH LOG FLASH FILE END ----------------------

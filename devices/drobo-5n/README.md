@@ -1,0 +1,29 @@
+# Drobo 5N ("Shockwave")
+
+5-Bay Gigabit Ethernet NAS based on the **Marvell Armada XP MV78460** (quad-core ARMv7 @ 1.2 GHz, 2 GB DDR3) running a dual-OS AMP stack (**VxWorks 6.8** on Core 0 running `runesa.vxe` BeyondRAID + **Linux 3.2.96** on Cores 1–3 running Samba/AFP/DroboApps) supervised by a **TI MSP430F1611** Power Management Unit (PMU).
+
+**Primary Test Unit:** Serial `DRB134201A01182`, Firmware **`4.2.1-8.123.114095`**, 3 × 500 GB HDDs + 250 GB underside mSATA Accelerator Cache SSD.
+
+---
+
+## Storage Tiers on the Drobo 5N (Three Distinct Subsystems)
+
+1. **5 × Front Drive Bays (3.5" SATA):** User data BeyondRAID array (`RMMD` padding = `8` sectors).
+2. **1 × Underside Accelerator Cache Slot (mSATA):** Hot Data Cache SSD (`LD` cache flag `0x02000000`, `RMMD` padding = `64` sectors, `BFC-rmrh` cache metadata).
+3. **1 × Internal USB Disk-on-Module (`dom/`):** ~981 MB Apacer internal eUSB DOM on the mainboard storing firmware/OS images (`vxWorks`, `runesa.vxe`, `LxImage`, `UBSW.bin`, `ENVY.bin`, crashlogs) — **not** part of BeyondRAID disk packs.
+
+---
+
+## Folder Contents
+
+### Hardware, OS & Recovery Docs
+- [**Hardware Map**](hardware.md) — Armada XP SoC, DDR3 `<16 MB` write hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA controllers, PCA9555 I²C expanders (`0x20`/`0x23`), GPIOs, UARTs, fan & power button.
+- [**Dual-OS AMP Architecture**](dual-os-amp.md) — Core 0 VxWorks + Cores 1–3 Linux split, `SHMQueue` (`VxToLx`/`LxToVx`) IPC, shared-memory arenas, and NOR flash rootfs slots.
+- [**MSP430 PMU UART2 Protocol**](pmu-msp430-protocol.md) — 38400 8N1 ASCII commands (`V`, `Y`, `FD`/`FTnn`/`FA`, `LD`/`LTnn`/`LA`, etc.).
+- [**Serial Console & U-Boot Guide**](serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps (`flinfo`, `tdsetup`).
+- [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt`.
+- [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 4 LED/PMU roadmap.
+
+### Firmware Releases & Internal DOM OS
+- [**Firmware Archive & Unpacked Binaries (`firmware/`)**](firmware/README.md) — All 5 Drobo 5N `.tdf` releases (`3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, `4.3.1`), IEEE CRC-32 verified unpacked segments (`vxWorks`, `runesa.vxe`, `LxImage`, `rootfs.jffs2`), exported `runesa.vxe` symbol tables (`4.2.1` & `4.3.1`), TDIH container spec ([`firmware/containers.md`](firmware/containers.md)), and MSP430 PMU firmware ([`firmware/pmu/`](firmware/pmu/README.md)).
+- [**Internal USB Disk-on-Module (`dom/`)**](dom/README.md) — Complete extracted FAT16 filesystem from our live working Drobo 5N DOM (`live-files/`).

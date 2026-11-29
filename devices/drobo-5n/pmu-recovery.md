@@ -1,0 +1,43 @@
+# PMU Failure Diagnosis & MSP430F1611 Reflash Guide
+
+Verified troubleshooting and repair workflow for dead/boot-looping Drobo 5N and 5D3 units caused by **MSP430 PMU flash corruption**, sourced from former Drobo Engineering Lead Douglas ([`logs/Messages from Drobo eng and reddit man.txt`](logs/Messages%20from%20Drobo%20eng%20and%20reddit%20man.txt)), [`logs/Serial_LOG3.txt`](logs/Serial_LOG3.txt), and [`firmware/pmu/`](firmware/pmu/README.md).
+
+---
+
+## 1. Root Cause & Symptoms
+
+### Why Drobos Enter PMU Boot Loops / Fail to Power On
+Drobo 5N/5D3 units rely on a **TI MSP430F1611** Power Management Unit (PMU) microcontroller (and an internal Li-ion backup battery) to supervise power rails, fan speed, LED dimming, and graceful power-loss hibernation. Power brownouts during shutdown or age-related flash corruption can **corrupt the MSP430's App flash image** (leaving it stuck in Failsafe mode or unresponsive), or wear out the MSP430 flash entirely.
+
+> **Important Note on Battery Replacement:** Simply replacing the internal backup battery does **not** reliably fix a dead or boot-looping PMU once the MSP430 flash is already corrupted. Reflashing the MSP430F1611 chip directly (below) is the recommended recovery method.
+
+### Diagnostic Symptoms (UART0 `JP3` @ 115200 8N1)
+- **Totally dead / fan spins only, no serial output:** MSP430 fails to release main SoC power rails.
+- **Boot loop with empty PMU replies:** U-Boot prints:
+  ```text
+  Checking PMU Version and Status...
+  pmuCmd: "V" --> ""
+  pmuCmd: "Y" --> ""
+  ```
+  *(Healthy output looks like `V --> "1.0.0x307A"` and `Y --> "0x0682,11:34.06,0,0,0"`.)*
+- **VxWorks boot-loop cascade:** Repeated `Attempt to Send PMU Debug Cmd "@." has Failed (-2000)`, VxWorks reads `AC=0.-01V, Batt=0.-01V`, assumes `Running on DC Power`, sets disk slot count to `0`, hibernates caches to `/bd0`, and triggers `Sending SYS_RESET Signal to PMU`.
+- **S-Record loop (also reported on 5N2):** `SRec [0] response indicates that the Download was corrupted '#' (== 0x23) / Retry S0-record` — VxWorks attempting and failing to update the PMU over UART2.
+- *(Also check crashlogs for **CPU over-temperature**, e.g. `CPU Core Temp: 104 C`, which indicates thermal damage or a stalled fan rather than PMU flash corruption alone.)*
+
+---
+
+## 2. Step-by-Step MSP430F1611 Reflash Procedure
+
+### Step 1 — Dump Original MSP430 Flash Before Writing
+Using a **TI MSP430 LaunchPad** (Spy-Bi-Wire / JTAG) and **TI UniFlash GUI**:
+1. **Halt the main Armada XP CPU in U-Boot** (press Enter at UART0 `JP3`, see [`serial-and-uboot.md`](serial-and-uboot.md)) if the board powers up, so the main SoC isn't actively talking to the MSP430 over UART2 while flashing.
+2. **Take a full backup dump** of the MSP430's existing memory before erasing anything.
+
+### Step 2 — Flash the Official Combined Image (`PMU_Full_v307a`)
+Official MSP430 firmware images are archived right in [`firmware/pmu/`](firmware/pmu/README.md):
+- **Recommended image:** [`PMU_Full_v307a.txt`](firmware/pmu/PMU_Full_v307a.txt) (TI-TXT format for UniFlash) or [`PMU_Full_v307a.srec`](firmware/pmu/PMU_Full_v307a.srec) (Motorola S-Record).
+- Confirmed by Douglas to be the exact unified build used on **both Drobo 5N and Drobo 5D3**, containing:
+  - `@1000` + `@C000`: App `v122` (`0x7A`) — also archived separately as [`App_v122.txt`](firmware/pmu/App_v122.txt) / `.srec`
+  - `@1080` + `@E800` + `@FFE0`: Failsafe `v3` (`0x3000`) + interrupt vectors — also archived separately as [`Failsafe_v3.txt`](firmware/pmu/Failsafe_v3.txt) / `.srec`
+- Verify the write succeeded, power-cycle cleanly, and check UART0 for `pmuCmd: "V" --> "1.0.0x307A"`.
+- *(Note: After reboot, MSP430 info-memory bytes at `0x1040` and `0x1070` will change — this is normal runtime status logging by the PMU. If flash verification fails repeatedly, the MSP430F1611 chip itself may have flash wear and require hot-air replacement.)*

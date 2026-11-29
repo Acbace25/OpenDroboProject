@@ -1,0 +1,12 @@
+Dear Serene Investment Management Team,
+I hope this email finds you well. My name is [REDACTED] (Acbace25), and I'm a long-time user of Drobo products. I purchased a Drobo 5N in 2015 and it has reliably protected my data over the years, through multiple disk failures. However with StorCentric's bankruptcy and therefore the discontinuation of Drobo support, many users like myself are facing challenges in maintaining and repairing these devices leading to unnecessary hardware waste.
+
+From what I understand Serene Investment Management, LLC (or an affiliate like StorCentric DIP Lender, LLC) acquired the intellectual property rights to Drobo, including BeyondRAID technology during the 2023 bankruptcy proceedings. As the original company is no longer operational I believe open-sourcing parts of the Drobo ecosystem—such as firmware, repair tools, and BeyondRAID implementations. This would preserve valuable hardware for existing owners and advance storage technology broadly. BeyondRAID's clever approach to RAID could inspire improvements in available storage solutions, benefiting the open-source community without commercial competition to Drobo's defunct line.
+
+I'd love to discuss this proposal further, if this is something that could be feasible. I'm not seeking any financial gain; my goal is purely to keep these little boxes running for longer, repair them if they break and open-source BeyondRaid for a great alterative to normal raid levels (E.g Raid 1/5/6/10). Could we schedule a time to chat, or would you direct me to the appropriate person handling IP matters?
+
+Thank you for your time and consideration. I can be reached at [REDACTED PHONE] or [REDACTED EMAIL]
+
+Best regards,
+
+[REDACTED] (Acbace25)

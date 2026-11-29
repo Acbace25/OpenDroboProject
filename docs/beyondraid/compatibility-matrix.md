@@ -1,0 +1,54 @@
+# BeyondRAID Compatibility & Validation Matrix
+
+Because BeyondRAID on-disk layouts, metadata versions, and host filesystems can vary by **Drobo model**, **firmware version**, **drive count**, and **redundancy mode**, this page tracks **exactly what has been tested and proven** versus what is still **untested / in progress**.
+
+---
+
+## 1. Tested Device Models & Firmware Releases
+
+| Device Model | Bays & Interface | Host Filesystem | Firmware Tested | Metadata Observed | Recovery Status | Device Hub |
+|---|---|---|---|---|---|---|
+| **Drobo 5N** | 5-bay NAS (GbE + underside mSATA cache) | GPT + ext4 (`64 TiB` thin LUN) | `4.2.1-8.123.114095` *(firmwares `3.1.1`–`4.3.1` unpacked)* | `DIS v19`, Global Meta `2/18`, `RMMD v8`, `ZIS v9`, `Z0IT v5`, `CLT v6` | ✅ **v0.1 COMPLETE & VERIFIED** (ALL 1–5 HDD SDR & 3–5 HDD DDR configs + mixed-zone packs!) | [`devices/drobo-5n/`](../../devices/drobo-5n/README.md) |
+| **Drobo 5D** | 5-bay DAS (USB 3.0 / Thunderbolt + mSATA cache) | NTFS / HFS+ / ext4 | *Queued (hardware owned by Acbace25)* | Expected shared 5-slot Armada XP family ("Bumblebee") | ⏳ **Planned after 5N v0.1** | [`devices/drobo-5d/`](../../devices/drobo-5d/README.md) |
+| **DroboPro** | 8-bay iSCSI / FireWire 800 / USB 2.0 | NTFS / HFS+ / ext4 | *Queued (hardware owned by Acbace25)* | Distinct older platform & firmware generation (TBD) | ⏳ **Planned** | [`devices/drobo-pro/`](../../devices/drobo-pro/README.md) |
+| **Drobo 5N2 / 5D3 / B800i / Gen2 / S** | Various | Various | *Community samples needed* | TBD | ⬜ **Untested** | — |
+
+---
+
+## 2. Drobo 5N Disk-Pack Configuration Matrix (`FW 4.2.1`, `DIS v19`)
+
+| # | Drive Count | Cache SSD | Redundancy Mode | BeyondRAID Zone Types | Degraded Recovery Tested | Status |
+|---:|---|---|---|---|---|---|
+| **1** | 3 × 500 GB HDDs | 250 GB mSATA (`LD #3`, clean shutdown) | Single Disk Redundancy (SDR) | `Mirrored`, `HStripe3` | Drop LD #0, LD #1, LD #2 individually | ✅ **PASS** — Known-truth `27/27` files (`1.25 GiB`), 100% SHA-256 |
+| **2** | 3 × 500 GB HDDs | *(3 HDDs dumped standalone)* | Single Disk Redundancy (SDR) | `Mirrored`, `HStripe3` (live pack growth `seq 152→274`, `zones 134→182`) | Drop LD #0, LD #1, LD #2 individually | ✅ **PASS** — Blind test `11/11` files (`2.63 GiB` `.mp4`/`.mp3`/`.png`), 100% SHA-256 vs. PC originals |
+| **3** | 3 × 500 GB HDDs | *(3 HDDs dumped standalone after DDR relayout)* | **Dual Disk Redundancy (DDR)** | `Mirrored3` (`191/191` active zones, `ZIS seq=1025`) | Healthy + **DOUBLE-DISK FAILURE** (passing ONLY Disk 1, ONLY Disk 2, or ONLY Disk 3 alone!) | ✅ **PASS** — `38/38` files (`3.88 GiB`), 100% SHA-256 from every single surviving disk (`142–199 MiB/s`) |
+| **4** | 1 × 500 GB HDD | 250 GB mSATA | Single-Bay Critical (`SelfMirrored`, 5N refuses ext4 format until 2nd bay added) | `SelfMirrored` (`129/129` active zones, `ZIS seq=145`, GPT written, Part 0 unformatted) | Pack UUID `d7b29a528dc4f124` auto-separated via `scan` | ✅ **PASS (Metadata & GPT)** — Verified `SelfMirrored` (`RedundancyType=1`) live! |
+| **5** | 2 × 500 GB HDDs | *(2 HDDs dumped standalone)* | Single Disk Redundancy (SDR) | `Mirrored` (`134/134` active zones, `ZIS seq=150`, Pack UUID `1d822109ddf4476a`) | Healthy + **1-DISK FAILURE** (passing ONLY Disk 1 or ONLY Disk 2 alone!) | ✅ **PASS** — `38/38` files (`3.88 GiB`), 100% SHA-256 on healthy & both single-disk survivors (`179–262 MiB/s`) |
+| **6a** | 4 × 500 GB HDDs | *(4 HDDs dumped standalone; cache `LD #0`, HDDs `LD #1..4`)* | **Single Disk Redundancy (SDR)** | `MStripe4` (`128` zones) + `HStripe4` (`7` zones), `ZIS seq=152`, Pack UUID `e137ea00a336821e` | Healthy + **1-DISK FAILURE** dropping every single disk (`LD #1`, `LD #2`, `LD #3`, `LD #4`)! | ✅ **PASS** — `38/38` files (`3.88 GiB`), 100% SHA-256 healthy & on all 4 single-disk drops (`130–318 MiB/s`)! |
+| **6b** | 4 × 500 GB HDDs | *(4 HDDs dumped standalone; cache `LD #0`, HDDs `LD #1..4`)* | **Dual Disk Redundancy (DDR)** | `Mirrored3` (`128` zones) + `DRStripe4` (`10` zones: `2 data + P + RDP Q`), `ZIS seq=712`, Pack UUID `e137ea00a336821e` | Healthy + all 4 single-disk drops (`P` XOR) + **ALL 6 DOUBLE-DISK FAILURES** (only 2 surviving disks at a time!) | ✅ **PASS** — `38/38` files (`3.88 GiB`), 100% SHA-256 across all **11/11** runs (`119–340 MiB/s`, `0` warnings)! |
+| **7a** | 5 × 500 GB HDDs (full 5N bays!) | *(5 HDDs dumped standalone; cache `LD #0`, HDDs `LD #1..5`)* | **Dual Disk Redundancy (DDR)** | `Mirrored3` (`128` zones) + `DRStripe5` (`12` zones: `3 data + P + RDP Q`, `12 KiB` blocks, leading zero-pad col 0), `ZIS seq=756` | Healthy + all 5 single-disk drops (`P` XOR) + **ALL 10 DOUBLE-DISK FAILURES** (only 3 surviving disks at a time!) | ✅ **PASS** — `38/38` files (`3.88 GiB`), 100% SHA-256 across all **16/16** runs (`45–328 MiB/s`, `0` warnings)! |
+| **7b** | 5 × 500 GB HDDs (full 5N bays!) | *(5 HDDs dumped standalone; cache `LD #0`, HDDs `LD #1..5`)* | **Single Disk Redundancy (SDR)** *(mixed-zone pack after disabling DDR)* | `HStripe5` (`11` zones: `4 data + P`, `16 KiB`) + `DRStripe5` (`5`) + `MStripe4` (`1`) + `Mirrored3` (`127`), `ZIS seq=793` | Healthy + **all 5 single-disk drops** (`LD #1`–`#5` dropped individually!) | ✅ **PASS** — `38/38` files (`3.88 GiB`), 100% SHA-256 across all **6/6** runs (`89–202 MiB/s`, `0` warnings)! |
+| **8** | 3–5 HDDs + Active Cache | 250 GB mSATA (dirty / unclean shutdown) | SDR / DDR | `J1`/`J2` journal replay + `BFC-rmrh` dirty cache overlay | Power-cut recovery | ⬜ Queued (Phase 2.5) |
+
+---
+
+## 3. Redundancy Layout Support Inside `beyondraid/recovery/`
+
+| Redundancy Family | Enum Values | Normal Read | 1-Disk Missing Recovery | 2-Disk Missing Recovery | Verified On |
+|---|---|---|---|---|---|
+| `None` | `0` | ✅ Implemented | N/A | N/A | `runesa.vxe` |
+| `SelfMirrored`, `Mirrored` | `1, 2` | ✅ Implemented | ✅ Mirror fallback | N/A | **Live 5N 1-HDD (`SelfMirrored`) & 2-HDD (`Mirrored`, 38/38 files)** + Unit Tests |
+| `Mirrored3` | `12` | ✅ Implemented | ✅ Mirror fallback | ✅ 3-way mirror fallback | **Live 5N DDR (38/38 files, 3.88 GiB)** + Unit Tests |
+| `HStripe3/4/5/7/9` | `7..11` | ✅ Implemented | ✅ Horizontal XOR (`P`) | N/A | **Live 5N (`HStripe3`, `HStripe4`, & `HStripe5`, 38/38 files)** + `runesa.vxe` |
+| `MStripe4/6/8/12` | `18..21` | ✅ Implemented | ✅ Mirror fallback (`slot+24`) | Per-pair only | **Live 5N 4-HDD (`128 × MStripe4` zones, 38/38 files)** + Unit Tests |
+| `M3Stripe6/9/12` | `22..24` | ✅ Implemented | ✅ Mirror fallback | ✅ 3-way (`+24/+48`) | `runesa.vxe` |
+| `DRStripe4/5/6/8/10` | `13..17` | ✅ Implemented | ✅ Horizontal XOR (`P`) | ✅ **RDP Diagonal `Q` solver** (`p=3,5,5,7,11`, leading zero-pad on `5`/`10`) | **Live 5N 4-HDD (`DRStripe4`, 6/6 2-disk drops) & 5-HDD (`DRStripe5` `12 KiB`, 10/10 2-disk drops) DDR** + `runesa.vxe` + Unit Tests (`104` pairs) |
+| `PQStripe4/5/6/8/10` | `25..29` | ✅ Implemented | ✅ Horizontal XOR (`P`) | ⏳ RS `Q` solver pending | `runesa.vxe` |
+| `VStripe3/4/5/7` (legacy) | `3..6` | ⬜ Unsupported on 5N | — | — | Rejected by 5N `runesa.vxe` |
+
+---
+
+## 4. Filesystem Support
+
+- **GPT + ext4 (Drobo 5N / 5N2 / FS / B800fs):** ✅ Built-in zero-dependency browser & streaming extractor (`ls`, `extract`, `hash`) — works natively on Windows, macOS, and Linux without FUSE or root.
+- **NTFS / HFS+ / APFS / ExFAT (Drobo 5D / Pro / S / Gen2):** Raw virtual LUN slicing (`dump-lun`) works today for feeding external tools (`7-Zip`, `SleuthKit`, Linux loop mount); built-in NBD/FUSE mounting and NTFS/HFS+ helpers are planned once Drobo 5D & DroboPro testing begins.

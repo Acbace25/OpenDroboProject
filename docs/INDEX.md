@@ -1,0 +1,41 @@
+# OpenDroboProject Documentation Index
+
+Master map of all verified technical documentation across **BeyondRAID (device-independent)**, **Drobo device models & firmware releases**, **shared tools**, and **practical recovery guides**. Any unverified or pending areas are explicitly marked **TBD**.
+
+---
+
+## 1. BeyondRAID — Device-Independent Core (`docs/beyondraid/` & `beyondraid/`)
+
+- [**Compatibility & Validation Matrix**](beyondraid/compatibility-matrix.md) — Exact verified status across **Device Model × Firmware × Drive Count × Redundancy Mode** (SDR / DDR / blind tests).
+- [**BeyondRAID On-Disk Format (Verified Spec)**](beyondraid/on-disk-format.md) — Complete byte-verified specification of `DIS v19`, `RMMD`, `ZoneTabl` (`ZIS` + 456 B `ZoneTableEntry[]`), Zone 0 `InfoTabl`, `CATLooku`, 7-byte `CATEntry`, all striping & parity formulas, and both CRC-32 algorithms (`GetCRC` & `GetGPTCRC`).
+- [**Reverse-Engineering Methodology & Proof Ledger**](beyondraid/reverse-engineering-methodology.md) — Complete reproducible Python-stdlib workflow, exact `runesa.vxe` (4.2.1) symbol/address proofs, non-obvious discoveries, and pre-release validation matrix.
+- [**Zone Table Specification**](beyondraid/zone-table-spec.md) — Exact 456-byte `ZoneTableEntry` struct (`zoneTable.go`), all 30 `RedundancyType` layouts, flags bitfield, and real 5N zone stats.
+- [**BeyondRAID Overview**](beyondraid/overview.md) — High-level architecture, all 55 internal firmware subsystems, thin provisioning, `ClusterScavenger` risks, and Accelerator Cache SSD behavior.
+- [**Diagnostics & Log Formats**](beyondraid/diagnostics-format.md) — Official v2 diagnostic decryption (LCG PRNG), 112-byte `BinaryHdr`, `EventLog` (128-byte records), `PerfLog`, and `vxLockedDiags`.
+- [**Recovery Tool & Library (`beyondraid/`)**](../beyondraid/README.md) — Zero-dependency hardware-free Python 3 BeyondRAID recovery CLI, library, and test suite.
+
+---
+
+## 2. By Device Model & Firmware Version (`devices/`)
+
+- [**All Drobo Devices Overview**](../devices/README.md) — Model comparison across owned test hardware (**Drobo 5N**, **Drobo 5D**, **DroboPro**).
+- [**Drobo 5N Hub (5-Bay NAS — Active & Verified)**](../devices/drobo-5n/README.md):
+  - [**Hardware Map**](../devices/drobo-5n/hardware.md) — Marvell Armada XP MV78460 SoC, DDR3 `<16 MB` hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA bays, PCA9555 I²C expanders (`0x20`/`0x23`), GPIOs & UARTs.
+  - [**Dual-OS AMP Architecture**](../devices/drobo-5n/dual-os-amp.md) — Core 0 VxWorks 6.8 + Cores 1–3 Linux 3.2.96, `SHMQueue` (`VxToLx`/`LxToVx`) IPC, shared-memory arenas, and NOR rootfs slots.
+  - [**Firmware Archive (`3.1.1` – `4.3.1` + PMU)**](../devices/drobo-5n/firmware/README.md) — All 5 `.tdf` releases, IEEE CRC-32 verified unpacked binaries (`vxWorks`, `runesa.vxe`, `LxImage`, `rootfs.jffs2`), exported `runesa.vxe` symbols (`4.2.1` & `4.3.1`), [TDIH container spec](../devices/drobo-5n/firmware/containers.md), and [MSP430 PMU firmware](../devices/drobo-5n/firmware/pmu/README.md).
+  - [**Internal USB Disk-on-Module (`dom/`)**](../devices/drobo-5n/dom/README.md) — Extracted FAT16 OS files, `UBSW.bin`, headers, and crashlogs from our live 5N DOM.
+  - [**MSP430 PMU UART2 Protocol**](../devices/drobo-5n/pmu-msp430-protocol.md) — 38400 8N1 ASCII commands (`V`, `Y`, `FD`/`FTnn`/`FA`, `LD`/`LTnn`/`LA`, etc.).
+  - [**Serial Console & U-Boot Guide**](../devices/drobo-5n/serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps.
+  - [**PMU Failure & MSP430 Reflash Guide**](../devices/drobo-5n/pmu-recovery.md) — Diagnosing dead-PMU boot loops and reflashing with a TI LaunchPad.
+  - [**Custom Mainline Linux (Debian 13)**](../devices/drobo-5n/custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 4 LED/PMU roadmap.
+- [**Drobo 5D Hub (5-Bay DAS — Queued)**](../devices/drobo-5d/README.md)
+- [**DroboPro Hub (8-Bay — Queued)**](../devices/drobo-pro/README.md)
+
+---
+
+## 3. Shared Guides, Protocols, Tools & Legal
+
+- [**Hardware-Free Data Recovery & Safe Imaging Guide**](guides/data-recovery.md) — Mandatory cloning rules, CLI walkthrough for dead Drobos, and our verified testbed catalog.
+- [**LAN Management Protocol**](protocols/network-protocol.md) — UDP 5002 discovery (`DRINETTM`), TCP 5000 notify (`DRINASD\0`), and TCP 5001 `<TMCmd>` XML commands.
+- [**Shared RE Tools (`tools/`)**](../tools/README.md) — `tdf_unpack.py`, `dump_elf_symbols.py`, and `disasm_arm32.py`.
+- [**IP, Patents & StorCentric Bankruptcy**](legal/ip-and-patents.md) — Core BeyondRAID patents, StorCentric Chapter 11 sale records, and vendor outreach history.
