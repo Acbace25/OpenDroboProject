@@ -87,6 +87,7 @@ Every Drobo 5N `.tdf` firmware package — as well as the standalone header file
 
 ## 4. Open Research Items (Phase 2 & Phase 5)
 
-- [x] Confirm exact CRC32 polynomial and byte ranges for `TDIH` header CRC (`0x134`), payload CRC (`0x030`), and "signature" (`0x138`) — **PROVEN 5/5** (`flashCheckHeader` @ `0x01289bfc`, `flashCheckSignature` @ `0x01289dfc`, `imageKey = 0x18812005` @ `0x013b1e24`; **no cryptographic signature exists** — see [`../custom-firmware-feasibility.md`](../custom-firmware-feasibility.md)).
-- [x] Inspect `LXFS` (`rootfs.jffs2`) contents (Little-Endian JFFS2, Samba `4.4.16` on `4.2.1` / `4.10.6` on `4.3.1`, built-in `dropbear` SSH commented out in `/etc/init.d/rcS`).
-- [ ] Build `tools/tdf_pack.py` + verify JFFS2 eraseblock size (`mkfs.jffs2 -e ...`) against stock `4.2.1`/`4.3.1` `rootfs.jffs2`.
+- [x] Confirm exact CRC32 polynomial and byte ranges for `TDIH` header CRC (`0x134`), payload CRC (`0x030`), and "signature" (`0x138`) — **PROVEN 5/5 on 5N** (`flashCheckHeader` @ `0x01289bfc`, `flashCheckSignature` @ `0x01289dfc`, `imageKey = 0x18812005` @ `0x013b1e24`; **no cryptographic signature exists** — see [`../custom-firmware-feasibility.md`](../custom-firmware-feasibility.md)). Also cross-model verified with exact `imageKey = 0x18812005` across **Drobo 5D/Mini (`3.2.2`–`4.2.3`)**, **Drobo 5D3 (`4.2.3`)**, **Drobo 5N2 (`4.3.1`)**, and **DroboPro (`1.2.3`)** (see [`devices/README.md`](../../README.md)).
+- [x] Inspect `LXFS` (`rootfs.jffs2`) contents (Little-Endian JFFS2, `128 KiB` eraseblocks = `240 × 0x20000 = 30 MiB`, Samba `4.4.16` on `4.2.1` / `4.10.6` on `4.3.1`, built-in `dropbear` SSH commented out in `/etc/init.d/rcS`).
+- [x] Build [`tools/tdf_pack.py`](../../../tools/tdf_pack.py) — **byte-for-byte SHA-256 round-trip verified** across all 5 Drobo 5N releases (`3.1.1`–`4.3.1`) plus Drobo 5D (`4.1.3` & `4.2.3`, guarding `UBSW`/`UBBB`/`UBWH` U-Boot segments behind `--allow-uboot`).
+- [ ] Build & test first custom `LXFS` (`mkfs.jffs2 -l -e 0x20000 --pad=0x1e00000`) image with hardened SSH & SMB2+ in the inactive A/B NOR slot.

@@ -30,7 +30,25 @@ header_sig   = IMAGE_KEY ^ payload_crc ^ payload_size ^ build_tag  # stored BE u
 | `4.3.0` | `0x007dca98` | `53,607,167` | `0x154a9e36` | `0x0e878e54` | ✅ **EXACT** |
 | `4.3.1` | `0x007ecaf9` | `53,607,167` | `0xca5f185a` | `0xd1910859` | ✅ **EXACT** |
 
-**What this means:** Our zero-dependency Python packer **[`tools/tdf_pack.py`](../../tools/tdf_pack.py)** is **built and verified** — it reproduces **all 5 official `.tdf` releases (`3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, `4.3.1`) byte-for-byte with identical SHA-256 hashes**, can replace individual segments (such as `LXFS` = `rootfs.jffs2`, 240 × `128 KiB` LE JFFS2 eraseblocks = `30 MiB`), and blocks `UBSW` (U-Boot) modifications unless `--allow-uboot` is explicitly supplied!
+**What this means:** Our zero-dependency Python packer **[`tools/tdf_pack.py`](../../tools/tdf_pack.py)** is **built and verified** — it reproduces **all 5 official Drobo 5N `.tdf` releases (`3.1.1`–`4.3.1`) AND Drobo 5D releases (`4.1.3` & `4.2.3`) byte-for-byte with identical SHA-256 hashes**, can replace individual segments (such as `LXFS` = `rootfs.jffs2`, 240 × `128 KiB` LE JFFS2 eraseblocks = `30 MiB`), and blocks U-Boot (`UBSW` / `UBBB` / `UBWH`) modifications unless `--allow-uboot` is explicitly supplied! The exact same `imageKey = 0x18812005` formula has also been confirmed on Drobo 5D/Mini, Drobo 5D3 (`Marvin`), Drobo 5N2, and DroboPro ([`devices/README.md`](../README.md)).
+
+---
+
+## 1.5. Cross-Compiling Native Binaries for Stock Drobo 5N Linux (`scarpazza/crossdrobo`)
+
+When building updated userspace binaries (modern Dropbear/OpenSSH, OpenSSL, Samba, or lightweight utilities) to drop into either `/mnt/DroboFS/Shares/DroboApps/` or a custom `LXFS` (`rootfs.jffs2`) image, you must match the stock Drobo 5N Linux ABI exactly:
+
+- **Target Triple & ABI:** `armv7l-unknown-linux-gnueabi` (ARMv7 Little-Endian, **EABI5 soft-float**, `Marvell PJ4Bv7`)
+- **Stock Kernel & C Library:** **Linux `3.2.96-3`** headers + **`glibc 2.25`**
+
+A ready-made community cross-compiler matching this exact ABI is maintained at [**`github.com/scarpazza/crossdrobo`**](https://github.com/scarpazza/crossdrobo) (pre-built for macOS x86_64 — `GCC 7.2.0`, `binutils 2.34`, `glibc 2.25`, `Linux 3.2.96` kernel headers):
+
+```sh
+# Example from github.com/scarpazza/crossdrobo (macOS host -> Drobo 5N target):
+armv7l-unknown-linux-gnueabi-gcc hello.c --sysroot /opt/local/crossdrobo -L/opt/local/crossdrobo/lib -l:libc-2.25.so -o hello
+```
+
+*(Because the upstream binary tarball is ~61 MiB and macOS-specific, we credit and link [`github.com/scarpazza/crossdrobo`](https://github.com/scarpazza/crossdrobo) rather than mirroring the binary archive inside Git. On Linux/Windows-WSL build hosts, the same `armv7l-unknown-linux-gnueabi` / `Linux 3.2.96` / `glibc 2.25` — or static `musl` targeting Linux 3.2 syscalls — target specification can be built cleanly with `crosstool-ng`.)*
 
 ---
 

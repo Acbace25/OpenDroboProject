@@ -30,7 +30,9 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
   - [**PMU Failure & MSP430 Reflash Guide**](../devices/drobo-5n/pmu-recovery.md) — Diagnosing dead-PMU boot loops and reflashing with a TI LaunchPad.
   - [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](../devices/drobo-5n/custom-firmware-feasibility.md) — Proof of `.tdf` `imageKey = 0x18812005` (no RSA), verified `tools/tdf_pack.py` (5/5 SHA-256 round-trip), stock Dropbear root SSH, Samba hardening, and dual-OS root access paths.
   - [**Custom Mainline Linux (Debian 13)**](../devices/drobo-5n/custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
-- [**Drobo 5D Hub (5-Bay DAS — Queued)**](../devices/drobo-5d/README.md)
+- [**Drobo 5D Hub (5-Bay DAS — Active: Firmware & Architecture Verified)**](../devices/drobo-5d/README.md):
+  - [**Firmware Archive (`3.2.2` – `4.2.3` + 9 Release-Note PDFs)**](../devices/drobo-5d/firmware/README.md) — All 6 `.tdf` packages (`imageKey = 0x18812005` verified), `UBBB`/`UBWH` U-Boot binaries, unpacked `4.1.3`/`4.2.3` `vxWorks`, and `29,564` exported symbols.
+  - [**Hardware & 5N Comparison (Why 5N ↔ 5D Packs Reject Each Other)**](../devices/drobo-5d/hardware-and-5n-comparison.md) — Machine-code proof of `DiskPackManager::understandLayout()` (`2/18` NAS vs `0/34` DAS despite `99.65%` identical BeyondRAID C++ code) plus `PLX USB3380`, Thunderbolt, and shared I²C/PMU tables.
 - [**DroboPro Hub (8-Bay — Queued)**](../devices/drobo-pro/README.md)
 
 ---

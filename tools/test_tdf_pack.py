@@ -27,14 +27,20 @@ def _make_synthetic_base_hdr(model: str = "5N", build_tag: int = 0x007BBDAF) -> 
 
 class TestTdfPack(unittest.TestCase):
     def test_known_official_signatures(self) -> None:
-        """Exact `flashCheckSignature` formula proven against all 5 official Drobo 5N releases."""
+        """Exact `flashCheckSignature` formula proven against official Drobo 5N (5/5) and Drobo 5D (6/6) releases."""
         vectors = [
             # (release, build_tag, payload_size, payload_crc, expected_sig)
-            ("3.1.1", 0x0023002D, 50_099_367, 0xB0FD47C9, 0xAAA31346),
-            ("4.1.2", 0x00739C98, 53_367_133, 0xD1A992D2, 0xCA757F12),
-            ("4.2.1", 0x007BBDAF, 53_588_953, 0xA7F8F416, 0xBC33DA65),
-            ("4.3.0", 0x007DCA98, 53_607_167, 0x154A9E36, 0x0E878E54),
-            ("4.3.1", 0x007ECAF9, 53_607_167, 0xCA5F185A, 0xD1910859),
+            ("5N 3.1.1", 0x0023002D, 50_099_367, 0xB0FD47C9, 0xAAA31346),
+            ("5N 4.1.2", 0x00739C98, 53_367_133, 0xD1A992D2, 0xCA757F12),
+            ("5N 4.2.1", 0x007BBDAF, 53_588_953, 0xA7F8F416, 0xBC33DA65),
+            ("5N 4.3.0", 0x007DCA98, 53_607_167, 0x154A9E36, 0x0E878E54),
+            ("5N 4.3.1", 0x007ECAF9, 53_607_167, 0xCA5F185A, 0xD1910859),
+            ("5D 3.2.2", 0x00A6309C, 18_799_530, 0xDCA5E774, 0xC59C2C47),
+            ("5D 3.5.3", 0x00B663FB, 18_150_881, 0x29AD77DC, 0x308EC1C3),
+            ("5D 3.5.4", 0x00B86BB4, 18_151_289, 0x3426A78E, 0x2D0B1B46),
+            ("5D 4.1.3", 0x00C49DE2, 21_521_417, 0x6ABC96E0, 0x73B14F0E),
+            ("5D 4.2.1", 0x00C5C302, 20_187_316, 0x606DC43E, 0x791D2F8D),
+            ("5D 4.2.3", 0x00C7C564, 20_187_920, 0x774DE68E, 0x6E3F08FF),
         ]
         for ver, bt, sz, pcrc, expected in vectors:
             with self.subTest(release=ver):
@@ -94,21 +100,61 @@ class TestTdfPack(unittest.TestCase):
             self.assertNotEqual(rc_ub, 0)
             self.assertFalse(out_ub.exists())
 
-    def test_official_firmware_round_trip_if_present(self) -> None:
-        """If official 4.2.1 .tdf + unpacked/ are present in repo, prove byte-for-byte SHA-256 round-trip."""
-        fw_dir = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.2.1"
-        tdf_p = fw_dir / "release.Drobo5N.4-2-1.tdf"
-        unpacked = fw_dir / "unpacked"
-        if not (tdf_p.exists() and unpacked.is_dir()):
-            self.skipTest("Official 4.2.1 firmware files not present locally")
-        with tempfile.TemporaryDirectory() as td:
-            rebuilt = Path(td) / "rebuilt.tdf"
-            rc = tdf_pack.main(["pack", "--base", str(tdf_p), "--from-dir", str(unpacked), "--out", str(rebuilt)])
-            self.assertEqual(rc, 0)
-            self.assertEqual(
-                hashlib.sha256(tdf_p.read_bytes()).hexdigest(),
-                hashlib.sha256(rebuilt.read_bytes()).hexdigest(),
+            # Replacing 5D/Mini U-Boot tags (UBBB / UBWH) without --allow-uboot MUST also be refused
+            base_5d = tdf_pack.rebuild_tdf(
+                _make_synthetic_base_hdr(model="5D/Mini", build_tag=0x00C49DE2),
+                [
+                    ("UBBB", b"UBOOT_5D" * 8, 1, 0x00C49DE2),
+                    ("UBWH", b"UBOOT_MINI" * 8, 1, 0x00C49DE2),
+                    ("VXIM", b"VXWORKS_5D" * 8, 1, 0x00C49DE2),
+                ],
+                build_tag=0x00C49DE2,
             )
+            base_5d_p = tdp / "base5d.tdf"
+            base_5d_p.write_bytes(base_5d)
+            for tag in ("UBBB", "UBWH"):
+                out_5d_ub = tdp / f"patched_{tag}.tdf"
+                rc_5d = tdf_pack.main(
+                    ["patch", "--base", str(base_5d_p), "--replace", f"{tag}={new_fs}", "--out", str(out_5d_ub)]
+                )
+                self.assertNotEqual(rc_5d, 0)
+                self.assertFalse(out_5d_ub.exists())
+
+    def test_official_firmware_round_trip_if_present(self) -> None:
+        """If official 5N/5D .tdf + unpacked/ are present in repo, prove byte-for-byte SHA-256 round-trip."""
+        targets = [
+            (
+                "5N 4.2.1",
+                REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.2.1" / "release.Drobo5N.4-2-1.tdf",
+                REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.2.1" / "unpacked",
+            ),
+            (
+                "5D 4.1.3",
+                REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.1.3" / "release.Drobo5D.4-1-3.tdf",
+                REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.1.3" / "unpacked",
+            ),
+            (
+                "5D 4.2.3",
+                REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "release.Drobo5D.4-2-3.tdf",
+                REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "unpacked",
+            ),
+        ]
+        tested = 0
+        with tempfile.TemporaryDirectory() as td:
+            for label, tdf_p, unpacked in targets:
+                if not (tdf_p.exists() and unpacked.is_dir()):
+                    continue
+                tested += 1
+                with self.subTest(release=label):
+                    rebuilt = Path(td) / f"rebuilt_{tested}.tdf"
+                    rc = tdf_pack.main(["pack", "--base", str(tdf_p), "--from-dir", str(unpacked), "--out", str(rebuilt)])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(
+                        hashlib.sha256(tdf_p.read_bytes()).hexdigest(),
+                        hashlib.sha256(rebuilt.read_bytes()).hexdigest(),
+                    )
+        if tested == 0:
+            self.skipTest("No official unpacked firmware files present locally")
 
 
 if __name__ == "__main__":

@@ -43,7 +43,11 @@ TAG_TO_FILENAME: dict[str, str] = {
     "LXKI": "LxImage",
     "LXFS": "rootfs.jffs2",
     "UBSW": "UBSW.bin",
+    "UBBB": "UBBB.bin",
+    "UBWH": "UBWH.bin",
 }
+
+UBOOT_TAGS: frozenset[str] = frozenset({"UBSW", "UBBB", "UBWH"})
 
 
 def compute_tdih_signature(build_tag: int, payload_size: int, payload_crc: int, image_key: int = IMAGE_KEY_5N) -> int:
@@ -203,8 +207,8 @@ def _cmd_patch(args: argparse.Namespace) -> int:
             raise ValueError(f"Invalid --replace format (expected TAG=PATH): {spec!r}")
         tag, p = spec.split("=", 1)
         tag = tag.strip().upper()
-        if tag == "UBSW" and not args.allow_uboot:
-            raise ValueError("Refusing to patch UBSW (U-Boot) without --allow-uboot safety override!")
+        if tag in UBOOT_TAGS and not args.allow_uboot:
+            raise ValueError(f"Refusing to patch {tag} (U-Boot) without --allow-uboot safety override!")
         replacements[tag] = Path(p)
 
     new_segs: list[tuple[str, bytes, int, int]] = []

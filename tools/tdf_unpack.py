@@ -37,6 +37,8 @@ TAG_FILENAMES = {
     "LXKI": "LxImage",
     "LXFS": "rootfs.jffs2",
     "UBSW": "UBSW.bin",
+    "UBBB": "UBBB.bin",
+    "UBWH": "UBWH.bin",
 }
 
 

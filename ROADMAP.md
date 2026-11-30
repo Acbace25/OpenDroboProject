@@ -39,8 +39,9 @@ Single authoritative roadmap for **`Acbace25/OpenDroboProject`**, ordered by imp
 
 ## Phase 3 — Expand Hardware-Free Recovery to Drobo 5D & DroboPro
 
-- [ ] **Drobo 5D (5-Bay DAS — Owned):** Tear down firmware & test packs; add built-in read-only NBD/FUSE mounting and/or NTFS & HFS+ volume helpers.
-- [ ] **DroboPro (8-Bay — Owned):** Document hardware/firmware generation differences (`DIS` version, region geometry, up to 8-bay stripes `HStripe7/9`, `DRStripe8/10`) and add full recovery support.
+- [x] **Drobo 5D Firmware & Architecture Baseline (`devices/drobo-5d/`):** Archived & verified all 6 `.tdf` releases (`3.2.2`–`4.2.3` + 9 PDFs, `imageKey = 0x18812005`), extracted `4.2.3` unstripped `vxWorks` (`29,564` symbols) & ROMFS `runesa.vxe` (`10,611` symbols), and proved `99.65%` BeyondRAID parity with 5N (`layout 0/34` DAS vs. `2/18` NAS in `DiskPackManager::understandLayout`).
+- [ ] **Drobo 5D Hardware Teardown & Live Disk-Pack Recovery:** High-res PCB photos (`devices/drobo-5d/photos/`), internal DOM backup, live 5D disk-pack testing (NTFS / HFS+ / exFAT virtual LUN extraction, multi-LUN thin volumes, and mixed-drive-size validation), plus read-only NBD/FUSE mounting helpers.
+- [ ] **DroboPro (8-Bay — Owned):** Document hardware/firmware generation differences (`FW 1.2.3` `imageKey = 0x18812005` already confirmed; `DIS` version, region geometry, up to 8-bay stripes `HStripe7/9`, `DRStripe8/10`) and add full recovery support.
 
 ---
 
