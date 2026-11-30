@@ -6,7 +6,8 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 
 ## 1. BeyondRAID — Device-Independent Core (`docs/beyondraid/` & `beyondraid/`)
 
-- [**Compatibility & Validation Matrix**](beyondraid/compatibility-matrix.md) — Exact verified status across **Device Model × Firmware × Drive Count × Redundancy Mode** (SDR / DDR / blind tests).
+- [**Compatibility & Validation Matrix**](beyondraid/compatibility-matrix.md) — Exact verified status across **Device Model × Firmware × Drive Count × Redundancy Mode** (SDR / DDR / blind tests / ext4 & NTFS).
+- [**Cross-Chassis Migration Charts & Universal Recovery Study**](beyondraid/cross-chassis-and-migration.md) — Official Drobo DAS/NAS/iSCSI migration charts, exact `understandLayout()` whitelists across all 8 modern ARM32 models, `/bd0/FlashConfigData` read-only mode, and 3 safe ways to read a dead Drobo's pack on any working chassis!
 - [**BeyondRAID On-Disk Format (Verified Spec)**](beyondraid/on-disk-format.md) — Complete byte-verified specification of `DIS v19`, `RMMD`, `ZoneTabl` (`ZIS` + 456 B `ZoneTableEntry[]`), Zone 0 `InfoTabl`, `CATLooku`, 7-byte `CATEntry`, all striping & parity formulas, and both CRC-32 algorithms (`GetCRC` & `GetGPTCRC`).
 - [**Reverse-Engineering Methodology & Proof Ledger**](beyondraid/reverse-engineering-methodology.md) — Complete reproducible Python-stdlib workflow, exact `runesa.vxe` (4.2.1) symbol/address proofs, non-obvious discoveries, and pre-release validation matrix.
 - [**Zone Table Specification**](beyondraid/zone-table-spec.md) — Exact 456-byte `ZoneTableEntry` struct (`zoneTable.go`), all 30 `RedundancyType` layouts, flags bitfield, and real 5N zone stats.

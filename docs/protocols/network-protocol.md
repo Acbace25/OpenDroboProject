@@ -72,7 +72,20 @@ Drobo Dashboard identifies the hardware model via the **5th-from-last character*
 
 ---
 
-## 6. Phase 5 Roadmap Items
+## 6. Drobo Dashboard `3.5.0` (`DDService.exe`) Protocol Blueprint (Phase 5 Reference)
 
-- [ ] Extract `nasd` from `LXFS` and inspect `Drobo Dashboard.exe` / `DDService.exe` to catalog **all remaining `CmdID`s** (blink LEDs, diagnostics pull, reboot/shutdown, share/user management, dual-disk redundancy toggle, firmware upload, authentication flow for mutating commands).
-- [ ] Implement a full open-source Dashboard CLI/UI under `dashboard/`.
+Static inspection of Drobo Dashboard `3.5.0` (`DDService.exe`, C++ RTTI & strings) revealed the full transport, discovery, and SCSI Mode Page map across **all** Drobo families (DAS, NAS, and iSCSI SAN):
+
+- **All 9 Discovery / Wire Magic Tokens:**
+  - NAS: `DRINETTM`, `DRINASD`, `DRINASDL`, `DRINASD4`, `FUGINASD` (DroboPro FS / B800fs), `B800FSID`
+  - DAS / iSCSI / SAN: `DRIDPROP` (DroboPro), `GORTMGMT` (B810/B1200i management)
+- **Transport Sessions (`ESAProtocol::`):** `ATASCSISession`, `ESASCSISession`, `IOCSCSISession`, `NETSCSISession`, `ESANASSession` (`NASHeartbeatThread`) — using standard SCSI CDBs (`InquirySCSIRequest`, `VPDInquirySCSIRequest`, `ModeSenseSCSIRequest`, `ModeSelectSCSIRequest`, `ESAVendorUniqueSCSIRequest`).
+- **SCSI Mode Page Parsers (`ESAModePageParser`):** `ESAConfigurationInfo`, `ESACapacityInfo`/`PT`, `ESASlotInfo`/`2`, `ESALUNInfo`/`2`, `ESALUNMappingInfo`, `ESADiskPackInfo`, `ESAFirmwareInfo`, `ESAStatusInfo`, `ESASystemInfo`, `ESASystemSettings`, `ESASystemPerformance`, `ESAOptions`/`2`, `ESABatteryInfo`, `ESAFanInfo`, `ESAPowerSupply`, `ESAExpanderInfo`, `ESAControllerCard`, `ESADeviceSerial`, `ESAEventMessage(s)`, `ESASnapshotInfo`, `ESAStateChange`, `ESAGetKernelInterfaceInfo`, `ESAProtocolVersion`, `ESAModePageB1200NetworkInterfaces`, `ESAiSCSIAdmin`, `ESASetCHAP`, `ESASetLUNName`, `ESASetSingleInitiator`, `ESASetUsedCapacity`.
+- **NAS UTF-16LE XML Schemas:** `DRINASConfig`, `DRINasAdminConfig`, `DRINasDomainConfig`, `DRINasDroboAppsConfig`, `DRINasDroboLoginLogout`, `DRINasEmailAlertConfig`, `DRINasNetworkConfig`, `ESATMRemoval`, `ESATMUpdate`, `<TMCmdAck>`, and `DO_ESA_LOCKEDDIAGS` (locked diagnostic bundle pull).
+
+---
+
+## 7. Phase 5 Roadmap Items
+
+- [ ] Extract `nasd` from `LXFS` and map all remaining `CmdID` numeric IDs in `DDService.exe` (blink LEDs, diagnostics pull, reboot/shutdown, share/user management, dual-disk redundancy toggle, firmware upload, authentication flow for mutating commands).
+- [ ] Implement a full open-source Dashboard CLI/UI under `dashboard/` covering both LAN (`TCP 5000–5001`) and USB/Thunderbolt SCSI Mode Pages!

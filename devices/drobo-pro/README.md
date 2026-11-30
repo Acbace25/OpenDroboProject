@@ -1,13 +1,35 @@
-# DroboPro (8-Bay) — Queued
+# DroboPro (`DRPR1-A`, 8-Bay) — Hardware & Firmware Baseline (Queued for Live Pack Testing)
 
-8-Bay enterprise/prosumer Drobo unit (iSCSI / FireWire 800 / USB 2.0).
+8-Bay enterprise/prosumer Direct-Attached / single-initiator iSCSI unit (**iSCSI / FireWire 800 / USB 2.0**), owned by **Acbace25**.
 
-- **Hardware Ownership:** Physical unit owned by **Acbace25** — queued for firmware analysis and BeyondRAID on-disk format comparison after Drobo 5N and Drobo 5D recovery verification.
-- **Key Open Questions (TBD):**
-  - Exact CPU/SoC architecture and firmware container format (earlier generation than Armada XP 5N/5D).
-  - Exact `DIS` version, `RMMD` region geometry, `ZoneTableEntry` stride, and `CAT` format compared to 5N `DIS v19` / Global Metadata `2/18`.
-  - Support for up to 8 bays (`HStripe7`, `HStripe9`, `DRStripe8`, `MStripe8`, `DRStripe6`, etc.) in [`beyondraid/recovery/`](../../beyondraid/recovery/).
-- **Planned Contents:**
-  - `firmware/<version>/` — DroboPro firmware releases & unpacked binaries
-  - `hardware.md` — DroboPro hardware map
-  - Multi-bay (up to 8-drive) BeyondRAID recovery tests
+---
+
+## 1. Verified Firmware & Architecture Facts
+
+| Property | Verified Finding |
+|---|---|
+| **Hardware Model Code** | **`DRPR1-A`** (serial number 5th-from-last digit = **`4`**; DroboPro FS = **`A`**) |
+| **SoC / Dual-OS Architecture** | Marvell **`MV78200`** (`TD78200-A0`) dual-core AMP — **one core runs VxWorks** (BeyondRAID engine) and **one core runs Linux `2.6.22.18`** (iSCSI target on DroboPro; SMB/NAS UI on DroboPro FS). Shares the same motherboard with **DroboPro FS** (DroboPro populates 1 GbE NIC + USB + FireWire 800; DroboPro FS populates 2 NICs). |
+| **Firmware `1.2.3` (`TDIH`)** | `release.Drobo_pro1.tdf` (`22,278,440 B`, `model='DroboPro'`) — **verified to use the exact same unsigned `imageKey = 0x18812005` XOR signature** as 5N and 5D! Uses flash-aligned segments: `LXKI` @ `0x0` (`2.84 MB` `Linux-2.6.22.18` `uImage`), `LXFS` @ `0x400000` (`14.68 MB`), `VXIM` @ `0x1200000` (`3.40 MB` `TD78200-A0:DROBOPRO` `uImage`). |
+| **BeyondRAID Layout Family** | **`0/24`** (DAS / single-initiator iSCSI — distinct from SAN `1/xx` DroboElite/B800i/B810i; see [`cross-chassis-and-migration.md`](../../docs/beyondraid/cross-chassis-and-migration.md)). |
+
+---
+
+## 2. Serial Console & Dual Flash-Bank Recovery (Community-Verified)
+
+Sourced from Daniel Parnell's DroboPro / DroboPro FS hardware work and Drobo FS dual-bank analyses:
+
+- **Two 4-Pin TTL UART Headers (`115200 8N1`):** One header connects to the **Linux** core's U-Boot/shell (providing a root Linux shell on boot) and the other connects to the **VxWorks** core's U-Boot/console. `GND` is at the end **opposite the white silkscreen mark**, with `TX`/`RX` crossed.
+- **Dual Flash-Bank Recovery (`flashboot 1` / `flashboot 2`):**
+  - DroboPro / DroboPro FS / Drobo FS / B800fs store **two firmware banks in flash**, but can fail to auto-failover cleanly when Bank 1 corrupts.
+  - To recover: interrupt the **Linux** Marvell U-Boot within 2 seconds, run **`flashboot 2`** (or `flashboot 1`), then run **`boot`** on the VxWorks serial console. Once Drobo Dashboard reconnects, reflash full firmware to repair the damaged bank.
+  - *(Note: On older dual-U-Boot units, interrupting only one core triggers a ~30-second watchdog freeze/reset; interrupt **both** U-Boot prompts to hold cleanly. Never run `tdsetup` — it wipes factory board env vars — and note `tdflashimg` on Linux U-Boot overwrites BOTH banks!)*
+- **Cross-Flashing DroboPro → DroboPro FS (Historical Note):** Because both share the same motherboard and unsigned `TDIH` header, patching the 12-byte model/CRC/signature fields lets a DroboPro boot DroboPro FS firmware over USB (`drobo-utils`), though Dashboard 2.x filters by the serial number's 5th-from-last digit (`4` vs. `A`).
+
+---
+
+## 3. Queued Phase 3 Work (After Drobo 5D Verification)
+
+- [ ] Unpack `release.Drobo_pro1.tdf` (`1.2.3`) and inspect `VXIM` (`TD78200-A0`) & `LXFS` (`14 MiB`).
+- [ ] Document exact `DIS` version, `RMMD` region geometry, `ZoneTableEntry` stride, and `CAT` format vs. 5N/5D `DIS v19`.
+- [ ] Test up to 8-bay stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`) in [`beyondraid/recovery/`](../../beyondraid/recovery/) on real DroboPro disk-pack dumps.

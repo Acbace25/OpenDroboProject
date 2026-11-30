@@ -43,5 +43,7 @@ What `george-debian-drobo-5n` left unfinished — and what we have now **complet
 3. **mSATA Verification & I²C Chips:**
    - `TWSI0 0x21` = **Solved** (10 Blue Capacity LEDs); `TWSI0 0x50` = **Solved** (8 KiB 2-byte-addressed AT24C64 SEEPROM); `TWSI0 0x6E` = unreferenced by `vxWorks` (not needed for LEDs/storage/power).
    - mSATA Present Detect = SoC `GPIO 56` (active-LOW); Power Enable = SoC `GPIO 66` (active-HIGH). Next: verify `sata_mv` port 1 with a real mSATA SSD under Debian 13.
-4. **Drobo 5N2 Exploration:**
-   - Compare 5N vs 5N2 internal DOM dumps (`LxImage`, `vxWorks`, `runesa.vxe`) to evaluate extending mainline Linux to the dual-GbE 5N2.
+4. **Drobo 5N2 ("Baymax 1.0") Exploration:**
+   - Live 5N2 DOM dump confirmed `MV88F7846 Rev 2` clocked at **1.6 GHz / L2 800 MHz** (vs. 5N's 1.2 GHz), `60 MiB` `LXFS` rootfs, and dual-GbE bridging ([`../dom/README.md`](../dom/README.md#6-drobo-5n2-baymax-10-internal-eusb-dom-deltas-vs-5n)) — strong candidate for extending `george-debian-drobo-5n` via a 5N2 DTB overlay.
+5. **Stock Kernel Module Reference (`droboports/kernel-drobo5n`):**
+   - For building out-of-tree kernel modules targeting the stock `3.2.x` AMP kernel (rather than mainline Debian 13), [`github.com/droboports/kernel-drobo5n`](https://github.com/droboports/kernel-drobo5n) archives official stock Drobo 5N `3.2.27` kernel configs (`3.1.1`–`3.3.0`) and documents the required ARM long-call flag: `make modules ARCH=arm CROSS_COMPILE=${HOST}- CFLAGS_MODULE="-DMODULE -mlong-calls"`.

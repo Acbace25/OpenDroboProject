@@ -11,9 +11,10 @@ Verified hardware documentation for the **Drobo 5N** (internal codename **"Shock
 | Subsystem | Verified Specification |
 |---|---|
 | **SoC** | Marvell Armada XP **MV78460** (`MW78460-B0`, U-Boot reports `MV88F7846`) |
-| **CPU** | Quad-core ARMv7-A **PJ4B** @ **1.2 GHz**, L2 cache @ 600 MHz, TCLK 250 MHz *(Note: 5D3 "Marvin" clocks the same family at 1.6 GHz)* |
+| **CPU** | Quad-core ARMv7-A **PJ4B** @ **1.2 GHz**, L2 cache @ 600 MHz, TCLK 250 MHz *(Note: 5N2 "Baymax 1.0" and 5D3 "Marvin" clock `MV88F7846 Rev 2` at **1.6 GHz** / L2 800 MHz)* |
 | **RAM** | **2 GB DDR3** 64-bit non-ECC (4 × SK hynix `H5TQ4G63MFR`) mapped at `0x00000000` |
-| **Shared Platform Family** | `bspCheckPlatformIs5Slot` shares platform code across **Bumblebee (5D)**, **Shockwave (5N)**, **Marvin (5D3)**, **Baymax**, and **Bev** |
+| **Shared Platform Family** | `bspCheckPlatformIs5Slot` shares platform code across **Bumblebee (5D)**, **Shockwave (5N, chassis `DRDS4A`)**, **Marvin (5D3)**, **Baymax (5N2, chassis `DRDS5A`)**, and **Bev** |
+| **Thermal Trip Point** | Crashlog critical CPU junction shutdown at **`Tj = 104 °C`** (`ALERT: CPU Temp is CRITICAL!!!`) |
 | **Power Supply** | 12 V / 8.33 A (100 W), 6.5 × 3.0 mm barrel jack; bare board draws ~10–15 W |
 
 ### Critical SoC & Memory Quirks (Hardware-Verified)

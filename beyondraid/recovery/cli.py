@@ -6,9 +6,14 @@ import argparse
 import sys
 from pathlib import Path
 
-from .ext4 import Ext4Volume, parse_gpt
+from .ext4 import Ext4Volume
 from .models import SECTOR_BYTES, DisHeader, RmmdHeader
+from .ntfs import NtfsVolume, parse_partitions
 from .pack import BeyondRaidError, BeyondRaidPack
+
+
+def _layout_family_name(major: int) -> str:
+    return {0: "DAS", 1: "iSCSI", 2: "NAS"}.get(major, f"Family-{major}")
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -41,10 +46,17 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     print(f"=== BEYONDRAID DISK SCAN ({len(groups)} pack(s) detected) ===")
     for idx, ((unit_id, pack_uuid), members) in enumerate(groups.items(), 1):
         names = sorted({m[2].model for m in members})
+        layouts = sorted(
+            {
+                f"{m[2].global_meta_major}/{m[2].global_meta_minor} ({_layout_family_name(m[2].global_meta_major)})"
+                for m in members
+            }
+        )
         active_masks = sorted({m[2].active_ld_mask for m in members})
         print(
             f"\nPack #{idx}: Pack UUID={pack_uuid.hex()} | Unit ID=0x{unit_id:08X} | "
-            f"Name={'/'.join(names)!r} | ActiveLDMask={','.join(hex(x) for x in active_masks)}"
+            f"Name={'/'.join(names)!r} | Layout={','.join(layouts)} | "
+            f"ActiveLDMask={','.join(hex(x) for x in active_masks)}"
         )
         for p, sz, dis, rmmd in sorted(members, key=lambda m: (m[2].ld, m[0].name)):
             role = "CACHE SSD" if dis.is_cache_ssd else "DATA HDD "
@@ -75,21 +87,57 @@ def _fmt_size(n: int) -> str:
     return f"{n} B"
 
 
-def _open_ext4(pack: BeyondRaidPack, lun: int, part_index: int) -> Ext4Volume:
-    parts = parse_gpt(pack, lun_index=lun)
+def _try_open_fs(
+    pack: BeyondRaidPack, start_byte: int, lun: int
+) -> tuple[str, Ext4Volume | NtfsVolume] | None:
+    for kind, cls in (("ext4", Ext4Volume), ("NTFS", NtfsVolume)):
+        try:
+            return (kind, cls(pack, start_byte, lun_index=lun))
+        except BeyondRaidError:
+            pass
+    return None
+
+
+def _open_volume(
+    pack: BeyondRaidPack, lun: int, part_index: int | None
+) -> Ext4Volume | NtfsVolume:
+    parts = parse_partitions(pack, lun_index=lun)
     if not parts:
-        raise BeyondRaidError(f"No GPT partitions found on LUN {lun}")
-    if part_index < 0 or part_index >= len(parts):
-        raise BeyondRaidError(
-            f"Partition index {part_index} out of range (found {len(parts)} partition(s))"
-        )
-    return Ext4Volume(pack, parts[part_index].start_byte, lun_index=lun)
+        raise BeyondRaidError(f"No GPT/MBR partitions found on LUN {lun}")
+
+    if part_index is not None:
+        if part_index < 0 or part_index >= len(parts):
+            raise BeyondRaidError(
+                f"Partition index {part_index} out of range (found {len(parts)} partition(s))"
+            )
+        opened = _try_open_fs(pack, parts[part_index].start_byte, lun)
+        if opened is None:
+            raise BeyondRaidError(
+                f"Partition {part_index} ({parts[part_index].name or parts[part_index].type_desc}) "
+                f"is neither ext4 nor NTFS (use `dump-lun` for HFS+/APFS/exFAT)"
+            )
+        return opened[1]
+
+    # Auto-select first partition with a recognized filesystem (automatically skips Windows MSR Part 0!)
+    for p in parts:
+        opened = _try_open_fs(pack, p.start_byte, lun)
+        if opened is not None:
+            return opened[1]
+    raise BeyondRaidError(
+        f"Found {len(parts)} partition(s) on LUN {lun}, but none contained a recognized ext4 or NTFS filesystem"
+    )
 
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
     with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+        first_dis = next(iter(pack.disks.values())).dis
+        layout_str = (
+            f"{first_dis.global_meta_major}/{first_dis.global_meta_minor} "
+            f"({_layout_family_name(first_dis.global_meta_major)})"
+        )
         print("=== BEYONDRAID PACK SUMMARY ===")
         print(f"  Model          : {pack.model}")
+        print(f"  Pack Layout    : {layout_str} (DIS v{first_dis.dis_version})")
         print(f"  Pack ID        : 0x{pack.pack_id:08X}")
         print(f"  Pack UUID      : {pack.pack_uuid.hex()}")
         print(f"  Region Geometry: {pack.sectors_per_region} data sectors ({_fmt_size(pack.region_data_bytes)})")
@@ -133,20 +181,22 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 f"({lun.total_sectors:,} sectors), {lun.num_cat_zones} CAT zones"
             )
             try:
-                parts = parse_gpt(pack, lun_index=lun_idx)
+                parts = parse_partitions(pack, lun_index=lun_idx)
                 for p in parts:
                     extra = ""
-                    try:
-                        vol = Ext4Volume(pack, p.start_byte, lun_index=lun_idx)
-                        extra = f" | ext4 label={vol.volume_label!r} uuid={vol.volume_uuid} bs={vol.block_size}"
-                    except BeyondRaidError:
-                        pass
+                    opened = _try_open_fs(pack, p.start_byte, lun_idx)
+                    if opened is not None:
+                        kind, vol = opened
+                        extra = (
+                            f" | {kind} label={vol.volume_label!r} "
+                            f"id={vol.volume_uuid} bs={vol.block_size}"
+                        )
                     print(
-                        f"    Part {p.index}: LBA {p.first_lba}..{p.last_lba} "
+                        f"    Part {p.index} [{p.scheme}]: LBA {p.first_lba}..{p.last_lba} "
                         f"({_fmt_size(p.size_bytes)}) name={p.name!r}{extra}"
                     )
             except BeyondRaidError as exc:
-                print(f"    GPT: {exc}")
+                print(f"    Partitions: {exc}")
 
         if pack.warnings:
             print("\n=== WARNINGS ===")
@@ -189,7 +239,7 @@ def _cmd_eventlog(args: argparse.Namespace) -> int:
 
 def _cmd_ls(args: argparse.Namespace) -> int:
     with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
-        vol = _open_ext4(pack, args.lun, args.partition)
+        vol = _open_volume(pack, args.lun, args.partition)
         if args.recursive:
             for path, ino in vol.walk(args.path):
                 kind = "DIR " if ino.is_dir else ("LINK" if ino.is_symlink else "FILE")
@@ -209,7 +259,7 @@ def _cmd_ls(args: argparse.Namespace) -> int:
 def _cmd_extract(args: argparse.Namespace) -> int:
     dest = Path(args.output)
     with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
-        vol = _open_ext4(pack, args.lun, args.partition)
+        vol = _open_volume(pack, args.lun, args.partition)
 
         def _prog(path: str, done: int, total: int) -> None:
             if total >= 16 * 1024 * 1024 and (done == total or done % (64 * 1024 * 1024) == 0):
@@ -223,7 +273,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 def _cmd_hash(args: argparse.Namespace) -> int:
     with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
-        vol = _open_ext4(pack, args.lun, args.partition)
+        vol = _open_volume(pack, args.lun, args.partition)
         target = vol.resolve_path(args.remote_path)
         if target.is_file:
             digest = vol.sha256_file(target)
@@ -299,12 +349,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     common.add_argument("--lun", type=int, default=0, help="Virtual LUN index (default: 0)")
     common.add_argument(
-        "--partition", type=int, default=0, help="GPT partition index for ext4 commands (default: 0)"
+        "--partition",
+        type=int,
+        default=None,
+        help="GPT/MBR partition index (default: auto-detect first ext4 or NTFS partition, skipping Windows MSR)",
     )
 
     parser = argparse.ArgumentParser(
         prog="beyondraid-recover",
-        description="Open-Drobo-Project read-only BeyondRAID inspector & data recovery CLI",
+        description="Open-Drobo-Project read-only BeyondRAID inspector & data recovery CLI (ext4 & NTFS)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -315,7 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("disks", nargs="+", help="Raw disk image paths (may mix multiple packs)")
     p_sc.set_defaults(func=_cmd_scan)
 
-    p_ins = sub.add_parser("inspect", parents=[common], help="Inspect pack metadata, disks, LUNs, GPT, and ext4")
+    p_ins = sub.add_parser("inspect", parents=[common], help="Inspect pack metadata, disks, LUNs, partitions, and ext4/NTFS")
     p_ins.add_argument("disks", nargs="+", help="Raw disk image paths (in any order)")
     p_ins.set_defaults(func=_cmd_inspect)
 
@@ -329,20 +382,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ev.set_defaults(func=_cmd_eventlog)
 
-    p_ls = sub.add_parser("ls", parents=[common], help="List files inside ext4 partition")
-    p_ls.add_argument("-p", "--path", default="/", help="Directory path inside ext4 volume (default: /)")
+    p_ls = sub.add_parser("ls", parents=[common], help="List files inside an ext4 or NTFS partition")
+    p_ls.add_argument("-p", "--path", default="/", help="Directory path inside volume (default: /)")
     p_ls.add_argument("-r", "--recursive", action="store_true", help="List recursively")
     p_ls.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ls.set_defaults(func=_cmd_ls)
 
-    p_ex = sub.add_parser("extract", parents=[common], help="Extract a file or directory from ext4")
-    p_ex.add_argument("--remote-path", required=True, help="File or directory path inside ext4 volume")
+    p_ex = sub.add_parser("extract", parents=[common], help="Extract a file or directory from ext4 or NTFS")
+    p_ex.add_argument("--remote-path", required=True, help="File or directory path inside volume")
     p_ex.add_argument("-o", "--output", required=True, help="Local destination directory")
     p_ex.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ex.set_defaults(func=_cmd_extract)
 
-    p_ha = sub.add_parser("hash", parents=[common], help="Stream-compute SHA-256 of ext4 file(s)")
-    p_ha.add_argument("--remote-path", required=True, help="File or directory path inside ext4 volume")
+    p_ha = sub.add_parser("hash", parents=[common], help="Stream-compute SHA-256 of ext4 or NTFS file(s)")
+    p_ha.add_argument("--remote-path", required=True, help="File or directory path inside volume")
     p_ha.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ha.set_defaults(func=_cmd_hash)
 

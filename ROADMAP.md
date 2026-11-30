@@ -37,11 +37,13 @@ Single authoritative roadmap for **`Acbace25/OpenDroboProject`**, ordered by imp
 
 ---
 
-## Phase 3 — Expand Hardware-Free Recovery to Drobo 5D & DroboPro
+## Phase 3 — Expand Hardware-Free Recovery to Drobo 5D & DroboPro (Full Cross-Model Compatibility)
 
-- [x] **Drobo 5D Firmware & Architecture Baseline (`devices/drobo-5d/`):** Archived & verified all 6 `.tdf` releases (`3.2.2`–`4.2.3` + 9 PDFs, `imageKey = 0x18812005`), extracted `4.2.3` unstripped `vxWorks` (`29,564` symbols) & ROMFS `runesa.vxe` (`10,611` symbols), and proved `99.65%` BeyondRAID parity with 5N (`layout 0/34` DAS vs. `2/18` NAS in `DiskPackManager::understandLayout`).
-- [ ] **Drobo 5D Hardware Teardown & Live Disk-Pack Recovery:** High-res PCB photos (`devices/drobo-5d/photos/`), internal DOM backup, live 5D disk-pack testing (NTFS / HFS+ / exFAT virtual LUN extraction, multi-LUN thin volumes, and mixed-drive-size validation), plus read-only NBD/FUSE mounting helpers.
-- [ ] **DroboPro (8-Bay — Owned):** Document hardware/firmware generation differences (`FW 1.2.3` `imageKey = 0x18812005` already confirmed; `DIS` version, region geometry, up to 8-bay stripes `HStripe7/9`, `DRStripe8/10`) and add full recovery support.
+- [x] **Drobo 5D Firmware & Architecture Baseline (`devices/drobo-5d/`):** Archived & verified all 6 `.tdf` releases (`3.2.2`–`4.2.3` + 9 PDFs, `imageKey = 0x18812005` now proven across **17/17 Drobo models**!), extracted `4.2.3` unstripped `vxWorks` (`29,564` symbols) & ROMFS `runesa.vxe` (`10,611` symbols), decoded all 8 modern ARM32 `understandLayout()` whitelists, and documented the official migration charts & cross-chassis recovery paths ([`cross-chassis-and-migration.md`](docs/beyondraid/cross-chassis-and-migration.md)).
+- [x] **Native Read-Only NTFS & GPT/MBR Support (`beyondraid/recovery/ntfs.py`):** Built & unit-tested zero-dependency NTFS parser (4 KiB–128 KiB+ clusters, auto-skip Windows MSR Part 0, `$ATTRIBUTE_LIST`, sparse runs, `$INDEX_ALLOCATION` + `$BITMAP`) ready for live Drobo 5D hardware validation.
+- [ ] **Drobo 5D Hardware Teardown & Live Mixed-Size Pack Validation:** Validate live 500 GB + 1 TB + 2 TB NTFS 5D dump, capture high-res PCB photos (`devices/drobo-5d/photos/`), image internal DOM, and add read-only NBD/FUSE mounting & HFS+ helpers.
+- [ ] **DroboPro (8-Bay — Owned):** Unpack `FW 1.2.3` (`MV78200` dual-OS, `imageKey = 0x18812005` verified), document `DIS`/region deltas, and verify 8-bay stripes (`HStripe7/9`, `DRStripe6/8`, `MStripe8`).
+- [ ] **Universal Cross-Chassis Recovery Objective:** Support recovering **any** Drobo disk pack regardless of model silo — both **hardware-free** (via `beyondraid/recovery/` on cloned `.img` files or read-only raw devices) and via **any working 5-bay Drobo chassis** (Mainline Debian 13 on a spare 5N, `/bd0/FlashConfigData` `readonly 1`, or a Phase 5 read-only universal recovery `.tdf` on 5D!).
 
 ---
 

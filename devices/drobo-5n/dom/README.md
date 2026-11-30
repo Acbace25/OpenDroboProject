@@ -89,3 +89,35 @@ Every single character in `/bd0/amitLog` records one boot's battery-backed DRAM 
 | `*` | `CorruptHdr` | One header invalid, the other good |
 | `0`–`9` | `BitFade` | Valid header, pattern had bit-fade errors (count) |
 | `X` | `CorruptPattern` | Valid header, pattern had many errors |
+
+---
+
+## 5. Undocumented Runtime Config Override: `/bd0/FlashConfigData`
+
+Discovered on a live Drobo 5N2 DOM (`leddimminglevel 7`) and **byte-verified inside Drobo 5N (`4.2.1`), Drobo 5N2 (`4.3.1`), AND Drobo 5D (`4.2.3`) `runesa.vxe`** (`39` references; VxWorks shell command `flash [dump | set | get | list] <name> <val>`):
+
+Drobo's stock `runesa.vxe` reads plain-text `key value` lines from **`/bd0/FlashConfigData`** on the FAT16 internal eUSB DOM at startup — enabling powerful **zero-firmware-patch** data-recovery and debugging overrides:
+
+| Key | Value | Effect (Verified in `runesa.vxe`) |
+|---|---|---|
+| **`readonly`** | `0` or `1` | **Prevents ALL writes to the disk pack** (hardware-enforced read-only recovery mode!) |
+| **`hreadonly`** | `0` or `1` | Discards all host writes |
+| **`noscavenging`** | `0` or `1` | Disables `ClusterScavenger` free-space garbage collection |
+| **`nobgthreads`** | `0` or `1` | Suspends all background threads (`ClusterScavenger`, `DiskScrubber`, `LayoutManager` relayouts) at startup |
+| **`encryptdiag`** | `0` or `1` | Toggles diagnostic encryption (`0` = **plaintext diagnostics!**) |
+| **`allowhostcommand`** | `0` or `1` | Allows host debug commands over USB |
+| **`leddimminglevel`** | `1` – `200` | Sets front-panel LED brightness directly |
+| **`maxlunsize`** | integer (TiB) | Overrides maximum exported thin-provisioned LUN size |
+
+*(Additional supported flags in `runesa.vxe`: `displayelm`, `nohost`, `esxcert`, `demomode`, `scalefactor`, `regionscalefactor`, `cleardisk`, `disabledrive0..3`, `netclearconfig`, `activationmode`, `ddrmode`, `ignoreresetbutton`, `netconfigusedefault`, `netconfigipaddr0/1`, `netconfigsubnet0/1`, `netconfiggateway0/1`, `netconfigmtu0/1`.)*
+
+---
+
+## 6. Drobo 5N2 ("Baymax 1.0") Internal eUSB DOM Deltas vs. 5N
+
+Comparing a complete live **Drobo 5N2** internal eUSB DOM (`984.00 MiB`, FAT16 at LBA `8064`, FW `4.3.1-13.48.117497`) against our Drobo 5N (`980.00 MiB`, FW `4.2.1`):
+
+- **Hardware Codename & Clock Speed (`Crashlogs/` boot banner):** **`Baymax 1.0`** (`DRDS5A`), Marvell **`MV88F7846 Rev 2`** clocked at **`1600 MHz`** (`L2Clk = 800 MHz`, `sysClk = 800 MHz`, `tClk = 250 MHz`) — 33% faster CPU/L2 than Drobo 5N (`1200 / 600 MHz`), with `BRIDGING_SUPPORT = Enabled` for dual GbE.
+- **2× Larger Linux Rootfs (`LXFS`):** `TDIH` header (`model = "5N2"`, `build_tag = 0x0030CAF9`, `imageKey = 0x18812005`) allocates **`60 MiB` (`62,914,560 B`)** for `LXFS` (vs. `30 MiB` on 5N), while still running `Linux-3.2.96-3` (`LxImage` load/entry `0x20008000`).
+- **Identical Hibernation Layout (`hibHdr`):** Same v2 4-region DRAM table (`J2` 10 MiB @ `0xD0100000`, `J1` 206 MiB @ `0xB6000000`, `J1TAGS` 1 MiB @ `0xF410A000`, `AMIT` 8 MiB @ `0xFE700000`), same `60 Hz` VxWorks sysTick (`PMU Shutdown Timer`), and same `1,024,004 B` circular `eventLog` / `userEventLog` format.
+- **Disk-Pack Metadata Progression:** Early 5N2 `4.0.2` packs used `DIS v19` layout **`2/16`**, upgraded to **`2/19`** on `4.3.1` (still accepting 5N `2/18` upward migrations).

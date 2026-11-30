@@ -15,6 +15,7 @@ from .models import (
     ZoneTableEntry,
     ZoneTableHeader,
 )
+from .ntfs import NtfsDirEntry, NtfsInode, NtfsVolume, PartitionInfo, parse_partitions
 from .pack import BeyondRaidError, BeyondRaidPack, DiskHandle
 
 __all__ = [
@@ -29,6 +30,10 @@ __all__ = [
     "Ext4Volume",
     "GptPartition",
     "LunDescriptor",
+    "NtfsDirEntry",
+    "NtfsInode",
+    "NtfsVolume",
+    "PartitionInfo",
     "RedundancyType",
     "RmmdHeader",
     "SECTOR_BYTES",
@@ -39,4 +44,5 @@ __all__ = [
     "crc32_ieee",
     "crc32_zero",
     "parse_gpt",
+    "parse_partitions",
 ]

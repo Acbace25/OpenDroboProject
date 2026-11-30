@@ -39,5 +39,8 @@ Official MSP430 firmware images are archived right in [`firmware/pmu/`](firmware
 - Confirmed by Douglas to be the exact unified build used on **both Drobo 5N and Drobo 5D3**, containing:
   - `@1000` + `@C000`: App `v122` (`0x7A`) — also archived separately as [`App_v122.txt`](firmware/pmu/App_v122.txt) / `.srec`
   - `@1080` + `@E800` + `@FFE0`: Failsafe `v3` (`0x3000`) + interrupt vectors — also archived separately as [`Failsafe_v3.txt`](firmware/pmu/Failsafe_v3.txt) / `.srec`
-- Verify the write succeeded, power-cycle cleanly, and check UART0 for `pmuCmd: "V" --> "1.0.0x307A"`.
-- *(Note: After reboot, MSP430 info-memory bytes at `0x1040` and `0x1070` will change — this is normal runtime status logging by the PMU. If flash verification fails repeatedly, the MSP430F1611 chip itself may have flash wear and require hot-air replacement.)*
+- Verify the write succeeded, **click `Run` in TI UniFlash before disconnecting power** *(UniFlash leaves the MSP430 in a suspended halt state right after programming — cutting power without resuming can leave the unit stuck spinning fans with no boot!)*, power-cycle cleanly, and check UART0 for `pmuCmd: "V" --> "1.0.0x307A"`.
+- **Additional Field Tips (Verified):**
+  - On a totally silent fan-only boot hang, **erasing MSP430 info segment `0x1000`** breaks the silent hang and lets the Armada XP progress into UART0 serial output (still requires full `PMU_Full_v307a` reflash to clear PMU status loops).
+  - After reboot, MSP430 info-memory bytes at `0x1040` and `0x1070` change during normal runtime status logging. If flash verification fails repeatedly, the MSP430F1611 chip itself may have flash wear and require hot-air replacement.
+  - **Backup Battery Cell:** The shrink-wrapped internal Li-ion battery contains a small inline protection/charge-control PCB that can be transferred onto a matching off-the-shelf Li-ion cell if rebuilding a flat pack.

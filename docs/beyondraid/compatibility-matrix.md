@@ -6,12 +6,14 @@ Because BeyondRAID on-disk layouts, metadata versions, and host filesystems can 
 
 ## 1. Tested Device Models & Firmware Releases
 
+*(See [**Cross-Chassis Disk Pack Migration & Universal Recovery Study**](cross-chassis-and-migration.md) for Drobo's official DAS/NAS/iSCSI migration charts, exact machine-code `understandLayout()` whitelists across all 8 modern ARM32 models, and how OpenDroboProject bypasses Drobo's cross-model locks!)*
+
 | Device Model | Bays & Interface | Host Filesystem | Firmware Tested | Metadata Observed | Recovery Status | Device Hub |
 |---|---|---|---|---|---|---|
-| **Drobo 5N** | 5-bay NAS (GbE + underside mSATA cache) | GPT + ext4 (`64 TiB` thin LUN) | `4.2.1-8.123.114095` *(firmwares `3.1.1`–`4.3.1` unpacked)* | `DIS v19`, Global Meta `2/18`, `RMMD v8`, `ZIS v9`, `Z0IT v5`, `CLT v6` | ✅ **v0.1 COMPLETE & VERIFIED** (ALL 1–5 HDD SDR & 3–5 HDD DDR configs + mixed-zone packs!) | [`devices/drobo-5n/`](../../devices/drobo-5n/README.md) |
-| **Drobo 5D** | 5-bay DAS (USB 3.0 / Thunderbolt + mSATA cache) | NTFS / HFS+ / ext4 | *Queued (hardware owned by Acbace25)* | Expected shared 5-slot Armada XP family ("Bumblebee") | ⏳ **Planned after 5N v0.1** | [`devices/drobo-5d/`](../../devices/drobo-5d/README.md) |
-| **DroboPro** | 8-bay iSCSI / FireWire 800 / USB 2.0 | NTFS / HFS+ / ext4 | *Queued (hardware owned by Acbace25)* | Distinct older platform & firmware generation (TBD) | ⏳ **Planned** | [`devices/drobo-pro/`](../../devices/drobo-pro/README.md) |
-| **Drobo 5N2 / 5D3 / B800i / Gen2 / S** | Various | Various | *Community samples needed* | TBD | ⬜ **Untested** | — |
+| **Drobo 5N** | 5-bay NAS (GbE + underside mSATA cache) | GPT + ext4 (`64 TiB` thin LUN) | `4.2.1-8.123.114095` *(firmwares `3.1.1`–`4.3.1` unpacked)* | `DIS v19`, Global Meta `2/18` (NAS), `RMMD v8`, `ZIS v9`, `Z0IT v5`, `CLT v6` | ✅ **v0.1 COMPLETE & VERIFIED** (ALL 1–5 HDD SDR & 3–5 HDD DDR configs + mixed-zone packs!) | [`devices/drobo-5n/`](../../devices/drobo-5n/README.md) |
+| **Drobo 5D** | 5-bay DAS (USB 3.0 / Thunderbolt + mSATA cache) | GPT/MBR + NTFS / HFS+ / exFAT (`64 TiB` thin LUN) | `4.2.3` *(firmwares `3.2.2`–`4.2.3` archived & verified; live mixed-size dump in progress!)* | `DIS v19`, Global Meta `0/34` (DAS) — `99.65%` identical BeyondRAID C++ core to 5N | 🔄 **In Progress** (built-in NTFS reader unit-tested; awaiting live 500 GB + 1 TB + 2 TB dump!) | [`devices/drobo-5d/`](../../devices/drobo-5d/README.md) |
+| **DroboPro** | 8-bay iSCSI / FireWire 800 / USB 2.0 | NTFS / HFS+ / ext4 | `1.2.3` *(`imageKey = 0x18812005` verified; hardware owned by Acbace25)* | `0/24` (DAS/single-initiator iSCSI); Marvell `MV78200` dual-core AMP (`Linux 2.6.22.18` + VxWorks) | ⏳ **Planned** | [`devices/drobo-pro/`](../../devices/drobo-pro/README.md) |
+| **Drobo 5N2 / 5D3 / 5C / 8D / B810n / B810i** | Various (4–8 bays) | ext4 / NTFS / HFS+ | *All 8 ARM32 `runesa.vxe` `understandLayout()` tables decoded; live disk dumps welcome!* | `2/19`, `0/37`, `0/36`, `0/38`, `2/13..21`, `1/0..6` | ⬜ **Community disk dumps welcome** | [`devices/README.md`](../../devices/README.md) |
 
 ---
 
@@ -51,4 +53,5 @@ Because BeyondRAID on-disk layouts, metadata versions, and host filesystems can 
 ## 4. Filesystem Support
 
 - **GPT + ext4 (Drobo 5N / 5N2 / FS / B800fs):** ✅ Built-in zero-dependency browser & streaming extractor (`ls`, `extract`, `hash`) — works natively on Windows, macOS, and Linux without FUSE or root.
-- **NTFS / HFS+ / APFS / ExFAT (Drobo 5D / Pro / S / Gen2):** Raw virtual LUN slicing (`dump-lun`) works today for feeding external tools (`7-Zip`, `SleuthKit`, Linux loop mount); built-in NBD/FUSE mounting and NTFS/HFS+ helpers are planned once Drobo 5D & DroboPro testing begins.
+- **GPT/MBR + NTFS (Drobo 5D / 5C / 5D3 / 8D / DroboPro / Gen3 / S):** ✅ Built-in zero-dependency read-only NTFS parser (`beyondraid/recovery/ntfs.py`, auto-skips Windows MSR Part 0, supports 4 KiB / 16 KiB / 64 KiB / 128 KiB+ clusters, `$ATTRIBUTE_LIST`, sparse runs, `$INDEX_ALLOCATION` + `$BITMAP`) — unit-tested offline, awaiting live Drobo 5D hardware validation!
+- **HFS+ / APFS / ExFAT:** Raw virtual LUN slicing (`dump-lun`) works today for feeding external tools (`7-Zip`, `SleuthKit`, Linux loop mount); built-in read-only NBD/FUSE mounting and HFS+ helpers are planned in Phase 3.
