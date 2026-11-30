@@ -2,8 +2,10 @@
 
 This page lists **every command, flag, option, and ready-to-run recipe** for:
 1. **`tools/dump_drobo_disks.py`** — safe read-only parallel Windows disk dumper (any bay count)
-2. **`python -m beyondraid.recovery`** — hardware-free read-only BeyondRAID inspector, degraded RAID reconstructor, and native GPT + ext4 extractor
+2. **`python -m beyondraid.recovery`** — hardware-free read-only BeyondRAID inspector, degraded RAID reconstructor, native **GPT/MBR + `ext4` AND `NTFS`** extractor (`TI0Z-MA` alignment aware), and built-in **Desktop GUI (`python -m beyondraid.recovery gui`)**
 3. **`beyondraid/tests/verify_live_pack.py`** — end-to-end SHA-256 verification suite
+
+> **Prefer a point-and-click window?** Run `python -m beyondraid.recovery gui` (zero dependencies — uses built-in Python `tkinter`) to select `.img` files or a dump folder via File Explorer, browse `ext4` or `NTFS` folders visually, simulate failed drives, verify SHA-256 hashes, and extract files straight to local disk!
 
 > **Golden Rule:** Always dump your physical Drobo drives to `.img` files first, disconnect your original drives, and run `beyondraid.recovery` **strictly against the `.img` copies**. See the [Data Recovery & Safe Imaging Guide](data-recovery.md) for full safety rules.
 

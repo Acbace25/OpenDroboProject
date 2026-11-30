@@ -1,4 +1,4 @@
-# Drobo 5D ("Bumblebee") — Active (Firmware & Architecture Verified)
+# Drobo 5D ("Bumblebee") — Active & Live Recovery Verified!
 
 5-Bay **Direct-Attached Storage (DAS)** unit (**USB 3.0 + dual Thunderbolt + underside mSATA Accelerator Cache slot**), owned by **Acbace25**.
 
@@ -6,13 +6,17 @@
 
 ## Current Status
 
+- ✅ **Live Mixed-Size NTFS Recovery Verified (`FW 4.2.3`, `500 GB + 1 TB + 2 TB`, SDR):**
+  - Uncovered and implemented Zone 0 **`TI0Z-MA` (`AlignmentManager`, `"AM-ODS"` v2)** automatic LBA translation (`LBA 0+ -> +0s`, `LBA 34+ [MSR] -> +6s`, `LBA 32768+ [64 TiB NTFS] -> +8s` = `+4096 B`).
+  - Confirmed mixed-size tiering live: `126 × Mirrored` placed strictly on `LD #[1, 2]` (`1 TB + 2 TB`) + `6 × HStripe3` across `LD #[0, 1, 2]` (`500 GB + 1 TB + 2 TB`).
+  - Verified **`38 / 38` files (`3.88 GiB`) 100% SHA-256 match** across **all `4/4` runs** (healthy `86.6 MiB/s`, drop `500 GB` `288.7 MiB/s`, drop `1 TB` `111.2 MiB/s`, drop `2 TB` `69.2 MiB/s`, `0` errors) using zero-dependency [`beyondraid/recovery/ntfs.py`](../../beyondraid/recovery/ntfs.py)!
 - ✅ **Firmware Archive Organized & Verified (`3.2.2` – `4.2.3`):** All 6 official `.tdf` packages + 9 official release-note PDFs archived in [`firmware/`](firmware/README.md). All `6/6` pass [`tools/tdf_pack.py`](../../tools/tdf_pack.py) verification (`imageKey = 0x18812005`, zero RSA), and `4.1.3` & `4.2.3` are **100% byte-for-byte SHA-256 round-trip verified**.
 - ✅ **Unstripped Symbols Extracted:** All **29,564 symbols** exported from `4.2.3` `vxWorks` ([`firmware/4.2.3/vxworks_symbols.json`](firmware/4.2.3/vxworks_symbols.json)), plus ROMFS-embedded `runesa.vxe` (`10,611` symbols at offset `0x00303278`) diffed against Drobo 5N `4.2.1`.
-- ✅ **5D vs. 5N Hardware & Disk-Pack Compatibility Proven:** See [**`hardware-and-5n-comparison.md`**](hardware-and-5n-comparison.md) for the complete machine-code proof of why 5N (`2/18` NAS) and 5D (`0/34` DAS) reject each other's disk packs despite sharing **`99.65%` identical BeyondRAID C++ code** and byte-identical LED/I²C/PMU hardware!
+- ✅ **5D vs. 5N Hardware & Disk-Pack Compatibility Proven:** See [**`hardware-and-5n-comparison.md`**](hardware-and-5n-comparison.md) and [**`docs/beyondraid/cross-chassis-and-migration.md`**](../../docs/beyondraid/cross-chassis-and-migration.md).
 - ⏳ **Next Milestones (Physical Unit):**
   1. High-resolution teardown & PCB photography (`photos/` — see checklist below).
   2. Internal eUSB DOM backup + serial UART header verification.
-  3. Live 5D disk-pack dumps & recovery validation (NTFS / HFS+ / exFAT virtual LUN extraction, multi-LUN thin volumes, and mixed-drive-size validation!).
+  3. Optional multi-LUN / HFS+ / DDR 5D validation.
 
 ---
 

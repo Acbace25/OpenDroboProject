@@ -75,6 +75,27 @@ class DiskHandle:
         self.fh.close()
 
 
+@dataclass(frozen=True)
+class AlignmentRecord:
+    """Single `TI0Z-MA` (`AlignmentManager::OnDiskStore`, `"AM-ODS"` v2) LBA shift entry."""
+
+    start_lba: int
+    num_blocks: int
+    adjustment_sectors: int
+
+    @property
+    def start_byte(self) -> int:
+        return self.start_lba * SECTOR_BYTES
+
+    @property
+    def end_byte(self) -> int:
+        return (self.start_lba + self.num_blocks) * SECTOR_BYTES
+
+    @property
+    def adjustment_bytes(self) -> int:
+        return self.adjustment_sectors * SECTOR_BYTES
+
+
 class BeyondRaidPack:
     """Read-only BeyondRAID disk pack reader supporting degraded parity reconstruction."""
 
@@ -100,6 +121,7 @@ class BeyondRaidPack:
         self.clt_crc_ok: bool = False
         self.clt_chunks_per_zone: int = 0
         self.luns: dict[int, LunDescriptor] = {}
+        self.alignment_tables: dict[int, list[AlignmentRecord]] = {}
 
         # LRU cache of 64 KiB CAT pages (128 sectors = 9,344 CAT entries per page)
         self._cat_page_sectors = 128
@@ -115,6 +137,7 @@ class BeyondRaidPack:
             self.zone_table = self._load_zone_table()
             self._load_z0it()
             self._load_clt()
+            self._load_alignment_tables()
         except Exception:
             self.close()
             raise
@@ -748,17 +771,41 @@ class BeyondRaidPack:
         entry = CatEntry.parse(page_data, off)
         return entry if entry.is_allocated else None
 
-    def read_lun(self, byte_offset: int, length: int, lun_index: int = 0) -> bytes:
-        """Read an arbitrary byte range from a virtual BeyondRAID LUN.
+    def _load_alignment_tables(self) -> None:
+        """Load optional Zone 0 `TI0Z-MA` (`AlignmentManager::OnDiskStore`, `"AM-ODS"` v2) tables.
 
-        Coalesces consecutive clusters that map contiguously into the same zone
-        for high throughput while returning zeroes for unallocated thin clusters.
+        Verified in Drobo 5D `4.2.3` `runesa.vxe` (`TableReaderDefault::ReadIntoCache` @ `0x00318d34`,
+        `AlignmentManager::GetAdjustedLba` @ `0x00311934`):
+          - Header at `TI0Z-MA + 0x000`: `char sig[8] = "AM-ODS\\0\\0"`, `uint32 version` (`2`).
+          - Per-LUN table at `TI0Z-MA + 0x200 + lun_index * 2560` (5 sectors = 128 x 20-byte records):
+            `struct { uint64 start_lba; uint64 num_blocks; uint32 adjustment_sectors; }`, terminated
+            when `num_blocks == 0`.
         """
-        if length <= 0:
-            return b""
-        if byte_offset < 0:
-            raise BeyondRaidError(f"Negative LUN offset: {byte_offset}")
+        am = self.z0it_entries.get("TI0Z-MA")
+        if am is None or am.size < 0x200:
+            return
+        hdr = self.read_zone(0, am.offset, 16)
+        sig, ver = struct.unpack_from("<8sI", hdr, 0)
+        if sig != b"AM-ODS\x00\x00" or ver != 2:
+            return
 
+        for lun_idx in sorted(self.luns):
+            tbl_off = 0x200 + lun_idx * 2560
+            if tbl_off + 2560 > am.size:
+                break
+            raw = self.read_zone(0, am.offset + tbl_off, 2560)
+            recs: list[AlignmentRecord] = []
+            for i in range(128):
+                start_lba, num_blocks, adj = struct.unpack_from("<QQI", raw, i * 20)
+                if num_blocks == 0:
+                    break
+                recs.append(AlignmentRecord(start_lba=start_lba, num_blocks=num_blocks, adjustment_sectors=adj))
+            if recs and any(r.adjustment_sectors != 0 for r in recs):
+                recs.sort(key=lambda r: r.start_lba)
+                self.alignment_tables[lun_idx] = recs
+
+    def _read_lun_raw(self, byte_offset: int, length: int, lun_index: int = 0) -> bytes:
+        """Read an already-alignment-adjusted byte range directly via CAT."""
         out = bytearray()
         cur = byte_offset
         rem = length
@@ -801,6 +848,43 @@ class BeyondRaidPack:
             cur += run_bytes
             rem -= run_bytes
 
+        return bytes(out)
+
+    def read_lun(self, byte_offset: int, length: int, lun_index: int = 0) -> bytes:
+        """Read an arbitrary host byte range from a virtual BeyondRAID LUN.
+
+        Applies Zone 0 `TI0Z-MA` (`AlignmentManager`) LBA adjustments automatically when present
+        (e.g., Windows GPT + MSR + NTFS volumes on Drobo 5D), coalesces contiguous clusters that
+        map into the same zone for high throughput, and returns zeroes for unallocated thin clusters.
+        """
+        if length <= 0:
+            return b""
+        if byte_offset < 0:
+            raise BeyondRaidError(f"Negative LUN offset: {byte_offset}")
+
+        recs = self.alignment_tables.get(lun_index)
+        if not recs:
+            return self._read_lun_raw(byte_offset, length, lun_index=lun_index)
+
+        # Slice the read across any AlignmentManager range boundary and apply `+adjustment_bytes`
+        out = bytearray()
+        cur = byte_offset
+        end = byte_offset + length
+        while cur < end:
+            matched: AlignmentRecord | None = None
+            next_boundary = end
+            for r in recs:
+                if r.start_byte <= cur < r.end_byte:
+                    matched = r
+                    next_boundary = min(end, r.end_byte)
+                    break
+                if r.start_byte > cur:
+                    next_boundary = min(end, r.start_byte)
+                    break
+            seg_len = next_boundary - cur
+            adj = matched.adjustment_bytes if matched is not None else 0
+            out.extend(self._read_lun_raw(cur + adj, seg_len, lun_index=lun_index))
+            cur = next_boundary
         return bytes(out)
 
     # ------------------------------------------------------------------

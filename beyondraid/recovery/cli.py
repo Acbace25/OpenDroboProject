@@ -180,6 +180,10 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 f"  LUN #{lun_idx} (ID {lun.lun_id}): {_fmt_size(lun.size_bytes)} "
                 f"({lun.total_sectors:,} sectors), {lun.num_cat_zones} CAT zones"
             )
+            am_recs = pack.alignment_tables.get(lun_idx)
+            if am_recs:
+                am_desc = ", ".join(f"LBA {r.start_lba:,}+->{r.adjustment_sectors:+d}s" for r in am_recs)
+                print(f"    Alignment (TI0Z-MA): {am_desc}")
             try:
                 parts = parse_partitions(pack, lun_index=lun_idx)
                 for p in parts:
@@ -338,6 +342,12 @@ def _cmd_verify_parity(args: argparse.Namespace) -> int:
         return 0 if total_bad == 0 else 2
 
 
+def _cmd_gui(args: argparse.Namespace) -> int:
+    from .gui import launch_gui
+
+    return launch_gui(args.disks)
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -411,6 +421,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_vp.add_argument("--samples", type=int, default=32, help="Samples per zone (default: 32)")
     p_vp.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_vp.set_defaults(func=_cmd_verify_parity)
+
+    p_gui = sub.add_parser("gui", help="Launch the desktop file-browser recovery GUI (tkinter, zero dependencies)")
+    p_gui.add_argument("disks", nargs="*", help="Optional initial disk image paths to pre-load")
+    p_gui.set_defaults(func=_cmd_gui)
 
     return parser
 

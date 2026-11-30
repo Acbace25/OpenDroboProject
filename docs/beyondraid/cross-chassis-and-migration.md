@@ -55,17 +55,20 @@ Tracing every single caller of `DiskPackManager::getPackLayoutVersion()` in `5D 
 > [!CAUTION]
 > **Best Practice for Real Data Recovery:** Always make read-only sector-by-sector `.img` clones first (using [`tools/dump_drobo_disks.py`](../../tools/dump_drobo_disks.py) or `ddrescue`) before touching original drives. **NEVER hex-edit `DIS` layout bytes directly on original user drives** — software-side or firmware-side read-only recovery is infinitely safer!
 
-### Path 1 — Stock Hardware Read-Only Lock (`/bd0/FlashConfigData`, Zero Firmware Patching!)
-Confirmed directly inside **Drobo 5N `4.2.1`, Drobo 5N2 `4.3.1`, and Drobo 5D `4.2.3` `runesa.vxe`** (`39` references to `/bd0/FlashConfigData`):
-- Drobo's stock `runesa.vxe` parses a plain-text config file **`FlashConfigData`** on the internal FAT16 eUSB DOM (`/bd0`), supporting **32 runtime flags** — including:
-  ```text
-  readonly 1
-  hreadonly 1
-  noscavenging 1
-  nobgthreads 1
-  encryptdiag 0
-  ```
-- Adding `readonly 1`, `noscavenging 1`, and `nobgthreads 1` puts even a **100% unmodified stock Drobo** into hardware-enforced read-only mode (blocking disk writes, `ClusterScavenger`, disk scrubbing, and background relayouts).
+### Path 1 — Stock Hardware Read-Only Lock (`Ctrl+Alt+Shift+R` or `/bd0/FlashConfigData`, Zero Firmware Patching!)
+Two built-in ways exist to put even an **unmodified stock Drobo** into hardware-enforced read-only mode (verified across **Drobo 5N `4.2.1`, Drobo 5N2 `4.3.1`, and Drobo 5D `4.2.3`**):
+1. **Hidden Drobo Dashboard Hotkey (`Ctrl+Alt+Shift+R`):**
+   - Shut down the Drobo cleanly → eject all drives so they do not touch the backplane → power the empty Drobo on → wait for Drobo Dashboard to connect → press **`Ctrl+Alt+Shift+R`** (`"Read-only state updated successfully"` popup confirms toggle!) → power off, reinsert drives, and copy data off read-only.
+2. **Direct eUSB DOM Override (`/bd0/FlashConfigData` — works even without Dashboard!):**
+   - Stock `runesa.vxe` parses plain-text `key value` lines from **`/bd0/FlashConfigData`** (`39` references in `5N`/`5N2`/`5D`), supporting **32 runtime flags** including:
+     ```text
+     readonly 1
+     hreadonly 1
+     noscavenging 1
+     nobgthreads 1
+     encryptdiag 0
+     ```
+   - Blocks disk writes, `ClusterScavenger`, disk scrubbing, and background relayouts on stock firmware.
 
 ### Path 2 — Working Drobo 5N Booted Into Mainline Debian 13 (Safest Universal 5-Bay Recovery Dock!)
 If you own a dead **5D, 5C, 5D3, 5N, 5N2, Gen3, Drobo S, or FS** and have **any working Drobo 5N** (no 5-bay USB SATA enclosure needed!):

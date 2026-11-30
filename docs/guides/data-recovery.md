@@ -56,24 +56,35 @@ Once your `.img` clones are finished, **power down and disconnect your original 
 
 ## 3. Step 2 — Recover Files From Your `.img` Copies (`beyondraid/recovery/`)
 
-OpenDroboProject's zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](../../beyondraid/recovery/)) reads your `.img` clones strictly read-only — verified **100% SHA-256 byte-for-byte** across 1-, 2-, 3-, 4-, and 5-HDD Drobo 5N packs (both Single Disk Redundancy and Dual Disk Redundancy, including 1-disk and 2-disk missing parity reconstruction):
+OpenDroboProject's zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](../../beyondraid/recovery/)) reads your `.img` clones strictly read-only — supporting **both Drobo 5N (`ext4`) AND Drobo 5D (`NTFS`, including `TI0Z-MA` alignment & mixed drive sizes)**, SDR & DDR, and degraded 1-disk & 2-disk parity reconstruction!
+
+### Option A — Desktop File-Browser GUI (Zero Dependencies — Windows / macOS / Linux!)
+Want a point-and-click window to pick your `.img` dumps in File Explorer, browse folders visually, verify SHA-256, and extract files straight to local disk? Launch the built-in desktop GUI:
+
+```powershell
+python -m beyondraid.recovery gui
+```
+
+### Option B — Command-Line Interface (CLI)
 
 ```powershell
 # 1. Unsure which .img files belong to the same pack? Scan & auto-group by Pack UUID:
 python -m beyondraid.recovery scan disk1.img disk2.img disk3.img disk4.img
 
-# 2. Inspect pack metadata, CRCs, disks, LUNs, GPT, and ext4 label (bay order does not matter):
+# 2. Inspect pack metadata, CRCs, disks, LUNs, TI0Z-MA alignment, partitions, and ext4/NTFS label:
 python -m beyondraid.recovery inspect disk1.img disk2.img disk3.img disk4.img
 
-# 3. Browse files inside the ext4 volume directly (works natively on Windows, macOS, and Linux):
-python -m beyondraid.recovery ls -r -p /Shares disk1.img disk2.img disk3.img disk4.img
+# 3. Browse files inside the ext4 or NTFS volume directly (auto-skips Windows MSR Part 0!):
+python -m beyondraid.recovery ls -r -p / disk1.img disk2.img disk3.img
 
 # 4. Extract your files safely to a destination folder:
-python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img disk4.img
+python -m beyondraid.recovery extract --remote-path /Shares/Public -o D:\Recovered disk1.img disk2.img disk3.img
 
-# 5. Or export a raw LUN byte range for external NTFS/HFS+/ext4 tools:
-python -m beyondraid.recovery dump-lun --offset 0x100000 --length 0x40000000 -o part_slice.img disk1.img disk2.img disk3.img disk4.img
+# 5. Or export a raw LUN byte range for external HFS+/APFS/exFAT tools:
+python -m beyondraid.recovery dump-lun --offset 0x100000 --length 0x40000000 -o part_slice.img disk1.img disk2.img disk3.img
 ```
+
+*(Bonus: If your Drobo chassis still boots and you need to pull data safely from the unit itself, see Drobo's hidden **`Ctrl+Alt+Shift+R`** Read-Only hotkey and `/bd0/FlashConfigData` in [`cross-chassis-and-migration.md`](../beyondraid/cross-chassis-and-migration.md#path-1--stock-hardware-read-only-lock-ctrlaltshiftr-or-bd0flashconfigdata-zero-firmware-patching).)*
 
 See the full [**Compatibility Matrix**](../beyondraid/compatibility-matrix.md) for verified models, firmware versions, and disk-pack configurations, and the [**Complete Recovery CLI & Dumper Command Reference**](recovery-cli-reference.md) for copy-pasteable 2-, 3-, 4-, 5-, and 8-bay commands plus every supported flag and option.
 

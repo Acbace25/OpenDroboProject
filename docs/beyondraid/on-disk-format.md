@@ -187,6 +187,14 @@ Verified against `CATLookupTable::reportLuns` (`0x003AAC04`), `ReadCATZoneChunks
 | `0x15C + i*2` | 2 B | `u16` | `lun_id` for LUN `i` (e.g. `1000` = `0x03E8` for LUN 0) |
 | `0x200` | `4 * N` B | `u32[]` | **LUN 0 CAT Zone IDs** (`num_cat_zones` entries; e.g. Zones `13..125`, all `Mirrored`) |
 
+### `TI0Z-MA` (`AlignmentManager::OnDiskStore` — `"AM-ODS"` v2, e.g. `Zone 0 + 0x00CCD000`)
+Verified directly in Drobo 5D `4.2.3` `runesa.vxe` (`TableReaderDefault::ReadIntoCache` @ `0x00318d34`, `AlignmentManager::GetAdjustedLba` @ `0x00311934`) and proven on live Windows GPT + MSR + NTFS 5D hardware:
+- **Header (`+0x000`, 512 B):** `char sig[8] = "AM-ODS\0\0"`, `uint32 version = 2` (rest zero-padded).
+- **Per-LUN Table (`+0x200 + lun_index * 2560`, 5 sectors = up to `128 × 20 B` records):**
+  - Each 20-byte Little-Endian record `<QQI>`: `(uint64 start_lba, uint64 num_blocks, uint32 adjustment_sectors)`, terminated when `num_blocks == 0`.
+  - Before translating any host LBA through `CAT`, BeyondRAID finds the matching range `start_lba <= host_lba < start_lba + num_blocks` and computes `adjusted_lba = host_lba + adjustment_sectors`.
+  - **Live Drobo 5D (`64 TiB` Windows GPT + NTFS) Example:** Record 0: `LBA 0..33 -> +0s`; Record 1 (`MSR`): `LBA 34..32767 -> +6s` (aligns `LBA 34` to 4 KiB cluster boundary `40`); Record 2 (`NTFS Part 1`): `LBA 32768.. -> +8s` (`+4096 B` = `+1` cluster so NTFS 16 KiB clusters stay aligned without colliding with MSR's last cluster!).
+
 ---
 
 ## 7. Cluster Allocation Table (`CAT`) — 7-Byte Thin-Provisioning Entries

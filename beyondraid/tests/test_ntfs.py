@@ -346,6 +346,46 @@ class TestNtfsRecovery(unittest.TestCase):
         self.assertEqual(parts[0].first_lba, 64)
         self.assertEqual(parts[0].last_lba, 64 + 1024 - 1)
 
+    def test_alignment_record_boundary_slicing(self) -> None:
+        """Verify BeyondRaidPack.read_lun slices cleanly across TI0Z-MA AlignmentManager boundaries."""
+        from beyondraid.recovery.pack import AlignmentRecord, BeyondRaidPack
+
+        # Build a minimal pack object without real disks to exercise read_lun's alignment slicer
+        pack = BeyondRaidPack.__new__(BeyondRaidPack)
+        raw_store = bytearray(64 * 512)
+        # Put distinct markers at adjusted LBAs: LBA 0 (+0), LBA 40 (=34+6), LBA 48 (=40+8)
+        raw_store[0 : 512] = b"A" * 512
+        raw_store[40 * 512 : 41 * 512] = b"B" * 512
+        raw_store[48 * 512 : 49 * 512] = b"C" * 512
+        pack.alignment_tables = {
+            0: [
+                AlignmentRecord(start_lba=0, num_blocks=34, adjustment_sectors=0),
+                AlignmentRecord(start_lba=34, num_blocks=6, adjustment_sectors=6),
+                AlignmentRecord(start_lba=40, num_blocks=100, adjustment_sectors=8),
+            ]
+        }
+        pack._read_lun_raw = lambda off, ln, lun_index=0: bytes(raw_store[off : off + ln])  # type: ignore[method-assign]
+
+        # Read across LBA 34 (host 33..35 -> adj 33, then adj 40!)
+        cross1 = pack.read_lun(33 * 512, 2 * 512, lun_index=0)
+        self.assertEqual(cross1[512:1024], b"B" * 512)
+        # Read at host LBA 40 -> adjusted LBA 48 ('C' * 512)
+        self.assertEqual(pack.read_lun(40 * 512, 512, lun_index=0), b"C" * 512)
+
+    def test_gui_discover_image_files(self) -> None:
+        """Smoke-test GUI image discovery helper without opening a display window."""
+        from beyondraid.recovery.gui import discover_image_files
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / "Disk 1").mkdir()
+            (p / "Disk 1" / "a.img").write_bytes(b"x")
+            (p / "Disk 2").mkdir()
+            (p / "Disk 2" / "b.dd").write_bytes(b"y")
+            (p / "notes.txt").write_text("ignore")
+            found = discover_image_files(p)
+            self.assertEqual([x.name for x in found], ["a.img", "b.dd"])
+
 
 if __name__ == "__main__":
     unittest.main()
