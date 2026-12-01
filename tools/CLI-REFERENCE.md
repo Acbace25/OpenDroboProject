@@ -71,21 +71,24 @@ python tools/dump_drobo_disks.py --drives 1 2 3 --include-cache --sha256 --dest 
 
 ---
 
-## 3. `tools/drobo5n-leds/drobo5n_leds.py` — Drobo 5N LED Light-Show Controller & Lab-Mode `.tdf` Builder
+## 3. `tools/drobo5n-leds/` — Drobo 5N Self-Service Menu (`drobo5n_menu.py`) & LED / Custom `.tdf` Controller (`drobo5n_leds.py`)
 
-> Full hardware explanations, physical LED layout, 14-preset visual catalog, `.tdf` flash safety guide, and all `esa vxcmd` / `TCP 5001` / MSP430 / I²C passthrough commands live in [**`tools/drobo5n-leds/README.md`**](./drobo5n-leds/README.md).
+> Full hardware explanations, physical LED layout, 14-preset visual catalog, `v1`/`v2` `.tdf` flash safety guide, and all `esa vxcmd` / `TCP 5001` / MSP430 / I²C passthrough commands live in [**`tools/drobo5n-leds/README.md`**](./drobo5n-leds/README.md).
 
-- **Default action (no subcommand):** Runs **`show apeshit`** (6-act multi-color, multi-pattern, brightness-modulated show at smooth `160 ms` non-epileptic cadence).
-- **Subcommands:** `show` (alias `animate`), `set`, `build-tdf` (surgical 1-byte `CmdID 51` unlock by default; optional `--full-labmode`), `test-net`, `esa-seq`, `esa-cmd`, `net-cmd`, `pmu`, `wake-ssh`, `list-presets`.
+- **Self-Service Interactive Menu (`drobo5n_menu.py`):** Prompts for your Drobo 5N IP, auto-probes `v1`/`v2`/Admin SSH, and provides plain-English numbered menus for `apeshit` & all 14 shows, static LED painter, hardware diagnostics, interactive VxWorks console, Linux Admin SSH, and LED restore!
+- **Default CLI action (no subcommand):** Runs **`show apeshit`** (6-act multi-color, multi-pattern, brightness-modulated show at smooth `160 ms` non-epileptic cadence; auto-detects `v2` 5-bay LEDs in `--mode net`!).
+- **Subcommands (12):** `show` (alias `animate`), `set`, `build-tdf` (`--variant v1` 1-byte `CmdID 51` unlock OR `--variant v2` +5-bay `ledtest bays` + persistent Dropbear Admin SSH + `vxsh`), `test-net`, `vxsh`, `menu`, `esa-seq`, `esa-cmd`, `net-cmd`, `pmu`, `wake-ssh`, `list-presets`.
 - **Environment variables:** `DROBO_MODE`, `DROBO_HOST`, `DROBO_SSH`, `DROBO_ESAID`, `DROBO_DEFAULT_DELAY`, `DROBO_PMU_DEV`, `DROBO_PMU_BAUD`, `DROBO_I2C_BLUE_BUS`, `DROBO_I2C_BLUE_ADDR`, `DROBO_I2C_BAY_BUS`, `DROBO_I2C_BAY_ADDR`, `DROBO_GPIO_METHOD`.
 
 ```bash
+python tools/drobo5n-leds/drobo5n_menu.py
 python tools/drobo5n-leds/drobo5n_leds.py --preview --cycles 1
-python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.1.50
-python tools/drobo5n-leds/drobo5n_leds.py --mode net --host 192.168.1.50 --cycles 0
-python tools/drobo5n-leds/drobo5n_leds.py build-tdf --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_421_esacommand.tdf
-python tools/drobo5n-leds/drobo5n_leds.py esa-cmd --mode net --host 192.168.1.50 showPMUState
-python tools/drobo5n-leds/drobo5n_leds.py wake-ssh --host 192.168.1.50
+python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.0.112
+python tools/drobo5n-leds/drobo5n_leds.py --mode net --host 192.168.0.112 --cycles 0
+python tools/drobo5n-leds/drobo5n_leds.py vxsh --host 192.168.0.112
+python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v2 --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_421_v2_leds_ssh.tdf
+python tools/drobo5n-leds/drobo5n_leds.py esa-cmd --mode net --host 192.168.0.112 showPMUState
+python tools/drobo5n-leds/drobo5n_leds.py wake-ssh --host 192.168.0.112
 ```
 
 ---

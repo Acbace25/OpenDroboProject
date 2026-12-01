@@ -50,6 +50,8 @@ and complete option/variable/passthrough reference.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import html
 import os
 import re
 import shlex
@@ -58,6 +60,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -564,6 +567,40 @@ def encode_bay_leds(bay_colors: Sequence[str]) -> tuple[int, int]:
     return port0, port1
 
 
+def encode_bay_leds_vxworks(bay_colors: Sequence[str]) -> int:
+    """Convert 5 bay color names (Bay 0 Top .. Bay 4 Bottom) to a VxWorks `LEDMan` 12-bit slot mask.
+
+    Verified from `LEDMan::SetSlotLed` (`0x00493458`) and `LEDMan::Initialize` (`0x0049364c`):
+      - 2 bits per slot, active-LOW: `0=amber`, `1=red`, `2=green`, `3=off`
+      - Slot 0 (Top) = bits 1:0, Slot 1 = bits 3:2, Slot 2 = bits 5:4,
+        Slot 3 = bits 7:6, Slot 4 (Bottom) = bits 9:8, unused slot 5 = bits 11:10 (`0b11`).
+      - Examples: All Green = `0xEAA`, All Red = `0xD55`, All Amber = `0xC00`, All Off = `0xFFF`.
+    """
+    if len(bay_colors) != 5:
+        raise ValueError("Expected exactly 5 bay color entries (Bay 0 Top .. Bay 4 Bottom)")
+    mask = 0xC00  # Keep unused slot 5 bits (11:10) = 0b11 (OFF), matching LEDMan::Initialize()
+    for slot_idx, col in enumerate(bay_colors):
+        mask |= BAY_COLOR_BITS[_norm_color(col)] << (slot_idx * 2)
+    return mask
+
+
+def extract_result_details(xml_resp: str) -> str:
+    """Extract and XML-unescape `<ResultDetails>...</ResultDetails>` from a `<TMCmd>` reply."""
+    if not xml_resp:
+        return ""
+    m = re.search(r"<ResultDetails>(.*?)</ResultDetails>", xml_resp, re.DOTALL)
+    return html.unescape(m.group(1)).strip() if m else xml_resp.strip()
+
+
+def probe_tcp_port(host: str, port: int = 22, timeout: float = 1.5) -> bool:
+    """Return True if a TCP port (e.g. Dropbear Admin SSH on port 22) accepts connections."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def encode_pmu_brightness(level_0_to_31: int, immediate: bool = False) -> bytes:
     """Format a verified MSP430 UART2 PWM brightness command (`LTnn\\n` or `LAnn\\n`, 2-digit decimal)."""
     lvl = max(0, min(31, int(level_0_to_31)))
@@ -765,6 +802,585 @@ def build_labmode_tdf(
         "orig_hex": orig_hex,
         "new_hex": new_hex,
         "output_size": len(rebuilt),
+        "verify_lines": report,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Custom Firmware v2 Builders (5-Bay LED `ledtest bays` + Persistent JFFS2 SSH)
+# ---------------------------------------------------------------------------
+
+_SHA512_CRYPT_B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+_SHA512_CRYPT_ORDER = (
+    (0, 21, 42, 4), (22, 43, 1, 4), (44, 2, 23, 4), (3, 24, 45, 4),
+    (25, 46, 4, 4), (47, 5, 26, 4), (6, 27, 48, 4), (28, 49, 7, 4),
+    (50, 8, 29, 4), (9, 30, 51, 4), (31, 52, 10, 4), (53, 11, 32, 4),
+    (12, 33, 54, 4), (34, 55, 13, 4), (56, 14, 35, 4), (15, 36, 57, 4),
+    (37, 58, 16, 4), (59, 17, 38, 4), (18, 39, 60, 4), (40, 61, 19, 4),
+    (62, 20, 41, 4),
+)
+
+JFFS2_MAGIC_BITMASK = 0x1985
+JFFS2_NODETYPE_DIRENT = 0xE001
+JFFS2_NODETYPE_INODE = 0xE002
+JFFS2_COMPR_NONE = 0
+JFFS2_COMPR_ZLIB = 6
+JFFS2_EB_SIZE = 131072  # 128 KiB NAND eraseblock on Drobo 5N (Armada XP / mtdblock0)
+
+VXSH_SCRIPT = """#!/bin/sh
+# OpenDrobo 5N Custom Firmware v2 — Interactive VxWorks Console Bridge (CPU 0 runesa.vxe)
+if [ $# -gt 0 ]; then
+  exec /bin/esa vxcmd "$@"
+fi
+echo "OpenDrobo 5N v2 — VxWorks Console Bridge (CPU 0 runesa.vxe via /bin/esa vxcmd)"
+echo "Try: help | ledman | ledtest | showPMUState | showBattState | showPMUTemps | listSlots | SmartStatus"
+echo "Type 'exit' or press Ctrl+D to return to Linux root shell."
+while true; do
+  printf "vxworks> "
+  IFS= read -r cmd || break
+  case "$cmd" in
+    "") continue ;;
+    exit|quit) break ;;
+  esac
+  /bin/esa vxcmd $cmd
+done
+"""
+
+_RCS2_SSH_SNIPPET = """# OpenDrobo v2: persistent Admin SSH
+if [ -s /var/dropbear/shadow.override ]; then
+  cp /var/dropbear/shadow.override /etc/shadow && chmod 600 /etc/shadow
+fi
+if [ -s /var/dropbear/authorized_keys ]; then
+  mkdir -p /mnt/DroboFS/.ssh && chmod 700 /mnt/DroboFS/.ssh
+  cp /var/dropbear/authorized_keys /mnt/DroboFS/.ssh/authorized_keys && chmod 600 /mnt/DroboFS/.ssh/authorized_keys
+fi
+/usr/local/sbin/dropbear.sh start &"""
+
+
+def _b64_from_24bit(b2: int, b1: int, b0: int, n: int) -> str:
+    w = (b2 << 16) | (b1 << 8) | b0
+    out = []
+    for _ in range(n):
+        out.append(_SHA512_CRYPT_B64[w & 0x3F])
+        w >>= 6
+    return "".join(out)
+
+
+def sha512_crypt(password: str, salt: str = "OpenDrobo5Nv2", rounds: int = 5000) -> str:
+    """Pure-Python glibc SHA-512-crypt (`$6$`) matching Ulrich Drepper's reference specification."""
+    pw = password.encode("utf-8")
+    sa = salt.encode("ascii")[:16]
+    if not sa or any(ch not in _SHA512_CRYPT_B64 for ch in sa.decode("ascii")):
+        raise ValueError(f"Invalid SHA-512-crypt salt {salt!r} (must use [./0-9A-Za-z], 1..16 chars)")
+    rounds_custom = rounds != 5000
+    rounds = max(1000, min(999999999, int(rounds)))
+
+    b_digest = hashlib.sha512(pw + sa + pw).digest()
+    a = hashlib.sha512()
+    a.update(pw)
+    a.update(sa)
+    pl = len(pw)
+    while pl > 64:
+        a.update(b_digest)
+        pl -= 64
+    a.update(b_digest[:pl])
+    i = len(pw)
+    while i > 0:
+        a.update(b_digest if (i & 1) else pw)
+        i >>= 1
+    a_digest = a.digest()
+
+    dp = hashlib.sha512()
+    for _ in range(len(pw)):
+        dp.update(pw)
+    dp_digest = dp.digest()
+    p_bytes = (dp_digest * (len(pw) // 64 + 1))[: len(pw)]
+
+    ds = hashlib.sha512()
+    for _ in range(16 + a_digest[0]):
+        ds.update(sa)
+    ds_digest = ds.digest()
+    s_bytes = (ds_digest * (len(sa) // 64 + 1))[: len(sa)]
+
+    c = a_digest
+    for r in range(rounds):
+        h = hashlib.sha512()
+        h.update(p_bytes if (r & 1) else c)
+        if r % 3:
+            h.update(s_bytes)
+        if r % 7:
+            h.update(p_bytes)
+        h.update(c if (r & 1) else p_bytes)
+        c = h.digest()
+
+    enc = "".join(_b64_from_24bit(c[i2], c[i1], c[i0], n) for i2, i1, i0, n in _SHA512_CRYPT_ORDER)
+    enc += _b64_from_24bit(0, 0, c[63], 2)
+    sa_s = sa.decode("ascii")
+    prefix = f"$6$rounds={rounds}${sa_s}$" if rounds_custom else f"$6${sa_s}$"
+    return prefix + enc
+
+
+def _arm_b(pc: int, target: int, cond: int = 0xE, link: bool = False) -> int:
+    delta = target - (pc + 8)
+    if (delta & 3) != 0 or not (-0x2000000 <= delta <= 0x1FFFFFC):
+        raise ValueError(f"ARM32 branch out of range: pc=0x{pc:x} -> target=0x{target:x}")
+    return (cond << 28) | ((0xB if link else 0xA) << 24) | ((delta >> 2) & 0xFFFFFF)
+
+
+def _arm_ldr_pc(pc: int, rd: int, pool_va: int) -> int:
+    delta = pool_va - (pc + 8)
+    if abs(delta) > 0xFFF:
+        raise ValueError(f"ARM32 PC-relative LDR out of range: pc=0x{pc:x} -> pool=0x{pool_va:x}")
+    u = 1 if delta >= 0 else 0
+    return 0xE51F0000 | (u << 23) | (rd << 12) | (abs(delta) & 0xFFF)
+
+
+def patch_runesa_v2_bays(runesa_elf: bytes) -> tuple[bytes, dict[str, object]]:
+    """Patch `ledTestCommandHandler` in `runesa.vxe` (4.2.1 & 4.3.1) to add `ledtest bays <hex10>`.
+
+    Preserves `ledtest power <off|red|green|amber>` 100% intact and replaces the unused
+    `bladefault`/`sysfault` dispatch branch with direct `LEDMan` slot mask control:
+      - `ledtest bays <hex>` parses hex via `_Stoul(argv[2], 0, 16)`
+      - Stores mask into `LEDMan.slotsColor1` (`[r3, #0x0C]`) and `slotsColor2` (`[r3, #0x10]`)
+      - Wakes `LEDMan::LEDLoop` via null-safe `semGive([r3, #0x04])` -> immediate PCA9555 I2C update!
+      - Updates usage line to `ledtest [v2]: power <col> | bays <hex10>` for clean v2 detection.
+    """
+    fn_va, fn_fo = _find_elf_symbol(runesa_elf, b"_Z21ledTestCommandHandleriPPcRSo")
+    strcmp_va, _ = _find_elf_symbol(runesa_elf, b"strcmp")
+    stoul_va, _ = _find_elf_symbol(runesa_elf, b"_Stoul")
+    semgive_va, _ = _find_elf_symbol(runesa_elf, b"semGive")
+    va_delta = fn_va - fn_fo
+
+    # Verify exact stock ARM32 instructions before patching anything
+    exp_mid = bytes.fromhex("80119fe5000050e30400a0e1")
+    exp_epi = bytes.fromhex("0000a0e328d04be2f0af9de8")
+    if runesa_elf[fn_fo + 0x38 : fn_fo + 0x44] != exp_mid:
+        raise ValueError(f"Unexpected bytes at ledTestCommandHandler+0x38 (fo=0x{fn_fo + 0x38:x})")
+    if runesa_elf[fn_fo + 0x180 : fn_fo + 0x18C] != exp_epi:
+        raise ValueError(f"Unexpected epilogue at ledTestCommandHandler+0x180 (fo=0x{fn_fo + 0x180:x})")
+
+    pool_bf_va = fn_va + 0x1C8
+    pool_ledman_va = fn_va + 0x1EC
+    bf_va, = struct.unpack_from("<I", runesa_elf, fn_fo + 0x1C8)
+    ledman_va, = struct.unpack_from("<I", runesa_elf, fn_fo + 0x1EC)
+    bf_fo = bf_va - va_delta
+    if runesa_elf[bf_fo : bf_fo + 11] != b"bladefault\x00":
+        raise ValueError(f"Expected 'bladefault\\0' at 0x{bf_fo:x}, got {runesa_elf[bf_fo : bf_fo + 11]!r}")
+
+    # Decode literal pool pointer for `" requires 2 arguments: <led-name> <color>\0"` at +0x154
+    ldr_req, = struct.unpack_from("<I", runesa_elf, fn_fo + 0x154)
+    if (ldr_req & 0xFFFFF000) != 0xE59F1000:
+        raise ValueError(f"Unexpected LDR at ledTestCommandHandler+0x154: 0x{ldr_req:08x}")
+    req_pool_fo = fn_fo + 0x154 + 8 + (ldr_req & 0xFFF)
+    req_va, = struct.unpack_from("<I", runesa_elf, req_pool_fo)
+    req_fo = req_va - va_delta
+    orig_usage = b" requires 2 arguments: <led-name> <color>\x00"
+    if runesa_elf[req_fo : req_fo + len(orig_usage)] != orig_usage:
+        raise ValueError(f"Unexpected usage string at 0x{req_fo:x}: {runesa_elf[req_fo : req_fo + len(orig_usage)]!r}")
+
+    new_usage = b" [v2]: power <col> | bays <hex10>\x00"
+    assert len(new_usage) <= len(orig_usage)
+    new_usage_padded = new_usage.ljust(len(orig_usage), b"\x00")
+
+    patched = bytearray(runesa_elf)
+    patched[bf_fo : bf_fo + 11] = b"bays\x00\x00\x00\x00\x00\x00\x00"
+    patched[req_fo : req_fo + len(orig_usage)] = new_usage_padded
+
+    # Patch 1: +0x38..+0x70 (15 words) — preserve `power`, add `bays <hex10>`
+    patch_main = [
+        (0x38, 0xE3500000),                                            # cmp r0, #0 (power?)
+        (0x3C, 0x01A08003),                                            # moveq r8, r3 (0x54440004)
+        (0x40, _arm_b(fn_va + 0x40, fn_va + 0x74, cond=0x0)),          # beq +0x74 (stock power handler)
+        (0x44, 0xE1A00004),                                            # mov r0, r4 (argv[1])
+        (0x48, _arm_ldr_pc(fn_va + 0x48, 1, pool_bf_va)),              # ldr r1, ="bays"
+        (0x4C, _arm_b(fn_va + 0x4C, strcmp_va, cond=0xE, link=True)),  # bl strcmp
+        (0x50, 0xE3500000),                                            # cmp r0, #0 (bays?)
+        (0x54, _arm_b(fn_va + 0x54, fn_va + 0x148, cond=0x1)),         # bne +0x148 (usage help)
+        (0x58, 0xE5960008),                                            # ldr r0, [r6, #8] (argv[2])
+        (0x5C, 0xE3A01000),                                            # mov r1, #0
+        (0x60, 0xE3A02010),                                            # mov r2, #16 (base 16 hex)
+        (0x64, _arm_b(fn_va + 0x64, stoul_va, cond=0xE, link=True)),   # bl _Stoul
+        (0x68, _arm_ldr_pc(fn_va + 0x68, 3, pool_ledman_va)),          # ldr r3, =LEDMan singleton
+        (0x6C, 0xE583000C),                                            # str r0, [r3, #0x0C] (slotsColor1)
+        (0x70, _arm_b(fn_va + 0x70, fn_va + 0x164, cond=0xE)),         # b +0x164 (tail)
+    ]
+    # Patch 2: +0x160..+0x174 (6 words) — clean usage exit + slotsColor2 + null-safe semGive
+    patch_tail = [
+        (0x160, _arm_b(fn_va + 0x160, fn_va + 0x180, cond=0xE)),             # b +0x180 (usage exit -> return 0)
+        (0x164, 0xE5830010),                                                 # str r0, [r3, #0x10] (slotsColor2)
+        (0x168, 0xE5930004),                                                 # ldr r0, [r3, #0x04] (LEDMan.wakeSem)
+        (0x16C, 0xE3500000),                                                 # cmp r0, #0
+        (0x170, _arm_b(fn_va + 0x170, semgive_va, cond=0x1, link=True)),     # blne semGive
+        (0x174, _arm_b(fn_va + 0x174, fn_va + 0x180, cond=0xE)),             # b +0x180 (return 0)
+    ]
+    for rel, word in patch_main + patch_tail:
+        struct.pack_into("<I", patched, fn_fo + rel, word)
+
+    return bytes(patched), {
+        "ledtest_va": fn_va,
+        "ledtest_fo": fn_fo,
+        "ledman_va": ledman_va,
+        "bladefault_fo": bf_fo,
+        "usage_fo": req_fo,
+        "words_patched": len(patch_main) + len(patch_tail),
+    }
+
+
+def jffs2_crc32(buf: bytes) -> int:
+    """Exact Linux JFFS2 CRC-32 (`crc32(0, buf, len)` with no pre/post inversion)."""
+    return (zlib.crc32(buf, 0xFFFFFFFF) ^ 0xFFFFFFFF) & 0xFFFFFFFF
+
+
+def jffs2_pack_inode(
+    *,
+    ino: int,
+    version: int,
+    mode: int,
+    data: bytes,
+    uid: int = 0,
+    gid: int = 0,
+    mtime: int = 1700000000,
+    isize: int | None = None,
+    offset: int = 0,
+) -> bytes:
+    """Serialize one uncompressed (`COMPR_NONE`) 4-byte-aligned Linux JFFS2 inode node."""
+    if len(data) > 4096:
+        raise ValueError("Single JFFS2 inode node payload must be <= 4096 bytes")
+    total_size = len(data) if isize is None else isize
+    totlen = 68 + len(data)
+    hdr0 = struct.pack("<HHI", JFFS2_MAGIC_BITMASK, JFFS2_NODETYPE_INODE, totlen)
+    hcrc = jffs2_crc32(hdr0)
+    body = struct.pack(
+        "<I IIIHH IIII III BBH",
+        hcrc,
+        ino,
+        version,
+        mode,
+        uid,
+        gid,
+        total_size,
+        mtime,
+        mtime,
+        mtime,
+        offset,
+        len(data),
+        len(data),
+        JFFS2_COMPR_NONE,
+        0,
+        0,
+    )
+    prefix60 = hdr0 + body
+    assert len(prefix60) == 60
+    dcrc = jffs2_crc32(data)
+    ncrc = jffs2_crc32(prefix60)
+    node = prefix60 + struct.pack("<II", dcrc, ncrc) + data
+    pad = ((totlen + 3) & ~3) - totlen
+    return node + (b"\xff" * pad)
+
+
+def jffs2_pack_dirent(
+    *,
+    pino: int,
+    version: int,
+    ino: int,
+    name: bytes,
+    ftype: int = 8,
+    mctime: int = 1700000000,
+) -> bytes:
+    """Serialize one 4-byte-aligned Linux JFFS2 dirent node (`ftype=8` for regular file `DT_REG`)."""
+    if not name or len(name) > 255:
+        raise ValueError(f"Invalid JFFS2 dirent name length: {len(name)}")
+    totlen = 40 + len(name)
+    hdr0 = struct.pack("<HHI", JFFS2_MAGIC_BITMASK, JFFS2_NODETYPE_DIRENT, totlen)
+    hcrc = jffs2_crc32(hdr0)
+    body = struct.pack("<I IIII BBH", hcrc, pino, version, ino, mctime, len(name), ftype, 0)
+    prefix32 = hdr0 + body
+    assert len(prefix32) == 32
+    ncrc = jffs2_crc32(prefix32)
+    name_crc = jffs2_crc32(name)
+    node = prefix32 + struct.pack("<II", ncrc, name_crc) + name
+    pad = ((totlen + 3) & ~3) - totlen
+    return node + (b"\xff" * pad)
+
+
+def jffs2_scan(fs_bytes: bytes, eb_size: int = JFFS2_EB_SIZE, verify_all_crcs: bool = False) -> dict[str, object]:
+    """Scan a raw little-endian JFFS2 image, verifying header CRCs and returning directory/inode maps."""
+    if len(fs_bytes) == 0 or (len(fs_bytes) % eb_size) != 0:
+        raise ValueError(f"JFFS2 image size {len(fs_bytes)} is not a multiple of eraseblock {eb_size}")
+    num_eb = len(fs_bytes) // eb_size
+    inodes: dict[int, list[tuple[int, int, int, int, int, int, int, int, int, int]]] = {}
+    dirents: dict[int, list[tuple[int, int, int, str, int]]] = {}
+    max_ino = 0
+    last_eb_end = (num_eb - 1) * eb_size
+
+    for eb in range(num_eb):
+        off = eb * eb_size
+        end = off + eb_size
+        while off + 12 <= end:
+            magic, ntype, totlen, hcrc = struct.unpack_from("<HHII", fs_bytes, off)
+            if magic == 0xFFFF:
+                break
+            if magic != JFFS2_MAGIC_BITMASK:
+                raise ValueError(f"Invalid JFFS2 magic 0x{magic:04x} at offset 0x{off:x}")
+            if jffs2_crc32(fs_bytes[off : off + 8]) != hcrc:
+                raise ValueError(f"JFFS2 hdr_crc mismatch at offset 0x{off:x}")
+            if off + totlen > end:
+                raise ValueError(f"JFFS2 node at 0x{off:x} exceeds eraseblock boundary")
+            if ntype == JFFS2_NODETYPE_DIRENT:
+                pino, ver, ino, _mct, nsize, ftype, _u, ncrc, name_crc = struct.unpack_from("<IIIIBBHII", fs_bytes, off + 12)
+                raw_name = fs_bytes[off + 40 : off + 40 + nsize]
+                if verify_all_crcs:
+                    if jffs2_crc32(fs_bytes[off : off + 32]) != ncrc:
+                        raise ValueError(f"JFFS2 dirent node_crc mismatch at 0x{off:x}")
+                    if jffs2_crc32(raw_name) != name_crc:
+                        raise ValueError(f"JFFS2 dirent name_crc mismatch at 0x{off:x}")
+                dirents.setdefault(pino, []).append((ver, ino, ftype, raw_name.decode("utf-8", "replace"), off))
+                if ino > max_ino:
+                    max_ino = ino
+            elif ntype == JFFS2_NODETYPE_INODE:
+                (
+                    ino, ver, mode, uid, gid, isize, _at, _mt, _ct, foff, csize, dsize, compr, _uc, _fl, dcrc, ncrc
+                ) = struct.unpack_from("<IIIHHIIIIIIIBBHII", fs_bytes, off + 12)
+                if verify_all_crcs:
+                    if jffs2_crc32(fs_bytes[off : off + 60]) != ncrc:
+                        raise ValueError(f"JFFS2 inode node_crc mismatch at 0x{off:x}")
+                    if jffs2_crc32(fs_bytes[off + 68 : off + 68 + csize]) != dcrc:
+                        raise ValueError(f"JFFS2 inode data_crc mismatch at 0x{off:x}")
+                inodes.setdefault(ino, []).append((ver, mode, uid, gid, isize, foff, csize, dsize, compr, off))
+                if ino > max_ino:
+                    max_ino = ino
+            nxt = off + ((totlen + 3) & ~3)
+            if eb == num_eb - 1:
+                last_eb_end = nxt
+            off = nxt
+
+    trailing = fs_bytes[last_eb_end:]
+    trailing_all_ff = trailing == (b"\xff" * len(trailing))
+    return {
+        "num_eb": num_eb,
+        "inodes": inodes,
+        "dirents": dirents,
+        "max_ino": max_ino,
+        "last_eb_end": last_eb_end,
+        "free_bytes": len(fs_bytes) - last_eb_end,
+        "trailing_all_ff": trailing_all_ff,
+    }
+
+
+def jffs2_resolve_ino(scan: dict[str, object], path: str) -> int:
+    dirents: dict[int, list[tuple[int, int, int, str, int]]] = scan["dirents"]  # type: ignore[assignment]
+    cur = 1
+    for part in [p for p in path.split("/") if p]:
+        hits = [d for d in dirents.get(cur, []) if d[3] == part]
+        if not hits:
+            raise FileNotFoundError(f"Path {path!r} not found in JFFS2 image (missing {part!r})")
+        hits.sort(key=lambda x: x[0])
+        cur = hits[-1][1]
+        if cur == 0:
+            raise FileNotFoundError(f"Path {path!r} was unlinked in JFFS2 image")
+    return cur
+
+
+def jffs2_read_file(fs_bytes: bytes, scan: dict[str, object], path: str) -> tuple[int, bytes, int, int]:
+    """Read a regular file from a scanned JFFS2 image, returning `(ino, data, max_ver, mode)`."""
+    ino = jffs2_resolve_ino(scan, path)
+    inodes: dict[int, list[tuple[int, int, int, int, int, int, int, int, int, int]]] = scan["inodes"]  # type: ignore[assignment]
+    recs = inodes.get(ino)
+    if not recs:
+        raise FileNotFoundError(f"Inode {ino} ({path!r}) has no data nodes")
+    recs_by_ver = sorted(recs, key=lambda x: x[0])
+    latest = recs_by_ver[-1]
+    isize = latest[4]
+    mode = latest[1]
+    out = bytearray(isize)
+    for _ver, _mode, _uid, _gid, _sz, foff, csize, dsize, compr, off in recs_by_ver:
+        raw = fs_bytes[off + 68 : off + 68 + csize]
+        if compr == JFFS2_COMPR_NONE:
+            dec = raw
+        elif compr == JFFS2_COMPR_ZLIB:
+            dec = zlib.decompress(raw)
+        else:
+            raise ValueError(f"Unsupported JFFS2 compression type {compr} in {path!r}")
+        if foff < isize:
+            take = min(len(dec), isize - foff)
+            out[foff : foff + take] = dec[:take]
+    return ino, bytes(out), latest[0], mode
+
+
+def _pack_file_inodes(ino: int, start_ver: int, mode: int, content: bytes, mtime: int = 1700000000) -> bytes:
+    """Pack arbitrary-length file bytes into 4096-byte uncompressed JFFS2 inode nodes."""
+    if not content:
+        return jffs2_pack_inode(ino=ino, version=start_ver, mode=mode, data=b"", isize=0, offset=0, mtime=mtime)
+    chunks = bytearray()
+    ver = start_ver
+    for foff in range(0, len(content), 4096):
+        part = content[foff : foff + 4096]
+        chunks.extend(
+            jffs2_pack_inode(
+                ino=ino,
+                version=ver,
+                mode=mode,
+                data=part,
+                isize=len(content),
+                offset=foff,
+                mtime=mtime,
+            )
+        )
+        ver += 1
+    return bytes(chunks)
+
+
+def patch_rootfs_jffs2_ssh(
+    rootfs_bytes: bytes,
+    root_password: str = "opendrobo",
+    root_salt: str = "OpenDrobo5Nv2",
+) -> tuple[bytes, dict[str, object]]:
+    """Append verified JFFS2 nodes into `EB #239` free space to enable persistent Admin SSH + `vxsh`.
+
+    Modifies/adds ONLY 3 files without changing the `31,457,280 B` partition size:
+      1. `/etc/init.d/rcS.2`: launches `/usr/local/sbin/dropbear.sh start &` after networking + loads
+         optional `/var/dropbear/shadow.override` and `/var/dropbear/authorized_keys`.
+      2. `/etc/shadow`: sets a glibc SHA-512-crypt (`$6$`) hash for `root`.
+      3. `/usr/local/bin/vxsh`: interactive VxWorks console bridge (`esa vxcmd`) for SSH sessions.
+    """
+    scan = jffs2_scan(rootfs_bytes)
+    if not scan["trailing_all_ff"]:
+        raise ValueError("Trailing bytes of final JFFS2 eraseblock are not pure 0xFF; refusing to append")
+
+    rcs2_ino, rcs2_orig, rcs2_ver, rcs2_mode = jffs2_read_file(rootfs_bytes, scan, "/etc/init.d/rcS.2")
+    rcs2_text = rcs2_orig.decode("utf-8")
+    if "dropbear.sh rcs_start" not in rcs2_text:
+        raise ValueError("Expected `dropbear.sh rcs_start` in /etc/init.d/rcS.2")
+    rcs2_new = rcs2_text.replace("dropbear.sh rcs_start", _RCS2_SSH_SNIPPET, 1).encode("utf-8")
+
+    shadow_ino, shadow_orig, shadow_ver, shadow_mode = jffs2_read_file(rootfs_bytes, scan, "/etc/shadow")
+    shadow_lines = shadow_orig.decode("utf-8").splitlines(keepends=True)
+    root_hash = sha512_crypt(root_password, root_salt)
+    replaced_root = False
+    new_shadow_lines: list[str] = []
+    for ln in shadow_lines:
+        if ln.startswith("root:"):
+            parts = ln.split(":")
+            parts[1] = root_hash
+            new_shadow_lines.append(":".join(parts))
+            replaced_root = True
+        else:
+            new_shadow_lines.append(ln)
+    if not replaced_root:
+        raise ValueError("No `root:` entry found in /etc/shadow")
+    shadow_new = "".join(new_shadow_lines).encode("utf-8")
+
+    bin_ino = jffs2_resolve_ino(scan, "/usr/local/bin")
+    dirents: dict[int, list[tuple[int, int, int, str, int]]] = scan["dirents"]  # type: ignore[assignment]
+    bin_max_ver = max((d[0] for d in dirents.get(bin_ino, [])), default=0)
+    vxsh_ino = int(scan["max_ino"]) + 1  # type: ignore[arg-type]
+    vxsh_bytes = VXSH_SCRIPT.encode("utf-8")
+
+    appended = bytearray()
+    appended.extend(_pack_file_inodes(rcs2_ino, rcs2_ver + 1, rcs2_mode, rcs2_new))
+    appended.extend(_pack_file_inodes(shadow_ino, shadow_ver + 1, shadow_mode, shadow_new))
+    appended.extend(
+        jffs2_pack_dirent(
+            pino=bin_ino,
+            version=bin_max_ver + 1,
+            ino=vxsh_ino,
+            name=b"vxsh",
+            ftype=8,
+        )
+    )
+    appended.extend(_pack_file_inodes(vxsh_ino, 1, 0o100755, vxsh_bytes))
+
+    append_off = int(scan["last_eb_end"])  # type: ignore[arg-type]
+    free_bytes = int(scan["free_bytes"])  # type: ignore[arg-type]
+    if len(appended) > free_bytes:
+        raise ValueError(f"Appended JFFS2 nodes ({len(appended)} B) exceed final eraseblock free space ({free_bytes} B)")
+
+    out = bytearray(rootfs_bytes)
+    out[append_off : append_off + len(appended)] = appended
+    out_bytes = bytes(out)
+
+    # Strict self-verification: full re-scan + CRC check on every node + byte-exact file readback!
+    verify_scan = jffs2_scan(out_bytes, verify_all_crcs=True)
+    _, chk_rcs2, _, _ = jffs2_read_file(out_bytes, verify_scan, "/etc/init.d/rcS.2")
+    _, chk_shadow, _, _ = jffs2_read_file(out_bytes, verify_scan, "/etc/shadow")
+    _, chk_vxsh, _, chk_vxsh_mode = jffs2_read_file(out_bytes, verify_scan, "/usr/local/bin/vxsh")
+    if chk_rcs2 != rcs2_new or chk_shadow != shadow_new or chk_vxsh != vxsh_bytes or chk_vxsh_mode != 0o100755:
+        raise RuntimeError("JFFS2 self-verification readback mismatch after append!")
+
+    return out_bytes, {
+        "append_offset": append_off,
+        "appended_bytes": len(appended),
+        "free_bytes_remaining": free_bytes - len(appended),
+        "rcs2_ino": rcs2_ino,
+        "rcs2_size": len(rcs2_new),
+        "shadow_ino": shadow_ino,
+        "vxsh_ino": vxsh_ino,
+        "root_hash": root_hash,
+    }
+
+
+def build_v2_tdf(
+    base_tdf: Path,
+    out_tdf: Path,
+    *,
+    root_password: str = "opendrobo",
+    root_salt: str = "OpenDrobo5Nv2",
+    build_tag: int | None = None,
+    full_labmode: bool = False,
+    enable_ssh: bool = True,
+) -> dict[str, object]:
+    """Build & self-verify Drobo 5N Custom Firmware v2 (`CmdID 51` + `ledtest bays` + Persistent Admin SSH).
+
+    Never touches U-Boot (`UBSW`) or the MSP430 PMU. Leaves `VXI2` and `LXKI` bit-for-bit identical.
+    """
+    raw = base_tdf.read_bytes()
+    hdr, segs = tdf_pack.parse_tdf(raw)
+    payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
+
+    rtpi_seg = next((s for s in segs if s[0] == "RTPI"), None)
+    if rtpi_seg is None:
+        raise ValueError(f"{base_tdf.name} has no RTPI segment (requires Drobo 5N 4.1.2+)")
+    runesa_orig = payload[rtpi_seg[1] : rtpi_seg[1] + rtpi_seg[2]]
+
+    if full_labmode:
+        runesa_step1, gate_off = patch_runesa_labmode(runesa_orig)
+        patch_kind = "v2-full-labmode"
+    else:
+        runesa_step1, gate_off = patch_runesa_cmd51_gate(runesa_orig)
+        patch_kind = "v2-leds-ssh" if enable_ssh else "v2-leds-only"
+
+    runesa_patched, bays_meta = patch_runesa_v2_bays(runesa_step1)
+
+    ssh_meta: dict[str, object] | None = None
+    new_segs: list[tuple[str, bytes, int, int]] = []
+    for tag, seg_off, seg_sz, flags, seg_bt, _crc in segs:
+        seg_data = payload[seg_off : seg_off + seg_sz]
+        if tag == "RTPI":
+            new_segs.append((tag, runesa_patched, flags, seg_bt))
+        elif tag == "LXFS" and enable_ssh:
+            lxfs_patched, ssh_meta = patch_rootfs_jffs2_ssh(
+                seg_data,
+                root_password=root_password,
+                root_salt=root_salt,
+            )
+            new_segs.append((tag, lxfs_patched, flags, seg_bt))
+        else:
+            new_segs.append((tag, seg_data, flags, seg_bt))
+
+    rebuilt = tdf_pack.rebuild_tdf(hdr, new_segs, build_tag=build_tag)
+    ok, report = tdf_pack.verify_tdf_bytes(rebuilt)
+    if not ok:
+        raise RuntimeError("Self-verification failed:\n" + "\n".join(report))
+
+    out_tdf.parent.mkdir(parents=True, exist_ok=True)
+    out_tdf.write_bytes(rebuilt)
+    return {
+        "patch_kind": patch_kind,
+        "cmd51_gate_offset": gate_off,
+        "bays_meta": bays_meta,
+        "ssh_meta": ssh_meta,
+        "output_size": len(rebuilt),
+        "sha256": hashlib.sha256(rebuilt).hexdigest(),
         "verify_lines": report,
     }
 
@@ -1101,6 +1717,70 @@ def _apply_brightness_override(frames: list[LedFrame], fixed_brightness: int | N
     return frames
 
 
+def detect_v2_bays_net(client: DroboNetClient) -> bool:
+    """Probe `ledtest` (0 args) via CmdID 51; returns True if v2 `ledtest bays <hex10>` is installed."""
+    if client.dry_run:
+        return False
+    resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
+    return "[v2]" in extract_result_details(resp)
+
+
+def restore_stock_leds_net(client: DroboNetClient, restore_bays: bool = True) -> None:
+    """Stop active sequencers, restore default brightness, and refresh stock bay health LEDs."""
+    for c in ("ledseq capacity stop", "ledseq power stop", "ledLevel 50"):
+        client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+    if restore_bays:
+        # Toggling Night Mode twice fires EventManager::NewEvent(2, true, ...) -> restores true bay health LEDs!
+        client.send_tmcmd(51, "<Params><ESACommand>toggleNightMode</ESACommand></Params>")
+        if not client.dry_run:
+            time.sleep(0.15)
+        client.send_tmcmd(51, "<Params><ESACommand>toggleNightMode</ESACommand></Params>")
+
+
+def _stream_frames_v2_net(
+    client: DroboNetClient,
+    frames: Sequence[LedFrame],
+    delay: float,
+    cycles: int,
+    dry_run: bool,
+) -> None:
+    """Stream frame-synced 5-Bay + 10-Blue + Power + PWM updates over LAN TCP 5001 (v2 firmware)."""
+    last_bay_mask: int | None = None
+    last_blue_mask: int | None = None
+    last_power: str | None = None
+    last_level: int | None = None
+    cycle_idx = 0
+    while cycles == 0 or cycle_idx < cycles:
+        cycle_idx += 1
+        for fr in frames:
+            t0 = time.monotonic()
+            bay_mask = encode_bay_leds_vxworks(fr.bays)
+            cmds: list[str] = []
+            if bay_mask != last_bay_mask:
+                cmds.append(f"ledtest bays {bay_mask:x}")
+                last_bay_mask = bay_mask
+            if fr.blue_mask != last_blue_mask:
+                cmds.append(f"ledseq capacity default {fr.blue_mask:x}")
+                last_blue_mask = fr.blue_mask
+            if fr.power != last_power:
+                cmds.append(f"ledtest power {fr.power}")
+                last_power = fr.power
+            if fr.brightness is not None:
+                lvl = pmu_to_esa_ledlevel(fr.brightness)
+                if lvl != last_level:
+                    cmds.append(f"ledLevel {lvl}")
+                    last_level = lvl
+            for c in cmds:
+                resp = client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+                if resp and "not found" in resp.lower():
+                    print(f"WARNING from 5N on `{c}`: {extract_result_details(resp)[:200]}", file=sys.stderr)
+            if not dry_run:
+                target_s = max(0.08, delay * fr.delay_scale)
+                rem = target_s - (time.monotonic() - t0)
+                if rem > 0:
+                    time.sleep(rem)
+
+
 def cmd_show(args: argparse.Namespace) -> int:
     frames = _apply_brightness_override(
         build_preset_frames(args.preset),
@@ -1177,54 +1857,90 @@ def cmd_show(args: argparse.Namespace) -> int:
 
     if args.mode == "esa":
         runner = ShellRunner(ssh_target=args.ssh, dry_run=args.dry_run)
+        use_v2_bays = bool(getattr(args, "bays_v2", False)) and not bool(getattr(args, "no_bays", False))
+        restore_sh = "esa vxcmd ledseq capacity stop && esa vxcmd ledseq power stop && esa vxcmd ledLevel 50"
+        if use_v2_bays:
+            restore_sh += " && esa vxcmd toggleNightMode && sleep 1 && esa vxcmd toggleNightMode"
         if args.preset == "restore":
-            runner.run_sh("esa vxcmd ledseq capacity stop && esa vxcmd ledseq power stop && esa vxcmd ledLevel 50")
+            runner.run_sh(restore_sh)
             return 0
-        batches = build_esa_chunk_commands(frames, delay)
         cycle_idx = 0
         try:
-            while cycles == 0 or cycle_idx < cycles:
-                cycle_idx += 1
-                for cmds, dur in batches:
-                    runner.run_sh(" && ".join(f"esa vxcmd {c}" for c in cmds))
-                    if not args.dry_run:
-                        time.sleep(dur)
+            if use_v2_bays:
+                while cycles == 0 or cycle_idx < cycles:
+                    cycle_idx += 1
+                    for fr in frames:
+                        bay_mask = encode_bay_leds_vxworks(fr.bays)
+                        parts = [
+                            f"esa vxcmd ledtest bays {bay_mask:x}",
+                            f"esa vxcmd ledseq capacity default {fr.blue_mask:x}",
+                            f"esa vxcmd ledtest power {fr.power}",
+                        ]
+                        if fr.brightness is not None:
+                            parts.append(f"esa vxcmd ledLevel {pmu_to_esa_ledlevel(fr.brightness)}")
+                        runner.run_sh(" && ".join(parts))
+                        if not args.dry_run:
+                            time.sleep(delay * fr.delay_scale)
+            else:
+                batches = build_esa_chunk_commands(frames, delay)
+                while cycles == 0 or cycle_idx < cycles:
+                    cycle_idx += 1
+                    for cmds, dur in batches:
+                        runner.run_sh(" && ".join(f"esa vxcmd {c}" for c in cmds))
+                        if not args.dry_run:
+                            time.sleep(dur)
         except KeyboardInterrupt:
-            print("\nInterrupted — stopping stock VxWorks LED sequencers.")
-            runner.run_sh("esa vxcmd ledseq capacity stop && esa vxcmd ledseq power stop && esa vxcmd ledLevel 50")
+            print("\nInterrupted — restoring stock VxWorks LED state.")
+            runner.run_sh(restore_sh)
         return 0
 
     if args.mode == "net":
         if not args.host:
             raise ValueError("--host <DROBO_5N_IP> (or DROBO_HOST env var) is required for --mode net")
-        batches = build_esa_chunk_commands(frames, delay)
         with DroboNetClient(args.host, esaid=args.esaid, dry_run=args.dry_run) as client:
+            if getattr(args, "no_bays", False):
+                use_v2_bays = False
+            elif getattr(args, "bays_v2", False):
+                use_v2_bays = True
+            else:
+                use_v2_bays = detect_v2_bays_net(client)
+
+            if args.preset == "restore":
+                restore_stock_leds_net(client, restore_bays=use_v2_bays or bool(getattr(args, "bays_v2", False)))
+                if not args.dry_run:
+                    print("Restored normal Drobo 5N LEDs.")
+                return 0
+
             if not args.dry_run:
                 info = client.device_info
+                bay_note = "FULL PANEL (5 Drive Bays + 10 Blue + Power + PWM!)" if use_v2_bays else "10 Blue + Power + PWM (v1)"
                 print(
                     f"Connected to {info.get('model', 'Drobo 5N')} ({client.esaid or args.host}, "
-                    f"FW {info.get('firmware', '?')}) — streaming '{args.preset}' show over LAN TCP 5001 "
-                    "(Ctrl+C to stop & restore)..."
+                    f"FW {info.get('firmware', '?')}) — streaming '{args.preset}' show [{bay_note}] "
+                    "over LAN TCP 5001 (Ctrl+C to stop & restore)..."
                 )
-            if args.preset == "restore":
-                for c in ("ledseq capacity stop", "ledseq power stop", "ledLevel 50"):
-                    client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
-                return 0
-            cycle_idx = 0
+
             try:
-                while cycles == 0 or cycle_idx < cycles:
-                    cycle_idx += 1
-                    for cmds, dur in batches:
-                        for c in cmds:
-                            resp = client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
-                            if resp and "not found" in resp.lower():
-                                print(f"WARNING from 5N on `{c}`: {resp[:200]}", file=sys.stderr)
-                        if not args.dry_run:
-                            time.sleep(dur)
+                if use_v2_bays:
+                    _stream_frames_v2_net(client, frames, delay, cycles, args.dry_run)
+                else:
+                    batches = build_esa_chunk_commands(frames, delay)
+                    cycle_idx = 0
+                    while cycles == 0 or cycle_idx < cycles:
+                        cycle_idx += 1
+                        for cmds, dur in batches:
+                            for c in cmds:
+                                resp = client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+                                if resp and "not found" in resp.lower():
+                                    print(f"WARNING from 5N on `{c}`: {extract_result_details(resp)[:200]}", file=sys.stderr)
+                            if not args.dry_run:
+                                time.sleep(dur)
             except KeyboardInterrupt:
-                print("\nInterrupted — stopping remote LED sequencers.")
-                for c in ("ledseq capacity stop", "ledseq power stop", "ledLevel 50"):
-                    client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+                print("\nInterrupted — restoring normal Drobo 5N LEDs...")
+                restore_stock_leds_net(client, restore_bays=use_v2_bays)
+            else:
+                if use_v2_bays and args.preset not in ("all-on", "all-off"):
+                    restore_stock_leds_net(client, restore_bays=True)
         return 0
 
     raise ValueError(f"Unsupported mode: {args.mode}")
@@ -1263,6 +1979,8 @@ def cmd_set(args: argparse.Namespace) -> int:
         return 0
 
     cmds: list[str] = []
+    if args.bays is not None:
+        cmds.append(f"ledtest bays {encode_bay_leds_vxworks(bays):x}")
     if args.blue is not None:
         cmds.append(f"ledseq capacity default {blue_mask:x}")
     if args.power is not None:
@@ -1282,7 +2000,9 @@ def cmd_set(args: argparse.Namespace) -> int:
             for c in cmds:
                 resp = client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
                 if resp:
-                    print(resp)
+                    details = extract_result_details(resp)
+                    if details:
+                        print(details)
         return 0
     return 0
 
@@ -1295,7 +2015,7 @@ def cmd_esa_cmd(args: argparse.Namespace) -> int:
         with DroboNetClient(args.host, esaid=args.esaid, dry_run=args.dry_run) as client:
             resp = client.send_tmcmd(51, f"<Params><ESACommand>{raw_cmd}</ESACommand></Params>")
             if resp:
-                print(resp)
+                print(extract_result_details(resp))
         return 0
     runner = ShellRunner(ssh_target=args.ssh, dry_run=args.dry_run)
     runner.run_sh(f"esa vxcmd {raw_cmd}")
@@ -1317,7 +2037,7 @@ def cmd_esa_seq(args: argparse.Namespace) -> int:
         with DroboNetClient(args.host, esaid=args.esaid, dry_run=args.dry_run) as client:
             resp = client.send_tmcmd(51, f"<Params><ESACommand>{vxcmd}</ESACommand></Params>")
             if resp:
-                print(resp)
+                print(extract_result_details(resp))
         return 0
 
     runner = ShellRunner(ssh_target=args.ssh, dry_run=args.dry_run)
@@ -1384,37 +2104,114 @@ def cmd_test_net(args: argparse.Namespace) -> int:
             )
         sys_resp = client.send_tmcmd(61)
         if sys_resp:
-            print(f"  CmdID 61 (GetSysInfo) OK ({len(sys_resp)} B reply)")
+            print(f"  CmdID 61 (GetSysInfo)       : OK ({len(sys_resp)} B reply)")
         esa_resp = client.send_tmcmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
         if args.dry_run:
             return 0
-        if (
+        cmd51_ok = (
             "showLEDCommandHandler" in esa_resp
             or "LEDMan" in esa_resp
             or "<Result>0</Result>" in esa_resp
-        ):
-            print("  CmdID 51 (eCmdRunESACommand): UNLOCKED! Ready to run light shows with `--mode net`!")
-            m = re.search(r"<ResultDetails>(.*?)</ResultDetails>", esa_resp, re.DOTALL)
-            if m:
-                preview = m.group(1).strip().splitlines()[:6]
-                for ln in preview:
-                    print(f"    {ln}")
+        )
+        if cmd51_ok:
+            print("  CmdID 51 (eCmdRunESACommand): UNLOCKED! (v1+ LAN light shows & VxWorks commands ready)")
+            lt_resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
+            lt_txt = extract_result_details(lt_resp)
+            if "[v2]" in lt_txt:
+                print("  v2 5-Bay LEDs (ledtest bays): UNLOCKED! (ALL 5 Drive Bays + 10 Blue + Power + PWM live!)")
+            else:
+                print("  v2 5-Bay LEDs (ledtest bays): Not present (v1 firmware — flash v2 for 5-bay LEDs + SSH)")
         else:
             print("  CmdID 51 (eCmdRunESACommand): Blocked by stock RunEsaCommand gate (or returned error).")
-            print("  -> Flash your 1-byte patched `.tdf` (`build-tdf`) via Drobo Dashboard to unlock LAN light shows!")
+            print("  -> Flash custom firmware v1 or v2 (`build-tdf --variant v2`) via Drobo Dashboard to unlock!")
             if esa_resp:
                 print(f"  Raw CmdID 51 reply: {esa_resp[:240]}")
+
+        ssh_open = probe_tcp_port(args.host, 22, timeout=1.5)
+        if ssh_open:
+            print(f"  Linux Admin SSH (TCP 22)    : OPEN! Connect with `ssh root@{args.host}` (then run `vxsh` for VxWorks)")
+        else:
+            print("  Linux Admin SSH (TCP 22)    : Closed (flash Custom Firmware v2 for persistent root SSH)")
     return 0
 
 
+def cmd_vxsh(args: argparse.Namespace) -> int:
+    """Interactive VxWorks `runesa.vxe` console directly over LAN TCP 5001 (`CmdID 51`)."""
+    if not args.host:
+        raise ValueError("--host <DROBO_5N_IP> (or DROBO_HOST env var) is required for vxsh")
+    with DroboNetClient(args.host, esaid=args.esaid, dry_run=args.dry_run) as client:
+        info = client.device_info
+        print(
+            f"OpenDrobo 5N VxWorks LAN Console — {info.get('model', 'Drobo 5N')} "
+            f"({client.esaid or args.host}, FW {info.get('firmware', '?')})"
+        )
+        print("Try: help | ledman | ledtest | showPMUState | showBattState | showPMUTemps | listSlots | SmartStatus")
+        print("Type 'exit' or Ctrl+C to disconnect.\n")
+        if args.dry_run:
+            return 0
+        while True:
+            try:
+                line = input(f"vxworks@{args.host}> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not line:
+                continue
+            if line.lower() in ("exit", "quit"):
+                break
+            resp = client.send_tmcmd(51, f"<Params><ESACommand>{html.escape(line)}</ESACommand></Params>")
+            out = extract_result_details(resp)
+            if out:
+                print(out)
+    return 0
+
+
+def cmd_menu(args: argparse.Namespace) -> int:
+    """Launch the interactive self-service menu (`drobo5n_menu.py`)."""
+    if str(_THIS_DIR) not in sys.path:
+        sys.path.insert(0, str(_THIS_DIR))
+    import drobo5n_menu  # noqa: E402
+
+    return drobo5n_menu.run_menu(initial_host=args.host or "")
+
+
 def cmd_build_tdf(args: argparse.Namespace) -> int:
+    if args.variant == "v2":
+        info = build_v2_tdf(
+            args.base,
+            args.out,
+            root_password=args.root_password,
+            root_salt=args.root_salt,
+            build_tag=args.build_tag,
+            full_labmode=args.full_labmode,
+            enable_ssh=not args.no_ssh,
+        )
+        print(f"Built verified Drobo 5N Custom Firmware v2 ({info['patch_kind']}) -> {args.out} ({info['output_size']:,} B)")
+        print(f"  SHA-256          : {info['sha256']}")
+        print(f"  RTPI CmdID 51    : file+0x{info['cmd51_gate_offset']:06x} (1-byte unlock)")
+        bm = info["bays_meta"]  # type: ignore[assignment]
+        print(
+            f"  RTPI 5-Bay LEDs  : ledTestCommandHandler @ 0x{bm['ledtest_va']:08x} "  # type: ignore[index]
+            f"({bm['words_patched']} ARM32 words + LEDMan @ 0x{bm['ledman_va']:08x})"  # type: ignore[index]
+        )
+        sm = info["ssh_meta"]
+        if sm is not None:
+            print(
+                f"  LXFS Admin SSH   : appended {sm['appended_bytes']:,} B @ 0x{sm['append_offset']:07x} "  # type: ignore[index]
+                f"({sm['free_bytes_remaining']:,} B free remaining in EB #239)"  # type: ignore[index]
+            )
+            print(f"  LXFS root login  : user='root' | password={args.root_password!r} | helper=/usr/local/bin/vxsh")
+        for ln in info["verify_lines"]:  # type: ignore[union-attr]
+            print(" ", ln)
+        return 0
+
     info = build_labmode_tdf(
         args.base,
         args.out,
         build_tag=args.build_tag,
         full_labmode=args.full_labmode,
     )
-    label = "Full Lab-Mode (8 B)" if info["patch_kind"] == "full-labmode" else "Surgical 1-Byte CmdID 51 Unlock"
+    label = "Full Lab-Mode (8 B)" if info["patch_kind"] == "full-labmode" else "Surgical 1-Byte CmdID 51 Unlock (v1)"
     print(f"Built verified {label} .tdf -> {args.out} ({info['output_size']:,} B)")
     print(
         f"Patched RTPI @ file+0x{info['patch_offset']:06x} "
@@ -1485,7 +2282,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="drobo5n_leds.py",
         description=(
-            "Drobo 5N Front-Panel LED Light-Show Controller & Lab-Mode .tdf Builder. "
+            "Drobo 5N Front-Panel LED Light-Show Controller, VxWorks LAN Console & Custom .tdf Builder. "
             "With no subcommand, automatically runs the default 'apeshit' multi-stage light show!"
         ),
     )
@@ -1515,6 +2312,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_show.add_argument("--speed", type=float, default=1.0, help="Speed multiplier (e.g. 1.5 = faster, 0.5 = slower; default: 1.0)")
     p_show.add_argument("--brightness", type=int, default=None, help="Lock constant MSP430 brightness (0..31) instead of show breathing")
     p_show.add_argument("--no-pwm", action="store_true", help="Disable MSP430 PWM brightness dimming commands")
+    p_show.add_argument("--bays-v2", action="store_true", help="Force v2 5-bay LED streaming (`ledtest bays`) in --mode net / --mode esa")
+    p_show.add_argument("--no-bays", action="store_true", help="Disable v2 5-bay LED streaming even when v2 firmware is detected")
     p_show.add_argument("--allow-fast", action="store_true", help="Allow delays below 0.08s safety guardrail")
     p_show.add_argument("--preview", action="store_true", help="Render live front-panel animation right in the terminal (no Drobo required!)")
     p_show.add_argument("--no-color", action="store_true", help="Disable ANSI color codes in --preview")
@@ -1533,9 +2332,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_set.set_defaults(func=cmd_set)
 
     # 3. build-tdf
-    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify the surgical 1-byte CmdID 51 custom .tdf (4.2.1 / 4.3.1)")
+    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify Custom Firmware v1 (CmdID 51) or v2 (+5-Bay LEDs + Admin SSH)")
     p_tdf.add_argument("--base", required=True, type=Path, help="Official stock Drobo 5N 4.x .tdf file")
     p_tdf.add_argument("--out", required=True, type=Path, help="Destination custom .tdf path")
+    p_tdf.add_argument(
+        "--variant",
+        choices=["v1", "v2"],
+        default="v1",
+        help="v1 = 1-byte CmdID 51 unlock only; v2 = CmdID 51 + 5-bay `ledtest bays` + persistent Dropbear root SSH & `vxsh`",
+    )
+    p_tdf.add_argument("--root-password", default="opendrobo", help="Linux root SSH password for --variant v2 (default: opendrobo)")
+    p_tdf.add_argument("--root-salt", default="OpenDrobo5Nv2", help="SHA-512-crypt salt for --variant v2 (default: OpenDrobo5Nv2)")
+    p_tdf.add_argument("--no-ssh", action="store_true", help="For --variant v2: patch RTPI 5-bay LEDs only (leave LXFS rootfs untouched)")
     p_tdf.add_argument("--build-tag", type=lambda x: int(x, 0), default=None, help="Optional override TDIH build_tag (hex or int)")
     p_tdf.add_argument(
         "--full-labmode",
@@ -1566,7 +2374,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_nc.add_argument("--identify", type=int, default=None, metavar="SEC", help="Shortcut: CmdID 26 Blink Lights for N seconds")
     p_nc.add_argument("--dim", type=int, default=None, metavar="LEVEL", help="Shortcut: CmdID 8 Set LED Dimming level")
     p_nc.add_argument("--night-mode", action="store_true", help="Shortcut: CmdID 76 Toggle Night Mode")
-    p_nc.add_argument("--esa-command", default=None, metavar="CMD", help="Shortcut: CmdID 51 eCmdRunESACommand (Lab-Mode .tdf)")
+    p_nc.add_argument("--esa-command", default=None, metavar="CMD", help="Shortcut: CmdID 51 eCmdRunESACommand (v1/v2 .tdf)")
     p_nc.add_argument("--cmd-id", type=int, default=None, help="Raw numeric <CmdID> (0..103)")
     p_nc.add_argument("--params-xml", default="", help="Optional raw inner XML payload (e.g. '<Params><Network>Network</Network></Params>')")
     p_nc.set_defaults(func=cmd_net_cmd)
@@ -1591,12 +2399,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_wake.add_argument("--dry-run", action="store_true", help="Print packets without sending")
     p_wake.set_defaults(func=lambda a: (wake_stock_ssh(a.host, a.port, a.count, a.interval, a.dry_run), 0)[1])
 
-    # 9. test-net (verify live LAN handshake + CmdID 51 status before/after flashing!)
-    p_tn = sub.add_parser("test-net", help="Test live LAN UDP 5002 / TCP 5000 / TCP 5001 handshake and check if CmdID 51 is unlocked")
+    # 9. test-net (verify live LAN handshake + CmdID 51 + v2 bays + SSH status!)
+    p_tn = sub.add_parser("test-net", help="Test live LAN handshake and detect v1 CmdID 51, v2 5-bay LEDs, and Admin SSH")
     _add_transport_args(p_tn)
     p_tn.set_defaults(func=cmd_test_net)
 
-    # 10. list-presets
+    # 10. vxsh (interactive VxWorks console over LAN TCP 5001)
+    p_vx = sub.add_parser("vxsh", help="Open an interactive VxWorks `runesa.vxe` console directly over LAN TCP 5001")
+    _add_transport_args(p_vx)
+    p_vx.set_defaults(func=cmd_vxsh)
+
+    # 11. menu (friendly self-service interactive menu)
+    p_menu = sub.add_parser("menu", help="Launch the interactive self-service Drobo 5N Control & Light-Show Menu")
+    p_menu.add_argument("--host", default=os.environ.get("DROBO_HOST", ""), help="Optional Drobo 5N IP address")
+    p_menu.set_defaults(func=cmd_menu)
+
+    # 12. list-presets
     p_ls = sub.add_parser("list-presets", help="List all built-in LED light-show presets and frame counts")
     p_ls.set_defaults(func=cmd_list_presets)
 
@@ -1605,7 +2423,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 _KNOWN_SUBCMDS = {
     "show", "animate", "set", "build-tdf", "esa-seq",
-    "esa-cmd", "net-cmd", "pmu", "wake-ssh", "test-net", "list-presets",
+    "esa-cmd", "net-cmd", "pmu", "wake-ssh", "test-net",
+    "vxsh", "menu", "list-presets",
 }
 
 

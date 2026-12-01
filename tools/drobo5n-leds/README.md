@@ -1,9 +1,14 @@
-# Drobo 5N Front-Panel LED Light-Show Controller & Lab-Mode `.tdf` Wiki
+# Drobo 5N Front-Panel LED Light-Show Controller, Self-Service Menu & Custom `.tdf` Wiki
 
-Welcome to the complete hardware guide, light-show manual, `.tdf` firmware patching walkthrough, and CLI/passthrough reference for **[`drobo5n_leds.py`](./drobo5n_leds.py)** — a zero-dependency Python 3 controller built from byte-verified disassembly of the Drobo 5N ("Shockwave") `vxWorks`, `runesa.vxe`, `/sbin/nasd`, and TI MSP430 PMU firmware.
+Welcome to the complete hardware guide, light-show manual, `.tdf` custom firmware (`v1` & `v2`) walkthrough, and CLI/passthrough reference for **[`drobo5n_leds.py`](./drobo5n_leds.py)** and **[`drobo5n_menu.py`](./drobo5n_menu.py)** — zero-dependency Python 3 controllers built from byte-verified disassembly of the Drobo 5N ("Shockwave") `vxWorks`, `runesa.vxe`, `/sbin/nasd`, and TI MSP430 PMU firmware.
 
-> **Instant Gratification (Works on Windows, macOS & Linux — No Drobo Required!):**
-> Running `drobo5n_leds.py` with **no subcommand** automatically launches the default **`apeshit`** 6-act multi-color, multi-pattern, brightness-modulated light show. Preview it live right in your terminal:
+> **Easiest Way to Start — Self-Service Interactive Menu:**
+> ```powershell
+> python tools/drobo5n-leds/drobo5n_menu.py
+> ```
+> Prompts for your Drobo 5N IP address, auto-detects `v1` (`CmdID 51`), `v2` (5-Bay LEDs + Admin SSH), and gives you plain-English numbered choices to run the **`apeshit`** show, pick any of the 14 presets, paint custom static lights, view live hardware diagnostics (`PMU`/`SMART`), open an interactive **VxWorks console**, or launch **Linux Admin SSH**!
+>
+> **Instant Terminal Preview (No Drobo Required!):**
 > ```bash
 > python tools/drobo5n-leds/drobo5n_leds.py --preview --cycles 1
 > ```
@@ -17,7 +22,7 @@ Welcome to the complete hardware guide, light-show manual, `.tdf` firmware patch
 3. [Choosing Your Control Mode (`--mode i2c` vs `--mode esa` vs `--mode net`)](#3-choosing-your-control-mode---mode-i2c-vs---mode-esa-vs---mode-net)
 4. [The Light Shows & Default `apeshit` Mode (14 Built-In Presets)](#4-the-light-shows--default-apeshit-mode-14-built-in-presets)
 5. [Building & Safely Flashing the Custom 1-Byte `CmdID 51` `.tdf` Firmware](#5-building--safely-flashing-the-custom-1-byte-cmdid-51-tdf-firmware)
-6. [Complete CLI Reference (All 10 Subcommands & Every Flag)](#6-complete-cli-reference-all-10-subcommands--every-flag)
+6. [Complete CLI Reference (All 12 Subcommands & Every Flag)](#6-complete-cli-reference-all-12-subcommands--every-flag)
 7. [Environment Variables (`DROBO_*`)](#7-environment-variables-drobo_)
 8. [Complete Passthrough Command Reference (`esa vxcmd`, TCP `5001`, MSP430 UART2 & Linux I²C/GPIO)](#8-complete-passthrough-command-reference-esa-vxcmd-tcp-5001-msp430-uart2--linux-i2cgpio)
 9. [Troubleshooting & Restoring Stock LEDs](#9-troubleshooting--restoring-stock-leds)
@@ -108,13 +113,14 @@ Disassembling `ledSeqTestCommandHandler` (`0x00492698` in `runesa.vxe`) and `LED
 | **10 Blue Capacity LEDs (Arbitrary Patterns)** | ✅ Full (`i2c-0 0x21`) | ✅ Full (`ledseq capacity` hex masks!) | ✅ Full (`CmdID 51` → `ledseq capacity`) |
 | **Power LED (Green / Amber / Red / Off)** | ✅ Full (`GPIO 28/35`) | ✅ Full (`ledseq power` / `ledtest power`) | ✅ Full (`CmdID 51` → `ledseq power`) |
 | **Master Brightness Dimming (PWM)** | ✅ Full (`/dev/ttyS2` `LT00..LT31`) | ✅ Full (`ledLevel 1..64`) | ✅ Full (`CmdID 8` & `CmdID 51 ledLevel`) |
-| **All 5 Drive Bay LEDs (Green / Amber / Red)** | ✅ **100% Independent (`i2c-1 0x20`)** | 🔒 Owned by VxWorks `LEDMan` (array health) | 🔒 Owned by VxWorks `LEDMan` (`CmdID 26` blinks all) |
+| **All 5 Drive Bay LEDs (Green / Amber / Red)** | ✅ **100% Independent (`i2c-1 0x20`)** | ✅ **Full with Custom FW `v2`** (`ledtest bays <hex>` via `--bays-v2`); 🔒 Stock/v1 owned by `LEDMan` | ✅ **Full with Custom FW `v2`** (auto-detected `ledtest bays <hex>`!); 🔒 Stock/v1 owned by `LEDMan` (`CmdID 26` blinks all) |
 | **Activity LED** | ✅ Full (`GPIO 26`) | 🔒 Owned by VxWorks SATA ISR | 🔒 Owned by VxWorks SATA ISR |
 | **Remote PC Control (`--ssh` / `--host`)** | ✅ `--ssh root@<5n-ip>` | ✅ `--ssh root@<5n-ip>` | ✅ `--host <5n-ip>` (no SSH!) |
 
 > **Summary:**
 > - On **Mainline Debian 13** (`--mode i2c`), `apeshit` drives **EVERY SINGLE LED on the 5N** (all 5 bi-color Drive Bays + all 10 Blue LEDs + Power LED + Activity LED + MSP430 PWM breathing!).
-> - On **Stock Dual-OS 5N** (`--mode esa` or `--mode net` with Lab-Mode `.tdf`), `apeshit` drives **all 10 Blue LEDs (full arbitrary patterns!) + Power LED (Green/Amber/Red) + MSP430 PWM brightness waves** straight through VxWorks's real-time `tLedSeq` sequencer while leaving your 5 Drive Bay health LEDs safe and undisturbed!
+> - On **Stock Dual-OS 5N with Custom Firmware `v2`** ([`devices/drobo-5n/custom-firmware/v2/`](../../devices/drobo-5n/custom-firmware/v2/README.md)), `--mode net` auto-detects `v2` and drives **ALL 5 bi-color Drive Bays (`Green/Amber/Red/Off`) + ALL 10 Blue LEDs + Power LED + MSP430 PWM breathing** in full frame sync over Ethernet TCP `5001` — PLUS persistent Linux Admin SSH (`root` / `opendrobo`) and interactive VxWorks `vxsh`!
+> - On **Stock Dual-OS 5N with Custom Firmware `v1`** ([`devices/drobo-5n/custom-firmware/v1/`](../../devices/drobo-5n/custom-firmware/v1/README.md), live-hardware verified!), `--mode net` drives **all 10 Blue LEDs + Power LED + MSP430 PWM brightness waves** while leaving your 5 Drive Bay health LEDs owned by BeyondRAID.
 
 ---
 
@@ -188,19 +194,20 @@ Disassembling BOTH stock `/sbin/nasd` (Linux side, `NetTMCmds` @ `0x0002d700` �
   - **Our Surgical 1-Byte Patch:** Changes **ONLY ONE SINGLE BYTE** (`0x1A` → `0xEA`, turning `bne` into unconditional `b`!) right inside `HAManager::systemOperation`!
   - **Why this is 100× safer than patching global `InLabMode()`:** Global `InLabMode()` has **212 callers** across `J1Replay`, `LockObject`, `Defragmenter`, `ClusterManager`, and `ZoneManager` (QA lab debug assertions). Patching ONLY the 1-byte `RunEsaCommand` branch unlocks **100% of LAN TCP `5001` `CmdID 51` commands** (`ledseq capacity`, `ledseq power`, `ledtest`, `ledLevel`, `toggleNightMode`, `showLED`, `showPMUState`, `showPMUTemps`, `readonly`, etc.) with **ZERO side effects on BeyondRAID storage or locks!** *(Pass `--full-labmode` only if you specifically want global `InLabMode() == 1`.)*
 
-### Step 1 — Build Your Verified Custom `.tdf` Locally (Takes ~1 Second)
-We intentionally do **not** commit duplicate 53 MB custom `.tdf` files into Git — instead, generate an exact, self-verified build directly from the archived official stock `.tdf` matching the firmware already on your 5N:
+### Step 1 — Use Pre-Built Custom `.tdf` (`v1` or `v2`) OR Build Locally (~1 Second)
+Pre-built, verified `4.2.1` custom firmware builds are archived in [`devices/drobo-5n/custom-firmware/`](../../devices/drobo-5n/custom-firmware/README.md) (**[`v1`](../../devices/drobo-5n/custom-firmware/v1/README.md)** live-hardware verified; **[`v2`](../../devices/drobo-5n/custom-firmware/v2/README.md)** adds 5-bay `ledtest bays` + persistent Admin SSH + `vxsh`). You can also reproduce or customize either variant (`4.2.1` or `4.3.1`) locally:
 
 ```bash
-# For a Drobo 5N running 4.2.1:
-python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
+# Build v2 (CmdID 51 + ALL 5 Drive Bay LEDs + Persistent Dropbear Admin SSH + vxsh):
+python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v2 \
+    --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \
+    --root-password "opendrobo" \
+    --out devices/drobo-5n/custom-firmware/v2/custom_5n_421_v2_leds_ssh.tdf
+
+# Build v1 (Surgical 1-byte CmdID 51 LAN unlock only — 4.2.1 or 4.3.1):
+python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v1 \
     --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \
     --out custom_5n_421_esacommand.tdf
-
-# For a Drobo 5N running 4.3.1:
-python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
-    --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \
-    --out custom_5n_431_esacommand.tdf
 ```
 
 **What changes inside the 53.6 MB `.tdf`?**
@@ -246,9 +253,9 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
 
 ---
 
-## 6. Complete CLI Reference (All 10 Subcommands & Every Flag)
+## 6. Complete CLI Reference (All 12 Subcommands & Every Flag)
 
-> **Default Behavior:** Running `python tools/drobo5n-leds/drobo5n_leds.py [show-flags...]` with **no subcommand** automatically runs `show apeshit`!
+> **Default Behavior:** Running `python tools/drobo5n-leds/drobo5n_leds.py [show-flags...]` with **no subcommand** automatically runs `show apeshit`! For a guided plain-English interactive menu, run `python tools/drobo5n-leds/drobo5n_menu.py` (or `drobo5n_leds.py menu`).
 
 ### Shared Transport & Hardware Options (Accepted by `show`, `set`, `esa-seq`, `esa-cmd`, `net-cmd`, `pmu`)
 
@@ -273,10 +280,12 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
 
 | Subcommand | Specific Flags | Description & Example |
 |---|---|---|
-| **`show [preset]`**<br>*(alias: `animate`, also default when omitted!)* | `preset` *(default: `apeshit`)*<br>`--cycles <N>` *(default: `2`; `0` = infinite)*<br>`--delay <SEC>` *(default: `0.16`, env `DROBO_DEFAULT_DELAY`)*<br>`--speed <FLOAT>` *(default: `1.0`)*<br>`--brightness <0..31>` *(locks constant PWM)*<br>`--no-pwm` *(disable PMU dimming writes)*<br>`--allow-fast` *(allow `< 0.08 s` delay)*<br>`--preview` *(live ASCII/ANSI terminal preview)*<br>`--no-color` *(plain ASCII preview)* | Plays any of the 14 choreographed light shows.<br>`python tools/drobo5n-leds/drobo5n_leds.py show apeshit --preview --cycles 1` |
-| **`set`** | `--blue <PCT\|MASK>` *(e.g. `50%`, `0x155`, `0x3FF`)*<br>`--bays B0 B1 B2 B3 B4` *(each: `off`/`green`/`amber`/`red`)*<br>`--power <COLOR>` *(default: `green`)*<br>`--activity {on,off}` *(default: `off`)*<br>`--brightness <0..31>`<br>`--preview`, `--no-color` | Sets a static front-panel state across all LEDs.<br>`python tools/drobo5n-leds/drobo5n_leds.py set --blue 50% --bays green green amber red off --power amber --brightness 25 --preview` |
-| **`build-tdf`** | `--base <STOCK.tdf>` *(required)*<br>`--out <CUSTOM.tdf>` *(required)*<br>`--build-tag <HEX\|INT>` *(optional TDIH tag override)*<br>`--full-labmode` *(opt-in: patch global `InLabMode()` instead of surgical 1-byte `CmdID 51` gate)* | Applies the surgical **1-byte** `RunEsaCommand` gate patch (`0x1A` → `0xEA`) in `RTPI`, re-signs via `tools/tdf_pack.py`, and self-verifies all CRCs & signature.<br>`python tools/drobo5n-leds/drobo5n_leds.py build-tdf --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_421_esacommand.tdf` |
-| **`test-net`** | `--host <IP>` *(required)*<br>`--esaid <SERIAL>` *(optional)*<br>`--dry-run` | Tests live UDP `5002` + TCP `5000` + TCP `5001` connectivity, prints model/serial/firmware, and checks whether `CmdID 51` (`eCmdRunESACommand`) is unlocked.<br>`python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.1.50` |
+| **`show [preset]`**<br>*(alias: `animate`, also default when omitted!)* | `preset` *(default: `apeshit`)*<br>`--cycles <N>` *(default: `2`; `0` = infinite)*<br>`--delay <SEC>` *(default: `0.16`, env `DROBO_DEFAULT_DELAY`)*<br>`--speed <FLOAT>` *(default: `1.0`)*<br>`--brightness <0..31>` *(locks constant PWM)*<br>`--no-pwm` *(disable PMU dimming writes)*<br>`--bays-v2` / `--no-bays` *(force/disable v2 5-bay LAN/ESA streaming; auto-detected in `--mode net`)*<br>`--allow-fast` *(allow `< 0.08 s` delay)*<br>`--preview` *(live ASCII/ANSI terminal preview)*<br>`--no-color` *(plain ASCII preview)* | Plays any of the 14 choreographed light shows.<br>`python tools/drobo5n-leds/drobo5n_leds.py show apeshit --preview --cycles 1` |
+| **`set`** | `--blue <PCT\|MASK>` *(e.g. `50%`, `0x155`, `0x3FF`)*<br>`--bays B0 B1 B2 B3 B4` *(each: `off`/`green`/`amber`/`red`; works in `i2c`, `v2 net`, `v2 esa`!)*<br>`--power <COLOR>` *(default: `green`)*<br>`--activity {on,off}` *(default: `off`)*<br>`--brightness <0..31>`<br>`--preview`, `--no-color` | Sets a static front-panel state across all LEDs.<br>`python tools/drobo5n-leds/drobo5n_leds.py set --mode net --host 192.168.0.112 --blue 50% --bays green green amber red off --power amber --brightness 25` |
+| **`build-tdf`** | `--base <STOCK.tdf>` *(required)*<br>`--out <CUSTOM.tdf>` *(required)*<br>`--variant {v1,v2}` *(default `v1`: 1-byte CmdID 51; `v2`: +5-bay `ledtest bays` + persistent Dropbear Admin SSH + `vxsh`)*<br>`--root-password <PW>` *(default `opendrobo`, for `v2`)*<br>`--root-salt <SALT>` *(default `OpenDrobo5Nv2`)*<br>`--no-ssh` *(for `v2`: patch RTPI 5-bay LEDs only, leave LXFS untouched)*<br>`--build-tag <HEX\|INT>` *(optional TDIH tag override)*<br>`--full-labmode` *(opt-in: global `InLabMode()`)* | Builds, re-signs (`imageKey = 0x18812005`), and self-verifies `v1` or `v2` custom `.tdf` firmware (both `4.2.1` & `4.3.1`!).<br>`python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v2 --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_v2.tdf` |
+| **`test-net`** | `--host <IP>` *(required)*<br>`--esaid <SERIAL>` *(optional)*<br>`--dry-run` | Tests live UDP `5002` + TCP `5000` + TCP `5001` connectivity, prints model/serial/firmware, and probes `v1` `CmdID 51`, `v2` 5-Bay LEDs (`ledtest`), and Linux Admin SSH (TCP `22`).<br>`python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.0.112` |
+| **`vxsh`** | `--host <IP>` *(required)*<br>`--esaid <SERIAL>` *(optional)* | Opens an interactive `vxworks@<IP>>` console straight to CPU 0 `runesa.vxe` over LAN TCP `5001` (`CmdID 51`, zero SSH needed!).<br>`python tools/drobo5n-leds/drobo5n_leds.py vxsh --host 192.168.0.112` |
+| **`menu`** | `--host <IP>` *(optional — prompts interactively if omitted)* | Launches the friendly plain-English self-service menu ([`drobo5n_menu.py`](./drobo5n_menu.py)).<br>`python tools/drobo5n-leds/drobo5n_menu.py` |
 | **`esa-seq`** | `--led <ID>` *(`power`, `capacity`, `dim`/`1000`, `sysfault`, `powerwait`, `bladefault`, `expfault`, `fanfault`, or raw hex)*<br>`--loops <N>` *(default: `5`; `-1` = infinite)*<br>`--pattern <VAL MS ...>` *(up to 4 pairs)*<br>`--default <VAL>` *(set static default)*<br>`--stop` *(stop running sequence)* | Direct wrapper for stock 5N `esa vxcmd ledseq` (works via `--mode esa` or `--mode net`).<br>`python tools/drobo5n-leds/drobo5n_leds.py esa-seq --led capacity --loops 5 --pattern 155 200 2aa 200 --dry-run` |
 | **`esa-cmd <vxcmd...>`** | Positional `<vxcmd...>` *(any `runesa.vxe` CLI command & args)* | Raw passthrough to `esa vxcmd <...>` locally, via `--ssh`, or over LAN via `--mode net` (`CmdID 51`).<br>`python tools/drobo5n-leds/drobo5n_leds.py esa-cmd --mode net --host 192.168.1.50 showPMUState` |
 | **`net-cmd`** | `--identify <SEC>` *(`CmdID 26` Blink Lights)*<br>`--dim <LEVEL>` *(`CmdID 8` Set Dimming)*<br>`--night-mode` *(`CmdID 76` Toggle Night Mode)*<br>`--esa-command "<CMD>"` *(`CmdID 51`)*<br>`--cmd-id <0..103>` *(raw `<CmdID>`)*<br>`--params-xml "<XML>"` *(raw inner XML)* | Sends any verified LAN TCP `5001` `DRINETTM` `<TMCmd>` frame after completing the UDP `5002` + TCP `5000` + Login handshake.<br>`python tools/drobo5n-leds/drobo5n_leds.py net-cmd --host 192.168.1.50 --identify 10` |
@@ -320,6 +329,7 @@ Set these once in your shell so you don't have to retype `--host`, `--ssh`, or `
 | `ledseq power stop` | Stops active Power LED sequence |
 | `ledseq 1000 loop <N> <val0> <ms0> [...]` | Raw `LEDCtlList` ID `0x1000` → `bspSetDim` (MSP430 brightness sequence!) |
 | `ledtest power <off\|red\|green\|amber>` | Immediate static Power LED override (`ledTestCommandHandler` `0x00492d54`) |
+| `ledtest bays <hex12>` *(Custom FW `v2`!)* | Immediate override of ALL 5 Drive Bay LEDs (`0=amber, 1=red, 2=green, 3=off`, 2 bits/bay + `0xC00`; e.g. `eaa` = all green, `c00` = all amber, `d55` = all red, `fff` = all off) |
 | `ledLevel <1..64>` | Sets master MSP430 PWM front-panel brightness (`LEDLevelCommandHandler` `0x000a2140`; stock default ≈ `50`) |
 | `toggleNightMode` | Toggles Night Mode on/off (`toggleNightModeCommandHandler` `0x001db854`) |
 | `ledman` | Dumps live `LEDMan` internal LED bitmasks (`showLEDCommandHandler` `0x00492f54`) |

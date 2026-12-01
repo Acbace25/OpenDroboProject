@@ -242,6 +242,105 @@ class TestTdfPack(unittest.TestCase):
                 ok_full, _ = tdf_pack.verify_tdf_bytes(out_full.read_bytes())
                 self.assertTrue(ok_full)
 
+    def test_v2_sha512_bays_jffs2_and_menu(self) -> None:
+        """Verify glibc SHA-512-crypt ($6$), v2 5-bay mask encoding, v2 TDF builder (4.2.1/4.3.1), and menu."""
+        leds_dir = TOOLS_DIR / "drobo5n-leds"
+        if str(leds_dir) not in sys.path:
+            sys.path.insert(0, str(leds_dir))
+        import drobo5n_leds
+        import drobo5n_menu
+
+        # 1. Ulrich Drepper official glibc SHA-512-crypt ($6$) reference vectors (bit-for-bit!)
+        drepper_vectors = [
+            (
+                "Hello world!",
+                "saltstring",
+                5000,
+                "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJu"
+                "esI68u4OTLiBFdcbYEdFCoEOfaS35inz1",
+            ),
+            (
+                "Hello world!",
+                "saltstringsaltstring",
+                10000,
+                "$6$rounds=10000$saltstringsaltst$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sb"
+                "HbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v.",
+            ),
+            (
+                "This is just a test",
+                "toolongsaltstring",
+                5000,
+                "$6$toolongsaltstrin$lQ8jolhgVRVhY4b5pZKaysCLi0QBxGoNeKQzQ3glMhwllF7oGDZxUhx1yxdYcz/e1JSbq3y6JMxxl8audkUEm0",
+            ),
+        ]
+        for pw, sa, rds, exp in drepper_vectors:
+            self.assertEqual(drobo5n_leds.sha512_crypt(pw, sa, rds), exp)
+
+        # 2. VxWorks LEDMan 12-bit slot mask encoding (0=amber, 1=red, 2=green, 3=off; slot 5 = 0b11)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["green"] * 5), 0xEAA)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["red"] * 5), 0xD55)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["amber"] * 5), 0xC00)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["off"] * 5), 0xFFF)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["red", "off", "off", "off", "off"]), 0xFFD)
+
+        # 3. v2 LAN streaming, static --bays, vxsh dry-run & menu module checks
+        self.assertEqual(
+            drobo5n_leds.main(["show", "cylon", "--mode", "net", "--host", "192.0.2.10", "--bays-v2", "--cycles", "1", "--dry-run"]),
+            0,
+        )
+        self.assertEqual(
+            drobo5n_leds.main(["set", "--mode", "net", "--host", "192.0.2.10", "--bays", "green", "amber", "red", "off", "green", "--dry-run"]),
+            0,
+        )
+        self.assertEqual(drobo5n_leds.main(["vxsh", "--host", "192.0.2.10", "--dry-run"]), 0)
+        self.assertTrue(callable(drobo5n_menu.run_menu))
+
+        # 4. End-to-end v2 TDF build (5-bay LEDs + JFFS2 Admin SSH + vxsh) on 4.2.1 AND 4.3.1!
+        for ver in ("4.2.1", "4.3.1"):
+            tdf_p = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
+            if not tdf_p.exists():
+                continue
+            with self.subTest(v2_release=ver), tempfile.TemporaryDirectory() as td:
+                out_v2 = Path(td) / f"custom_5n_{ver}_v2.tdf"
+                info = drobo5n_leds.build_v2_tdf(tdf_p, out_v2, root_password="test-password-123")
+                raw_v2 = out_v2.read_bytes()
+                raw_orig = tdf_p.read_bytes()
+                self.assertEqual(len(raw_v2), len(raw_orig))
+                ok, _ = tdf_pack.verify_tdf_bytes(raw_v2)
+                self.assertTrue(ok)
+
+                # Confirm VXI2 & LXKI unchanged and full JFFS2 CRC scan + file readback pass!
+                _, o_segs = tdf_pack.parse_tdf(raw_orig)
+                _, v_segs = tdf_pack.parse_tdf(raw_v2)
+                op = raw_orig[tdf_pack.TDIH_HEADER_SIZE :]
+                vp = raw_v2[tdf_pack.TDIH_HEADER_SIZE :]
+                omap = {t: op[o : o + s] for t, o, s, *_ in o_segs}
+                vmap = {t: vp[o : o + s] for t, o, s, *_ in v_segs}
+                self.assertEqual(omap["VXI2"], vmap["VXI2"])
+                self.assertEqual(omap["LXKI"], vmap["LXKI"])
+                self.assertIn(b" [v2]: power <col> | bays <hex10>\x00", vmap["RTPI"])
+
+                scan = drobo5n_leds.jffs2_scan(vmap["LXFS"], verify_all_crcs=True)
+                self.assertTrue(scan["trailing_all_ff"])
+                _, rcs2, _, _ = drobo5n_leds.jffs2_read_file(vmap["LXFS"], scan, "/etc/init.d/rcS.2")
+                _, shadow, _, _ = drobo5n_leds.jffs2_read_file(vmap["LXFS"], scan, "/etc/shadow")
+                _, vxsh, _, vxsh_mode = drobo5n_leds.jffs2_read_file(vmap["LXFS"], scan, "/usr/local/bin/vxsh")
+                self.assertIn(b"/usr/local/sbin/dropbear.sh start &", rcs2)
+                self.assertIn(info["ssh_meta"]["root_hash"].encode("ascii"), shadow)  # type: ignore[index]
+                self.assertIn(b"/bin/esa vxcmd", vxsh)
+                self.assertEqual(vxsh_mode, 0o100755)
+
+        # 5. Verify archived custom v1 & v2 firmware images if present
+        for rel in (
+            "devices/drobo-5n/custom-firmware/v1/custom_5n_421_esacommand.tdf",
+            "devices/drobo-5n/custom-firmware/v2/custom_5n_421_v2_leds_ssh.tdf",
+        ):
+            p = REPO_ROOT / rel
+            if p.exists():
+                with self.subTest(archived_custom=rel):
+                    ok, _ = tdf_pack.verify_tdf_bytes(p.read_bytes())
+                    self.assertTrue(ok)
+
 
 if __name__ == "__main__":
     unittest.main()
