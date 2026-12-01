@@ -109,7 +109,10 @@ def probe_drobo(host: str) -> dict[str, object]:
             )
             status["cmd51"] = cmd51_ok
             if cmd51_ok:
-                status["v2_bays"] = leds.detect_v2_bays_net(client)
+                lt_resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
+                lt_txt = leds.extract_result_details(lt_resp)
+                status["v3_hardened"] = "[v3]" in lt_txt
+                status["v2_bays"] = ("[v2]" in lt_txt) or ("[v3]" in lt_txt)
     except Exception as exc:  # noqa: BLE001
         status["error"] = str(exc)
     return status
@@ -133,9 +136,15 @@ def _print_banner(status: dict[str, object] | None) -> None:
         print(
             f"  Info   : Serial {status['serial'] or '?'} | Firmware {status['firmware'] or '?'}"
         )
-        c51 = "UNLOCKED (v1+)" if status["cmd51"] else "BLOCKED (Stock FW)"
-        bays = "UNLOCKED (v2 — ALL 5 Drive Bays + 10 Blue + Power + PWM!)" if status["v2_bays"] else (
-            "v1 only (10 Blue + Power + PWM; flash v2 for 5 Drive Bays)" if status["cmd51"] else "Locked"
+        c51 = "UNLOCKED (v3 Hardened!)" if status.get("v3_hardened") else ("UNLOCKED (v1+)" if status["cmd51"] else "BLOCKED (Stock FW)")
+        bays = (
+            "UNLOCKED (v3 Hardened — ALL 17 LEDs + Boot Cylon + UPS/SSH!)"
+            if status.get("v3_hardened")
+            else (
+                "UNLOCKED (v2 — ALL 5 Drive Bays + 10 Blue + Power + PWM!)"
+                if status["v2_bays"]
+                else ("v1 only (10 Blue + Power + PWM; flash v3 for all 17 LEDs)" if status["cmd51"] else "Locked")
+            )
         )
         ssh = f"OPEN (ssh root@{host})" if status["ssh_open"] else "Closed"
         print(f"  LAN C51: {c51}")

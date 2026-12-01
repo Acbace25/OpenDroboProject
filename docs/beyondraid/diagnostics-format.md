@@ -43,7 +43,9 @@ DataRobotics Encrypted Data File Format: v2\n
 
 ### Cipher Specification
 - **PRNG (`RAND32`):** Standard 32-bit LCG (unsigned 32-bit wrapping arithmetic):
-  $$\text{seed}_{n+1} = (1664525 \cdot \text{seed}_n + 1013904223) \bmod 2^{32}$$
+  ```math
+\text{seed}_{n+1} = (1664525 \cdot \text{seed}_n + 1013904223) \bmod 2^{32}
+```
 - **Initial Seed:** `v2Seed = 0x137B12A4`
 - **Per-Byte Decryption:**
   ```python

@@ -91,6 +91,7 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
     cmd51 = bool(caps.get("cmd51"))
     v2_bays = bool(caps.get("v2_bays"))
     v2_act = bool(caps.get("v2_activity"))
+    v3_hardened = bool(caps.get("v3"))
     ssh_open = bool(caps.get("ssh_open"))
 
     fw_clean = (firmware_version or "").strip()
@@ -102,10 +103,14 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
         else ""
     )
 
-    if cmd51 and v2_bays and v2_act:
+    if cmd51 and v3_hardened:
+        tier = "v3"
+        label = "OpenDrobo Custom v3 (Hardened + 17-LED + Boot Cylon + UPS/SSH)"
+        summary = "All 17 front-panel LEDs, 60s standalone Boot Speed-5 Cylon @ Full Brightness, Hardened Zero Phone-Home (no UDP 4999 / analytics), built-in UPS Auto-Shutdown, VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked!"
+    elif cmd51 and v2_bays and v2_act:
         tier = "v2_full"
-        label = "OpenDrobo Custom v2/v3 (Full 17-LED + SSH)"
-        summary = "All 17 front-panel LEDs (5 Bays + Activity ⇌ + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked! (On v3: also Hardened Zero Phone-Home, 60s Boot Cylon & UPS Auto-Shutdown.)"
+        label = "OpenDrobo Custom v2 (Full 17-LED + SSH)"
+        summary = "All 17 front-panel LEDs (5 Bays + Activity ⇌ + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked! Upgrade to Custom FW v3 (4.2.1 base) for Hardening, 60s Boot Cylon & built-in UPS Auto-Shutdown."
     elif cmd51 and v2_bays:
         tier = "v2_bays"
         label = "OpenDrobo Custom v2 (5-Bay LEDs + SSH)"
@@ -125,6 +130,7 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
         "led_shows_basic": cmd51,
         "led_bays": cmd51 and v2_bays,
         "led_activity": cmd51 and v2_bays and v2_act,
+        "v3_hardened": cmd51 and v3_hardened,
         "vxworks_console": cmd51,
         "pmu_telemetry": cmd51,
         "readonly_cli": cmd51,
@@ -242,25 +248,293 @@ def _bay_colors_from_slots(slots: list[dict[str, Any]]) -> list[str]:
     return colors
 
 
+# Machine-code-verified BeyondRAID DiskPackManager::understandLayout() & migration profiles
+BEYONDRAID_CHASSIS_PROFILES: dict[str, dict[str, Any]] = {
+    "5n": {
+        "origin_device": "Drobo 5N (NAS — ArmMarvell Shockwave)",
+        "silo": "NAS (Layout Major 2)",
+        "native_layout": "2/18",
+        "accepted_layouts": ["2/3", "2/5", "2/9", "2/11", "2/12", "2/14", "2/15", "2/18"],
+        "filesystem": "64 TiB GPT + ext4 (Internal Linux NAS; legacy <3.5.0 = 16 TiB ext3)",
+        "alignment": "Standard 4 KiB GPT (no TI0Z-MA shift required)",
+        "direct_targets": [
+            "Drobo 5N (native 2/18)",
+            "Drobo 5N2 (one-way DIS upgrade → 2/19)",
+            "Drobo B810n (one-way DIS upgrade → 2/21)",
+        ],
+        "incompatible": [
+            "Drobo 5D / 5D3 / 5C / Gen3 / Mini / 8D (DAS Major 0): blocked by understandLayout() silo; DAS uses host NTFS/HFS+ thin LUNs while 5N stock Linux kernel (LXKI) has ZERO ntfs/hfsplus/exfat/fuse drivers and hardcodes mount -t ext4.",
+            "Drobo B810i / B800i / B1200i (iSCSI SAN Major 1): separate iSCSI multi-LUN silo.",
+        ],
+        "opendrobo_recovery": (
+            "100% Hardware-Free PC Recovery verified via `python -m beyondraid.recovery gui` (1–5 bays, SDR & DDR, ext4). "
+            "Also readable via Mainline Debian 13 on any 5N, or via USB 3.0 in a future read-only patched 5D."
+        ),
+    },
+    "5n2": {
+        "origin_device": "Drobo 5N2 (NAS — ArmMarvell Baymax)",
+        "silo": "NAS (Layout Major 2)",
+        "native_layout": "2/19",
+        "accepted_layouts": ["2/3", "2/5", "2/9", "2/11", "2/12", "2/14", "2/15", "2/16", "2/18", "2/19"],
+        "filesystem": "64 TiB GPT + ext4 (Internal Linux NAS)",
+        "alignment": "Standard 4 KiB GPT",
+        "direct_targets": ["Drobo 5N2 (native 2/19)", "Drobo B810n (one-way → 2/21)"],
+        "incompatible": [
+            "Drobo 5N (2/18): backward migration blocked after one-way DIS bump to 2/19.",
+            "All DAS (Major 0) & iSCSI SAN (Major 1) models: strict 3-silo isolation.",
+        ],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui` (same DIS v19 / RMMD v8 / ZoneTabl v9 engine).",
+    },
+    "5d": {
+        "origin_device": "Drobo 5D (DAS — ArmMarvell Bumblebee)",
+        "silo": "DAS (Layout Major 0)",
+        "native_layout": "0/34",
+        "accepted_layouts": ["0/23", "0/26", "0/27", "0/30", "0/31", "0/32", "0/33", "0/34", "0/36"],
+        "filesystem": "64 TiB Thin-Provisioned LUN (Host OS: NTFS / HFS+ / exFAT)",
+        "alignment": "TI0Z-MA AlignmentManager (+6s MSR / +8s NTFS 4 KiB cluster alignment)",
+        "direct_targets": [
+            "Drobo 5D (native 0/34)",
+            "Drobo 5D3 (one-way DIS upgrade → 0/37)",
+            "Drobo 8D (one-way DIS upgrade → 0/38)",
+        ],
+        "incompatible": [
+            "Drobo 5N / 5N2 / B810n (NAS Major 2): stock 5N rejects 0/34 AND stock 5N Linux kernel (LXKI) has NO NTFS/HFS+/exFAT/FUSE driver — exposing a 5D pack to 5N nasd risks triggering an accidental ext4 format wipe!",
+            "Drobo Mini (isolated 2.5\" bay geometry) & iSCSI SAN models (Major 1).",
+        ],
+        "opendrobo_recovery": (
+            "100% Hardware-Free PC Recovery LIVE-VERIFIED on mixed-size 5D packs via `python -m beyondraid.recovery gui` (NTFS + TI0Z-MA + SDR/DDR)! "
+            "To read a 5D pack inside a 5N chassis safely, boot the 5N from USB into Mainline Debian 13 (raw read-only /dev/sd*, zero writes!)."
+        ),
+    },
+    "5d3": {
+        "origin_device": "Drobo 5D3 (DAS — ArmMarvell Marvin)",
+        "silo": "DAS (Layout Major 0)",
+        "native_layout": "0/37",
+        "accepted_layouts": ["0/30", "0/32", "0/34", "0/36", "0/37"],
+        "filesystem": "64 TiB Thin-Provisioned LUN (Host NTFS / HFS+ / exFAT)",
+        "alignment": "TI0Z-MA AlignmentManager (+8s NTFS alignment)",
+        "direct_targets": ["Drobo 5D3 (native 0/37)", "Drobo 8D (one-way → 0/38)"],
+        "incompatible": ["Drobo 5D (0/34 — backward blocked)", "All NAS (Major 2) & iSCSI SAN (Major 1) models."],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui` (NTFS + TI0Z-MA).",
+    },
+    "5c": {
+        "origin_device": "Drobo 5C / Gen3 (DAS — ArmMarvell Bender)",
+        "silo": "DAS (Layout Major 0)",
+        "native_layout": "0/36",
+        "accepted_layouts": ["0/23", "0/26", "0/30", "0/32", "0/36"],
+        "filesystem": "64 TiB Thin-Provisioned LUN (Host NTFS / HFS+ / exFAT)",
+        "alignment": "TI0Z-MA AlignmentManager",
+        "direct_targets": ["Drobo 5C / Gen3 (0/36)", "Drobo 5D (0/34 accepts 0/36)", "Drobo 5D3 (one-way → 0/37)", "Drobo 8D (one-way → 0/38)"],
+        "incompatible": ["All NAS (Major 2) & iSCSI SAN (Major 1) models."],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui`.",
+    },
+    "mini": {
+        "origin_device": "Drobo Mini (DAS — 4×2.5\" ArmMarvell Wheems)",
+        "silo": "DAS (Layout Major 0 — Isolated 2.5\" Chassis)",
+        "native_layout": "0/34",
+        "accepted_layouts": ["0/34 (Drobo Mini only in official charts)"],
+        "filesystem": "64 TiB Thin-Provisioned LUN (Host NTFS / HFS+ / exFAT)",
+        "alignment": "TI0Z-MA AlignmentManager",
+        "direct_targets": ["Drobo Mini (native 0/34)"],
+        "incompatible": ["Official charts isolate Mini to Mini-only (2.5\" bay geometry & -20°C thermal table)."],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui` reads Mini packs identically to 5D!",
+    },
+    "8d": {
+        "origin_device": "Drobo 8D (DAS — 8-Bay ArmMarvell Gerty)",
+        "silo": "DAS (Layout Major 0)",
+        "native_layout": "0/38",
+        "accepted_layouts": ["0/24", "0/30", "0/32", "0/34", "0/35", "0/36", "0/37", "0/38"],
+        "filesystem": "64 TiB–128 TiB Thin LUN (Host HFS+ / APFS / NTFS)",
+        "alignment": "TI0Z-MA AlignmentManager",
+        "direct_targets": ["Drobo 8D (native 0/38)"],
+        "incompatible": ["All 5-bay DAS (backward blocked) & all NAS/SAN silos."],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui`.",
+    },
+}
+
+
+def _match_chassis_key(model: str, transport: str) -> str:
+    m = (model or "").lower()
+    if "5n2" in m:
+        return "5n2"
+    if "5d3" in m:
+        return "5d3"
+    if "8d" in m:
+        return "8d"
+    if "5c" in m or "gen3" in m:
+        return "5c"
+    if "mini" in m:
+        return "mini"
+    if "5d" in m or transport == "das":
+        return "5d"
+    return "5n"
+
+
+def build_beyondraid_profile(
+    status: dict[str, Any],
+    live_capacity_raw: str = "",
+    live_partitions_raw: str = "",
+) -> dict[str, Any]:
+    """Compute full BeyondRAID storage array telemetry, tiered capacity math & cross-chassis compatibility."""
+    model = str(status.get("model", "Drobo 5N"))
+    transport = str(status.get("transport", "nas"))
+    key = _match_chassis_key(model, transport)
+    prof = BEYONDRAID_CHASSIS_PROFILES.get(key, BEYONDRAID_CHASSIS_PROFILES["5n"])
+
+    slots = status.get("slots") or []
+    is_5bay = key in ("5n", "5n2", "5d", "5d3", "5c")
+    data_drives: list[dict[str, Any]] = []
+    msata_drive: dict[str, Any] | None = None
+    for s in slots:
+        slot_idx = int(s.get("slot", 0) or 0)
+        hl = str(s.get("health", "empty")).lower()
+        cap_b = int(s.get("capacity", 0) or 0)
+        if is_5bay and slot_idx == 5:
+            if hl != "empty" or cap_b > 0:
+                msata_drive = s
+            continue
+        if hl != "empty" and cap_b > 0:
+            data_drives.append(s)
+
+    n = len(data_drives)
+    caps_sorted = sorted(int(d["capacity"]) for d in data_drives)
+    raw_total = sum(caps_sorted)
+    ddr = bool(status.get("ddr_enabled", False))
+
+    # Exact BeyondRAID mixed-drive tiered capacity math (docs/beyondraid/algorithms-and-math.md)
+    if n == 0:
+        pack_state = "Diskless (No Data Drives Inserted)"
+        redundancy = "None (Diskless Chassis)"
+        active_modes = "No active BeyondRAID disk pack"
+        est_usable = 0
+        est_reserved = 0
+        est_protection = 0
+        tier_lines = ["Insert 2+ drives to form a protected BeyondRAID disk pack."]
+    elif n == 1:
+        pack_state = "Single Drive (1 Bay — Unprotected / SelfMirrored)"
+        redundancy = "Unprotected (Add a 2nd drive for SDR)"
+        active_modes = "SelfMirrored / None"
+        est_usable = caps_sorted[0] // 2
+        est_reserved = caps_sorted[0] // 2
+        est_protection = 0
+        tier_lines = [f"1 drive ({caps_sorted[0] / 1e9:.0f} GB): insufficient for multi-disk fault tolerance."]
+    elif ddr and n >= 3:
+        pack_state = f"Active BeyondRAID Pack ({n} Data Drives)"
+        redundancy = "Dual Disk Redundancy (DDR — survives ANY 2 simultaneous drive failures)"
+        est_usable = sum(caps_sorted[:-2])
+        est_reserved = max(0, caps_sorted[-1] - caps_sorted[-3]) if n >= 3 else 0
+        est_protection = max(0, raw_total - est_usable - est_reserved)
+        if n == 3:
+            active_modes = "Mirrored3 (3-way mirror across all 3 bays)"
+        elif n == 4:
+            active_modes = "Mirrored3 (metadata) + DRStripe4 (2D+P+Q Row-Diagonal Parity, 16 KiB)"
+        else:
+            active_modes = "Mirrored3 (metadata) + DRStripe5 (3D+P+Q Row-Diagonal Parity, 12 KiB)"
+        tier_lines = [f"{n} drives in DDR: sum of smallest {n - 2} drive(s) protected; tolerates any 2 failures."]
+    else:
+        pack_state = f"Active BeyondRAID Pack ({n} Data Drives)"
+        redundancy = "Single Disk Redundancy (SDR — survives 1 drive failure)"
+        est_usable = sum(caps_sorted[:-1])
+        est_reserved = max(0, caps_sorted[-1] - caps_sorted[-2])
+        est_protection = max(0, raw_total - est_usable - est_reserved)
+        if n == 2:
+            active_modes = "Mirrored (2-way mirror across both bays)"
+        elif n == 3:
+            active_modes = "Mirrored (upper tier) + HStripe3 (2D+P XOR across 3 bays)"
+        elif n == 4:
+            active_modes = "Mirrored / MStripe4 + HStripe4 (3D+P XOR across 4 bays)"
+        else:
+            active_modes = "Mirrored / MStripe4 + HStripe5 (4D+P XOR across 5 bays)"
+        # Build per-tier human breakdown matching BeyondRAID's exact slice algebra
+        tier_lines = []
+        prev = 0
+        for idx, c in enumerate(caps_sorted):
+            if c > prev:
+                width = n - idx
+                slice_b = c - prev
+                if width >= 3:
+                    tier_lines.append(f"Tier {len(tier_lines) + 1} ({width} drives): HStripe{width} ({width - 1}D+P XOR) — {(width - 1) * slice_b / 1e9:.0f} GB data + {slice_b / 1e9:.0f} GB parity")
+                elif width == 2:
+                    tier_lines.append(f"Tier {len(tier_lines) + 1} (2 drives): Mirrored (2-way) — {slice_b / 1e9:.0f} GB data + {slice_b / 1e9:.0f} GB mirror")
+                else:
+                    tier_lines.append(f"Top Unpartnered Slice (1 drive): {slice_b / 1e9:.0f} GB Reserved for Expansion (add ≥{c / 1e9:.0f} GB drive to unlock)")
+                prev = c
+
+    # Prefer live reported reserved/unallocated bytes if DAS Subpage 0x02 provided it
+    live_unalloc = int(status.get("cap_unallocated", 0) or 0)
+    if live_unalloc > 0:
+        est_reserved = live_unalloc
+
+    # Detect filesystem hints from live `partitions` VxWorks reply on 5N v1–v3 if available
+    fs_display = prof["filesystem"]
+    if live_partitions_raw:
+        low_p = live_partitions_raw.lower()
+        if "ext4" in low_p:
+            fs_display = "Live Detected: GPT + ext4 (Internal NAS)"
+        elif "ext3" in low_p or "ext2" in low_p:
+            fs_display = "Live Detected: Legacy 16 TiB ext3/ext2 (FS / pre-3.5.0 5N pack!)"
+        elif "ntfs" in low_p:
+            fs_display = "Live Detected: NTFS Partition"
+
+    msata_status = (
+        f"Installed & Active — {msata_drive.get('make') or 'mSATA SSD'} ({int(msata_drive.get('capacity', 0)) / 1e9:.0f} GB Hot Data Cache)"
+        if msata_drive is not None
+        else "Not Installed (underside mSATA slot empty)"
+    )
+
+    return {
+        "pack_state": pack_state,
+        "origin_device": prof["origin_device"],
+        "silo": prof["silo"],
+        "layout_version": f"{prof['native_layout']} ({prof['silo']})",
+        "filesystem": fs_display,
+        "alignment": prof["alignment"],
+        "redundancy_mode": redundancy,
+        "ddr_enabled": ddr,
+        "active_raid_modes": active_modes,
+        "data_drive_count": n,
+        "msata_status": msata_status,
+        "raw_total_bytes": raw_total,
+        "protected_usable_bytes": int(status.get("cap_total", 0) or 0) or est_usable,
+        "protection_bytes": est_protection,
+        "reserved_expansion_bytes": est_reserved,
+        "max_lun_bytes": int(status.get("max_lun_bytes", 0) or 0) or (64 * (1024**4)),
+        "tier_lines": tier_lines,
+        "accepted_source_layouts": prof["accepted_layouts"],
+        "direct_hardware_targets": prof["direct_targets"],
+        "incompatible_hardware": prof["incompatible"],
+        "opendrobo_recovery": prof["opendrobo_recovery"],
+        "live_capacity_raw": live_capacity_raw.strip(),
+        "live_partitions_raw": live_partitions_raw.strip(),
+    }
+
+
 def make_demo_status(mode: str = "demo") -> dict[str, Any]:
-    """Rich offline demo snapshots for Stock (`demo-stock`), v1 (`demo-v1`), and v2 Full (`demo`)."""
+    """Rich offline demo snapshots for Stock (`demo-stock`), v1 (`demo-v1`), v2 Full (`demo`), and v3 Hardened (`demo-v3`)."""
     m = mode.strip().lower()
     if m == "demo-stock":
-        caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False}
+        caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "v3": False, "ssh_open": False}
         model = "Drobo 5N (Demo — Stock FW)"
         batt: dict[str, Any] = {}
         temps: dict[str, Any] = {}
         batt_hist: list[float] = []
         cpu_hist: list[float] = []
     elif m == "demo-v1":
-        caps = {"cmd51": True, "v2_bays": False, "v2_activity": False, "ssh_open": False}
+        caps = {"cmd51": True, "v2_bays": False, "v2_activity": False, "v3": False, "ssh_open": False}
         model = "Drobo 5N (Demo — Custom v1)"
         batt = {"ac_mv": 12145, "battery_mv": 12, "battery_status": "DEAD / FLAT", "raw": "AC rail = 12145mV, battery = 12mV (Demo Dead Cell)"}
         temps = {"max_c": 34, "avg_c": 31, "fan_speed": 1, "cpu_c": 55, "pmu_c": 43, "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 29}}
         batt_hist = [14, 13, 12, 12, 12, 12, 12, 12]
         cpu_hist = [51, 52, 53, 54, 55, 54, 55, 55]
+    elif m == "demo-v3":
+        caps = {"cmd51": True, "v2_bays": True, "v2_activity": True, "v3": True, "ssh_open": True}
+        model = "Drobo 5N (Demo — Custom v3 Hardened)"
+        batt = {"ac_mv": 12145, "battery_mv": 4120, "battery_status": "HEALTHY", "raw": "AC rail = 12145mV, battery = 4120mV (Demo)"}
+        temps = {"max_c": 34, "avg_c": 31, "fan_speed": 1, "cpu_c": 54, "pmu_c": 42, "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 29}}
+        batt_hist = [4095, 4102, 4110, 4115, 4118, 4120, 4120, 4120]
+        cpu_hist = [49, 51, 53, 55, 54, 53, 54, 54]
     else:
-        caps = {"cmd51": True, "v2_bays": True, "v2_activity": True, "ssh_open": True}
+        caps = {"cmd51": True, "v2_bays": True, "v2_activity": True, "v3": False, "ssh_open": True}
         model = "Drobo 5N (Demo — Custom v2 Full)"
         batt = {"ac_mv": 12145, "battery_mv": 4120, "battery_status": "HEALTHY", "raw": "AC rail = 12145mV, battery = 4120mV (Demo)"}
         temps = {"max_c": 34, "avg_c": 31, "fan_speed": 1, "cpu_c": 54, "pmu_c": 42, "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 29}}
@@ -268,7 +542,7 @@ def make_demo_status(mode: str = "demo") -> dict[str, Any]:
         cpu_hist = [49, 51, 53, 55, 54, 53, 54, 54]
 
     fw_info = classify_firmware(caps)
-    return {
+    demo_st: dict[str, Any] = {
         "ok": True,
         "demo": True,
         "transport": "nas",
@@ -304,13 +578,14 @@ def make_demo_status(mode: str = "demo") -> dict[str, Any]:
             {"slot": "2", "health": "Good", "make": "WDC WD10EZRX", "serial": "WD-DEMO003", "fw": "01.01A01", "capacity": 1_000_204_886_016, "temp_c": "32", "errors": "0"},
             {"slot": "3", "health": "Warning", "make": "Hitachi HDS721050", "serial": "HT-DEMO004", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "34", "errors": "0"},
             {"slot": "4", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
+            {"slot": "5", "health": "Good", "make": "Samsung SSD 860 EVO mSATA", "serial": "S41M-DEMO", "fw": "RVT41B6Q", "capacity": 250_059_350_016, "temp_c": "36", "errors": "0"},
         ],
         "shares": [
             {"name": "Public", "protocol": "SMB / AFP", "timemachine": False, "everyone": "Read/Write"},
             {"name": "Backups", "protocol": "SMB / AFP", "timemachine": True, "everyone": "Admin Only"},
         ],
         "apps": [
-            {"name": "OpenDrobo SSH (Dropbear)", "version": "2018.76", "running": caps["ssh_open"], "description": "Built-in Custom FW v2 persistent Admin SSH + vxsh"},
+            {"name": "OpenDrobo SSH (Dropbear)", "version": "2018.76", "running": caps["ssh_open"], "description": "Built-in Custom FW v2/v3 persistent Admin SSH + vxsh"},
             {"name": "Samba File Sharing", "version": "4.4.16", "running": True, "description": "Built-in SMB/CIFS file server"},
         ],
         "panel": {
@@ -322,6 +597,8 @@ def make_demo_status(mode: str = "demo") -> dict[str, Any]:
             "label": f"{fw_info['label']}",
         },
     }
+    demo_st["beyondraid"] = build_beyondraid_profile(demo_st)
+    return demo_st
 
 
 # Cache last known firmware capabilities per host so backend gating works cleanly!
@@ -355,9 +632,10 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         raise ValueError("Please enter a Drobo 5N IP address, a DAS path (das://\\\\.\\PhysicalDriveN), or pick a Demo mode.")
     if drobo_das.is_das_target(host):
         st = drobo_das.fetch_das_status(host)
+        st["beyondraid"] = build_beyondraid_profile(st)
         _cache_caps(host, st["capabilities"])
         return st
-    if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2"):
+    if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2", "demo-v3"):
         demo = make_demo_status(host)
         _cache_caps(host, demo["capabilities"])
         return demo
@@ -367,10 +645,12 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
     network: dict[str, str] = {}
     shares: list[dict[str, Any]] = []
     apps: list[dict[str, Any]] = []
-    caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False}
+    caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "v3": False, "ssh_open": False}
     battery: dict[str, Any] = {}
     temps: dict[str, Any] = {}
     history: dict[str, list[float]] = {"battery_mv": [], "cpu_c": []}
+    live_cap_raw = ""
+    live_part_raw = ""
 
     caps["ssh_open"] = leds.probe_tcp_port(host, 22, timeout=1.2)
     src_ip = leds._local_ip_for(host)
@@ -437,7 +717,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         if b81:
             shares = parse_shares_config(b81)
 
-        # Probe OpenDrobo Custom FW v1 / v2 capabilities
+        # Probe OpenDrobo Custom FW v1 / v2 / v3 capabilities
         b51 = _tmcmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
         s51 = b51.decode("utf-8", "replace")
         if "showLEDCommandHandler" in s51 or "LEDMan" in s51 or "<Result>0</Result>" in s51:
@@ -445,7 +725,11 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             lt = leds.extract_result_details(
                 _tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>").decode("utf-8", "replace")
             )
-            if "[v2]" in lt:
+            if "[v3]" in lt:
+                caps["v3"] = True
+                caps["v2_bays"] = True
+                caps["v2_activity"] = "hex14" in lt
+            elif "[v2]" in lt:
                 caps["v2_bays"] = True
                 caps["v2_activity"] = "hex14" in lt
 
@@ -472,6 +756,13 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             )
             if ch_txt:
                 history["cpu_c"] = parse_numeric_history(ch_txt)
+
+            live_cap_raw = leds.extract_result_details(
+                _tmcmd(51, "<Params><ESACommand>capacity</ESACommand></Params>").decode("utf-8", "replace")
+            )
+            live_part_raw = leds.extract_result_details(
+                _tmcmd(51, "<Params><ESACommand>partitions</ESACommand></Params>").decode("utf-8", "replace")
+            )
     finally:
         for sk in (cmd_sock, notify):
             if sk is not None:
@@ -498,14 +789,16 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             "serial": s.get("serial", ""),
             "fw": s.get("fw", ""),
             "capacity": int(s.get("capacity", 0) or 0),
-            "temp_c": s.get("temp_c", ""),
+            "temp_c": s.get("temp_C") or s.get("temp_c", ""),
             "errors": s.get("errors", "0"),
+            "ssd_life": s.get("ssd_life", ""),
+            "disk_type": s.get("disk_type", ""),
         }
         for i, s in enumerate(raw_slots)
     ]
 
     uptime_s = int(sysinfo["uptime_s"]) if sysinfo.get("uptime_s") else None
-    return {
+    result_st: dict[str, Any] = {
         "ok": True,
         "demo": False,
         "transport": "nas",
@@ -540,6 +833,12 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             "label": fw_info["label"],
         },
     }
+    result_st["beyondraid"] = build_beyondraid_profile(
+        result_st,
+        live_capacity_raw=live_cap_raw,
+        live_partitions_raw=live_part_raw,
+    )
+    return result_st
 
 
 def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[dict[str, str]]:

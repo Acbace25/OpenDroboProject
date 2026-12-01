@@ -1,14 +1,17 @@
-# Drobo MSP430 PMU Battery Logic & "Dead Drobo" Brick Root-Cause Analysis
+# Drobo 5N MSP430 PMU Battery Logic & "Dead Drobo" Brick Root-Cause Analysis
 
-Complete, machine-code-verified analysis of how the Drobo 5N / 5N2 / 5D / 5D3 Power Management Unit (PMU) measures AC and Li-ion battery voltage, switches onto battery power, writes runtime status to internal flash, and **why aged Li-ion batteries permanently lock Drobo chassis into the infamous "no front lights, constant fan speed, dim fast-blinking rear power LED" failure state**.
+> [!IMPORTANT]
+> **Hardware Scope & Verification Status:** This MSP430 disassembly and hardware analysis is **physically + firmware verified on the Drobo 5N**. While official Armada XP `vxWorks` firmware binaries for several sibling models (`5N2`, `5D`, `5D3`, `5C`, `Gen3`, `8D`, `B810n`, `B810i`, `Mini`) also embed `Pmu_DVT_Firmware` / `sysPmuInit` strings, **we have NOT yet physically verified the PMU silicon, PCB pinouts, or `PMU_Full_v307a` flash compatibility on non-5N models** — and legacy/non-Armada-XP models (`Gen2`, `S`, `DroboPro`, `FS`, `B800fs`, `B800i`, `B1200i`) do **not** contain MSP430 / `Pmu_DVT_Firmware` images at all. **Never flash 5N MSP430 firmware onto another Drobo model without first confirming its physical PMU IC and board revision!**
 
-Every memory address, register bit, voltage formula, and blink period below was disassembled directly from official Drobo PMU firmware [`firmware/pmu/PMU_Full_v307a.txt`](firmware/pmu/PMU_Full_v307a.txt) (`Failsafe_v3` + `App_v122`) and cross-verified against unstripped Drobo 5N `4.2.1` [`vxWorks`](firmware/4.2.1/README.md) (which embeds the exact same `App_v122` S-Record image as `Pmu_DVT_Firmware` @ `0x013a4078`) and [`runesa.vxe`](firmware/4.2.1/README.md).
+Complete, machine-code-verified analysis of how the **Drobo 5N** Power Management Unit (PMU) measures AC and Li-ion battery voltage, switches onto battery power, writes runtime status to internal flash, and **why aged Li-ion batteries permanently lock Drobo 5N (and potentially similar MSP430-equipped units) into the infamous "no front lights, constant fan speed, dim fast-blinking rear power LED" failure state**.
+
+Every memory address, register bit, voltage formula, and blink period below was disassembled directly from official Drobo 5N PMU firmware [`firmware/pmu/PMU_Full_v307a.txt`](firmware/pmu/PMU_Full_v307a.txt) (`Failsafe_v3` + `App_v122`) and cross-verified against unstripped Drobo 5N `4.2.1` [`vxWorks`](firmware/4.2.1/README.md) (which embeds the exact same `App_v122` S-Record image as `Pmu_DVT_Firmware` @ `0x013a4078`) and [`runesa.vxe`](firmware/4.2.1/README.md).
 
 ---
 
-## 1. Executive Summary — Why Aged Li-Ion Drobos Die With That Exact Symptom
+## 1. Executive Summary — Why Aged Li-Ion Drobo 5N Units Die With That Exact Symptom
 
-The widely observed dead-Drobo symptom across **Drobo 5N, 5N2, 5D, and 5D3** units — **all front-panel LEDs off, fan locked at constant speed, and the rear power-switch LED blinking rapidly/dimly** — is **100% reproduced in the MSP430 Failsafe bootloader (`0xE860`–`0xE958` & `0xEC94`)**:
+The widely observed dead-Drobo symptom on **Drobo 5N** (and reported on similar Armada XP units, though physical PMU hardware is only confirmed on 5N so far) — **all front-panel LEDs off, fan locked at constant speed, and the rear power-switch LED blinking rapidly/dimly** — is **100% reproduced in the MSP430 Failsafe bootloader (`0xE860`–`0xE958` & `0xEC94`)**:
 
 1. **AC Power Masks a Dead Li-Ion Cell (Proven in Both `vxWorks` and `runesa.vxe`):**
    - While 12 V wall power is connected, the internal charger rail floats the battery ADC sense node (`ADC10` `A1`) near ~4.1–4.2 V even when the Li-ion cell has high internal resistance (ESR) or near-zero capacity.

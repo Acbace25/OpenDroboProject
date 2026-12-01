@@ -393,9 +393,11 @@ class TestTdfPack(unittest.TestCase):
             ok, _ = tdf_pack.verify_tdf_bytes(raw)
             self.assertTrue(ok)
 
-            # Inspect full JFFS2 filesystem readback across all 240 eraseblocks
+            # Inspect full JFFS2 filesystem readback across all 240 eraseblocks + RTPI [v3] LAN tag
             _, segs = tdf_pack.parse_tdf(raw)
             pl = raw[tdf_pack.TDIH_HEADER_SIZE :]
+            rtpi = next(pl[o : o + s] for t, o, s, *_ in segs if t == "RTPI")
+            self.assertIn(b" [v3]: power <col> | bays <hex14>\x00", rtpi)
             lxfs = next(pl[o : o + s] for t, o, s, *_ in segs if t == "LXFS")
             vscan = drobo5n_leds.jffs2_scan(lxfs)
             files: dict[str, bytes] = {}
@@ -421,12 +423,19 @@ class TestTdfPack(unittest.TestCase):
             self.assertIn(b"exit 0", files["/usr/local/bin/analytics.sh"])
             self.assertIn(b"exit 0", files["/usr/local/bin/analytics_boot.sh"])
             self.assertIn(b"exit 0", files["/bin/DroboAppsAnalytics.sh"])
+            self.assertIn(b"/proc/uptime", files["/usr/local/bin/opendrobo-boot-show.sh"])
+            self.assertNotIn(b"$(/bin/date +%s)", files["/usr/local/bin/opendrobo-boot-show.sh"])
+            self.assertIn(b"START_DELAY", files["/usr/local/bin/opendrobo-boot-show.sh"])
             self.assertIn(b"ledLevel", files["/usr/local/bin/opendrobo-boot-show.sh"])
             self.assertIn(b"ledtest bays", files["/usr/local/bin/opendrobo-boot-show.sh"])
             self.assertIn(b"/sbin/poweroff", files["/usr/local/bin/drobo-poweroff"])
             self.assertIn(b"ups_watchdog.conf", files["/usr/local/bin/opendrobo-ups-watchdog.sh"])
             self.assertNotIn(b"dropbear.sh rcs_start", files["/etc/init.d/rcS.2"])
+            self.assertNotIn(b"analytics_boot.sh", files["/etc/init.d/rcS.2"])
             self.assertIn(b"/var/opendrobo/rc.local", files["/etc/init.d/rcS.2"])
+            # Confirm boot-show launches AFTER nasd.sh start!
+            rcs2 = files["/etc/init.d/rcS.2"]
+            self.assertLess(rcs2.index(b"/etc/init.d/nasd.sh start"), rcs2.index(b"opendrobo-boot-show.sh"))
             self.assertIn(b"v3", files["/etc/opendrobo-release"])
 
             # Pulled/bad 4.3.1 must STILL be refused by build_v3_tdf
@@ -501,6 +510,20 @@ class TestTdfPack(unittest.TestCase):
         fw_v2f = w.classify_firmware({"cmd51": True, "v2_bays": True, "v2_activity": True, "ssh_open": True})
         self.assertEqual(fw_v2f["tier"], "v2_full")
         self.assertTrue(fw_v2f["features"]["led_activity"])
+        self.assertFalse(fw_v2f["features"]["v3_hardened"])
+
+        fw_v3 = w.classify_firmware({"cmd51": True, "v2_bays": True, "v2_activity": True, "v3": True, "ssh_open": True})
+        self.assertEqual(fw_v3["tier"], "v3")
+        self.assertTrue(fw_v3["features"]["v3_hardened"])
+        c_v3, st_v3 = w._handle_api_post("/api/status", {"host": "demo-v3"})
+        self.assertEqual(c_v3, 200)
+        self.assertEqual(st_v3["firmware_info"]["tier"], "v3")
+        br_5n = st_v3["beyondraid"]
+        self.assertIn("2/18", br_5n["layout_version"])
+        self.assertIn("Drobo 5N", br_5n["origin_device"])
+        self.assertIn("mSATA", br_5n["msata_status"])
+        self.assertGreater(len(br_5n["direct_hardware_targets"]), 0)
+        self.assertGreater(len(br_5n["tier_lines"]), 0)
 
         # 3. Strict backend feature gating on Stock Official FW (`demo-stock`)!
         code, st_stock = w._handle_api_post("/api/status", {"host": "demo-stock"})
@@ -619,11 +642,36 @@ class TestTdfPack(unittest.TestCase):
         s33 = das.parse_sys_status_33(mp33)
         self.assertEqual((s33["uptime_s"], s33["temperature_c"]), (90000, 33))
 
-        # Web API end-to-end with `das://demo-5d` (status, Mode Page 0x3A explorer, stock DAS actions, NAS-only blocking)
+        # Web API end-to-end with `das://demo-5d` (status, BeyondRAID profile, Mode Page 0x3A explorer, stock DAS actions)
         c_5d, st_5d = w._handle_api_post("/api/status", {"host": "das://demo-5d"})
         self.assertEqual(c_5d, 200)
         self.assertEqual(st_5d["transport"], "das")
         self.assertEqual(st_5d["firmware_info"]["tier"], "das_stock")
+        br_5d = st_5d["beyondraid"]
+        self.assertIn("0/34", br_5d["layout_version"])
+        self.assertIn("Drobo 5D", br_5d["origin_device"])
+        self.assertIn("TI0Z-MA", br_5d["alignment"])
+        self.assertTrue(any("HStripe3" in ln for ln in br_5d["tier_lines"]))
+        self.assertTrue(any("Reserved for Expansion" in ln for ln in br_5d["tier_lines"]))
+        self.assertTrue(das.parse_options_0b(struct.pack(">BBHI", 0x7A, 0x0B, 4, 0x06))["ddr_enabled"])
+        self.assertEqual(das.parse_config_01(struct.pack(">BBHBBQ", 0x7A, 0x01, 10, 5, 1, 64 * (1024**4)))["max_slots"], 5)
+
+        # 8. Permanent GitHub MathJax regression guard across all Markdown docs!
+        import re as _re
+        for md in REPO_ROOT.rglob("*.md"):
+            in_fence = False
+            for ln_no, ln in enumerate(md.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if ln.strip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if in_fence:
+                    continue
+                if "$$" in ln or _re.search(r"\$[^$\n]*\\[a-zA-Z]+", ln):
+                    self.assertNotIn(
+                        r"\_",
+                        ln,
+                        f"GitHub MathJax strips \\_ in math mode (causes '_' allowed only in math mode): {md.relative_to(REPO_ROOT)}:{ln_no}",
+                    )
 
         c_mp, r_mp = w._handle_api_post("/api/das/modepage", {"host": "das://demo-5d", "subpage": 0x08})
         self.assertEqual(c_mp, 200)

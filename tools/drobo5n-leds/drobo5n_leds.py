@@ -965,13 +965,27 @@ def _make_v3_boot_show_script(default_enabled: bool = True, default_duration: in
     en = "1" if default_enabled else "0"
     dur = max(5, min(600, int(default_duration)))
     return f"""#!/bin/sh
-# OpenDrobo v3 — Standalone Boot-Time Cylon Light Show @ Full Brightness (Speed 5, Zero PC Required!)
+# OpenDrobo v3 — Standalone Boot-Time Speed-5 Cylon Light Show @ Full Brightness (Zero PC Required!)
 # Configure persistently without reflashing in /var/opendrobo/boot_show.conf
+# Commands: opendrobo-boot-show.sh [now|stop]   |   Log: /tmp/opendrobo-boot-show.log
 export PATH=/usr/local/sbin:/usr/local/bin:/bin:/sbin
 CONF="/var/opendrobo/boot_show.conf"
 PIDFILE="/tmp/opendrobo-boot-show.pid"
+RESTORED=0
+
+uptime_sec() {{
+  read u _ < /proc/uptime
+  echo "${{u%%.*}}"
+}}
+
+log() {{
+  echo "[up=$(uptime_sec)s] $*"
+}}
 
 restore_leds() {{
+  [ "$RESTORED" = "1" ] && return 0
+  RESTORED=1
+  log "Restoring normal BeyondRAID stock LEDs..."
   /bin/esa vxcmd ledseq capacity stop >/dev/null 2>&1 || true
   /bin/esa vxcmd ledseq power stop >/dev/null 2>&1 || true
   /bin/esa vxcmd ledLevel 50 >/dev/null 2>&1 || true
@@ -980,11 +994,13 @@ restore_leds() {{
   sleep 1
   /bin/esa vxcmd toggleNightMode >/dev/null 2>&1 || true
   rm -f "$PIDFILE"
+  log "Stock LEDs restored."
 }}
 
 if [ "${{1:-}}" = "stop" ]; then
   if [ -f "$PIDFILE" ]; then
     kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    sleep 1
   fi
   restore_leds
   exit 0
@@ -993,50 +1009,90 @@ fi
 mkdir -p /var/opendrobo
 if [ ! -f "$CONF" ]; then
   cat > "$CONF" << 'EOF'
-# OpenDrobo v3 Boot-Time Cylon Light Show Settings (persists across reboots!)
+# OpenDrobo v3 Boot-Time Speed-5 Cylon Light Show Settings (persists across reboots!)
 ENABLED={en}
 DURATION={dur}
 BRIGHTNESS=64
+START_DELAY=20
+FRAME_US=15000
 EOF
 fi
 . "$CONF"
-[ "${{ENABLED:-1}}" = "1" ] || exit 0
+[ "${{ENABLED:-1}}" = "1" ] || {{ log "Disabled via $CONF"; exit 0; }}
 
-# Wait up to 45s for CPU 0 VxWorks BeyondRAID intercore to come ready
-i=0
-while [ "$i" -lt 45 ]; do
-  /bin/esa vxver >/dev/null 2>&1 && break
-  sleep 1
-  i=$((i + 1))
-done
-sleep 3
+if [ "${{1:-}}" != "now" ]; then
+  log "Waiting for CPU 0 VxWorks intercore (esa vxver)..."
+  i=0
+  while [ "$i" -lt 60 ]; do
+    /bin/esa vxver >/dev/null 2>&1 && break
+    sleep 1
+    i=$((i + 1))
+  done
+
+  log "Waiting for nasd / BeyondRAID boot status (getstatus.sh)..."
+  i=0
+  while [ "$i" -lt 45 ]; do
+    st="$(/sbin/getstatus.sh 2>/dev/null || echo 0)"
+    if [ -n "$st" ] && [ "$st" != "0" ]; then
+      log "BeyondRAID ready (dnasStatus=$st)."
+      break
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+
+  # Wait for VxWorks boot-up blue loading animation to settle cleanly (both diskless & populated!)
+  delay="${{START_DELAY:-20}}"
+  if [ "$delay" -gt 0 ]; then
+    log "Waiting START_DELAY=${{delay}}s for boot LEDs to finish settling..."
+    sleep "$delay"
+  fi
+fi
+
+# Re-read config in case user edited it during boot delay
+[ -f "$CONF" ] && . "$CONF"
+[ "${{ENABLED:-1}}" = "1" ] || {{ log "Disabled via $CONF"; exit 0; }}
 
 echo $$ > "$PIDFILE"
-trap 'restore_leds; exit 0' INT TERM EXIT
+trap 'restore_leds; exit 0' INT TERM
 
 /bin/esa vxcmd ledLevel "${{BRIGHTNESS:-64}}" >/dev/null 2>&1 || true
-START_TS="$(/bin/date +%s)"
-END_TS=$((START_TS + ${{DURATION:-60}}))
+# Use monotonic /proc/uptime (NEVER date +%s — immune to ntpd / CmdID 82 clock jumps!)
+START_UP="$(uptime_sec)"
+END_UP=$((START_UP + ${{DURATION:-60}}))
+log "Starting Speed-5 Cylon for ${{DURATION:-60}}s @ brightness=${{BRIGHTNESS:-64}} (up ${{START_UP}} -> ${{END_UP}}s)"
 
 # 18-step Speed-5 full-panel Cylon comet sweep (Blue + 5 Drive Bays + Power + Activity LED)
 FRAMES="003:3ffe:green 007:1ffe:green 00e:3ff3:green 01c:1ff3:green 038:3fdf:green 070:1fdf:green 0e0:3f3f:amber 1c0:1f3f:amber 380:3eff:amber 300:1eff:amber 380:3eff:amber 1c0:1f3f:amber 0e0:3f3f:amber 070:1fdf:green 038:3fdf:green 01c:1ff3:green 00e:3ff3:green 007:1ffe:green"
 
-while [ "$(/bin/date +%s)" -lt "$END_TS" ]; do
+last_pwr=""
+frames_done=0
+while [ "$(uptime_sec)" -lt "$END_UP" ]; do
   for fr in $FRAMES; do
-    [ "$(/bin/date +%s)" -lt "$END_TS" ] || break
+    [ "$(uptime_sec)" -lt "$END_UP" ] || break
     bm="${{fr%%:*}}"
     rest="${{fr#*:}}"
     bay="${{rest%%:*}}"
     pwr="${{rest#*:}}"
     /bin/esa vxcmd ledtest bays "$bay" >/dev/null 2>&1
     /bin/esa vxcmd ledseq capacity default "$bm" >/dev/null 2>&1
-    /bin/esa vxcmd ledtest power "$pwr" >/dev/null 2>&1
+    if [ "$pwr" != "$last_pwr" ]; then
+      /bin/esa vxcmd ledtest power "$pwr" >/dev/null 2>&1
+      last_pwr="$pwr"
+    fi
+    frames_done=$((frames_done + 1))
+    if [ "${{FRAME_US:-15000}}" -gt 0 ]; then
+      /bin/usleep "${{FRAME_US:-15000}}" 2>/dev/null || true
+    fi
   done
 done
+
+log "Finished Cylon show ($frames_done frames)."
+restore_leds
 """
 
 
-_RCS2_V3_SNIPPET = """# OpenDrobo v3: Hardened persistent Admin SSH (unauthenticated UDP 4999 disabled) + Boot Cylon + UPS
+_RCS2_V3_SSH_SNIPPET = """# OpenDrobo v3: Hardened persistent Admin SSH (stock unauthenticated UDP 4999 removed)
 mkdir -p /var/opendrobo /var/dropbear
 if [ -s /var/dropbear/shadow.override ]; then
   cp /var/dropbear/shadow.override /etc/shadow && chmod 600 /etc/shadow
@@ -1045,11 +1101,13 @@ if [ -s /var/dropbear/authorized_keys ]; then
   mkdir -p /mnt/DroboFS/.ssh && chmod 700 /mnt/DroboFS/.ssh
   cp /var/dropbear/authorized_keys /mnt/DroboFS/.ssh/authorized_keys && chmod 600 /mnt/DroboFS/.ssh/authorized_keys
 fi
-/usr/local/sbin/dropbear.sh start &
-setsid /usr/local/bin/opendrobo-boot-show.sh >/dev/null 2>&1 &
-setsid /usr/local/bin/opendrobo-ups-watchdog.sh >/dev/null 2>&1 &
+/usr/local/sbin/dropbear.sh start &"""
+
+_RCS2_V3_POST_NASD_SNIPPET = """# OpenDrobo v3: launch Boot Cylon, UPS Watchdog & user rc.local AFTER nasd starts (analytics disabled)
+setsid /usr/local/bin/opendrobo-boot-show.sh >/tmp/opendrobo-boot-show.log 2>&1 &
+setsid /usr/local/bin/opendrobo-ups-watchdog.sh >/tmp/opendrobo-ups-watchdog.log 2>&1 &
 if [ -x /var/opendrobo/rc.local ]; then
-  /var/opendrobo/rc.local >/var/log/opendrobo-rclocal.log 2>&1 &
+  setsid /var/opendrobo/rc.local >/tmp/opendrobo-rclocal.log 2>&1 &
 fi"""
 
 
@@ -1131,15 +1189,15 @@ def _arm_ldr_pc(pc: int, rd: int, pool_va: int) -> int:
     return 0xE51F0000 | (u << 23) | (rd << 12) | (abs(delta) & 0xFFF)
 
 
-def patch_runesa_v2_bays(runesa_elf: bytes) -> tuple[bytes, dict[str, object]]:
-    """Patch `ledTestCommandHandler` in `runesa.vxe` (4.2.1 & 4.3.1) to add `ledtest bays <hex10>`.
+def patch_runesa_v2_bays(runesa_elf: bytes, fw_tag: str = "v2") -> tuple[bytes, dict[str, object]]:
+    """Patch `ledTestCommandHandler` in `runesa.vxe` (4.2.1 & 4.3.1) to add `ledtest bays <hex14>`.
 
     Preserves `ledtest power <off|red|green|amber>` 100% intact and replaces the unused
     `bladefault`/`sysfault` dispatch branch with direct `LEDMan` slot mask control:
       - `ledtest bays <hex>` parses hex via `_Stoul(argv[2], 0, 16)`
       - Stores mask into `LEDMan.slotsColor1` (`[r3, #0x0C]`) and `slotsColor2` (`[r3, #0x10]`)
       - Wakes `LEDMan::LEDLoop` via null-safe `semGive([r3, #0x04])` -> immediate PCA9555 I2C update!
-      - Updates usage line to `ledtest [v2]: power <col> | bays <hex10>` for clean v2 detection.
+      - Updates usage line to `ledtest [v2]: power <col> | bays <hex14>` (or `[v3]` on v3) for clean LAN detection.
     """
     fn_va, fn_fo = _find_elf_symbol(runesa_elf, b"_Z21ledTestCommandHandleriPPcRSo")
     strcmp_va, _ = _find_elf_symbol(runesa_elf, b"strcmp")
@@ -1174,7 +1232,8 @@ def patch_runesa_v2_bays(runesa_elf: bytes) -> tuple[bytes, dict[str, object]]:
     if runesa_elf[req_fo : req_fo + len(orig_usage)] != orig_usage:
         raise ValueError(f"Unexpected usage string at 0x{req_fo:x}: {runesa_elf[req_fo : req_fo + len(orig_usage)]!r}")
 
-    new_usage = b" [v2]: power <col> | bays <hex14>\x00"
+    tag_clean = "v3" if fw_tag == "v3" else "v2"
+    new_usage = f" [{tag_clean}]: power <col> | bays <hex14>\x00".encode("ascii")
     assert len(new_usage) <= len(orig_usage)
     new_usage_padded = new_usage.ljust(len(orig_usage), b"\x00")
 
@@ -1680,7 +1739,10 @@ def patch_rootfs_jffs2_v3(
     rcs2_text = rcs2_orig.decode("utf-8")
     if "dropbear.sh rcs_start" not in rcs2_text:
         raise ValueError("Expected `dropbear.sh rcs_start` in /etc/init.d/rcS.2")
-    rcs2_new = rcs2_text.replace("dropbear.sh rcs_start", _RCS2_V3_SNIPPET, 1).encode("utf-8")
+    if "setsid analytics_boot.sh &" not in rcs2_text:
+        raise ValueError("Expected `setsid analytics_boot.sh &` in /etc/init.d/rcS.2")
+    rcs2_text = rcs2_text.replace("dropbear.sh rcs_start", _RCS2_V3_SSH_SNIPPET, 1)
+    rcs2_new = rcs2_text.replace("setsid analytics_boot.sh &", _RCS2_V3_POST_NASD_SNIPPET, 1).encode("utf-8")
 
     shadow_ino, shadow_orig, shadow_ver, shadow_mode = jffs2_read_file(rootfs_bytes, scan, "/etc/shadow")
     root_hash = sha512_crypt(root_password, root_salt)
@@ -1813,7 +1875,7 @@ def build_v3_tdf(
         runesa_step1, gate_off = patch_runesa_labmode(runesa_orig)
     else:
         runesa_step1, gate_off = patch_runesa_cmd51_gate(runesa_orig)
-    runesa_patched, bays_meta = patch_runesa_v2_bays(runesa_step1)
+    runesa_patched, bays_meta = patch_runesa_v2_bays(runesa_step1, fw_tag="v3")
 
     activity_meta: dict[str, object] | None = None
     v3_meta: dict[str, object] | None = None
@@ -2194,11 +2256,12 @@ def _apply_brightness_override(frames: list[LedFrame], fixed_brightness: int | N
 
 
 def detect_v2_bays_net(client: DroboNetClient) -> bool:
-    """Probe `ledtest` (0 args) via CmdID 51; returns True if v2 `ledtest bays <hex10>` is installed."""
+    """Probe `ledtest` (0 args) via CmdID 51; returns True if v2 or v3 `ledtest bays <hex14>` is installed."""
     if client.dry_run:
         return False
     resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
-    return "[v2]" in extract_result_details(resp)
+    txt = extract_result_details(resp)
+    return ("[v2]" in txt) or ("[v3]" in txt)
 
 
 def restore_stock_leds_net(client: DroboNetClient, restore_bays: bool = True) -> None:
@@ -2596,11 +2659,14 @@ def cmd_test_net(args: argparse.Namespace) -> int:
             print("  CmdID 51 (eCmdRunESACommand): UNLOCKED! (v1+ LAN light shows & VxWorks commands ready)")
             lt_resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
             lt_txt = extract_result_details(lt_resp)
-            if "[v2]" in lt_txt:
+            if "[v3]" in lt_txt:
+                act_tag = " + Activity ⇌" if "hex14" in lt_txt else ""
+                print(f"  Custom FW v3 (Hardened)     : UNLOCKED! (ALL 5 Drive Bays{act_tag} + 10 Blue + Power + PWM + Boot Cylon + UPS!)")
+            elif "[v2]" in lt_txt:
                 act_tag = " + Activity ⇌" if "hex14" in lt_txt else ""
                 print(f"  v2 LEDs (ledtest bays)      : UNLOCKED! (ALL 5 Drive Bays{act_tag} + 10 Blue + Power + PWM live!)")
             else:
-                print("  v2 LEDs (ledtest bays)      : Not present (v1 firmware — flash v2 for 5-bay/Activity LEDs + SSH)")
+                print("  v2/v3 LEDs (ledtest bays)   : Not present (v1 firmware — flash v3 for 17-LED + Hardening + Boot Cylon + SSH)")
         else:
             print("  CmdID 51 (eCmdRunESACommand): Blocked by stock RunEsaCommand gate (or returned error).")
             print("  -> Flash custom firmware v1 or v2 (`build-tdf --variant v2`) via Drobo Dashboard to unlock!")

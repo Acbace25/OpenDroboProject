@@ -285,8 +285,9 @@
       <button id="btn-connect" class="btn btn-primary" onclick="connectHost()">Connect</button>
       <button id="btn-scan" class="btn" onclick="scanLan()" title="Scan local /24 subnet for Drobo NAS devices on TCP 5000">Scan LAN (5N)</button>
       <button id="btn-scan-das" class="btn" onclick="scanDas()" title="Scan locally attached USB 3.0 / Thunderbolt Drobo DAS drives (5D, 5D3, Mini, 5C)">Scan USB/TB (5D/DAS)</button>
-      <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview NAS Stock/v1/v2 or Drobo 5D USB/TB DAS offline">
+      <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview NAS Stock/v1/v2/v3 or Drobo 5D USB/TB DAS offline">
         <option value="">Demo Modes…</option>
+        <option value="demo-v3">Demo: 5N Custom v3 (Hardened + Boot Cylon + UPS/SSH)</option>
         <option value="demo">Demo: 5N Custom v2 (Full 17-LED + SSH)</option>
         <option value="demo-v1">Demo: 5N Custom v1 (Blue/Power + PMU)</option>
         <option value="demo-stock">Demo: 5N Stock Official FW (Locked)</option>
@@ -360,10 +361,10 @@
         <span id="fw-short-badge" class="pill pill-stock">—</span>
       </h2>
       <div style="font-family:var(--mono);font-size:12px;color:#cbd5e1;" id="fw-version-line">FW: —</div>
-      <p class="sub" id="fw-summary" style="margin:6px 0 8px;">Connect to detect Stock Official Firmware vs OpenDrobo Custom v1 / v2.</p>
+      <p class="sub" id="fw-summary" style="margin:6px 0 8px;">Connect to detect Stock Official Firmware vs OpenDrobo Custom v1 / v2 / v3.</p>
       <div class="feat-list" id="feat-checklist"></div>
       <div id="fw-upgrade-cta" style="display:none;margin-top:10px;">
-        <button class="btn btn-warn btn-sm" style="width:100%;justify-content:center;" onclick="switchTab('firmware')">Build Custom FW v2 (.tdf) to Unlock →</button>
+        <button class="btn btn-warn btn-sm" style="width:100%;justify-content:center;" onclick="switchTab('firmware')">Build Custom FW v3 (.tdf) to Unlock →</button>
       </div>
     </section>
 
@@ -418,13 +419,46 @@
       </section>
 
       <section class="card">
-        <h2><span>Physical Drive Bays (Slots 1–5)</span><span class="sub" id="slot-summary">—</span></h2>
+        <h2><span>Physical Drive Bays (Slots 1–5 + mSATA Cache)</span><span class="sub" id="slot-summary">—</span></h2>
         <div class="tbl-wrap">
           <table>
             <thead><tr><th>Bay</th><th>Health</th><th>Drive Model</th><th>Serial</th><th>FW</th><th>Capacity</th><th>Temp</th><th>Errors</th></tr></thead>
             <tbody id="slots-tbody"><tr><td colspan="8" class="sub">Connect to inspect drives.</td></tr></tbody>
           </table>
         </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>BeyondRAID Storage Array &amp; Cross-Chassis Compatibility</span>
+          <span id="br-layout-pill" class="pill pill-v1">—</span>
+        </h2>
+        <div class="vitals-4" style="margin-bottom:10px;">
+          <div class="stat-box"><div class="stat-k">Disk Pack Origin Device</div><div class="stat-v" style="font-size:13px;" id="br-origin">—</div></div>
+          <div class="stat-box"><div class="stat-k">Redundancy &amp; Pack State</div><div class="stat-v" style="font-size:13px;" id="br-redundancy">—</div></div>
+          <div class="stat-box"><div class="stat-k">Raw / Protected / Reserved</div><div class="stat-v" style="font-size:12.5px;font-family:var(--mono);" id="br-cap-math">—</div></div>
+          <div class="stat-box"><div class="stat-k">mSATA Hot Data Cache</div><div class="stat-v" style="font-size:12.5px;" id="br-msata">—</div></div>
+        </div>
+        <div class="tbl-wrap" style="margin-bottom:10px;">
+          <table>
+            <tbody id="br-details-tbody"><tr><td class="sub">Connect to inspect BeyondRAID array layout &amp; cross-chassis compatibility.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="two-col">
+          <div style="background:rgba(34,197,94,.07);border:1px solid rgba(34,197,94,.25);border-radius:10px;padding:10px 12px;">
+            <div style="font-size:12px;font-weight:700;color:#86efac;margin-bottom:6px;">✓ Direct Hardware Migration Targets (Official Silo)</div>
+            <div id="br-direct-targets" class="sub" style="line-height:1.55;">—</div>
+            <div style="font-size:11.5px;font-weight:700;color:#93c5fd;margin-top:8px;margin-bottom:4px;">🔓 OpenDrobo Cross-Compatibility &amp; PC Recovery</div>
+            <div id="br-opendrobo-rec" class="sub" style="line-height:1.5;">—</div>
+          </div>
+          <div style="background:rgba(245,158,11,.07);border:1px solid rgba(245,158,11,.25);border-radius:10px;padding:10px 12px;">
+            <div style="font-size:12px;font-weight:700;color:#fcd34d;margin-bottom:6px;">⚠ Incompatible Hardware Silos &amp; Technical Why</div>
+            <div id="br-incompat" class="sub" style="line-height:1.55;">—</div>
+            <div style="font-size:11.5px;font-weight:700;color:#cbd5e1;margin-top:8px;margin-bottom:4px;">Chassis <code>understandLayout()</code> Whitelist</div>
+            <div id="br-whitelist" style="font-family:var(--mono);font-size:11.5px;color:#93c5fd;">—</div>
+          </div>
+        </div>
+        <div id="br-tiers-box" style="margin-top:10px;font-size:12px;color:var(--muted);line-height:1.55;"></div>
       </section>
 
       <div class="two-col">
@@ -611,7 +645,9 @@
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('batVoltHistory')">batVoltHistory</button>
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('cpuTempHistory')">cpuTempHistory</button>
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('listSlots')">listSlots</button>
-          <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('SmartStatus')">SmartStatus</button>
+          <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('SmartStatus 1')">SmartStatus</button>
+          <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('capacity')">capacity</button>
+          <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('partitions')">partitions</button>
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('ledman')">ledman</button>
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('ledtest')">ledtest</button>
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('version')">version</button>
@@ -634,10 +670,10 @@
     <!-- TAB 5: INTERACTIVE VXWORKS CONSOLE & RAW <TMCmd> EXPLORER -->
     <div id="tab-console" class="tab-pane">
       <section class="card">
-        <h2><span>Interactive VxWorks Console (<code>CmdID 51</code> / <code>runesa.vxe</code>)</span><span id="con-gate-pill" class="pill pill-v1">v1 / v2 Only</span></h2>
+        <h2><span>Interactive VxWorks Console (<code>CmdID 51</code> / <code>runesa.vxe</code>)</span><span id="con-gate-pill" class="pill pill-v1">v1 / v2 / v3 Only</span></h2>
         <div id="console-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Locked on Stock FW:</strong> Stock firmware blocks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>). Flash Custom FW v1 or v2 (4.2.1 base) to unlock all 276 VxWorks commands over LAN — or use the Raw <code>&lt;TMCmd&gt;</code> Explorer below for stock commands!</div>
-          <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v2 →</button>
+          <div><strong>🔒 Locked on Stock FW:</strong> Stock firmware blocks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>). Flash Custom FW v3 (4.2.1 base) to unlock all 276 VxWorks commands over LAN — or use the Raw <code>&lt;TMCmd&gt;</code> Explorer below for stock commands!</div>
+          <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v3 →</button>
         </div>
         <div class="row-wrap" style="margin-bottom:8px;">
           <input id="vx-input" class="inp gate-cmd51" style="flex:1;font-family:var(--mono);" type="text" placeholder="Enter VxWorks command (Up/Down for history), e.g. showBattState" onkeydown="handleVxKey(event)">
@@ -687,6 +723,8 @@
         <div class="code-copy"><span id="ssh-cmd-login">ssh root@192.168.0.112</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-login').textContent)">Copy</button></div>
         <div class="code-copy"><span>vxsh   # Jump from Linux (CPU 1) straight into VxWorks runesa.vxe (CPU 0)</span><button class="btn btn-sm" onclick="copyText('vxsh')">Copy</button></div>
         <div class="code-copy"><span id="ssh-cmd-poweroff">ssh root@192.168.0.112 /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (v3)</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-poweroff').textContent.split('   #')[0])">Copy</button></div>
+        <div class="code-copy"><span>/usr/local/bin/opendrobo-boot-show.sh now   # Run 60s Speed-5 Boot Cylon immediately (v3)</span><button class="btn btn-sm" onclick="copyText('/usr/local/bin/opendrobo-boot-show.sh now')">Copy</button></div>
+        <div class="code-copy"><span>cat /tmp/opendrobo-boot-show.log   # Inspect boot-time Cylon status &amp; timing log (v3)</span><button class="btn btn-sm" onclick="copyText('cat /tmp/opendrobo-boot-show.log')">Copy</button></div>
         <div class="code-copy"><span>passwd &amp;&amp; cp /etc/shadow /var/dropbear/shadow.override   # Change root password persistently</span><button class="btn btn-sm" onclick="copyText('passwd && cp /etc/shadow /var/dropbear/shadow.override')">Copy</button></div>
       </section>
 
@@ -838,7 +876,7 @@ function switchTab(id) {
 }
 
 function tierPillClass(tier) {
-  if (tier === 'v2_full') return 'pill pill-v2f';
+  if (tier === 'v3' || tier === 'v2_full') return 'pill pill-v2f';
   if (tier === 'v2_bays') return 'pill pill-v2b';
   if (tier === 'v1' || tier === 'das_stock') return 'pill pill-v1';
   return 'pill pill-stock';
@@ -916,13 +954,13 @@ function applyFeatureGates(st) {
 
   const shortBadge = document.getElementById('fw-short-badge');
   shortBadge.className = tierPillClass(fw.tier);
-  shortBadge.textContent = isDas ? 'DAS SCSI' : fw.tier.toUpperCase().replace('_', ' ');
+  shortBadge.textContent = isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'v3 HARDENED' : fw.tier.toUpperCase().replace('_', ' '));
 
   document.getElementById('panel-card-title').textContent = isDas ? 'Live Drobo 5D / DAS Panel' : 'Live Drobo 5N Panel';
   document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${isDas ? 'Direct-Attached SCSI 0x3A' : (fw.is_custom ? 'Custom Patched' : 'Stock Official')})`;
   document.getElementById('fw-summary').textContent = fw.summary || '';
-  // Never offer 5N custom firmware builder CTA when connected to a 5D DAS unit!
-  document.getElementById('fw-upgrade-cta').style.display = (isDas || fw.tier === 'v2_full') ? 'none' : 'block';
+  // Never offer 5N custom firmware builder CTA when connected to a 5D DAS unit or already on v3!
+  document.getElementById('fw-upgrade-cta').style.display = (isDas || fw.tier === 'v3') ? 'none' : 'block';
 
   // Feature checklist
   const rows = isDas
@@ -931,17 +969,18 @@ function applyFeatureGates(st) {
         ['Blink, Night, Dim, Clock & Power (0xEA)', true, 'DAS SCSI'],
         ['User Event Log & Raw Mode Page 0x3A', true, 'DAS SCSI'],
         ['17-LED Studio (5N LAN CmdID 51)', false, '5N Only'],
-        ['VxWorks LAN Console & PMU Telemetry', false, '5N v1/v2'],
+        ['VxWorks LAN Console & PMU Telemetry', false, '5N v1–v3'],
         ['SMB Shares, DroboApps & Admin SSH', false, 'NAS Only'],
       ]
     : [
         ['Monitoring, Drives, Shares & Power', true, 'Stock+'],
         ['10 Blue + Power + PWM Light Shows', Boolean(f.led_shows_basic), 'Needs v1+'],
-        ['All 5 Drive Bay LED Control', Boolean(f.led_bays), 'Needs v2'],
-        ['17th Activity LED (⇌ GPIO 26)', Boolean(f.led_activity), 'Needs v2 Full'],
+        ['All 5 Drive Bay LED Control', Boolean(f.led_bays), 'Needs v2+'],
+        ['17th Activity LED (⇌ GPIO 26)', Boolean(f.led_activity), 'Needs v2/v3'],
+        ['Hardened Zero Phone-Home, Boot Cylon & UPS', Boolean(f.v3_hardened), 'Needs v3'],
         ['Live Battery & PMU Telemetry', Boolean(f.pmu_telemetry), 'Needs v1+'],
         ['VxWorks Console & Read-Only CLI', Boolean(f.vxworks_console), 'Needs v1+'],
-        ['Persistent Admin SSH (TCP 22)', Boolean(f.admin_ssh), 'Needs v2 SSH'],
+        ['Persistent Admin SSH (TCP 22)', Boolean(f.admin_ssh), 'Needs v2/v3'],
       ];
   document.getElementById('feat-checklist').innerHTML = rows.map(([name, ok, req]) =>
     `<div class="feat-row"><span>${esc(name)}</span><span class="${ok ? 'feat-ok' : 'feat-lock'}">${ok ? '✓ Unlocked' : '🔒 ' + req}</span></div>`
@@ -1022,6 +1061,46 @@ function isShowOnCurrentHost(sh) {
   return Boolean(active && host && STATE.host && host.toLowerCase() === STATE.host.toLowerCase());
 }
 
+function renderBeyondRaid(br) {
+  if (!br) return;
+  document.getElementById('br-layout-pill').textContent = br.layout_version || '—';
+  document.getElementById('br-origin').textContent = br.origin_device || '—';
+  document.getElementById('br-redundancy').textContent = `${br.pack_state || '—'} • ${br.redundancy_mode || ''}`;
+  document.getElementById('br-cap-math').textContent = br.raw_total_bytes
+    ? `${fmtBytes(br.raw_total_bytes)} raw / ${fmtBytes(br.protected_usable_bytes)} usable / ${fmtBytes(br.reserved_expansion_bytes)} expansion`
+    : 'Diskless (0 B raw)';
+  document.getElementById('br-msata').textContent = br.msata_status || '—';
+
+  const rows = [
+    ['Pack Silo & Layout', `${br.layout_version || '—'} — ${br.silo || ''}`],
+    ['Active BeyondRAID Modes', br.active_raid_modes || '—'],
+    ['Volume Filesystem', br.filesystem || '—'],
+    ['LBA Alignment Engine', br.alignment || '—'],
+    ['Max Thin LUN Size', br.max_lun_bytes ? fmtBytes(br.max_lun_bytes) : '64 TiB'],
+    ['Protection / Parity Budget', br.protection_bytes ? fmtBytes(br.protection_bytes) : '—'],
+  ];
+  document.getElementById('br-details-tbody').innerHTML = rows.map(([k, v]) =>
+    `<tr><td class="sub" style="width:210px;">${esc(k)}</td><td style="white-space:normal;">${esc(v)}</td></tr>`
+  ).join('');
+
+  const targets = br.direct_hardware_targets || [];
+  document.getElementById('br-direct-targets').innerHTML = targets.length
+    ? targets.map(t => `<div>• ${esc(t)}</div>`).join('')
+    : '—';
+  document.getElementById('br-opendrobo-rec').textContent = br.opendrobo_recovery || '—';
+
+  const inc = br.incompatible_hardware || [];
+  document.getElementById('br-incompat').innerHTML = inc.length
+    ? inc.map(x => `<div>• ${esc(x)}</div>`).join('')
+    : '—';
+  document.getElementById('br-whitelist').textContent = (br.accepted_source_layouts || []).join('  •  ') || '—';
+
+  const tiers = br.tier_lines || [];
+  document.getElementById('br-tiers-box').innerHTML = tiers.length
+    ? `<strong style="color:#cbd5e1;">Live Mixed-Drive Tiered Allocation:</strong><br>` + tiers.map(t => `• ${esc(t)}`).join('<br>')
+    : '';
+}
+
 function renderStatus(st) {
   STATE.status = st;
   applyFeatureGates(st);
@@ -1095,6 +1174,9 @@ function renderStatus(st) {
       </tr>`;
     }).join('');
   }
+
+  // BeyondRAID Storage Array & Cross-Chassis Compatibility
+  renderBeyondRaid(st.beyondraid);
 
   // Sparklines
   const hist = st.history || {};
@@ -1766,8 +1848,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   const savedHost = STATE.host;
   document.getElementById('host-input').value = savedHost;
   await loadInfo();
-  // Auto-load Demo v2 on first visit so UI looks alive immediately, while keeping IP input ready to Connect!
-  await connectHost('demo');
+  // Auto-load Demo v3 on first visit so UI looks alive immediately, while keeping IP input ready to Connect!
+  await connectHost('demo-v3');
   document.getElementById('host-input').value = savedHost;
 });
 </script>

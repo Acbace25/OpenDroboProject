@@ -61,7 +61,7 @@ Extracted directly from `vxWorks` board-identification tables across the Armada 
 
 ## 3. Armada XP Per-Model Hardware Deltas (I²C Expanders, Blue LEDs & Thermal Offsets)
 
-Every modern Armada XP Drobo (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `Gen3`, `5C`, `8D`, `B810n`, `B810i`) shares the **exact same core BSP**: `PMUDevName = "/tyCo/2"` (MSP430 UART2 @ `38400 8N1`), `SPANSION S25FL128` / `MX25L6405` SPI flash, internal FAT16 eUSB DOM (`/bd0`), and PCA9555 I²C expanders — differing only in three compile-time tables verified directly from `vxWorks`:
+Every modern Armada XP Drobo firmware image (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `Gen3`, `5C`, `8D`, `B810n`, `B810i`) shares the **same core `vxWorks` BSP software layout**: `PMUDevName = "/tyCo/2"`, `Pmu_DVT_Firmware` / `sysPmuInit`, `SPANSION S25FL128` / `MX25L6405` SPI flash, internal FAT16 eUSB DOM (`/bd0`), and PCA9555 I²C expanders — differing in three compile-time tables verified directly from `vxWorks`. *(Hardware note: physical TI MSP430 PMU silicon & `PMU_Full_v307a` flash compatibility are **only hardware-verified on Drobo 5N so far** — do NOT assume identical PMU chip/pinout on other Armada XP units until physically confirmed, and older/non-Armada-XP models `Gen2`, `S`, `Pro`, `FS`, `B800fs`, `B800i`, `B1200i` contain NO MSP430 / `Pmu_DVT_Firmware` images!)*
 
 | Platform Table | `I2CExpanderTable` (TWSI1 / `i2c-1` PCA9555s) | 10 Blue LEDs (`bspBlueLedMap` @ `i2c-0 0x21`) | `PMU_DiskTempDelta` (Signed °C per slot) |
 |---|---|---|---|

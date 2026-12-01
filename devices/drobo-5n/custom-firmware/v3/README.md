@@ -15,34 +15,43 @@
 | **File** | [`custom_5n_421_v3_hardened.tdf`](./custom_5n_421_v3_hardened.tdf) |
 | **Base Official Firmware** | Drobo 5N `4.2.1` (`release.Drobo5N.4-2-1.tdf`, `build_tag 0x007BBDAF`) |
 | **File Size** | `53,589,509` bytes (exact byte-for-byte size match to stock `4.2.1`) |
-| **SHA-256** | `3825a564a5f193b74bf0e6ad79660625f0fd6fa085a1a08be4827319c2a96a2f` |
-| **Segments Patched** | `VXI2` (`0x1cc02cfd`), `RTPI` (`0x95ad33ee`), `LXFS` (`0xbaf3e3f2`) |
+| **SHA-256** | `fb65df65460771e50cbd1090561b211d6c89b10bb778de3b65ed12b9d37da64b` |
+| **Segments Patched** | `VXI2` (`0x1cc02cfd`), `RTPI` (`0x06c2c0e4` — `[v3]` LAN tag!), `LXFS` (`0x9f572c9a`) |
 | **Segments Untouched** | `UBSW` (U-Boot), `LXKI` (Linux Kernel `0xd1ad3771`), TI MSP430 PMU — **100% untouched!** |
-| **JFFS2 `EB #239` Space Used** | `11,316` bytes appended (`65,300` bytes of `0xFF` free space remaining in eraseblock #239!) |
+| **JFFS2 `EB #239` Space Used** | `13,072` bytes appended (`63,544` bytes of `0xFF` free space remaining in eraseblock #239!) |
 | **Default SSH Login** | `ssh root@<DROBO_IP>` — Password: **`opendrobo`** (change immediately!) |
 
 ---
 
 ## What `v3` Adds on Top of `v1` & `v2`
 
-Custom Firmware `v3` includes **everything from [`v1`](../v1/README.md) and [`v2`](../v2/README.md)** (1-byte `CmdID 51` unlock, all **17 front-panel LEDs** including 5 Drive Bays + 17th Activity LED `⇌` (`GPIO 26`) + 10 Blue LEDs + Power LED + PWM dimming, persistent Dropbear Admin SSH on TCP `22`, and `/usr/local/bin/vxsh` CPU 0 bridge) — **PLUS four major upgrades:**
+Custom Firmware `v3` includes **everything from [`v1`](../v1/README.md) and [`v2`](../v2/README.md)** (1-byte `CmdID 51` unlock, all **17 front-panel LEDs** including 5 Drive Bays + 17th Activity LED `⇌` (`GPIO 26`) + 10 Blue LEDs + Power LED + PWM dimming, persistent Dropbear Admin SSH on TCP `22`, and `/usr/local/bin/vxsh` CPU 0 bridge) — **PLUS four major upgrades (and automatic `[v3]` detection in OpenDrobo Web Dashboard, Android App & `drobo5n_menu.py`!):**
 
 ### 1. Standalone 60-Second Boot-Time Speed-5 Cylon Light Show @ Full Brightness (No PC Needed!)
-- Right after the Drobo 5N finishes booting, `/usr/local/bin/opendrobo-boot-show.sh` runs natively on Linux CPU 1 (`setsid ... &` — never blocks boot or shares!), sets **full brightness (`ledLevel 64`)**, and plays a fast **Speed-5 Cylon comet sweep** across all 10 Blue LEDs, 5 Drive Bays, and the Activity LED `⇌` for **60 seconds** — with **zero PC or webpage connected!**
-- When the 60 seconds finish, it cleanly runs `ledtest bays restore`, `ledseq capacity restore`, `ledtest power restore`, and `ledLevel 52` so normal BeyondRAID drive-health & capacity LEDs return automatically.
-- **Customize or disable anytime over SSH (no reflashing required!):**
+- Launched in `/etc/init.d/rcS.2` **after `nasd.sh start`** (so it never interferes with stock boot services!), `/usr/local/bin/opendrobo-boot-show.sh` waits until CPU 0 VxWorks + `nasd` report ready (`getstatus.sh != 0`, works both **with drives AND diskless**!) plus a clean `START_DELAY=20`s settle window so VxWorks's own boot-loading light bar finishes completely without glitching.
+- Uses **monotonic `/proc/uptime`** (100% immune to `ntpd` or Dashboard `CmdID 82` clock jumps from `1970` → current year!), sets **full brightness (`ledLevel 64`)**, and plays a fast **Speed-5 Cylon comet sweep** across all 10 Blue LEDs, 5 Drive Bays, Power LED, and Activity LED `⇌` for a full **60 seconds** — with **zero PC or webpage connected!**
+- When the 60 seconds finish, it cleanly restores stock brightness (`ledLevel 50`) and BeyondRAID drive-health LEDs automatically (solid Red Bay 0 if diskless, or normal Green/Amber drive bays + Blue capacity bar if populated).
+- **Customize, test immediately, or inspect logs anytime over SSH (no reflashing required!):**
   ```sh
   # Edit /var/opendrobo/boot_show.conf (persists across reboots on /var NAND!)
   cat <<'EOF' > /var/opendrobo/boot_show.conf
   ENABLED=1
   DURATION=60
   BRIGHTNESS=64
+  START_DELAY=20
+  FRAME_US=15000
   EOF
 
-  # Run it manually anytime from SSH:
-  /usr/local/bin/opendrobo-boot-show.sh
+  # Trigger the 60s Speed-5 Cylon immediately over SSH (skips START_DELAY):
+  /usr/local/bin/opendrobo-boot-show.sh now
+
+  # Stop early & restore stock LEDs:
+  /usr/local/bin/opendrobo-boot-show.sh stop
+
+  # Check exact boot timing & frame count log:
+  cat /tmp/opendrobo-boot-show.log
   ```
-  Set `ENABLED=0` to turn off the boot show cleanly, or change `DURATION=30` / `DURATION=120` to taste!
+  Set `ENABLED=0` to turn off the boot show cleanly, or adjust `DURATION` / `START_DELAY` to taste!
 
 ### 2. Security Hardening & Zero Dead-Company Phone-Home
 Drobo Inc. went bankrupt in 2023, yet stock `4.2.1` firmware still tries to phone home on boot and during DroboApps activity (including pinging and POSTing device UUIDs, firmware versions, and installed apps to **`ssl.google-analytics.com`** under `UA-18066430-6`, and resolving dead `*.drobo.com` subdomains that could be hijacked if expired).
@@ -124,7 +133,7 @@ cp /etc/shadow /var/dropbear/shadow.override
 py tools/drobo5n-leds/drobo5n_leds.py build-tdf `
   --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf `
   --out  devices/drobo-5n/custom-firmware/v3/custom_5n_421_v3_hardened.tdf `
-  --variant v3 --password opendrobo --boot-cylon-secs 60
+  --variant v3 --root-password opendrobo --boot-cylon-secs 60
 
 # Optional: build v3 with Boot Cylon disabled by default:
 py tools/drobo5n-leds/drobo5n_leds.py build-tdf `
@@ -133,6 +142,14 @@ py tools/drobo5n-leds/drobo5n_leds.py build-tdf `
   --variant v3 --no-boot-cylon
 ```
 You can also build `v3` directly with one click inside the **OpenDrobo Web Dashboard** (`SSH & Firmware` tab)!
+
+### Is "Factory Reset" Safe on Custom Firmware (`v1` / `v2` / `v3`)?
+**Yes — factory resetting a Drobo 5N running `v1`/`v2`/`v3` is safe and will NOT brick it** (verified directly in stock `runesa.vxe` + `/sbin/nasd` + `/sbin/clear_var.sh`):
+- **Firmware stays intact:** Factory reset (pinhole button `GPIO 65` or Dashboard Reset) NEVER erases or corrupts `VXI2`, `RTPI`, `LXKI`, `LXFS`, or `UBSW`. Your Drobo reboots cleanly back into your flashed custom firmware (`v1`/`v2`/`v3`).
+- **Two normal side effects to expect:**
+  1. **Inserted drives ARE wiped** (standard Drobo `ClearDisk` behavior — always remove drives with data you want to keep before doing a factory reset!).
+  2. **`/sbin/clear_var.sh` clears `/var`** (except `nasd`/`messages` logs), so your persistent `/var` overrides reset to the defaults baked into your flashed `.tdf`: `/var/dropbear/shadow.override` is removed (reverting `root` SSH password to the `.tdf` default, e.g. `opendrobo`), `/var/dropbear/authorized_keys` & SSH host keys are cleared (fresh host keys auto-generate on next boot), `/var/opendrobo/*.conf` & `rc.local` reset, and network reverts to DHCP.
+- **Note:** Factory reset does **not** return you to stock official firmware — to roll back to stock, follow the next section.
 
 ### Rolling Back to Official Stock `4.2.1`
 Simply flash the untouched stock [`devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/release.Drobo5N.4-2-1.tdf) via official Drobo Dashboard Manual Update. (Optional: delete `/var/opendrobo` and `/var/dropbear` over SSH before rolling back if you want `/var` completely clean.)

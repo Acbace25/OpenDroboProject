@@ -138,7 +138,7 @@ py tools/tdf_pack.py unpack devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-
 py tools/drobo5n-leds/drobo5n_leds.py build-tdf `
   --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf `
   --out  my_custom_5n_v3.tdf `
-  --variant v3 --password MySecretPass --boot-cylon-secs 60
+  --variant v3 --root-password MySecretPass --boot-cylon-secs 60
 ```
 
 - **How `LXFS` (JFFS2) patching works without needing Linux `mkfs.jffs2`:** `tools/drobo5n-leds/drobo5n_leds.py` appends valid little-endian JFFS2 `INODE` + `DIRENT` nodes with higher version numbers directly into the `76,616` bytes of free `0xFF` space at the end of eraseblock `#239` (`EB #239`), keeping the image byte-for-byte the exact stock size (`31,457,280` B). On `v3`, `65,300` bytes of free space still remain in `EB #239` for future mods!

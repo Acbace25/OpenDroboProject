@@ -269,6 +269,28 @@ def parse_status_09(page: bytes) -> dict[str, Any]:
     return {"status_bits": bits, "health": health, "relayout_count": relayout}
 
 
+def parse_config_01(page: bytes) -> dict[str, int]:
+    """Parse Subpage 0x01 (`ESAConfig` — `+4` max_slots u8, `+5` max_luns u8, `+6` max_lun_bytes u64 BE)."""
+    if len(page) < 14:
+        return {"max_slots": 5, "max_luns": 1, "max_lun_bytes": 0}
+    max_slots = page[4]
+    max_luns = page[5]
+    max_lun_b = struct.unpack_from(">Q", page, 6)[0]
+    return {"max_slots": max_slots, "max_luns": max_luns, "max_lun_bytes": max_lun_b}
+
+
+def parse_options_0b(page: bytes) -> dict[str, Any]:
+    """Parse Subpage 0x0B (`ESAOptions2` — `+4` option flags u32 BE; bit 2 = Dual Disk Redundancy, bit 1 = Spindown)."""
+    if len(page) < 8:
+        return {"flags": 0, "ddr_enabled": False, "spindown_enabled": False}
+    flags = struct.unpack_from(">I", page, 4)[0]
+    return {
+        "flags": flags,
+        "ddr_enabled": bool(flags & 0x00000004),
+        "spindown_enabled": bool(flags & 0x00000002),
+    }
+
+
 def parse_sys_status_33(page: bytes) -> dict[str, int | None]:
     """Parse Subpage 0x33 (`ESASysStatus` — verified `+8` uptime_s u32 BE, `+12` backplane temp_c u32 BE)."""
     if len(page) < 16:
@@ -769,10 +791,13 @@ def make_demo_5d_status() -> dict[str, Any]:
         "health": "Good",
         "uptime": "2d 06h 14m",
         "temperature_c": 33,
-        "cap_total": 2_000_000_000_000,
+        "cap_total": 1_364_000_000_000,
         "cap_used": 640_000_000_000,
-        "cap_free": 1_360_000_000_000,
-        "cap_pct": 32.0,
+        "cap_free": 724_000_000_000,
+        "cap_unallocated": 999_900_000_000,
+        "cap_pct": 46.9,
+        "ddr_enabled": False,
+        "max_lun_bytes": 70_368_744_177_664,
         "relayout_count": 0,
         "capabilities": {
             "cmd51": False,
@@ -832,11 +857,21 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
 
+        cfg01: dict[str, int] = {"max_slots": 5, "max_luns": 1, "max_lun_bytes": 0}
+        try:
+            cfg01 = parse_config_01(cli.mode_sense_3a(0x01, alloc_len=128))
+        except Exception:  # noqa: BLE001
+            pass
         cap = parse_capacity_02(cli.mode_sense_3a(0x02, alloc_len=128))
         slots, bay_leds = parse_slots_03(cli.mode_sense_3a(0x03, alloc_len=1024))
         settings = parse_settings_05(cli.mode_sense_3a(0x05, alloc_len=128))
         fw = parse_firmware_08(cli.mode_sense_3a(0x08, alloc_len=512))
         st09 = parse_status_09(cli.mode_sense_3a(0x09, alloc_len=128))
+        opt0b: dict[str, Any] = {"flags": 0, "ddr_enabled": False, "spindown_enabled": False}
+        try:
+            opt0b = parse_options_0b(cli.mode_sense_3a(0x0B, alloc_len=128))
+        except Exception:  # noqa: BLE001
+            pass
         sys33: dict[str, int | None] = {"uptime_s": None, "temperature_c": None}
         try:
             sys33 = parse_sys_status_33(cli.mode_sense_3a(0x33, alloc_len=128))
@@ -869,7 +904,10 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         "cap_total": cap_total,
         "cap_used": cap_used,
         "cap_free": cap_free,
+        "cap_unallocated": cap.get("unallocated", 0),
         "cap_pct": cap_pct,
+        "ddr_enabled": bool(opt0b.get("ddr_enabled")),
+        "max_lun_bytes": cfg01.get("max_lun_bytes", 0),
         "relayout_count": st09["relayout_count"],
         "capabilities": {
             "cmd51": False,

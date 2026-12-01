@@ -116,7 +116,12 @@ Stored at `DIS.primary_rmmd_lba` (LBA `1152`) and duplicated at `DIS.backup_rmmd
 | `0x84` | 4 B | Big-Endian `u32` | Disk's own metadata region (`ZoneManager` replica on HDDs; `BFC-rmrh` cache metadata region on mSATA) |
 
 ### Physical Region Addressing Formula
-$$\text{phys\_byte\_offset}(RN, \text{in\_reg}) = RN \times (\text{sectors\_per\_region} + \text{padding\_sectors}) \times 512 + \text{in\_reg}$$
+
+```math
+B_{\text{phys}}(RN, B_{\text{inReg}}) = RN \times (S_{\text{reg}} + S_{\text{pad}}) \times 512 + B_{\text{inReg}}
+```
+
+*(where $S_{\text{reg}}$ = `sectors_per_region`, $S_{\text{pad}}$ = `padding_sectors`, and $B_{\text{inReg}}$ = byte offset inside the region.)*
 
 - **Why `87,360`?** $87{,}360 \times 512 = 44{,}728{,}320\text{ B} = 2^{15} \times 3 \times 5 \times 7 \times 13$, which divides evenly by `4,096` (cluster), `12,288` (`DRStripe5/6` block), `16,384` (`HStripe`/`MStripe` block), and `32,768` (`PQStripe` block), so no stripe chunk ever straddles a region boundary.
 - **Data Zone Capacity:** $24 \times 44{,}728{,}320 = 1{,}073{,}479{,}680\text{ B}$ (`0x3FFC0000`, `262,080` 4 KiB clusters ≈ 1 GiB).
@@ -259,9 +264,16 @@ BeyondRAID's `DRStripe` implements **Corbett et al. Row-Diagonal Parity (RDP)** 
 For each super-stripe of $m = p - 1$ rows ($r \in \{0 \dots m - 1\}$) across padded columns $c \in \{0 \dots p - 1\}$ (where `grid[r][0..pad-1] = 0`, `grid[r][pad + k] = Data[r][k]`, and `grid[r][m] = P[r]`):
 
 1. **Horizontal Parity $P$** (stored at real column $D$, row $r$):
-   $$P[r] = \bigoplus_{c=0}^{m-1} \text{grid}[r][c] \quad \Longleftrightarrow \quad \bigoplus_{c=0}^{p-1} \text{grid}[r][c] = 0$$
+
+```math
+P[r] = \bigoplus_{c=0}^{m-1} \text{grid}[r][c] \quad \Longleftrightarrow \quad \bigoplus_{c=0}^{p-1} \text{grid}[r][c] = 0
+```
+
 2. **Diagonal Parity $Q$** (stored at real column $D + 1$, row $d \in \{0 \dots m - 1\}$):
-   $$Q[d] = \bigoplus_{r=0}^{m-1} \text{grid}[r][(r + d) \bmod p]$$
+
+```math
+Q[d] = \bigoplus_{r=0}^{m-1} \text{grid}[r][(r + d) \bmod p]
+```
    Cells with $(c - r) \bmod p = p - 1$ form the single omitted diagonal (never stored).
    - **Concrete `DRStripe4` example ($p = 3, m = 2, \text{pad} = 0$):**
      - $P[0] = D_0[0] \oplus D_1[0]$, $\quad P[1] = D_0[1] \oplus D_1[1]$

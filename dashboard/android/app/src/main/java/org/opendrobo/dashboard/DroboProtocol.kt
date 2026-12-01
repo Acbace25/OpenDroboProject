@@ -15,6 +15,7 @@ enum class FirmwareTier(val label: String, val shortBadge: String, val isCustom:
     V1("OpenDrobo Custom v1 (CmdID 51)", "CUSTOM v1", true),
     V2_BAYS("OpenDrobo Custom v2 (5-Bay + SSH)", "CUSTOM v2", true),
     V2_FULL("OpenDrobo Custom v2 (Full 17-LED + SSH)", "v2 FULL", true),
+    V3_HARDENED("OpenDrobo Custom v3 (Hardened + 17-LED + Boot Cylon + UPS/SSH)", "v3 HARDENED", true),
 }
 
 enum class LedColor(val vxBits: Int, val cliName: String) {
@@ -64,6 +65,7 @@ data class DroboStatus(
     val cmd51Unlocked: Boolean = false,
     val v2BaysUnlocked: Boolean = false,
     val v2ActivityUnlocked: Boolean = false,
+    val v3Hardened: Boolean = false,
     val sshOpen: Boolean = false,
     val acMv: Int? = null,
     val batteryMv: Int? = null,
@@ -75,6 +77,7 @@ data class DroboStatus(
 ) {
     val firmwareTier: FirmwareTier
         get() = when {
+            cmd51Unlocked && v3Hardened -> FirmwareTier.V3_HARDENED
             cmd51Unlocked && v2BaysUnlocked && v2ActivityUnlocked -> FirmwareTier.V2_FULL
             cmd51Unlocked && v2BaysUnlocked -> FirmwareTier.V2_BAYS
             cmd51Unlocked -> FirmwareTier.V1
@@ -165,11 +168,12 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
         return extractResultDetails(sendTmCmd(51, "<Params><ESACommand>$escaped</ESACommand></Params>"))
     }
 
-    fun detectV2(): Pair<Boolean, Boolean> {
+    fun detectV2(): Triple<Boolean, Boolean, Boolean> {
         val txt = sendEsaCommand("ledtest")
-        val hasV2 = txt.contains("[v2]")
+        val isV3 = txt.contains("[v3]")
+        val hasBays = isV3 || txt.contains("[v2]")
         val hasAct = txt.contains("hex14")
-        return hasV2 to hasAct
+        return Triple(hasBays, hasAct, isV3)
     }
 
     fun syncTime(): String {
@@ -228,8 +232,11 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
             if (cleanHost.equals("demo-v1", ignoreCase = true)) {
                 return demoStatus(FirmwareTier.V1)
             }
+            if (cleanHost.equals("demo-v3", ignoreCase = true)) {
+                return demoStatus(FirmwareTier.V3_HARDENED)
+            }
             if (cleanHost.equals("demo", ignoreCase = true) || cleanHost.isEmpty()) {
-                return demoStatus(FirmwareTier.V2_FULL)
+                return demoStatus(FirmwareTier.V3_HARDENED)
             }
             val sshOpen = probeTcpPort(cleanHost, 22)
             DroboSession(cleanHost).use { session ->
@@ -253,6 +260,7 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
 
                 var v2Bays = false
                 var v2Act = false
+                var isV3 = false
                 var acMv: Int? = null
                 var battMv: Int? = null
                 var cpuC: Int? = null
@@ -260,9 +268,10 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
                 var fan: Int? = null
 
                 if (cmd51Ok) {
-                    val (b, a) = session.detectV2()
+                    val (b, a, v3) = session.detectV2()
                     v2Bays = b
                     v2Act = a
+                    isV3 = v3
                     val battTxt = session.sendEsaCommand("showBattState")
                     acMv = Regex("AC\\s+rail\\s*=\\s*(\\d+)\\s*mV", RegexOption.IGNORE_CASE).find(battTxt)?.groupValues?.get(1)?.toIntOrNull()
                     battMv = Regex("battery\\s*=\\s*(\\d+)\\s*mV", RegexOption.IGNORE_CASE).find(battTxt)?.groupValues?.get(1)?.toIntOrNull()
@@ -299,6 +308,7 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
                     cmd51Unlocked = cmd51Ok,
                     v2BaysUnlocked = v2Bays,
                     v2ActivityUnlocked = v2Act,
+                    v3Hardened = isV3,
                     sshOpen = sshOpen,
                     acMv = acMv,
                     batteryMv = battMv,
@@ -311,10 +321,11 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
             }
         }
 
-        fun demoStatus(tier: FirmwareTier = FirmwareTier.V2_FULL): DroboStatus {
+        fun demoStatus(tier: FirmwareTier = FirmwareTier.V3_HARDENED): DroboStatus {
             val isCmd51 = tier != FirmwareTier.STOCK
-            val isV2Bays = tier == FirmwareTier.V2_BAYS || tier == FirmwareTier.V2_FULL
-            val isV2Act = tier == FirmwareTier.V2_FULL
+            val isV2Bays = tier == FirmwareTier.V2_BAYS || tier == FirmwareTier.V2_FULL || tier == FirmwareTier.V3_HARDENED
+            val isV2Act = tier == FirmwareTier.V2_FULL || tier == FirmwareTier.V3_HARDENED
+            val isV3 = tier == FirmwareTier.V3_HARDENED
             val isSsh = isV2Bays
             return DroboStatus(
                 host = if (tier == FirmwareTier.STOCK) "demo-stock" else "demo",
@@ -330,6 +341,7 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
                 cmd51Unlocked = isCmd51,
                 v2BaysUnlocked = isV2Bays,
                 v2ActivityUnlocked = isV2Act,
+                v3Hardened = isV3,
                 sshOpen = isSsh,
                 acMv = if (isCmd51) 12145 else null,
                 batteryMv = if (isCmd51) 4120 else null,

@@ -148,6 +148,7 @@ fun OpenDroboApp() {
                 Text("OpenDrobo Dashboard", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 val tier = status.firmwareTier
                 val tierColor = when (tier) {
+                    FirmwareTier.V3_HARDENED -> Color(0xFF10B981)
                     FirmwareTier.V2_FULL -> Color(0xFF22C55E)
                     FirmwareTier.V2_BAYS -> Color(0xFFA855F7)
                     FirmwareTier.V1 -> Color(0xFF38BDF8)
@@ -206,10 +207,10 @@ fun OpenDroboApp() {
             ) {
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
-                    status = DroboSession.demoStatus(FirmwareTier.V2_FULL)
+                    status = DroboSession.demoStatus(FirmwareTier.V3_HARDENED)
                     panel = status.panel
                     bannerMsg = "Demo: ${status.firmwareTier.label}"
-                }) { Text("Demo v2") }
+                }) { Text("Demo v3") }
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
                     status = DroboSession.demoStatus(FirmwareTier.STOCK)
@@ -583,7 +584,7 @@ private fun StatusSection(status: DroboStatus) {
                 )
             }
             Text(
-                "Features: Cmd51=${if (status.cmd51Unlocked) "✓" else "🔒"} | 5-Bay=${if (status.v2BaysUnlocked) "✓" else "🔒"} | Act⇌=${if (status.v2ActivityUnlocked) "✓" else "🔒"} | SSH=${if (status.sshOpen) "✓" else "🔒"}",
+                "Features: Cmd51=${if (status.cmd51Unlocked) "✓" else "🔒"} | 5-Bay=${if (status.v2BaysUnlocked) "✓" else "🔒"} | Act⇌=${if (status.v2ActivityUnlocked) "✓" else "🔒"} | v3=${if (status.v3Hardened) "✓" else "🔒"} | SSH=${if (status.sshOpen) "✓" else "🔒"}",
                 color = Color(0xFF93C5FD),
                 fontSize = 12.sp,
             )

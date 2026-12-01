@@ -38,7 +38,7 @@ High-resolution, sharp, well-lit photos (`1–3 MB` `.jpg`/`.webp` each, avoidin
    - **Intel Thunderbolt** controller IC + power/retimer ICs
    - **SPI Flash** (`SPANSION S25FL128` or equivalent) & **AT24C64 SEEPROM**
 3. **Power & Debug Headers:**
-   - **TI MSP430F1611 PMU** area + Spy-Bi-Wire / JTAG pads
+   - **PMU microcontroller IC** area + Spy-Bi-Wire / JTAG pads *(verify exact laser markings — `5D 4.2.3` firmware contains `Pmu_DVT_Firmware`/`MSP430_PANIC`, but exact physical PMU IC part number & 5N compatibility are unconfirmed until teardown!)*
    - **UART0 serial header** (`JP3` / `J3` equivalent) and any unpopulated jumper pads
    - **Internal eUSB DOM** connector & module label, plus the **internal rechargeable backup battery**
 4. **SATA Backplane & Front-Panel Board:**
