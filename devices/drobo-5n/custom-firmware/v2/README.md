@@ -3,10 +3,12 @@
 - **Firmware File:** [`custom_5n_421_v2_leds_ssh.tdf`](./custom_5n_421_v2_leds_ssh.tdf) (`53,589,509 bytes` — exact stock file size)
 - **Base Official Firmware:** Drobo 5N [`4.2.1-8.123.114095`](../../firmware/4.2.1/README.md) (`release.Drobo5N.4-2-1.tdf`, `build_tag = 0x007BBDAF`)
 - **SHA-256:** `ef223a73fe3a0c10eb621920d98154d57b3d6794e9484d044d6d6f4980f10ed3`
-- **Verification Status:** 🔬 **Offline Triple-Verified (Ready for First Live Flash Test!)**
-  - Builds directly on **live-hardware-verified [`v1`](../v1/README.md)** (exact same `TDIH` packer, `imageKey = 0x18812005`, and surgical 1-byte `CmdID 51` gate).
-  - Offline verification passed 3/3 checks: `tdf_pack.py verify` (all 4 segment CRCs + payload CRC + signature + header CRC), ARM32 disassembly of all 21 patched `ledTestCommandHandler` words via `tools/disasm_arm32.py`, and full 240-eraseblock JFFS2 CRC-32 scan (`hdr_crc`, `node_crc`, `data_crc`, `name_crc`) + byte-exact file readback of all 3 rootfs files + 3/3 Ulrich Drepper glibc SHA-512-crypt (`$6$`) reference vectors.
-  - **Pre-Flash Precaution:** Because `v2` is the **first custom build that also modifies `LXFS` (`rootfs.jffs2`) and `ledTestCommandHandler`**, always test **diskless (no irreplaceable data drives inserted)** with a verified backup of your removable eUSB DOM (`/bd0`) on hand! U-Boot (`UBSW`) and the TI MSP430 PMU are **never touched**.
+- **Verification Status:** ✅ **LIVE-HARDWARE VERIFIED!**
+  - Accepted by standard **Drobo Dashboard Manual Update**, flashed cleanly onto a physical **Drobo 5N** (`4.2.1-8.123.114095`), rebooted cleanly onto LAN, and live-verified across **all 3 features**:
+    1. **CmdID 51 + ALL 5 Drive-Bay Bi-Color LEDs (`ledtest bays`)** animated live across the full front panel (5 Bays + 10 Blue + Power + PWM) via `drobo5n_menu.py` and restored cleanly on `Ctrl+C`.
+    2. **Persistent Dropbear `v2018.76` Linux Admin SSH (TCP 22)** auto-started from our pure-Python JFFS2 append in `EB #239`, generated ECDSA host keys in `/var/dropbear/`, and logged into `root` (`Drobo5N:~ #`) with our glibc `$6$` SHA-512-crypt hash (`opendrobo`).
+    3. **Interactive VxWorks Console Bridge (`/usr/local/bin/vxsh`)** executed live CPU 0 `runesa.vxe` diagnostics (`showPMUState`, `showBattState`, `showPMUTemps`) directly from inside the SSH session!
+  - U-Boot (`UBSW`), TI MSP430 PMU, `VXI2`, and `LXKI` are **never touched** (`VXI2` & `LXKI` bit-for-bit identical to stock `4.2.1`). Always keep a verified backup of your removable eUSB DOM (`/bd0`) and test diskless first.
 
 ---
 

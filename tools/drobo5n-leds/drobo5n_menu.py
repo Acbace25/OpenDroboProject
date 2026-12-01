@@ -154,7 +154,7 @@ def _run_show(host: str, preset: str, status: dict[str, object]) -> None:
         print("  Flash Custom Firmware v1 or v2 via Drobo Dashboard Manual Update first!")
         return
     cycles = _ask_int("How many cycles? (0 = loop forever until Ctrl+C)", 3, 0, 9999)
-    speed = _ask_float("Speed multiplier (0.5 = chill, 1.0 = normal, 1.5 = fast)", 1.0, 0.25, 3.0)
+    speed = _ask_float("Speed multiplier (0.5 = chill, 1.0 = normal, 3.0 = fast, 5.0 = turbo)", 1.0, 0.25, 5.0)
     argv = [
         "show",
         preset,
@@ -167,6 +167,8 @@ def _run_show(host: str, preset: str, status: dict[str, object]) -> None:
         "--speed",
         str(speed),
     ]
+    if speed > 2.0:
+        argv.append("--allow-fast")
     if status.get("v2_bays"):
         argv.append("--bays-v2")
     print()
@@ -184,8 +186,11 @@ def _menu_pick_preset(host: str, status: dict[str, object], preview_only: bool =
     preset = _PRESET_LIST[choice - 1]
     if preview_only:
         cycles = _ask_int("Preview cycles (0 = forever until Ctrl+C)", 1, 0, 999)
-        speed = _ask_float("Speed multiplier", 1.0, 0.25, 3.0)
-        leds.main(["show", preset, "--preview", "--cycles", str(cycles), "--speed", str(speed)])
+        speed = _ask_float("Speed multiplier (0.5 = chill .. 5.0 = turbo)", 1.0, 0.25, 5.0)
+        argv = ["show", preset, "--preview", "--cycles", str(cycles), "--speed", str(speed)]
+        if speed > 2.0:
+            argv.append("--allow-fast")
+        leds.main(argv)
     else:
         _run_show(host, preset, status)
 
@@ -292,7 +297,8 @@ def _menu_open_ssh(host: str, status: dict[str, object]) -> None:
         return
 
     print("  Default v2 root password : opendrobo")
-    print("  Tip: Once logged into Linux root shell, type `vxsh` for an interactive VxWorks console!")
+    print("  Tip 1: Once logged in, type `vxsh` for an interactive VxWorks CPU 0 console!")
+    print("  Tip 2: Home (`~`) is `/mnt/DroboFS` (empty when diskless) — run `cd / && ls` to browse Linux!")
     print("  Launching SSH now (type `exit` in SSH to return to this menu)...\n")
     try:
         subprocess.run([ssh_bin, f"root@{host}"], check=False)

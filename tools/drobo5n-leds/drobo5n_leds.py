@@ -1664,7 +1664,11 @@ def _i2c_frame_shell_cmd(
     return " && ".join(parts)
 
 
-def build_esa_chunk_commands(frames: Sequence[LedFrame], base_delay_sec: float) -> list[tuple[list[str], float]]:
+def build_esa_chunk_commands(
+    frames: Sequence[LedFrame],
+    base_delay_sec: float,
+    allow_fast: bool = False,
+) -> list[tuple[list[str], float]]:
     """Translate `LedFrame` sequences into stock 5N `esa vxcmd` commands in 4-step hardware batches.
 
     Verified from `runesa.vxe` `ledSeqTestCommandHandler` (`0x00492698`):
@@ -1673,6 +1677,7 @@ def build_esa_chunk_commands(frames: Sequence[LedFrame], base_delay_sec: float) 
       - `ledseq power loop 1 <color0> <ms0> ... <color3> <ms3>` drives `bspSetPowerLED`!
       - `ledLevel <1..64>` updates master MSP430 PWM brightness!
     """
+    min_ms = 20 if allow_fast else 80
     batches: list[tuple[list[str], float]] = []
     for i in range(0, len(frames), 4):
         chunk = frames[i : i + 4]
@@ -1680,7 +1685,7 @@ def build_esa_chunk_commands(frames: Sequence[LedFrame], base_delay_sec: float) 
         pwr_args = ["ledseq", "power", "loop", "1"]
         chunk_sec = 0.0
         for fr in chunk:
-            ms = max(80, int(round(base_delay_sec * fr.delay_scale * 1000)))
+            ms = max(min_ms, int(round(base_delay_sec * fr.delay_scale * 1000)))
             chunk_sec += ms / 1000.0
             cap_args.extend([f"{fr.blue_mask:x}", str(ms)])
             pwr_args.extend([fr.power, str(ms)])
@@ -1743,8 +1748,10 @@ def _stream_frames_v2_net(
     delay: float,
     cycles: int,
     dry_run: bool,
+    allow_fast: bool = False,
 ) -> None:
     """Stream frame-synced 5-Bay + 10-Blue + Power + PWM updates over LAN TCP 5001 (v2 firmware)."""
+    min_frame_s = 0.02 if allow_fast else MIN_SAFE_DELAY_SEC
     last_bay_mask: int | None = None
     last_blue_mask: int | None = None
     last_power: str | None = None
@@ -1775,7 +1782,7 @@ def _stream_frames_v2_net(
                 if resp and "not found" in resp.lower():
                     print(f"WARNING from 5N on `{c}`: {extract_result_details(resp)[:200]}", file=sys.stderr)
             if not dry_run:
-                target_s = max(0.08, delay * fr.delay_scale)
+                target_s = max(min_frame_s, delay * fr.delay_scale)
                 rem = target_s - (time.monotonic() - t0)
                 if rem > 0:
                     time.sleep(rem)
@@ -1882,7 +1889,7 @@ def cmd_show(args: argparse.Namespace) -> int:
                         if not args.dry_run:
                             time.sleep(delay * fr.delay_scale)
             else:
-                batches = build_esa_chunk_commands(frames, delay)
+                batches = build_esa_chunk_commands(frames, delay, allow_fast=args.allow_fast)
                 while cycles == 0 or cycle_idx < cycles:
                     cycle_idx += 1
                     for cmds, dur in batches:
@@ -1922,9 +1929,9 @@ def cmd_show(args: argparse.Namespace) -> int:
 
             try:
                 if use_v2_bays:
-                    _stream_frames_v2_net(client, frames, delay, cycles, args.dry_run)
+                    _stream_frames_v2_net(client, frames, delay, cycles, args.dry_run, allow_fast=args.allow_fast)
                 else:
-                    batches = build_esa_chunk_commands(frames, delay)
+                    batches = build_esa_chunk_commands(frames, delay, allow_fast=args.allow_fast)
                     cycle_idx = 0
                     while cycles == 0 or cycle_idx < cycles:
                         cycle_idx += 1
