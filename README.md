@@ -9,6 +9,8 @@
 > This repository contains experimental reverse-engineered tools, hardware guides, and **custom firmware images (`.tdf`)** that flash directly to Drobo devices. **The repository author/owner and all contributors are NOT responsible or liable for anything that breaks** — including bricked devices, corrupted firmware or flash DOMs, hardware damage, security exposure, or data loss. Always work strictly on **read-only `.img` clones** of your drives, always back up your internal flash DOM before flashing custom firmware, and never run unlocked custom firmware on untrusted networks. Provided **"AS IS"** without warranty of any kind under **GNU GPL-3.0 (Sections 15–16)**.
 
 ---
+<img width="1903" height="933" alt="image" src="https://github.com/user-attachments/assets/a25e4770-6c2a-44ac-838d-d1999e1c5ee2" />
+
 
 ## About OpenDroboProject
 
