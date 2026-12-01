@@ -2,7 +2,7 @@
 
 **World-first open-source BeyondRAID reverse-engineering, hardware-free data recovery, and Drobo preservation project** — licensed under **GNU GPL-3.0**.
 
-> **Current Focus (`v1.1+` — Drobo 5N & Drobo 5D Verified):** Full 1–5 bay Drobo 5N (`ext4`) **AND** live mixed-size Drobo 5D (`500 GB + 1 TB + 2 TB`, `64 TiB` `NTFS` + `TI0Z-MA`) hardware-free recovery (CLI + built-in desktop GUI), unsigned `.tdf` repacking across 17 Drobo models (`imageKey = 0x18812005`), complete 5N LED/I²C/PMU hardware maps, and an open technical wiki ([`CHANGELOG.md`](CHANGELOG.md)).
+> **Current Release (`v1.2` — Drobo 5N, Drobo 5D, 17-Model Matrix, MSP430 Death Analysis & LED Light-Show Suite):** Full 1–5 bay Drobo 5N (`ext4`) **AND** live mixed-size Drobo 5D (`500 GB + 1 TB + 2 TB`, `64 TiB` `NTFS` + `TI0Z-MA`) hardware-free recovery (CLI + built-in Desktop GUI), complete 17-model hardware/firmware matrix (`imageKey = 0x18812005`), MSP430 PMU battery-death proof, 104-`<CmdID>` Dashboard & 52-DroboApp catalog, dedicated [`tools/drobo5n-leds/`](tools/drobo5n-leds/README.md) light-show & Lab-Mode `.tdf` controller, and unified [`tools/CLI-REFERENCE.md`](tools/CLI-REFERENCE.md) wiki ([`CHANGELOG.md`](CHANGELOG.md)).
 
 ---
 
@@ -23,7 +23,9 @@
 ## Documentation Starting Points (Project Wiki)
 
 - [**Master Documentation Index (`docs/INDEX.md`)**](docs/INDEX.md) — Complete wiki map of every technical spec, device hub, and recovery guide.
-- [**Data Recovery Guide**](docs/guides/data-recovery.md) & [**Complete CLI / Dumper Reference**](docs/guides/recovery-cli-reference.md) — Step-by-step cloning workflow, Desktop GUI launch (`python -m beyondraid.recovery gui`), and copy-pasteable 2–8 bay commands.
+- [**Data Recovery Guide**](docs/guides/data-recovery.md) & [**Complete Recovery CLI Reference**](docs/guides/recovery-cli-reference.md) — Step-by-step cloning workflow, Desktop GUI launch (`python -m beyondraid.recovery gui`), and copy-pasteable 2–8 bay commands.
+- [**All Tools CLI & Passthrough Wiki (`tools/CLI-REFERENCE.md`)**](tools/CLI-REFERENCE.md) & [**Drobo 5N LED Light-Show & Lab-Mode `.tdf` Wiki**](tools/drobo5n-leds/README.md) — Every flag, variable, and passthrough command across every script in the repo, plus the default `apeshit` 6-act 5N front-panel light show.
+- [**Complete 17-Model Hardware/OS Matrix**](devices/all-models-hardware-matrix.md) & [**MSP430 PMU Battery-Death Proof**](devices/drobo-5n/pmu-battery-and-death-analysis.md) — Every Drobo hardware model, DroboApps (52 apps) + Dashboard 104-`<CmdID>` catalog ([`droboapps-and-dashboard-catalog.md`](docs/protocols/droboapps-and-dashboard-catalog.md)), and the MSP430 Failsafe lockup root cause.
 - [**Compatibility & Validation Matrix**](docs/beyondraid/compatibility-matrix.md) — Exact hardware-verified status by Device Model × Firmware × Drive Count × Redundancy Mode.
 - [**BeyondRAID Algorithms, Data Structures & Complete Math**](docs/beyondraid/algorithms-and-math.md) — Full mathematical write-up: mixed-drive-size tier algebra, `TI0Z-MA` alignment, 7-byte `CATEntry`, all 30 zone layouts, Horizontal XOR, and Row-Diagonal Parity (`DRStripe4/5/6/8/10`).
 - [**Drobo & BeyondRAID Engineering FAQ**](docs/beyondraid/architecture-faq.md) — Deep dives on 5D vs. 5N performance, why 5D prompts to format, `Ctrl+Alt+Shift+R` Read-Only mode, `/bd0/FlashConfigData`, and lazy DDR relayouts.
@@ -103,7 +105,10 @@ open-drobo-project/
 │   ├── drobo-5d/                      # Drobo 5D ("Bumblebee") — Active & Verified (FW 3.2.2–4.2.3, 5N comparison, NTFS live-tested)
 │   └── drobo-pro/                     # DroboPro ("DRPR1-A", 8-Bay) — Hardware/FW baseline seeded, live tests queued
 │
-├── tools/                             # [SHARED RE TOOLS] Disk dumper, .tdf unpacker/packer, ELF symbol & ARM32 disassembler
+├── tools/                             # [SHARED RE TOOLS] Disk dumper, drobo5n-leds/, .tdf unpacker/packer, CLI-REFERENCE.md, ARM32 disasm
+│   ├── CLI-REFERENCE.md               # Unified CLI, flags, env vars & passthrough wiki for EVERY tool in the repo
+│   ├── drobo5n-leds/                  # Dedicated Drobo 5N LED light-show controller (default 'apeshit'), Lab-Mode .tdf builder & wiki
+│   └── decrypt-drobo-diags/           # Official Drobo Go diagnostic decryptor (credit: jasonobroin/decryptDroboDiags)
 ├── dashboard/                         # Open-source Drobo Dashboard replacement (Phase 5)
 │
 └── docs/                              # [PROJECT WIKI — SPECS, MATH, FAQ, GUIDES & LEGAL]

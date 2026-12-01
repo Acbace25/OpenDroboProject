@@ -54,15 +54,15 @@ To prove end-to-end `.tdf` repackaging and unlock full scriptable LED/diagnostic
   - Original prologue: `0d c0 a0 e1  70 d8 2d e9` (`mov r12, sp; push {r4, r5, r6, r11, r12, lr, pc}`)
   - Patched prologue : **`01 00 a0 e3  1e ff 2f e1`** (`mov r0, #1; bx lr`)
 
-Our tool **[`tools/drobo5n_leds.py`](../../tools/drobo5n_leds.py)** automatically verifies the original prologue bytes, applies the 8-byte patch to `RTPI`, recalculates all segment/payload/header CRC-32s + `imageKey = 0x18812005` signature via [`tools/tdf_pack.py`](../../tools/tdf_pack.py), and self-verifies the output `.tdf`:
+Our tool **[`tools/drobo5n-leds/drobo5n_leds.py`](../../tools/drobo5n-leds/README.md)** automatically verifies the original prologue bytes, applies the 8-byte patch to `RTPI`, recalculates all segment/payload/header CRC-32s + `imageKey = 0x18812005` signature via [`tools/tdf_pack.py`](../../tools/tdf_pack.py), and self-verifies the output `.tdf`:
 
 ```bash
-python tools/drobo5n_leds.py build-tdf \
+python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
     --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \
     --out custom_5n_431_labmode.tdf
 ```
 
-Once flashed via Drobo Dashboard's normal manual firmware update, `InLabMode() == 1` enables **`CmdID 51` (`eCmdRunESACommand`)** over TCP `5001` AND full **`esa vxcmd ...`** over SSH (see [`leds-and-i2c.md`](leds-and-i2c.md) Section 6 and [`docs/protocols/droboapps-and-dashboard-catalog.md`](../../docs/protocols/droboapps-and-dashboard-catalog.md))!
+Once flashed via Drobo Dashboard's normal manual firmware update (with your internal eUSB DOM backed up and no irreplaceable data disks inserted — see the full safety & rollback walkthrough in [`tools/drobo5n-leds/README.md`](../../tools/drobo5n-leds/README.md#5-building--safely-flashing-the-custom-lab-mode-tdf-firmware)), `InLabMode() == 1` enables **`CmdID 51` (`eCmdRunESACommand`)** over TCP `5001` AND full **`esa vxcmd ...`** over SSH (see [`leds-and-i2c.md`](leds-and-i2c.md) Section 6 and [`docs/protocols/droboapps-and-dashboard-catalog.md`](../../docs/protocols/droboapps-and-dashboard-catalog.md))!
 
 ---
 

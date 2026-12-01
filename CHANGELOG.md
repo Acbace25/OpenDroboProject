@@ -4,6 +4,30 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `v1.2` — Live Drobo 5D (`NTFS` + `TI0Z-MA`) Recovery & Desktop GUI, 17-Model Matrix, MSP430 Battery-Death Proof, Dashboard 104-`<CmdID>` Catalog & Dedicated Drobo 5N LED Show Suite
+
+### Highlights & New Capabilities
+1. **Live Mixed-Size Drobo 5D Recovery (`NTFS` + `TI0Z-MA`) & Zero-Dependency Desktop GUI (`beyondraid/recovery/`):**
+   - Built a native, read-only **`NTFS` filesystem reader** (`beyondraid/recovery/ntfs.py`) supporting Drobo's `64 TiB` thin LUNs (`4–128 KiB` clusters, `$ATTRIBUTE_LIST`, non-resident runs, sparse/compressed handling) and discovered/implemented **Drobo `TI0Z-MA` (+8-sector / `4 KiB` alignment) cluster-offset translation** on DAS (`0/34`) packs!
+   - **100% SHA-256 hardware-verified** on a live mixed-size **Drobo 5D (`4.2.3`)** pack (`500 GB + 1 TB + 2 TB`, `0/34` DAS, `126 × Mirrored` + `6 × HStripe3`, `64 TiB` `NTFS`) across **4/4 runs** (healthy + dropping each individual drive: `500 GB`, `1 TB`, and `2 TB` — `38/38` files, `3.88 GiB`, zero errors!).
+   - Added a built-in zero-dependency **`tkinter` Desktop Recovery GUI** (`python -m beyondraid.recovery gui` — `beyondraid/recovery/gui.py`) to load `.img` clones or dump folders, browse `ext4` and `NTFS` trees visually, toggle simulated failed drives, verify SHA-256 digests, and recover files/volumes straight to local disk.
+   - Archived all 6 official **Drobo 5D** firmware releases (`3.2.2`–`4.2.3`, `UBBB`/`UBWH` U-Boot binaries, unpacked `4.1.3`/`4.2.3` `vxWorks`, `29,564` symbols, and 9 release-note PDFs) plus full `5D vs 5N` hardware/firmware comparison ([`devices/drobo-5d/`](devices/drobo-5d/README.md)).
+
+2. **Dedicated Drobo 5N LED Light-Show Suite & Lab-Mode `.tdf` Patch Builder ([`tools/drobo5n-leds/`](tools/drobo5n-leds/README.md)):**
+   - Created dedicated subfolder **`tools/drobo5n-leds/`** with **`drobo5n_leds.py`** and a comprehensive hardware/software wiki (`tools/drobo5n-leds/README.md`).
+   - **Default `apeshit` 6-Act Light Show** (smooth `160 ms` non-epileptic cadence + `80 ms` guardrail + live ANSI/ASCII terminal `--preview` on any OS!) plus **14 built-in presets** (`apeshit`, `cylon`, `vu-meter`, `rainbow-wave`, `marquee`, `center-burst`, `cascade`, `breathe`, `traffic`, `disco`, `heartbeat`, `all-on`, `all-off`, `restore`) driving all 5 Drive Bay bi-color LEDs, all 10 Blue LEDs, Power LED, Activity LED, and MSP430 master PWM brightness!
+   - Disassembled `ledSeqTestCommandHandler` (`0x00492698`) and `LEDCtlList` (`0x013a25e0`) in `runesa.vxe`/`vxWorks`, proving that stock 5N `esa vxcmd ledseq capacity` accepts **arbitrary 10-bit hex bitmasks (`0`..`3ff`)** and `ledseq 1000` drives `bspSetDim` — enabling full animated shows on **both** Mainline Debian 13 (`--mode i2c`) **and** Stock Dual-OS 5N (`--mode esa` over SSH or `--mode net` over LAN TCP `5001` via Lab-Mode `CmdID 51`)!
+   - Verified end-to-end 8-byte `InLabMode` `.tdf` builder (`build-tdf`, only 7 changed payload bytes in `RTPI`, zero U-Boot/MSP430 changes, full `fwDUpgrade::validateImage` pure-`xcrc32` safety verification, and `wake-ssh` UDP `4999` helper).
+
+3. **MSP430 PMU Battery Logic & "Dead Drobo" Brick Proof ([`devices/drobo-5n/pmu-battery-and-death-analysis.md`](devices/drobo-5n/pmu-battery-and-death-analysis.md)):**
+   - Disassembled both `PMU_Full_v307a.srec` (MSP430 ISA — `App_v122` + `Failsafe_v3`) and `vxWorks` `4.2.1` (`140` `pmu*` symbols), proving **why dead Li-ion Drobos (`5N`, `5N2`, `5D`, `5D3`) exhibit the classic symptom** (dark front panel, constant fan, dim fast-blinking rear `P4.6` power LED): AC masks weak battery impedance until cutover, MSP430 `SVSCTL` brownout supervisor is never configured (`0x0000`), causing flash/Info-segment corruption and locking the PMU in `Failsafe_v3`'s `P4.6` fast-blink loop!
+
+4. **Complete 17-Model Hardware/OS Matrix, Dashboard 104-`<CmdID>` & 52-DroboApp Catalog, Cross-Chassis Migration & Unified Tools CLI Wiki:**
+   - Added [`devices/all-models-hardware-matrix.md`](devices/all-models-hardware-matrix.md) covering all **17/17 Drobo models** (`imageKey = 0x18812005` proven universal across ARMv7, PowerPC, and MIPS64, plus DroboShare `.tds` `DSIH` v1), [`docs/protocols/droboapps-and-dashboard-catalog.md`](docs/protocols/droboapps-and-dashboard-catalog.md) (52 DroboApps, all 104 TCP `5001` `<CmdID>` values, all 21 SCSI Mode Page `0x3A` subpages, all 29 `ESA_SYSOPID` operations, and `Ctrl+Alt+Shift+R` Read-Only wire proof), [`docs/beyondraid/algorithms-and-math.md`](docs/beyondraid/algorithms-and-math.md), [`docs/beyondraid/architecture-faq.md`](docs/beyondraid/architecture-faq.md), and [`docs/beyondraid/cross-chassis-and-migration.md`](docs/beyondraid/cross-chassis-and-migration.md).
+   - Added unified **[`tools/CLI-REFERENCE.md`](tools/CLI-REFERENCE.md)** documenting **every** script, subcommand, flag, environment variable, and passthrough command in the entire repository.
+
+---
+
 ## `v1.1` — Firmware Repacking (`.tdf`), Project "North Star" LED/I²C/PMU Hardware Map, Complete DOM Specs & Full CLI Reference
 
 ### Highlights & New Capabilities

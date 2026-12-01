@@ -170,27 +170,30 @@ Under stock mainline Linux (`george-debian-drobo-5n`), pressing the front power 
 
 ---
 
-## 6. Scripting Custom LEDs on Stock Dual-OS 5N & Mainline Debian 13 (`tools/drobo5n_leds.py`)
+## 6. Scripting Custom LEDs & Light Shows on Stock Dual-OS 5N & Mainline Debian 13 (`tools/drobo5n-leds/`)
 
-Disassembling `/sbin/nasd` (which is also symlinked to `/bin/esa` and `/sbin/esa`) and `runesa.vxe` revealed that **stock Drobo 5N firmware already contains a built-in LED sequencer engine (`tLedSeq`) and CLI commands** reachable from the Linux shell via `esa vxcmd` or over LAN TCP `5001` (`CmdID 51 = eCmdRunESACommand`, unlocked by our 8-byte Lab-Mode `.tdf` patch in [`custom-firmware-feasibility.md`](custom-firmware-feasibility.md)):
+Disassembling `/sbin/nasd` (which is also symlinked to `/bin/esa` and `/sbin/esa`), `runesa.vxe`, and `vxWorks` (`LEDCtlList` @ `0x013a25e0`) revealed that **stock Drobo 5N firmware already contains a built-in real-time LED sequencer engine (`tLedSeq`) and CLI commands** reachable from the Linux shell via `esa vxcmd` or over LAN TCP `5001` (`CmdID 51 = eCmdRunESACommand`, unlocked by our 8-byte Lab-Mode `.tdf` patch in [`custom-firmware-feasibility.md`](custom-firmware-feasibility.md)):
 
 | `runesa.vxe` CLI Command | Symbol & Address (`4.2.1`) | Exact Syntax & Capability |
 |---|---|---|
 | **`ledtest`** | `ledTestCommandHandler` (`0x00492d54`) | `ledtest <power\|sysfault\|bladefault> <off\|red\|green\|amber>` — direct LED override |
-| **`ledseq`** | `ledSeqTestCommandHandler` (`0x00492698`) | `ledseq <power\|capacity\|sysfault\|powerwait\|bladefault\|expfault\|fanfault> [stop \| default <color> \| loop <N> <color0> <ms0> ...]` — arbitrary multi-step timed animations! |
+| **`ledseq`** | `ledSeqTestCommandHandler` (`0x00492698`) | `ledseq <power\|capacity\|1000\|sysfault\|powerwait\|bladefault\|expfault\|fanfault> [stop \| default <color\|hex> \| loop <N> <val0> <ms0> ...]` — up to 4 timed steps per call; **`capacity` accepts arbitrary 10-bit hex masks (`0`..`3ff`)** directly via `bspSetCapLED`, and **`1000`** drives `bspSetDim`! |
 | **`ledLevel`** | `LEDLevelCommandHandler` (`0x000a2140`) | `ledLevel <1-64>` — master MSP430 PWM LED brightness dimming |
 | **`toggleNightMode`** | `toggleNightModeCommandHandler` (`0x001db854`) | Toggles Night Mode for slot & capacity LEDs (also `CmdID 76` over TCP `5001`!) |
 | **`showLED`** | `showLEDCommandHandler` (`0x00492f54`) | Dumps all live `LEDMan` states |
 
-Use our zero-dependency script **[`tools/drobo5n_leds.py`](../../tools/drobo5n_leds.py)** for both **Mainline Debian 13** (direct `i2c-0 0x21` + `i2c-1 0x20` presets: `cylon`, `fill`, `traffic`, `disco`), **Stock Dual-OS 5N** (`esa vxcmd ledseq` + UDP `4999` `wake-ssh` helper), and building the verified **Lab-Mode `.tdf`** patch:
+See the dedicated subfolder & full wiki **[`tools/drobo5n-leds/README.md`](../../tools/drobo5n-leds/README.md)** for **`drobo5n_leds.py`** — defaults to the 6-act **`apeshit`** light show (14 presets, live terminal `--preview`, smooth non-epileptic cadence), supports **Mainline Debian 13** (`--mode i2c` driving all 5 bays + 10 blue LEDs + Power/Activity GPIOs + MSP430 PWM), **Stock Dual-OS 5N** (`--mode esa` / `--mode net` over SSH or LAN TCP `5001` + UDP `4999` `wake-ssh`), and builds the verified **8-byte Lab-Mode `.tdf`** patch:
 
 ```bash
-# Preview a Knight-Rider/Cylon sweep on the 10 Blue LEDs (Mainline Debian 13):
-python tools/drobo5n_leds.py animate cylon --mode i2c --cycles 3 --dry-run
+# Preview the default 6-act "apeshit" light show live in your terminal (any OS!):
+python tools/drobo5n-leds/drobo5n_leds.py --preview --cycles 1
+
+# Run on Mainline Debian 13 (locally or remotely over SSH):
+python tools/drobo5n-leds/drobo5n_leds.py --mode i2c --ssh root@192.168.1.50 --force-i2c --cycles 2
 
 # Trigger stock 5N boot-time Dropbear SSH on UDP 4999 (no firmware mod required):
-python tools/drobo5n_leds.py wake-ssh --host 192.168.1.50
+python tools/drobo5n-leds/drobo5n_leds.py wake-ssh --host 192.168.1.50
 
-# Run a custom Power LED color sequence on stock 5N over SSH (`esa vxcmd`):
-python tools/drobo5n_leds.py esa-seq --led power --loops 5 --pattern green 300 amber 300 red 300 --dry-run
+# Run a custom 10-Blue-LED hex bitmask sequence on stock 5N (`esa vxcmd`):
+python tools/drobo5n-leds/drobo5n_leds.py esa-seq --led capacity --loops 5 --pattern 155 200 2aa 200 --dry-run
 ```

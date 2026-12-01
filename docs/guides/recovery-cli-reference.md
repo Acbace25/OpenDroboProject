@@ -138,26 +138,27 @@ python -m beyondraid.recovery dump-lun --offset 0x100000 --length 0x40000000 -o 
 
 ## 2. All Subcommands & Flags (`python -m beyondraid.recovery`)
 
-### Common Options (Accepted by Every Subcommand Except `scan`)
+### Common Options (Accepted by Every Subcommand Except `scan` and `gui`)
 
 | Flag | Type / Default | Purpose |
 |---|---|---|
 | `--drop-ld <N>` | `int` (repeatable) | Simulate a missing Logical Disk ID without removing its `.img` from the command line! Pass twice (`--drop-ld 1 --drop-ld 2`) to test 2-disk DDR recovery. |
 | `--lun <N>` | `int` (default: `0`) | Virtual LUN index to read (multi-LUN packs such as DroboPro / 5D can have LUN 0, 1, ...). |
-| `--partition <N>` | `int` (default: `0`) | GPT partition index for ext4 commands (`ls`, `extract`, `hash`). |
+| `--partition <N>` | `int` (default: auto) | GPT/MBR partition index for `ext4`/`NTFS` commands (`ls`, `extract`, `hash`). Defaults to auto-detecting the first `ext4` or `NTFS` partition (automatically skipping Windows MSR Part 0 on 5D/DAS packs!). |
 
 ### Subcommand Reference
 
 | Subcommand | Specific Flags | Description |
 |---|---|---|
-| **`scan <disks...>`** | *(none)* | Reads LBA 0 `DIS` + `RMMD` on every file and **groups unlabeled disks by `Pack UUID`**, showing `LD #`, `DATA HDD` vs `CACHE SSD`, stride/padding, CRCs, and expunge status. Safe even when disks from multiple packs or resets are mixed together. |
-| **`inspect <disks...>`** | *(common flags)* | Prints full pack summary: Model, Unit ID, `Pack UUID`, region geometry, ZoneTable sequence/source/CRC, active redundancy counts, per-disk CRC health, Zone 0 `InfoTabl` & `CATLooku` CRCs, virtual LUNs, GPT partitions, and ext4 volume label/UUID. |
+| **`gui [disks...]`** | Optional `[disks...]` to pre-load | Launches the built-in zero-dependency **Desktop Recovery GUI** (`tkinter`) — select `.img` files or a dump folder, view pack metadata, toggle simulated failed drives, browse `ext4` or `NTFS` directories, verify SHA-256 hashes, and extract files/volumes to local disk. |
+| **`scan <disks...>`** | *(none)* | Reads LBA 0 `DIS` + `RMMD` on every file and **groups unlabeled disks by `Pack UUID`**, showing `LD #`, `DATA HDD` vs `CACHE SSD`, layout family (`DAS`/`iSCSI`/`NAS`), stride/padding, CRCs, and expunge status. Safe even when disks from multiple packs or resets are mixed together. |
+| **`inspect <disks...>`** | *(common flags)* | Prints full pack summary: Model, Pack Layout (`0/34` DAS vs `2/18` NAS), Unit ID, `Pack UUID`, region geometry, ZoneTable sequence/source/CRC, active redundancy counts, per-disk CRC health, Zone 0 `InfoTabl` & `CATLooku` CRCs, virtual LUNs, GPT/MBR partitions, and `ext4`/`NTFS` volume summary (`TI0Z-MA` alignment aware). |
 | **`zones <disks...>`** | `--all` | Lists active BeyondRAID zones with redundancy mode, block size, flags, I/O count, and assigned disk LDs. Add `--all` to also print unallocated empty zone slots. |
 | **`eventlog <disks...>`** | `--limit <N>` *(default: `50`; `0` = all)* | Decodes Zone 0 `EventLog` binary records (`[UTC timestamp | msg_id] message`). |
-| **`ls <disks...>`** | `-p / --path <PATH>` *(default: `/`)*<br>`-r / --recursive` | Lists files, sizes, and permissions inside the ext4 partition directly — works natively on Windows, macOS, and Linux without FUSE or mounting. |
-| **`extract <disks...>`** | `--remote-path <PATH>` *(required)*<br>`-o / --output <DIR>` *(required)* | Strictly read-only streaming extraction of a single file or an entire directory tree out of ext4 onto local storage, preserving sparse holes and relative folder structure. |
-| **`hash <disks...>`** | `--remote-path <PATH>` *(required)* | Streams one file or an entire folder and prints SHA-256 digests + byte sizes — ideal for proving byte-for-byte integrity under `--drop-ld` degraded mode without writing anything to disk. |
-| **`dump-lun <disks...>`** | `--offset <BYTES>` *(default: `0`, accepts `0x...` hex)*<br>`--length <BYTES>` *(required, accepts `0x...` hex)*<br>`-o / --output <FILE>` *(required)* | Exports a raw virtual LUN byte range (thin unallocated clusters return zeros) for external tools (`7-Zip`, `SleuthKit`, Linux loop mount, NTFS/HFS+ recovery). |
+| **`ls <disks...>`** | `-p / --path <PATH>` *(default: `/`)*<br>`-r / --recursive` | Lists files, sizes, and permissions inside `ext4` or `NTFS` partitions directly — works natively on Windows, macOS, and Linux without FUSE or mounting. |
+| **`extract <disks...>`** | `--remote-path <PATH>` *(required)*<br>`-o / --output <DIR>` *(required)* | Strictly read-only streaming extraction of a single file or an entire directory tree out of `ext4` or `NTFS` onto local storage, preserving sparse holes and relative folder structure. |
+| **`hash <disks...>`** | `--remote-path <PATH>` *(required)* | Streams one file or an entire folder from `ext4` or `NTFS` and prints SHA-256 digests + byte sizes — ideal for proving byte-for-byte integrity under `--drop-ld` degraded mode without writing anything to disk. |
+| **`dump-lun <disks...>`** | `--offset <BYTES>` *(default: `0`, accepts `0x...` hex)*<br>`--length <BYTES>` *(required, accepts `0x...` hex)*<br>`-o / --output <FILE>` *(required)* | Exports a raw virtual LUN byte range (thin unallocated clusters return zeros) for external tools (`7-Zip`, `SleuthKit`, Linux loop mount, HFS+/APFS/exFAT recovery). |
 | **`verify-parity <disks...>`** | `--zone <N>` *(optional)*<br>`--samples <N>` *(default: `32`)* | Samples mirrors, horizontal `P` XOR (`HStripe*`), and full `P+Q` Row-Diagonal Parity (`DRStripe*`) across all active zones (or one specific `--zone`). Note: unwritten regions in lazily allocated tail/metadata zones normally show mismatches while fully written data zones pass 100%. |
 
 ---
@@ -201,6 +202,7 @@ python beyondraid/tests/verify_live_pack.py `
 
 ## 5. Related Documentation
 
+- [**Complete Tools CLI & Passthrough Wiki (`tools/CLI-REFERENCE.md`)**](../../tools/CLI-REFERENCE.md) — Every flag, variable, and passthrough command for ALL scripts in `tools/`
 - [**Data Recovery & Safe Disk Imaging Guide**](data-recovery.md) — Golden rules & step-by-step walkthrough
 - [**BeyondRAID Compatibility Matrix**](../beyondraid/compatibility-matrix.md) — Verified devices, firmware versions, drive counts & redundancy modes
 - [**BeyondRAID On-Disk Format (Verified Spec)**](../beyondraid/on-disk-format.md) — Complete binary format & RDP `P+Q` math

@@ -156,14 +156,19 @@ class TestTdfPack(unittest.TestCase):
         if tested == 0:
             self.skipTest("No official unpacked firmware files present locally")
 
-    def test_drobo5n_leds_encoding_and_labmode_tdf(self) -> None:
-        """Verify Drobo 5N LED encoders and 8-byte RTPI InLabMode custom .tdf patch builder."""
+    def test_drobo5n_leds_encoding_shows_and_labmode_tdf(self) -> None:
+        """Verify Drobo 5N LED encoders, all light-show presets (default 'apeshit'), and Lab-Mode .tdf patch."""
+        leds_dir = TOOLS_DIR / "drobo5n-leds"
+        if str(leds_dir) not in sys.path:
+            sys.path.insert(0, str(leds_dir))
         import drobo5n_leds
 
         # 50% blue capacity = logical LEDs 0..4 -> hw bits 0,4,1,5,2 = 0x37, port1 = 0x00
         self.assertEqual(drobo5n_leds.encode_blue_leds(0b0000011111), (0x37, 0x00))
         self.assertEqual(drobo5n_leds.encode_blue_leds(0x3FF), (0xFF, 0x03))
         self.assertEqual(drobo5n_leds.encode_blue_leds(0x000), (0x00, 0x00))
+        self.assertEqual(drobo5n_leds.parse_blue_spec("50%"), 0b0000011111)
+        self.assertEqual(drobo5n_leds.parse_blue_spec("0x155"), 0x155)
 
         # Bay LEDs active-LOW: all green = (0xAA, 0x02), all red = (0x55, 0x01), all amber = (0x00, 0x00)
         self.assertEqual(drobo5n_leds.encode_bay_leds(["green"] * 5), (0xAA, 0x02))
@@ -171,10 +176,38 @@ class TestTdfPack(unittest.TestCase):
         self.assertEqual(drobo5n_leds.encode_bay_leds(["amber"] * 5), (0x00, 0x00))
         self.assertEqual(drobo5n_leds.encode_bay_leds(["off"] * 5), (0xFF, 0x03))
 
-        # TCP 5001 TMCmd frame encoding (CmdID 26 = eCmdIdentify)
-        frame = drobo5n_leds.build_tmcmd_frame(26)
+        # MSP430 UART2 PWM dimming + stock esa ledLevel scaling
+        self.assertEqual(drobo5n_leds.encode_pmu_brightness(25), b"LT25\n")
+        self.assertEqual(drobo5n_leds.encode_pmu_brightness(5, immediate=True), b"LA05\n")
+        self.assertEqual(drobo5n_leds.pmu_to_esa_ledlevel(0), 1)
+        self.assertEqual(drobo5n_leds.pmu_to_esa_ledlevel(31), 64)
+
+        # TCP 5001 TMCmd frame encoding (verified <ESAID> + <Params> tags from DDService.exe)
+        frame = drobo5n_leds.build_tmcmd_frame(26, "<Params><IdentifyInterval>10</IdentifyInterval></Params>", esaid="DRB123")
         self.assertTrue(frame.startswith(b"DRINETTM\x0a\x01\x00\x00"))
-        self.assertIn(b"<TMCmd><CmdID>26</CmdID></TMCmd>\x00", frame)
+        self.assertIn(b"<TMCmd><CmdID>26</CmdID><ESAID>DRB123</ESAID>", frame)
+        self.assertTrue(frame.endswith(b"\x00"))
+        self.assertEqual(len(drobo5n_leds.build_discovery_packet()), 306)
+        self.assertEqual(len(drobo5n_leds.build_login_frame("DRB123")), 16 + 220)
+
+        # Verify ALL light-show presets build valid frames, render ASCII front-panel, and chunk for `esa`
+        apeshit_frames = drobo5n_leds.build_preset_frames("apeshit")
+        self.assertGreaterEqual(len(apeshit_frames), 50)
+        self.assertIn("Act 1/6", apeshit_frames[0].label)
+        self.assertIn("Act 6/6", apeshit_frames[-1].label)
+        for preset_name in drobo5n_leds.PRESET_DESCRIPTIONS:
+            with self.subTest(preset=preset_name):
+                frs = drobo5n_leds.build_preset_frames(preset_name)
+                self.assertGreater(len(frs), 0)
+                panel = drobo5n_leds.render_front_panel(frs[0], use_ansi=False)
+                self.assertIn("drobo", panel)
+                batches = drobo5n_leds.build_esa_chunk_commands(frs, 0.16)
+                self.assertGreater(len(batches), 0)
+                self.assertTrue(batches[0][0][0].startswith("ledseq capacity loop 1 "))
+
+        # Default CLI invocation (no subcommand) must route to `show apeshit` cleanly in dry-run mode
+        self.assertEqual(drobo5n_leds.main(["--cycles", "1", "--dry-run", "--mode", "esa"]), 0)
+        self.assertEqual(drobo5n_leds.main(["--cycles", "1", "--preview", "--dry-run", "--no-color"]), 0)
 
         # End-to-end Lab-Mode .tdf patch verification on official 4.2.1 & 4.3.1 if present locally
         for ver, expected_off in drobo5n_leds.KNOWN_INLABMODE_OFFSETS.items():
