@@ -55,7 +55,7 @@
     border-radius: 9px; padding: 8px 11px; font-size: 13px; outline: none;
   }
   .inp:focus { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(56,189,248,0.2); }
-  .inp-ip { width: 175px; font-family: var(--mono); }
+  .inp-ip { width: 215px; font-family: var(--mono); }
   .btn {
     border: 1px solid var(--border); background: var(--card2); color: var(--text);
     padding: 8px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
@@ -275,20 +275,22 @@
       <div class="brand-mark">OD</div>
       <div>
         <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v1.2</span></h1>
-        <small>Self-Hosted Drobo 5N Control Center • Zero Cloud • Direct UDP 5002 + TCP 5000/5001</small>
+        <small>Self-Hosted Drobo 5N (LAN) &amp; Drobo 5D / DAS (USB 3.0 / Thunderbolt) Control Center • Zero Cloud</small>
       </div>
       <span id="hdr-tier-pill" class="pill pill-stock">Not Connected</span>
     </div>
 
     <div class="conn-bar">
-      <input id="host-input" class="inp inp-ip" type="text" placeholder="192.168.0.112" value="192.168.0.112" aria-label="Drobo IP">
+      <input id="host-input" class="inp inp-ip" type="text" placeholder="5N IP or das://\\.\PhysicalDriveN" value="192.168.0.112" aria-label="Drobo IP or DAS Device">
       <button id="btn-connect" class="btn btn-primary" onclick="connectHost()">Connect</button>
-      <button id="btn-scan" class="btn" onclick="scanLan()" title="Scan local /24 subnet for Drobo NAS devices on TCP 5000">Scan LAN</button>
-      <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview how Stock vs v1 vs v2 firmware gating behaves">
+      <button id="btn-scan" class="btn" onclick="scanLan()" title="Scan local /24 subnet for Drobo NAS devices on TCP 5000">Scan LAN (5N)</button>
+      <button id="btn-scan-das" class="btn" onclick="scanDas()" title="Scan locally attached USB 3.0 / Thunderbolt Drobo DAS drives (5D, 5D3, Mini, 5C)">Scan USB/TB (5D/DAS)</button>
+      <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview NAS Stock/v1/v2 or Drobo 5D USB/TB DAS offline">
         <option value="">Demo Modes…</option>
-        <option value="demo">Demo: Custom v2 (Full 17-LED + SSH)</option>
-        <option value="demo-v1">Demo: Custom v1 (Blue/Power + PMU)</option>
-        <option value="demo-stock">Demo: Stock Official FW (Locked)</option>
+        <option value="demo">Demo: 5N Custom v2 (Full 17-LED + SSH)</option>
+        <option value="demo-v1">Demo: 5N Custom v1 (Blue/Power + PMU)</option>
+        <option value="demo-stock">Demo: 5N Stock Official FW (Locked)</option>
+        <option value="das://demo-5d">Demo: Drobo 5D (USB 3.0 / TB DAS)</option>
       </select>
       <select id="refresh-select" class="inp" onchange="setAutoRefresh(this.value)" title="Auto-refresh status interval">
         <option value="0">Auto: Off</option>
@@ -312,7 +314,7 @@
   <aside class="rail">
     <section class="card">
       <h2>
-        <span>Live Drobo 5N Panel</span>
+        <span id="panel-card-title">Live Drobo Panel</span>
         <span id="panel-mode-pill" class="pill pill-stock" style="font-size:10.5px;">Idle</span>
       </h2>
       <div class="drobo-chassis">
@@ -438,7 +440,7 @@
 
       <div class="two-col">
         <section class="card">
-          <h2><span>Network Configuration</span><span class="sub">CmdID 30 (Stock+)</span></h2>
+          <h2><span id="net-card-title">Network Configuration</span><span class="sub" id="net-card-sub">CmdID 30 (Stock+)</span></h2>
           <div class="tbl-wrap"><table><tbody id="net-tbody"><tr><td class="sub">—</td></tr></tbody></table></div>
         </section>
         <section class="card">
@@ -653,7 +655,7 @@
       </section>
 
       <section class="card">
-        <h2><span>Raw <code>&lt;TMCmd&gt;</code> Protocol Explorer (TCP 5001)</span><span class="pill pill-v2f">Stock+ (Cmd 0–103)</span></h2>
+        <h2><span>Raw <code>&lt;TMCmd&gt;</code> Protocol Explorer (NAS TCP 5001)</span><span class="pill pill-v2f">NAS Stock+ (Cmd 0–103)</span></h2>
         <div class="row-wrap" style="margin-bottom:8px;">
           <select id="tm-preset" class="inp" style="flex:1;" onchange="pickTmPreset(this.value)"></select>
           <input id="tm-id" class="inp" style="width:95px;font-family:var(--mono);" type="number" min="0" max="103" value="61" title="CmdID (0-103)">
@@ -661,6 +663,16 @@
         </div>
         <input id="tm-params" class="inp" style="width:100%;font-family:var(--mono);margin-bottom:8px;" type="text" placeholder="Optional inner XML, e.g. <Params><Network>Network</Network></Params>">
         <div id="tm-out" class="term" style="min-height:130px;color:#bae6fd;">Pick a preset or enter any CmdID (0–103) to inspect the raw Drobo XML reply.</div>
+      </section>
+
+      <section class="card">
+        <h2><span>Raw SCSI Mode Page <code>0x3A</code> Explorer (Drobo 5D / DAS)</span><span class="pill pill-v1">USB 3.0 / TB DAS</span></h2>
+        <div class="row-wrap" style="margin-bottom:8px;">
+          <select id="das-mp-preset" class="inp" style="flex:1;" onchange="pickDasMpPreset(this.value)"></select>
+          <input id="das-mp-id" class="inp" style="width:95px;font-family:var(--mono);" type="text" value="0x08" title="Subpage hex (e.g. 0x08)">
+          <button class="btn btn-primary" onclick="readDasModePage()">Read Mode Page 0x3A</button>
+        </div>
+        <div id="das-mp-out" class="term" style="min-height:130px;color:#bae6fd;">Connect to a local Drobo 5D / DAS (or Demo: Drobo 5D) and read any Mode Page 0x3A subpage as hex + ASCII.</div>
       </section>
     </div>
 
@@ -742,6 +754,7 @@ let STATE = {
   panel: { bays: ['off','off','off','off','off'], blue_mask: 0, power: 'green', activity: false, brightness: 25, label: 'Idle' },
   presets: [],
   tmcmds: [],
+  dasModepages: [],
   showActive: false,
   showPreset: '',
   vxHistory: [],
@@ -808,7 +821,7 @@ function switchTab(id) {
 function tierPillClass(tier) {
   if (tier === 'v2_full') return 'pill pill-v2f';
   if (tier === 'v2_bays') return 'pill pill-v2b';
-  if (tier === 'v1') return 'pill pill-v1';
+  if (tier === 'v1' || tier === 'das_stock') return 'pill pill-v1';
   return 'pill pill-stock';
 }
 
@@ -877,28 +890,40 @@ function applyFeatureGates(st) {
   STATE.features = f;
 
   // Header & Rail Firmware Tier badges
+  const isDas = st.transport === 'das' || fw.tier === 'das_stock';
   const hdrPill = document.getElementById('hdr-tier-pill');
   hdrPill.className = tierPillClass(fw.tier);
-  hdrPill.textContent = (fw.is_custom ? '✓ ' : '🔒 ') + fw.label;
+  hdrPill.textContent = (isDas ? '🔌 ' : (fw.is_custom ? '✓ ' : '🔒 ')) + fw.label;
 
   const shortBadge = document.getElementById('fw-short-badge');
   shortBadge.className = tierPillClass(fw.tier);
-  shortBadge.textContent = fw.tier.toUpperCase().replace('_', ' ');
+  shortBadge.textContent = isDas ? 'DAS SCSI' : fw.tier.toUpperCase().replace('_', ' ');
 
-  document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${fw.is_custom ? 'Custom Patched' : 'Stock Official'})`;
+  document.getElementById('panel-card-title').textContent = isDas ? 'Live Drobo 5D / DAS Panel' : 'Live Drobo 5N Panel';
+  document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${isDas ? 'Direct-Attached SCSI 0x3A' : (fw.is_custom ? 'Custom Patched' : 'Stock Official')})`;
   document.getElementById('fw-summary').textContent = fw.summary || '';
-  document.getElementById('fw-upgrade-cta').style.display = fw.tier === 'v2_full' ? 'none' : 'block';
+  // Never offer 5N custom firmware builder CTA when connected to a 5D DAS unit!
+  document.getElementById('fw-upgrade-cta').style.display = (isDas || fw.tier === 'v2_full') ? 'none' : 'block';
 
   // Feature checklist
-  const rows = [
-    ['Monitoring, Drives, Shares & Power', true, 'Stock+'],
-    ['10 Blue + Power + PWM Light Shows', Boolean(f.led_shows_basic), 'Needs v1+'],
-    ['All 5 Drive Bay LED Control', Boolean(f.led_bays), 'Needs v2'],
-    ['17th Activity LED (⇌ GPIO 26)', Boolean(f.led_activity), 'Needs v2 Full'],
-    ['Live Battery & PMU Telemetry', Boolean(f.pmu_telemetry), 'Needs v1+'],
-    ['VxWorks Console & Read-Only CLI', Boolean(f.vxworks_console), 'Needs v1+'],
-    ['Persistent Admin SSH (TCP 22)', Boolean(f.admin_ssh), 'Needs v2 SSH'],
-  ];
+  const rows = isDas
+    ? [
+        ['USB/TB Vitals, Bays & Capacity (0x3A)', true, 'DAS SCSI'],
+        ['Blink, Night, Dim, Clock & Power (0xEA)', true, 'DAS SCSI'],
+        ['User Event Log & Raw Mode Page 0x3A', true, 'DAS SCSI'],
+        ['17-LED Studio (5N LAN CmdID 51)', false, '5N Only'],
+        ['VxWorks LAN Console & PMU Telemetry', false, '5N v1/v2'],
+        ['SMB Shares, DroboApps & Admin SSH', false, 'NAS Only'],
+      ]
+    : [
+        ['Monitoring, Drives, Shares & Power', true, 'Stock+'],
+        ['10 Blue + Power + PWM Light Shows', Boolean(f.led_shows_basic), 'Needs v1+'],
+        ['All 5 Drive Bay LED Control', Boolean(f.led_bays), 'Needs v2'],
+        ['17th Activity LED (⇌ GPIO 26)', Boolean(f.led_activity), 'Needs v2 Full'],
+        ['Live Battery & PMU Telemetry', Boolean(f.pmu_telemetry), 'Needs v1+'],
+        ['VxWorks Console & Read-Only CLI', Boolean(f.vxworks_console), 'Needs v1+'],
+        ['Persistent Admin SSH (TCP 22)', Boolean(f.admin_ssh), 'Needs v2 SSH'],
+      ];
   document.getElementById('feat-checklist').innerHTML = rows.map(([name, ok, req]) =>
     `<div class="feat-row"><span>${esc(name)}</span><span class="${ok ? 'feat-ok' : 'feat-lock'}">${ok ? '✓ Unlocked' : '🔒 ' + req}</span></div>`
   ).join('');
@@ -1032,24 +1057,27 @@ function renderStatus(st) {
   renderSparkline('spark-batt', hist.battery_mv || [], '#22c55e', ' mV');
   renderSparkline('spark-cpu', hist.cpu_c || [], '#38bdf8', ' °C');
 
-  // Network table
+  // Network / DAS Transport table
+  const isDas = st.transport === 'das';
+  document.getElementById('net-card-title').textContent = isDas ? 'Direct-Attached SCSI Device' : 'Network Configuration';
+  document.getElementById('net-card-sub').textContent = isDas ? 'USB 3.0 / TB (Mode Page 0x3A)' : 'CmdID 30 (Stock+)';
   const net = st.network || {};
   const nEntries = Object.entries(net);
   document.getElementById('net-tbody').innerHTML = nEntries.length
     ? nEntries.map(([k, v]) => `<tr><td class="sub">${esc(k)}</td><td style="font-family:var(--mono);">${esc(v)}</td></tr>`).join('')
-    : '<tr><td class="sub">No network details returned.</td></tr>';
+    : '<tr><td class="sub">No details returned.</td></tr>';
 
   // Shares table
   const shares = st.shares || [];
   document.getElementById('shares-tbody').innerHTML = shares.length
     ? shares.map(sh => `<tr><td><strong>${esc(sh.name)}</strong></td><td>${esc(sh.protocol)}</td><td>${sh.timemachine ? '<span class="pill pill-v1" style="padding:2px 7px;font-size:10.5px;">Yes</span>' : 'No'}</td><td>${esc(sh.everyone)}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="sub">No shares reported (or diskless).</td></tr>';
+    : `<tr><td colspan="4" class="sub">${isDas ? 'NAS only — Drobo 5D / DAS exposes a direct host-mounted NTFS/HFS+/exFAT disk.' : 'No shares reported (or diskless).'}</td></tr>`;
 
   // DroboApps table
   const apps = st.apps || [];
   document.getElementById('apps-tbody').innerHTML = apps.length
     ? apps.map(a => `<tr><td><strong>${esc(a.name)}</strong></td><td style="font-family:var(--mono);">${esc(a.version || '—')}</td><td><span class="pill ${a.running ? 'pill-v2f' : 'pill-stock'}" style="padding:2px 7px;font-size:10.5px;">${a.running ? 'Running' : 'Stopped'}</span></td><td style="white-space:normal;">${esc(a.description || '')}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="sub">No DroboApps installed.</td></tr>';
+    : `<tr><td colspan="4" class="sub">${isDas ? 'NAS only — DroboApps run on 5N / 5N2 Linux side.' : 'No DroboApps installed.'}</td></tr>`;
 
   if (!STATE.showActive) renderPanel(st.panel);
 }
@@ -1060,18 +1088,54 @@ async function connectHost(overrideHost) {
   if (!h) return toast('Please enter a Drobo 5N IP address or pick a Demo mode.', 'err');
   inp.value = h;
   STATE.host = h;
-  if (!h.startsWith('demo')) localStorage.setItem('opendrobo_host', h);
-  toast(`Connecting to ${h} (UDP 5002 -> TCP 5000/5001 + firmware tier probe)...`);
+  if (!h.startsWith('demo') && !h.startsWith('das://demo')) localStorage.setItem('opendrobo_host', h);
+  const isDasTarget = h.toLowerCase().startsWith('das://') || h.startsWith('\\\\.\\') || h.startsWith('/dev/');
+  toast(isDasTarget
+    ? `Connecting to local DAS ${h} (SCSI INQUIRY + Mode Page 0x3A)...`
+    : `Connecting to ${h} (UDP 5002 -> TCP 5000/5001 + firmware tier probe)...`);
   document.getElementById('btn-connect').disabled = true;
   try {
     const st = await apiPost('/api/status', { host: h });
     renderStatus(st);
     const fw = st.firmware_info || {};
-    toast(`Connected to ${st.model} (${st.serial || h}) — Detected: ${fw.label}`, fw.is_custom ? 'ok' : 'locked');
+    toast(`Connected to ${st.model} (${st.serial || h}) — Detected: ${fw.label}`, (fw.is_custom || st.transport === 'das') ? 'ok' : 'locked');
   } catch (e) {
-    toast(`Connection failed: ${e.message}`, 'err');
+    toast(`Connection failed: ${e.message}`, e.locked ? 'locked' : 'err');
   } finally {
     document.getElementById('btn-connect').disabled = false;
+  }
+}
+
+async function scanDas() {
+  const btn = document.getElementById('btn-scan-das');
+  const bar = document.getElementById('discover-bar');
+  btn.disabled = true;
+  toast('Scanning locally attached USB 3.0 / Thunderbolt drives for Drobo DAS units (5D, 5D3, Mini, 5C)...');
+  try {
+    const res = await apiPost('/api/discover-das', {});
+    const devs = res.devices || [];
+    bar.style.display = 'flex';
+    if (!devs.length) {
+      bar.innerHTML = '<span>No local USB/Thunderbolt Drobo DAS found on this PC. Make sure it is powered on &amp; connected directly, or try <strong>Demo: Drobo 5D</strong>!</span>';
+      toast('Local DAS scan finished — 0 USB/Thunderbolt Drobo units found.', 'locked');
+    } else {
+      bar.innerHTML = '<strong>Local USB/TB Drobo DAS:</strong> ' + devs.map(d => {
+        const jsPath = d.path.replace(/\\/g, '\\\\');
+        const adm = d.needs_admin ? ' ⚠ Run as Admin' : '';
+        return `<button class="btn btn-sm btn-primary" onclick="connectHost('${esc(jsPath)}')">🔌 ${esc(d.model)} • ${esc(d.raw_path)} (${esc(d.firmware)})${adm}</button>`;
+      }).join('');
+      const anyAdmin = devs.some(d => d.needs_admin);
+      toast(
+        anyAdmin
+          ? `Found ${devs.length} local Drobo DAS unit(s)! Right-click launch_windows.bat -> 'Run as administrator' for live SCSI Mode Page 0x3A access.`
+          : `Found ${devs.length} local Drobo DAS unit(s)! Click to connect.`,
+        anyAdmin ? 'locked' : 'ok'
+      );
+    }
+  } catch (e) {
+    toast(`DAS scan error: ${e.message}`, 'err');
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1358,6 +1422,27 @@ async function sendRawTmCmd() {
   }
 }
 
+function pickDasMpPreset(idx) {
+  const item = STATE.dasModepages[Number(idx)];
+  if (!item) return;
+  document.getElementById('das-mp-id').value = item.hex;
+}
+async function readDasModePage() {
+  const rawVal = document.getElementById('das-mp-id').value.trim();
+  const sp = rawVal.toLowerCase().startsWith('0x') ? parseInt(rawVal, 16) : parseInt(rawVal, 10);
+  const out = document.getElementById('das-mp-out');
+  if (Number.isNaN(sp)) return toast('Enter a valid Mode Page 0x3A subpage (e.g. 0x08).', 'err');
+  out.textContent = `Reading SCSI MODE SENSE(10) Page 0x3A Subpage 0x${sp.toString(16).toUpperCase().padStart(2, '0')}...`;
+  try {
+    const res = await apiPost('/api/das/modepage', { host: STATE.host, subpage: sp });
+    out.textContent = `=== Mode Page 0x3A Subpage 0x${sp.toString(16).toUpperCase().padStart(2, '0')} (${res.length} bytes) ===\n${res.hex}`;
+    toast(`Read Mode Page 0x3A subpage 0x${sp.toString(16).toUpperCase().padStart(2, '0')} (${res.length} B)`, 'ok');
+  } catch (e) {
+    out.textContent = `[ERROR] ${e.message}`;
+    toast(e.message, e.locked ? 'locked' : 'err');
+  }
+}
+
 /* Firmware Inventory, Verifier & Builder */
 function toggleBuildFields() {
   const isV2 = document.getElementById('bld-var').value === 'v2';
@@ -1417,6 +1502,7 @@ async function loadInfo() {
     const info = await r.json();
     STATE.presets = info.presets || [];
     STATE.tmcmds = info.common_tmcmds || [];
+    STATE.dasModepages = info.das_modepages || [];
 
     // Presets grid
     const pg = document.getElementById('preset-grid');
@@ -1433,11 +1519,18 @@ async function loadInfo() {
       `<option value="${i}">CmdID ${c.id} — ${esc(c.name)} ${c.stock ? '(Stock+)' : '(v1/v2 only)'}</option>`
     ).join('');
 
+    // Raw DAS Mode Page 0x3A dropdown
+    const mpSel = document.getElementById('das-mp-preset');
+    mpSel.innerHTML = STATE.dasModepages.map((m, i) =>
+      `<option value="${i}">${esc(m.hex)} — ${esc(m.name)} (${esc(m.desc)})</option>`
+    ).join('');
+
     // Local firmwares table
-    const fws = info.firmwares || { stock: [], custom: [] };
+    const fws = info.firmwares || { stock: [], custom: [], das_stock: [] };
     const rows = [
-      ...fws.stock.map(x => ({ kind: 'Stock Official', ...x })),
-      ...fws.custom.map(x => ({ kind: 'OpenDrobo Custom', ...x })),
+      ...(fws.stock || []).map(x => ({ kind: '5N Stock Official', ...x })),
+      ...(fws.das_stock || []).map(x => ({ kind: '5D Stock (Verify)', ...x })),
+      ...(fws.custom || []).map(x => ({ kind: 'OpenDrobo Custom', ...x })),
     ];
     document.getElementById('fw-tbody').innerHTML = rows.length
       ? rows.map(f => `<tr>

@@ -376,7 +376,8 @@ class TestTdfPack(unittest.TestCase):
         html_body = (w.STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn("OpenDrobo Web Dashboard", html_body)
         self.assertIn("LAUNCH APESHIT SHOW", html_body)
-        self.assertIn("Demo: Stock Official FW", html_body)
+        self.assertIn("Demo: 5N Stock Official FW", html_body)
+        self.assertIn("Demo: Drobo 5D", html_body)
         self.assertIn("Build &amp; Verify Custom .tdf", html_body)
         self.assertNotIn('<option value="4.3.1">', html_body)
 
@@ -498,6 +499,75 @@ class TestTdfPack(unittest.TestCase):
             c_ver, r_ver = w._handle_api_post("/api/firmware/verify", {"rel_path": fws["custom"][0]["rel_path"]})
             self.assertEqual(c_ver, 200)
             self.assertTrue(r_ver["ok"])
+
+        # 6. Drobo 5D / DAS SCSI Mode Page 0x3A parsers & REST API endpoints
+        import drobo_das as das
+
+        self.assertTrue(das.is_das_target("das://\\\\.\\PhysicalDrive3"))
+        self.assertTrue(das.is_das_target("\\\\.\\PhysicalDrive2"))
+        self.assertTrue(das.is_das_target("/dev/sg2"))
+        self.assertTrue(das.is_das_target("das://demo-5d"))
+        self.assertFalse(das.is_das_target("192.168.0.112"))
+
+        # Synthetic MODE SENSE (10) replies matching disassembled runesa.vxe byte offsets!
+        mp02 = bytes(8) + struct.pack(">BBHQQQQ", 0x7A, 0x02, 32, 1_360_000_000_000, 640_000_000_000, 2_000_000_000_000, 0)
+        cap = das.parse_capacity_02(das.extract_mode_page_3a(mp02, 0x02))
+        self.assertEqual(cap["total"], 2_000_000_000_000)
+        self.assertEqual(cap["used"], 640_000_000_000)
+
+        # Subpage 0x03 (72-byte slot records: rec_len=0x0046, slot_num, phys_cap, managed_cap, status, make[32], fw[16])
+        rec0 = struct.pack(">HBQQB", 0x46, 0, 500_107_862_016, 500_107_862_016, 0x03) + b"Hitachi HDS721050".ljust(32, b"\x00") + b"JP2OA3MA".ljust(16, b"\x00") + bytes(4)
+        rec1 = struct.pack(">HBQQB", 0x46, 1, 0, 0, 0x80) + bytes(52)
+        mp03_body = bytes([0x7A, 0x03]) + struct.pack(">H", 1 + len(rec0) + len(rec1)) + bytes([2]) + rec0 + rec1
+        slots_das, leds_das = das.parse_slots_03(das.extract_mode_page_3a(bytes(8) + mp03_body, 0x03))
+        self.assertEqual(len(slots_das), 2)
+        self.assertEqual(slots_das[0]["health"], "Good")
+        self.assertEqual(slots_das[0]["make"], "Hitachi HDS721050")
+        self.assertEqual(slots_das[1]["health"], "empty")
+        self.assertEqual(leds_das[:2], ["green", "off"])
+
+        mp05 = bytes([0x7A, 0x05, 0x00, 38]) + struct.pack(">Ih", 1796120000, 0) + b"MyDrobo5D".ljust(32, b"\x00")
+        st05 = das.parse_settings_05(mp05)
+        self.assertEqual(st05["name"], "MyDrobo5D")
+
+        mp08 = bytearray(0xC4)
+        mp08[0:4] = struct.pack(">BBH", 0x7A, 0x08, 0xC0)
+        mp08[0x0A:0x2A] = b"May 14 2019".ljust(32, b"\x00")
+        mp08[0x2A:0x3A] = b"ArmMarvell".ljust(16, b" ")
+        mp08[0x3A:0x4E] = b"4.2.3 [8.124.115726]"
+        fw08 = das.parse_firmware_08(bytes(mp08))
+        self.assertEqual(fw08["version"], "4.2.3 [8.124.115726]")
+        self.assertEqual(fw08["arch"], "ArmMarvell")
+
+        mp09 = struct.pack(">BBHIII", 0x7A, 0x09, 12, 0x00000000, 0, 0)
+        self.assertEqual(das.parse_status_09(mp09)["health"], "Good")
+
+        mp33 = struct.pack(">BBHIII", 0x7A, 0x33, 12, 0, 86400 + 3600, 33)
+        s33 = das.parse_sys_status_33(mp33)
+        self.assertEqual((s33["uptime_s"], s33["temperature_c"]), (90000, 33))
+
+        # Web API end-to-end with `das://demo-5d` (status, Mode Page 0x3A explorer, stock DAS actions, NAS-only blocking)
+        c_5d, st_5d = w._handle_api_post("/api/status", {"host": "das://demo-5d"})
+        self.assertEqual(c_5d, 200)
+        self.assertEqual(st_5d["transport"], "das")
+        self.assertEqual(st_5d["firmware_info"]["tier"], "das_stock")
+
+        c_mp, r_mp = w._handle_api_post("/api/das/modepage", {"host": "das://demo-5d", "subpage": 0x08})
+        self.assertEqual(c_mp, 200)
+        self.assertIn("7a 08", r_mp["hex"])
+
+        c_ev, r_ev = w._handle_api_post("/api/tmcmd", {"host": "das://demo-5d", "cmd_id": 91})
+        self.assertEqual(c_ev, 200)
+        self.assertIn("Drobo 5D", r_ev["raw"])
+
+        for act in ("identify", "night_mode", "stock_dim", "sync_time", "standby"):
+            c_da, r_da = w._handle_api_post("/api/action", {"host": "das://demo-5d", "action": act, "value": 10})
+            self.assertEqual(c_da, 200)
+            self.assertTrue(r_da["ok"])
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/show/start", {"host": "das://demo-5d", "preset": "apeshit"})
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/action", {"host": "das://demo-5d", "action": "wake_ssh"})
 
 
 if __name__ == "__main__":

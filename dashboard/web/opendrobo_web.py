@@ -52,11 +52,12 @@ _TOOLS_DIR = _REPO_ROOT / "tools"
 _LEDS_DIR = _TOOLS_DIR / "drobo5n-leds"
 _TSAK_DIR = _DASH_DIR / "reference" / "tsak"
 
-for _p in (str(_TOOLS_DIR), str(_LEDS_DIR), str(_TSAK_DIR)):
+for _p in (str(_WEB_DIR), str(_TOOLS_DIR), str(_LEDS_DIR), str(_TSAK_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import drobo5n_leds as leds  # noqa: E402
+import drobo_das  # noqa: E402
 import drobo_vitals as vitals  # noqa: E402
 import tdf_pack  # noqa: E402
 
@@ -269,6 +270,7 @@ def make_demo_status(mode: str = "demo") -> dict[str, Any]:
     return {
         "ok": True,
         "demo": True,
+        "transport": "nas",
         "host": m,
         "model": model,
         "name": "OpenDrobo-Lab",
@@ -333,6 +335,8 @@ def _cache_caps(host: str, caps: dict[str, bool]) -> None:
 
 def _get_caps_for_host(host: str) -> dict[str, bool]:
     key = host.strip().lower()
+    if drobo_das.is_das_target(host):
+        return {"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False, "das_scsi": True}
     if key.startswith("demo"):
         return make_demo_status(key)["capabilities"]
     with _HOST_CAPS_LOCK:
@@ -344,10 +348,14 @@ def _get_caps_for_host(host: str) -> dict[str, bool]:
 
 
 def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
-    """Query a real Drobo 5N over UDP 5002 + TCP 5000 + TCP 5001 (+ v1/v2 CmdID 51 & SSH)."""
+    """Query a real Drobo 5N (LAN) OR Drobo 5D / DAS (local USB 3.0 / Thunderbolt SCSI)."""
     host = host.strip()
     if not host:
-        raise ValueError("Please enter a Drobo 5N IP address (or pick a Demo mode).")
+        raise ValueError("Please enter a Drobo 5N IP address, a DAS path (das://\\\\.\\PhysicalDriveN), or pick a Demo mode.")
+    if drobo_das.is_das_target(host):
+        st = drobo_das.fetch_das_status(host)
+        _cache_caps(host, st["capabilities"])
+        return st
     if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2"):
         demo = make_demo_status(host)
         _cache_caps(host, demo["capabilities"])
@@ -499,6 +507,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
     return {
         "ok": True,
         "demo": False,
+        "transport": "nas",
         "host": host,
         "model": update.get("model") or "Drobo 5N",
         "name": update.get("name") or "Drobo",
@@ -598,7 +607,11 @@ def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
     if BUILDS_DIR.is_dir():
         for p in sorted(BUILDS_DIR.glob("*.tdf")):
             customs.append({"name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
-    return {"stock": stocks, "custom": customs}
+    das_stocks: list[dict[str, Any]] = []
+    fw_5d = _REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "release.Drobo5D.4-2-3.tdf"
+    if fw_5d.is_file():
+        das_stocks.append({"version": "4.2.3", "model": "Drobo 5D", "name": fw_5d.name, "rel_path": str(fw_5d.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": fw_5d.stat().st_size})
+    return {"stock": stocks, "custom": customs, "das_stock": das_stocks}
 
 
 def verify_local_tdf(rel_path: str) -> dict[str, Any]:
@@ -813,7 +826,8 @@ SHOW_CTRL = ShowController()
 
 def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     host = str(data.get("host", "")).strip()
-    is_demo = host.lower().startswith("demo")
+    is_das = drobo_das.is_das_target(host)
+    is_demo = host.lower().startswith("demo") or (is_das and drobo_das.normalize_das_path(host) == "demo-5d")
 
     if path == "/api/status":
         status = fetch_full_status(host)
@@ -825,6 +839,23 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         subnet_hint = str(data.get("subnet_hint", "")).strip()
         devices = scan_lan_for_drobos(subnet_hint=subnet_hint)
         return 200, {"ok": True, "devices": devices}
+
+    if path == "/api/discover-das":
+        devices = drobo_das.scan_local_das_drobos()
+        return 200, {"ok": True, "devices": devices}
+
+    if path == "/api/das/modepage":
+        if not is_das:
+            raise ValueError("Raw SCSI Mode Page 0x3A Explorer is for USB/Thunderbolt DAS devices (e.g. Drobo 5D).")
+        sp = int(data.get("subpage", 0x08))
+        if not (0 <= sp <= 0xFF):
+            raise ValueError("Subpage must be between 0x00 and 0xFF.")
+        if is_demo:
+            demo_raw = bytes([0x7A, sp, 0x00, 0x20]) + f"Drobo 5D Demo Mode Page 0x3A subpage 0x{sp:02X}".encode("ascii")[:32].ljust(32, b"\x00")
+            return 200, {"ok": True, "subpage": sp, "length": len(demo_raw), "hex": drobo_das.format_hex_dump(demo_raw)}
+        with drobo_das.DroboDasClient(host) as cli:
+            raw_mp = cli.mode_sense_3a(sp, alloc_len=1024)
+            return 200, {"ok": True, "subpage": sp, "length": len(raw_mp), "hex": drobo_das.format_hex_dump(raw_mp)}
 
     if path == "/api/show/start":
         preset = str(data.get("preset", "apeshit")).strip().lower()
@@ -874,6 +905,41 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         action = str(data.get("action", "")).strip().lower()
         val = data.get("value")
         caps = _get_caps_for_host(host or "demo")
+
+        if is_das:
+            if action in ("readonly_on", "readonly_off", "wake_ssh"):
+                raise PermissionError(
+                    f"Action '{action}' is NAS-only (on Drobo 5D DAS, use Drobo Dashboard Ctrl+Alt+Shift+R for Read-Only mode)."
+                )
+            if is_demo:
+                return 200, {"ok": True, "message": f"[Demo 5D DAS] Executed SCSI 0xEA / ModeSelect action '{action}' (value={val})."}
+            with drobo_das.DroboDasClient(host) as cli:
+                if action == "identify":
+                    sec = max(1, min(120, int(val or 10)))
+                    cli.identify(sec)
+                    return 200, {"ok": True, "message": f"Blinking Drobo 5D / DAS Identify LEDs for {sec}s (SCSI 0xEA SysOp 0x06)."}
+                if action == "night_mode":
+                    cli.toggle_night_mode()
+                    return 200, {"ok": True, "message": "Toggled Drobo 5D / DAS Night Mode (SCSI 0xEA SysOp 0x08)."}
+                if action in ("stock_dim", "dim"):
+                    pct = max(0, min(100, int(val or 100))) if action == "stock_dim" else max(0, min(100, round((int(val or 50) / 64.0) * 100)))
+                    lvl = cli.set_dimming(pct)
+                    return 200, {"ok": True, "message": f"Set Drobo 5D / DAS LED Dimming to {pct}% (level {lvl}/60, SCSI 0xEA SysOp 0x18)."}
+                if action == "sync_time":
+                    ts = cli.sync_time()
+                    return 200, {"ok": True, "message": f"Synced Drobo 5D / DAS clock to PC epoch {ts} (SCSI MODE SELECT Subpage 0x05)."}
+                if action == "standby":
+                    cli.standby()
+                    return 200, {"ok": True, "message": "Sent Standby / Spin-Down to Drobo 5D / DAS (SCSI 0xEA SysOp 0x0D)."}
+                if action == "reboot":
+                    cli.reboot()
+                    return 200, {"ok": True, "message": "Sent Safe Restart to Drobo 5D / DAS (SCSI 0xEA SysOp 0x03)!"}
+                if action == "shutdown":
+                    cli.shutdown()
+                    return 200, {"ok": True, "message": "Sent Safe Shutdown to Drobo 5D / DAS (SCSI 0xEA SysOp 0x17)!"}
+                if action == "restore":
+                    return 200, {"ok": True, "message": "Drobo DAS LEDs are managed natively by BeyondRAID."}
+            raise ValueError(f"Unsupported DAS action: {action!r}")
 
         if action == "wake_ssh":
             if is_demo:
@@ -968,6 +1034,19 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         params_xml = str(data.get("params_xml", "")).strip()
         if not (0 <= cmd_id <= 103):
             raise ValueError("CmdID must be between 0 and 103.")
+        if is_das:
+            if cmd_id == 91:
+                if is_demo:
+                    return 200, {"ok": True, "cmd_id": 91, "raw": "[Demo 5D DAS — SCSI 0xEA SysOp 0x22 User Event Log]\n[2026-12-01 10:02:14] INFO: Drobo 5D mounted over USB 3.0 (FW 4.2.3)\n[2026-12-01 10:02:22] INFO: 3 drives healthy (2.0 TB protected, layout 0/34)"}
+                with drobo_das.DroboDasClient(host) as cli:
+                    return 200, {"ok": True, "cmd_id": 91, "raw": cli.get_user_event_log()}
+            if cmd_id == 32:
+                if is_demo:
+                    return 200, {"ok": True, "cmd_id": 32, "raw": "Drobo 5D (Demo) — Mode Page 0x3A Subpage 0x08:\nVersion: 4.2.3 [8.124.115726]\nArch: ArmMarvell (Monolithic VxWorks 6.8 + ROMFS)"}
+                with drobo_das.DroboDasClient(host) as cli:
+                    fw = drobo_das.parse_firmware_08(cli.mode_sense_3a(0x08, alloc_len=512))
+                    return 200, {"ok": True, "cmd_id": 32, "raw": json.dumps(fw, indent=2)}
+            raise ValueError("XML <TMCmd> is for LAN NAS models (5N/5N2). On Drobo 5D / DAS, use the Raw SCSI Mode Page 0x3A Explorer in Console & Explorer!")
         if cmd_id == 51 and not _get_caps_for_host(host or "demo").get("cmd51"):
             raise PermissionError("CmdID 51 is blocked by Stock Official Firmware (requires OpenDrobo Custom FW v1 or v2).")
         if is_demo:
@@ -1039,6 +1118,7 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
                         for name, desc in leds.PRESET_DESCRIPTIONS.items()
                     ],
                     "common_tmcmds": COMMON_TMCMDS,
+                    "das_modepages": drobo_das.COMMON_DAS_MODEPAGES,
                     "firmwares": list_local_firmwares(),
                     "show": SHOW_CTRL.state_dict(),
                 },

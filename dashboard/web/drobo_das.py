@@ -1,0 +1,902 @@
+#!/usr/bin/env python3
+"""Zero-dependency Direct-Attached Storage (DAS) SCSI client for Drobo 5D / 5D3 / Mini / 5C / Gen2 / Gen3 / S.
+
+Uses native OS SCSI pass-through with Python 3 stdlib only (no pip packages, no Drobo Dashboard):
+  - Windows : `IOCTL_SCSI_PASS_THROUGH_DIRECT` (0x4D014) + non-admin `IOCTL_STORAGE_QUERY_PROPERTY` (0x2D1400)
+  - Linux   : `SG_IO` (0x2285) on `/dev/sg*` or `/dev/sd*`
+
+All SCSI opcodes, Mode Page `0x3A` (`0x7A`) subpage field offsets, and `0xEA` `ESA_SYSOPID` values are
+byte-verified directly against disassembled `HAManager::modeSense`, `HAManager::vendorUnique`, and
+`HAManager::systemOperation` in `runesa.vxe` (see `docs/protocols/droboapps-and-dashboard-catalog.md`).
+
+Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import platform
+import struct
+import time
+from pathlib import Path
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Byte-Verified Drobo SCSI Constants (`runesa.vxe` HAManager)
+# ---------------------------------------------------------------------------
+
+SCSI_OP_INQUIRY = 0x12
+SCSI_OP_MODE_SELECT_10 = 0x55
+SCSI_OP_MODE_SENSE_10 = 0x5A
+SCSI_OP_DROBO_VU = 0xEA  # CDB[1]=0x10 (systemOperation), CDB[3]=ESA_SYSOPID
+
+DROBO_MODE_PAGE = 0x3A
+DROBO_MODE_PAGE_SPF = 0x7A  # 0x3A | 0x40 (SubPage Format bit)
+
+# Verified `ESA_SYSOPID` numbers from `HAManager::systemOperation` jump table (`0x00121ed4`)
+SYSOP_SHUTDOWN = 0x01
+SYSOP_RESTART = 0x03
+SYSOP_IDENTIFY = 0x06
+SYSOP_SET_CAPACITY_LEDS = 0x08  # Bit 0x20 toggles Night Mode (`processSpecialPurposeBits`)
+SYSOP_SET_FLASHCONFIG = 0x09
+SYSOP_RUN_ESA_COMMAND = 0x0A
+SYSOP_STANDBY = 0x0D
+SYSOP_POWER_OFF = 0x17
+SYSOP_SET_DIM_LEVEL = 0x18      # 2-byte payload: `struct.pack(">H", level_0_to_60)`
+SYSOP_GET_DIM_LEVEL = 0x21
+SYSOP_USER_EVENT_LOG = 0x22
+
+# Verified Mode Page 0x3A subpages for Raw DAS Explorer
+COMMON_DAS_MODEPAGES: list[dict[str, Any]] = [
+    {"subpage": 0x01, "hex": "0x01", "name": "ESAConfigurationInfo", "desc": "Max drive bays, max LUNs & max LUN size"},
+    {"subpage": 0x02, "hex": "0x02", "name": "ESACapacityInfo", "desc": "Protected free, used, total & unallocated bytes"},
+    {"subpage": 0x03, "hex": "0x03", "name": "ESASlotInfo", "desc": "Per-bay physical capacity, LED/health state & drive model"},
+    {"subpage": 0x04, "hex": "0x04", "name": "ESALUNInfo", "desc": "Thin-provisioned SCSI LUN list & capacities"},
+    {"subpage": 0x05, "hex": "0x05", "name": "ESASystemSettings", "desc": "Drobo clock epoch, GMT offset & device name"},
+    {"subpage": 0x06, "hex": "0x06", "name": "ESAProtocolVersion", "desc": "ESA management protocol revision"},
+    {"subpage": 0x08, "hex": "0x08", "name": "ESAFirmwareInfo", "desc": "Firmware version string, build date, arch & feature mask"},
+    {"subpage": 0x09, "hex": "0x09", "name": "ESAStatusInfo", "desc": "Overall health status flags & relayout block count"},
+    {"subpage": 0x11, "hex": "0x11", "name": "ESADiskPackInfo", "desc": "BeyondRAID disk pack metadata & redundancy status"},
+    {"subpage": 0x30, "hex": "0x30", "name": "ESAOptions", "desc": "Dual-Disk Redundancy & spindown option flags"},
+    {"subpage": 0x31, "hex": "0x31", "name": "ESAOptions2", "desc": "Extended options (mSATA cache / LED settings)"},
+    {"subpage": 0x33, "hex": "0x33", "name": "ESASysStatus", "desc": "Live chassis uptime (seconds) & backplane temperature (°C)"},
+    {"subpage": 0x35, "hex": "0x35", "name": "ESASlotInfo2", "desc": "Extended per-bay slot & mSATA accelerator details"},
+    {"subpage": 0x3A, "hex": "0x3A", "name": "ESABatteryInfo", "desc": "Internal Li-Ion backup battery status"},
+]
+
+DROBO_VENDOR_MARKERS = ("DROBO", "TRUSTED", "DATAROB")
+
+
+def is_das_target(host_or_path: str) -> bool:
+    """Return True if a Dashboard target string refers to a local USB/Thunderbolt DAS Drobo."""
+    s = host_or_path.strip()
+    low = s.lower()
+    return (
+        low.startswith("das://")
+        or low in ("demo-5d", "demo-das")
+        or s.startswith("\\\\.\\")
+        or s.startswith("/dev/sg")
+        or s.startswith("/dev/sd")
+    )
+
+
+def normalize_das_path(host_or_path: str) -> str:
+    """Strip optional `das://` scheme prefix and return raw device path or `'demo-5d'`."""
+    s = host_or_path.strip()
+    if s.lower().startswith("das://"):
+        s = s[6:]
+    if s.lower() in ("demo-5d", "demo-das"):
+        return "demo-5d"
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python Mode Page 0x3A & SCSI Parsers (100% Offline Testable)
+# ---------------------------------------------------------------------------
+
+def _clean_ascii(raw: bytes) -> str:
+    return raw.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
+
+
+def parse_inquiry(data: bytes) -> dict[str, str]:
+    """Parse standard 36+ byte SCSI INQUIRY response."""
+    if len(data) < 36:
+        return {"vendor": "", "product": "", "revision": ""}
+    return {
+        "vendor": _clean_ascii(data[8:16]),
+        "product": _clean_ascii(data[16:32]),
+        "revision": _clean_ascii(data[32:36]),
+    }
+
+
+def parse_vpd_serial(data: bytes) -> str:
+    """Parse SCSI VPD page 0x80 (Unit Serial Number)."""
+    if len(data) < 4:
+        return ""
+    plen = data[3]
+    return _clean_ascii(data[4 : 4 + plen])
+
+
+def extract_mode_page_3a(raw: bytes, subpage: int) -> bytes:
+    """Locate and return the `0x7A <subpage> <len_hi> <len_lo> ...` block inside a MODE SENSE (10) reply."""
+    if len(raw) < 4:
+        return b""
+    # Standard MODE SENSE (10): 8-byte Mode Parameter Header + block_desc_len bytes
+    if len(raw) >= 12:
+        bd_len = struct.unpack_from(">H", raw, 6)[0]
+        off = 8 + bd_len
+        if off + 4 <= len(raw) and raw[off] in (DROBO_MODE_PAGE_SPF, DROBO_MODE_PAGE) and raw[off + 1] == subpage:
+            plen = struct.unpack_from(">H", raw, off + 2)[0]
+            return raw[off : min(len(raw), off + 4 + plen)] if plen else raw[off:]
+    # Direct subpage without 8-byte header (some USB/TB bridges or synthetic buffers)
+    if raw[0] in (DROBO_MODE_PAGE_SPF, DROBO_MODE_PAGE) and raw[1] == subpage:
+        plen = struct.unpack_from(">H", raw, 2)[0]
+        return raw[: min(len(raw), 4 + plen)] if plen else raw
+    # Fallback marker scan
+    marker = bytes((DROBO_MODE_PAGE_SPF, subpage))
+    idx = raw.find(marker)
+    if idx != -1 and idx + 4 <= len(raw):
+        plen = struct.unpack_from(">H", raw, idx + 2)[0]
+        return raw[idx : min(len(raw), idx + 4 + plen)] if plen else raw[idx:]
+    return b""
+
+
+def parse_config_01(page: bytes) -> dict[str, int]:
+    """Parse Subpage 0x01 (`ESAConfigurationInfo`)."""
+    out: dict[str, int] = {"slot_count": 5, "max_luns": 0, "max_lun_size": 0}
+    if len(page) < 14:
+        return out
+    # Byte 4 or 5 holds slot count (standard Drobo: +4=slot_count, +5=max_luns, +6..13=max_lun_size)
+    sc = page[4] if 1 <= page[4] <= 12 else (page[5] if 1 <= page[5] <= 12 else 5)
+    out["slot_count"] = sc
+    out["max_luns"] = page[5]
+    out["max_lun_size"] = struct.unpack_from(">Q", page, 6)[0]
+    return out
+
+
+def parse_capacity_02(page: bytes) -> dict[str, int]:
+    """Parse Subpage 0x02 (`ESACapacityInfo`: free, used, total protected, unallocated)."""
+    if len(page) < 28:
+        return {"free": 0, "used": 0, "total": 0, "unallocated": 0}
+    free_b, used_b, total_b = struct.unpack_from(">QQQ", page, 4)
+    unalloc = struct.unpack_from(">Q", page, 28)[0] if len(page) >= 36 else 0
+    return {"free": free_b, "used": used_b, "total": total_b, "unallocated": unalloc}
+
+
+def _das_slot_health_and_led(status_byte: int, capacity: int) -> tuple[str, str]:
+    """Map `ESA_SLOT_INFO` status/color byte (offset +24 in `GetSlotInfo`) to (health_label, bay_led_color)."""
+    if (status_byte & 0x80) != 0 or (capacity == 0 and status_byte in (0x00, 0x08, 0x80)):
+        return "empty", "off"
+    code = status_byte & 0x0F
+    if code in (0x00, 0x03):
+        return "Good", "green"
+    if code in (0x02, 0x04):
+        return "Warning", "amber"
+    if code in (0x01, 0x06, 0x07):
+        return "Failed", "red"
+    return ("Good", "green") if capacity > 0 else ("empty", "off")
+
+
+def parse_slots_03(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse Subpage 0x03 (`ESASlotInfo` — verified 72 B record stride in `HAManager::GetSlotInfo`)."""
+    if len(page) < 5:
+        return [], ["off"] * 5
+    slot_count = min(12, page[4])
+    off = 5
+    slots: list[dict[str, Any]] = []
+    bay_leds: list[str] = []
+
+    for i in range(slot_count):
+        if off + 2 > len(page):
+            break
+        rec_len = struct.unpack_from(">H", page, off)[0]
+        rec_end = off + 2 + rec_len
+        if rec_len < 20 or rec_end > len(page):
+            break
+        slot_num = page[off + 2]
+        phys_cap = struct.unpack_from(">Q", page, off + 3)[0]
+        status_b = page[off + 19]
+        make = _clean_ascii(page[off + 20 : min(rec_end, off + 52)]) if rec_len >= 50 else ""
+        drive_fw = _clean_ascii(page[off + 52 : min(rec_end, off + 68)]) if rec_len >= 66 else ""
+        health, led = _das_slot_health_and_led(status_b, phys_cap)
+        slots.append(
+            {
+                "slot": str(slot_num),
+                "health": health,
+                "make": make,
+                "serial": "",
+                "fw": drive_fw,
+                "capacity": phys_cap,
+                "temp_c": "",
+                "errors": "0",
+            }
+        )
+        bay_leds.append(led)
+        off = rec_end
+
+    while len(bay_leds) < 5:
+        bay_leds.append("off")
+    return slots, bay_leds[:5]
+
+
+def parse_settings_05(page: bytes) -> dict[str, Any]:
+    """Parse Subpage 0x05 (`ESASystemSettings` — verified offsets `+4` epoch, `+8` gmt_min, `+10` name[32])."""
+    if len(page) < 12:
+        return {"epoch": 0, "gmt_offset": 0, "name": ""}
+    epoch, gmt = struct.unpack_from(">Ih", page, 4)
+    name = _clean_ascii(page[10:42]) if len(page) >= 42 else _clean_ascii(page[10:])
+    return {"epoch": epoch, "gmt_offset": gmt, "name": name}
+
+
+def parse_firmware_08(page: bytes) -> dict[str, Any]:
+    """Parse Subpage 0x08 (`ESAFirmwareInfo` — verified offsets `+0x0A` date, `+0x2A` arch, `+0x3A` ver)."""
+    if len(page) < 0x40:
+        return {"version": "?", "build_date": "", "arch": "", "features": 0}
+    major = page[4]
+    minor = page[5]
+    build = struct.unpack_from(">H", page, 6)[0]
+    build_date = _clean_ascii(page[0x0A:0x2A])
+    arch = _clean_ascii(page[0x2A:0x3A])
+    ver_str = _clean_ascii(page[0x3A : min(len(page), 0xBA)])
+    features = struct.unpack_from(">I", page, 0xBE)[0] if len(page) >= 0xC2 else 0
+    if not ver_str:
+        ver_str = f"{major}.{minor}.{build}"
+    return {
+        "version": ver_str,
+        "build_date": build_date,
+        "arch": arch,
+        "features": features,
+    }
+
+
+def parse_status_09(page: bytes) -> dict[str, Any]:
+    """Parse Subpage 0x09 (`ESAStatusInfo` — verified `+4` status_bits u32 BE, `+12` relayout_count u32 BE)."""
+    if len(page) < 16:
+        return {"status_bits": 0, "health": "Connected", "relayout_count": 0}
+    bits = struct.unpack_from(">I", page, 4)[0]
+    relayout = struct.unpack_from(">I", page, 12)[0]
+    if bits & 0x00000010:
+        health = "No Disks"
+    elif bits & 0x00000004:
+        health = "Critical"
+    elif bits & 0x00000002:
+        health = "Warning"
+    elif relayout > 0:
+        health = "Rebuilding"
+    else:
+        health = "Good"
+    return {"status_bits": bits, "health": health, "relayout_count": relayout}
+
+
+def parse_sys_status_33(page: bytes) -> dict[str, int | None]:
+    """Parse Subpage 0x33 (`ESASysStatus` — verified `+8` uptime_s u32 BE, `+12` backplane temp_c u32 BE)."""
+    if len(page) < 16:
+        return {"uptime_s": None, "temperature_c": None}
+    uptime_s, temp_c = struct.unpack_from(">II", page, 8)
+    return {
+        "uptime_s": uptime_s if uptime_s < 10**9 else None,
+        "temperature_c": temp_c if 0 < temp_c < 120 else None,
+    }
+
+
+def format_hex_dump(data: bytes, max_bytes: int = 1024) -> str:
+    """Format a compact hex + ASCII dump for the Raw Mode Page 0x3A Explorer."""
+    view = data[:max_bytes]
+    lines: list[str] = []
+    for off in range(0, len(view), 16):
+        chunk = view[off : off + 16]
+        hexs = " ".join(f"{b:02x}" for b in chunk).ljust(47)
+        asc = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        lines.append(f"{off:04x}:  {hexs}  |{asc}|")
+    if len(data) > max_bytes:
+        lines.append(f"... ({len(data) - max_bytes} more bytes omitted)")
+    return "\n".join(lines) or "(empty reply)"
+
+
+# ---------------------------------------------------------------------------
+# OS-Native SCSI Pass-Through Transport (Windows ctypes / Linux SG_IO)
+# ---------------------------------------------------------------------------
+
+if platform.system() == "Windows":
+    _GENERIC_READ = 0x80000000
+    _GENERIC_WRITE = 0x40000000
+    _FILE_SHARE_READ = 0x00000001
+    _FILE_SHARE_WRITE = 0x00000002
+    _OPEN_EXISTING = 3
+    _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    _IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x0004D014
+    _IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400
+    _SCSI_IOCTL_DATA_OUT = 0
+    _SCSI_IOCTL_DATA_IN = 1
+    _SCSI_IOCTL_DATA_UNSPECIFIED = 2
+
+    class _SCSI_PASS_THROUGH_DIRECT(ctypes.Structure):
+        _fields_ = [
+            ("Length", ctypes.c_ushort),
+            ("ScsiStatus", ctypes.c_ubyte),
+            ("PathId", ctypes.c_ubyte),
+            ("TargetId", ctypes.c_ubyte),
+            ("Lun", ctypes.c_ubyte),
+            ("CdbLength", ctypes.c_ubyte),
+            ("SenseInfoLength", ctypes.c_ubyte),
+            ("DataIn", ctypes.c_ubyte),
+            ("DataTransferLength", ctypes.c_ulong),
+            ("TimeOutValue", ctypes.c_ulong),
+            ("DataBuffer", ctypes.c_void_p),
+            ("SenseInfoOffset", ctypes.c_ulong),
+            ("Cdb", ctypes.c_ubyte * 16),
+        ]
+
+    class _SPTD_WITH_SENSE(ctypes.Structure):
+        _fields_ = [
+            ("sptd", _SCSI_PASS_THROUGH_DIRECT),
+            ("filler", ctypes.c_ulong),
+            ("sense", ctypes.c_ubyte * 32),
+        ]
+
+    class _STORAGE_PROPERTY_QUERY(ctypes.Structure):
+        _fields_ = [
+            ("PropertyId", ctypes.c_uint32),
+            ("QueryType", ctypes.c_uint32),
+            ("AdditionalParameters", ctypes.c_ubyte * 1),
+        ]
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateFileW.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+    ]
+    _kernel32.CreateFileW.restype = ctypes.c_void_p
+    _kernel32.DeviceIoControl.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+    ]
+    _kernel32.DeviceIoControl.restype = ctypes.c_int
+    _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    _kernel32.CloseHandle.restype = ctypes.c_int
+
+
+def _win_query_storage_device_property(dev_path: str) -> dict[str, str] | None:
+    """Non-admin Windows probe (`IOCTL_STORAGE_QUERY_PROPERTY`) to identify USB/TB Drobo PhysicalDrives."""
+    if platform.system() != "Windows":
+        return None
+    handle = _kernel32.CreateFileW(
+        dev_path, 0, _FILE_SHARE_READ | _FILE_SHARE_WRITE, None, _OPEN_EXISTING, 0, None
+    )
+    if handle == _INVALID_HANDLE_VALUE or not handle:
+        return None
+    try:
+        q = _STORAGE_PROPERTY_QUERY(PropertyId=0, QueryType=0)
+        out_buf = (ctypes.c_ubyte * 1024)()
+        ret_len = ctypes.c_uint32(0)
+        ok = _kernel32.DeviceIoControl(
+            handle,
+            _IOCTL_STORAGE_QUERY_PROPERTY,
+            ctypes.byref(q),
+            ctypes.sizeof(q),
+            out_buf,
+            ctypes.sizeof(out_buf),
+            ctypes.byref(ret_len),
+            None,
+        )
+        if not ok or ret_len.value < 36:
+            return None
+        raw = bytes(out_buf[: ret_len.value])
+        # STORAGE_DEVICE_DESCRIPTOR offsets: VendorIdOffset=12, ProductIdOffset=16, ProductRevOffset=20, SerialOffset=24
+        v_off, p_off, r_off, s_off = struct.unpack_from("<IIII", raw, 12)
+        def _cstr(o: int) -> str:
+            return _clean_ascii(raw[o:]) if 0 < o < len(raw) else ""
+        return {
+            "vendor": _cstr(v_off),
+            "product": _cstr(p_off),
+            "revision": _cstr(r_off),
+            "serial": _cstr(s_off),
+        }
+    finally:
+        _kernel32.CloseHandle(handle)
+
+
+class DroboDasClient:
+    """Direct USB 3.0 / Thunderbolt SCSI pass-through client for local Drobo DAS units (5D, 5D3, Mini, 5C, etc.)."""
+
+    def __init__(self, device_path: str, timeout_sec: int = 10) -> None:
+        self.device_path = normalize_das_path(device_path)
+        self.timeout_sec = timeout_sec
+        self._handle: Any = None
+        self._fd: int | None = None
+
+    def open(self) -> None:
+        sys_name = platform.system()
+        if sys_name == "Windows":
+            handle = _kernel32.CreateFileW(
+                self.device_path,
+                _GENERIC_READ | _GENERIC_WRITE,
+                _FILE_SHARE_READ | _FILE_SHARE_WRITE,
+                None,
+                _OPEN_EXISTING,
+                0,
+                None,
+            )
+            if handle == _INVALID_HANDLE_VALUE or not handle:
+                err = ctypes.get_last_error()
+                if err == 5:
+                    raise PermissionError(
+                        f"Access denied opening {self.device_path} for SCSI pass-through! "
+                        "Windows requires Administrator privileges for USB/Thunderbolt Drobo 5D DAS access — "
+                        "right-click `launch_windows.bat` -> 'Run as administrator' (or run PowerShell as Administrator)."
+                    )
+                raise OSError(f"Failed to open DAS device {self.device_path} (WinError {err}).")
+            self._handle = handle
+        elif sys_name == "Linux":
+            self._fd = os.open(self.device_path, os.O_RDWR | os.O_NONBLOCK)
+        else:
+            raise OSError(
+                f"Direct SCSI pass-through for local DAS is supported on Windows and Linux (detected {sys_name})."
+            )
+
+    def close(self) -> None:
+        if self._handle is not None:
+            try:
+                _kernel32.CloseHandle(self._handle)
+            except Exception:  # noqa: BLE001
+                pass
+            self._handle = None
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+
+    def __enter__(self) -> "DroboDasClient":
+        self.open()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def scsi_command(
+        self,
+        cdb: bytes,
+        *,
+        data_out: bytes = b"",
+        data_in_len: int = 0,
+    ) -> bytes:
+        """Issue one raw SCSI CDB over Windows `IOCTL_SCSI_PASS_THROUGH_DIRECT` or Linux `SG_IO`."""
+        if len(cdb) > 16:
+            raise ValueError("SCSI CDB length cannot exceed 16 bytes.")
+        sys_name = platform.system()
+        if sys_name == "Windows":
+            if self._handle is None:
+                raise RuntimeError("DAS handle is not open.")
+            if data_out:
+                direction = _SCSI_IOCTL_DATA_OUT
+                buf = ctypes.create_string_buffer(data_out, len(data_out))
+                xfer_len = len(data_out)
+            elif data_in_len > 0:
+                direction = _SCSI_IOCTL_DATA_IN
+                buf = ctypes.create_string_buffer(data_in_len)
+                xfer_len = data_in_len
+            else:
+                direction = _SCSI_IOCTL_DATA_UNSPECIFIED
+                buf = ctypes.create_string_buffer(1)
+                xfer_len = 0
+
+            req = _SPTD_WITH_SENSE()
+            req.sptd.Length = ctypes.sizeof(_SCSI_PASS_THROUGH_DIRECT)
+            req.sptd.CdbLength = len(cdb)
+            req.sptd.SenseInfoLength = 32
+            req.sptd.DataIn = direction
+            req.sptd.DataTransferLength = xfer_len
+            req.sptd.TimeOutValue = self.timeout_sec
+            req.sptd.DataBuffer = ctypes.addressof(buf) if xfer_len else 0
+            req.sptd.SenseInfoOffset = _SPTD_WITH_SENSE.sense.offset
+            for i, b in enumerate(cdb):
+                req.sptd.Cdb[i] = b
+
+            bytes_ret = ctypes.c_uint32(0)
+            ok = _kernel32.DeviceIoControl(
+                self._handle,
+                _IOCTL_SCSI_PASS_THROUGH_DIRECT,
+                ctypes.byref(req),
+                ctypes.sizeof(req),
+                ctypes.byref(req),
+                ctypes.sizeof(req),
+                ctypes.byref(bytes_ret),
+                None,
+            )
+            if not ok:
+                err = ctypes.get_last_error()
+                raise OSError(f"SCSI pass-through failed on {self.device_path} (CDB[0]=0x{cdb[0]:02x}, WinError {err}).")
+            if req.sptd.ScsiStatus != 0:
+                sense = bytes(req.sense[:18]).hex()
+                raise OSError(
+                    f"SCSI CHECK CONDITION status=0x{req.sptd.ScsiStatus:02x} for CDB 0x{cdb[0]:02x} (sense={sense})."
+                )
+            return buf.raw[: req.sptd.DataTransferLength] if data_in_len > 0 else b""
+
+        if sys_name == "Linux":
+            import fcntl  # noqa: PLC0415
+
+            if self._fd is None:
+                raise RuntimeError("DAS fd is not open.")
+            SG_IO = 0x2285
+            SG_DXFER_NONE = -1
+            SG_DXFER_TO_DEV = -2
+            SG_DXFER_FROM_DEV = -3
+
+            class _SgIoHdr(ctypes.Structure):
+                _fields_ = [
+                    ("interface_id", ctypes.c_int),
+                    ("dxfer_direction", ctypes.c_int),
+                    ("cmd_len", ctypes.c_ubyte),
+                    ("mx_sb_len", ctypes.c_ubyte),
+                    ("iovec_count", ctypes.c_ushort),
+                    ("dxfer_len", ctypes.c_uint),
+                    ("dxferp", ctypes.c_void_p),
+                    ("cmdp", ctypes.c_void_p),
+                    ("sbp", ctypes.c_void_p),
+                    ("timeout", ctypes.c_uint),
+                    ("flags", ctypes.c_uint),
+                    ("pack_id", ctypes.c_int),
+                    ("usr_ptr", ctypes.c_void_p),
+                    ("status", ctypes.c_ubyte),
+                    ("masked_status", ctypes.c_ubyte),
+                    ("msg_status", ctypes.c_ubyte),
+                    ("sb_len_wr", ctypes.c_ubyte),
+                    ("host_status", ctypes.c_ushort),
+                    ("driver_status", ctypes.c_ushort),
+                    ("resid", ctypes.c_int),
+                    ("duration", ctypes.c_uint),
+                    ("info", ctypes.c_uint),
+                ]
+
+            cdb_buf = ctypes.create_string_buffer(cdb, len(cdb))
+            sense_buf = ctypes.create_string_buffer(32)
+            if data_out:
+                dxfer_dir = SG_DXFER_TO_DEV
+                data_buf = ctypes.create_string_buffer(data_out, len(data_out))
+                dxfer_len = len(data_out)
+            elif data_in_len > 0:
+                dxfer_dir = SG_DXFER_FROM_DEV
+                data_buf = ctypes.create_string_buffer(data_in_len)
+                dxfer_len = data_in_len
+            else:
+                dxfer_dir = SG_DXFER_NONE
+                data_buf = ctypes.create_string_buffer(1)
+                dxfer_len = 0
+
+            hdr = _SgIoHdr()
+            hdr.interface_id = ord("S")
+            hdr.dxfer_direction = dxfer_dir
+            hdr.cmd_len = len(cdb)
+            hdr.mx_sb_len = 32
+            hdr.dxfer_len = dxfer_len
+            hdr.dxferp = ctypes.addressof(data_buf) if dxfer_len else 0
+            hdr.cmdp = ctypes.addressof(cdb_buf)
+            hdr.sbp = ctypes.addressof(sense_buf)
+            hdr.timeout = self.timeout_sec * 1000
+            fcntl.ioctl(self._fd, SG_IO, hdr)
+            if hdr.status != 0:
+                raise OSError(f"Linux SG_IO SCSI status=0x{hdr.status:02x} for CDB 0x{cdb[0]:02x}")
+            got = max(0, dxfer_len - max(0, hdr.resid))
+            return data_buf.raw[:got] if data_in_len > 0 else b""
+
+        raise OSError(f"Unsupported OS for DAS SCSI pass-through: {sys_name}")
+
+    # High-level Drobo DAS operations
+    def inquiry(self) -> dict[str, str]:
+        cdb = bytes((SCSI_OP_INQUIRY, 0, 0, 0, 96, 0))
+        return parse_inquiry(self.scsi_command(cdb, data_in_len=96))
+
+    def vpd_serial(self) -> str:
+        cdb = bytes((SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0))
+        return parse_vpd_serial(self.scsi_command(cdb, data_in_len=128))
+
+    def mode_sense_3a(self, subpage: int, alloc_len: int = 1024) -> bytes:
+        cdb = struct.pack(">BBBBBBBH B", SCSI_OP_MODE_SENSE_10, 0, DROBO_MODE_PAGE, subpage, 0, 0, 0, alloc_len, 0)
+        raw = self.scsi_command(cdb, data_in_len=alloc_len)
+        return extract_mode_page_3a(raw, subpage)
+
+    def send_sysop(self, sysop_id: int, *, data_out: bytes = b"", data_in_len: int = 0) -> bytes:
+        """Issue Drobo Vendor-Unique `0xEA` (`HAManager::systemOperation`)."""
+        direction_flag = 0x80 if data_in_len > 0 else 0x00
+        xfer_len = len(data_out) if data_out else data_in_len
+        cdb = struct.pack(">BBBBBBBH B", SCSI_OP_DROBO_VU, 0x10, direction_flag, sysop_id & 0xFF, 0, 0, 0, xfer_len, 0)
+        return self.scsi_command(cdb, data_out=data_out, data_in_len=data_in_len)
+
+    def identify(self, seconds: int = 10) -> None:
+        sec = max(1, min(120, int(seconds)))
+        self.send_sysop(SYSOP_IDENTIFY, data_out=struct.pack(">I", sec))
+
+    def toggle_night_mode(self) -> None:
+        self.send_sysop(SYSOP_SET_CAPACITY_LEDS, data_out=struct.pack(">I", 0x20))
+
+    def set_dimming(self, pct_0_to_100: int) -> int:
+        lvl = max(0, min(60, round((max(0, min(100, int(pct_0_to_100))) / 100.0) * 60)))
+        self.send_sysop(SYSOP_SET_DIM_LEVEL, data_out=struct.pack(">H", lvl))
+        return lvl
+
+    def sync_time(self) -> int:
+        page = bytearray(self.mode_sense_3a(0x05, alloc_len=128))
+        if len(page) < 42:
+            page = bytearray(42)
+            page[0] = DROBO_MODE_PAGE_SPF
+            page[1] = 0x05
+            struct.pack_into(">H", page, 2, 38)
+        now_ts = int(time.time())
+        gmt_min = int(-time.timezone // 60)
+        struct.pack_into(">Ih", page, 4, now_ts, gmt_min)
+        payload = bytes(8) + bytes(page[:42])
+        cdb = struct.pack(">BBBBBBBH B", SCSI_OP_MODE_SELECT_10, 0x10, 0, 0, 0, 0, 0, len(payload), 0)
+        self.scsi_command(cdb, data_out=payload)
+        return now_ts
+
+    def standby(self) -> None:
+        self.send_sysop(SYSOP_STANDBY)
+
+    def reboot(self) -> None:
+        self.send_sysop(SYSOP_RESTART)
+
+    def shutdown(self) -> None:
+        self.send_sysop(SYSOP_POWER_OFF)
+
+    def get_user_event_log(self) -> str:
+        raw = self.send_sysop(SYSOP_USER_EVENT_LOG, data_in_len=4096)
+        return raw.decode("utf-8", "replace").strip("\x00 \r\n") or format_hex_dump(raw, max_bytes=512)
+
+
+# ---------------------------------------------------------------------------
+# Local DAS Discovery & Unified Dashboard Status Builder
+# ---------------------------------------------------------------------------
+
+def scan_local_das_drobos() -> list[dict[str, Any]]:
+    """Discover Drobo DAS units (5D, 5D3, Mini, 5C, Gen3, S, Gen2) attached directly to this PC."""
+    found: list[dict[str, Any]] = []
+    sys_name = platform.system()
+
+    if sys_name == "Windows":
+        for idx in range(16):
+            dev = f"\\\\.\\PhysicalDrive{idx}"
+            prop = _win_query_storage_device_property(dev)
+            if not prop:
+                continue
+            combined = f"{prop['vendor']} {prop['product']}".upper()
+            if not any(tok in combined for tok in DROBO_VENDOR_MARKERS):
+                continue
+            entry: dict[str, Any] = {
+                "path": f"das://{dev}",
+                "raw_path": dev,
+                "model": prop["product"] or "Drobo DAS",
+                "vendor": prop["vendor"],
+                "serial": prop["serial"].upper(),
+                "firmware": prop["revision"] or "?",
+                "needs_admin": False,
+            }
+            # Try live SCSI probe to enrich firmware/serial & detect admin requirement
+            try:
+                with DroboDasClient(dev, timeout_sec=4) as cli:
+                    fw = parse_firmware_08(cli.mode_sense_3a(0x08, alloc_len=512))
+                    if fw["version"] and fw["version"] != "?":
+                        entry["firmware"] = fw["version"]
+                    ser = cli.vpd_serial()
+                    if ser:
+                        entry["serial"] = ser.upper()
+            except PermissionError:
+                entry["needs_admin"] = True
+            except Exception:  # noqa: BLE001
+                pass
+            found.append(entry)
+
+    elif sys_name == "Linux":
+        seen: set[str] = set()
+        for glob_root, dev_prefix in (("/sys/class/scsi_generic", "/dev"), ("/sys/block", "/dev")):
+            root = Path(glob_root)
+            if not root.is_dir():
+                continue
+            for node in sorted(root.iterdir()):
+                vend_p = node / "device" / "vendor"
+                mod_p = node / "device" / "model"
+                if not vend_p.is_file():
+                    continue
+                vend = vend_p.read_text("ascii", "replace").strip()
+                mod = mod_p.read_text("ascii", "replace").strip() if mod_p.is_file() else ""
+                if not any(tok in f"{vend} {mod}".upper() for tok in DROBO_VENDOR_MARKERS):
+                    continue
+                dev = f"{dev_prefix}/{node.name}"
+                if dev in seen:
+                    continue
+                seen.add(dev)
+                found.append(
+                    {
+                        "path": f"das://{dev}",
+                        "raw_path": dev,
+                        "model": mod or "Drobo DAS",
+                        "vendor": vend,
+                        "serial": "",
+                        "firmware": "?",
+                        "needs_admin": not os.access(dev, os.R_OK | os.W_OK),
+                    }
+                )
+    return found
+
+
+def classify_das_firmware(firmware_version: str = "") -> dict[str, Any]:
+    """Build unified `firmware_info` feature-gate dict for Direct-Attached Storage (5D / 5D3 / Mini / etc.)."""
+    fw_clean = (firmware_version or "").strip()
+    return {
+        "tier": "das_stock",
+        "label": "Drobo DAS (USB 3.0 / Thunderbolt SCSI)",
+        "is_custom": False,
+        "is_pulled_bad": False,
+        "pulled_warning": "",
+        "summary": (
+            "Direct-Attached Drobo (SCSI Mode Page 0x3A) connected locally! "
+            "Live vitals, Drive Bays, Protected Capacity, Uptime, Chassis Temp, Blink Identify, Night Mode, "
+            "LED Dimming, Clock Sync, Power Controls, User Event Log, Raw Mode Page 0x3A Explorer & JSON Export are unlocked! "
+            "(NAS-only SMB Shares, DroboApps, Admin SSH & 5N LAN CmdID 51 Light Shows do not apply to DAS.)"
+        ),
+        "features": {
+            "stock_vitals": True,
+            "stock_controls": True,
+            "led_shows_basic": False,
+            "led_bays": False,
+            "led_activity": False,
+            "vxworks_console": False,
+            "pmu_telemetry": False,
+            "readonly_cli": False,
+            "admin_ssh": False,
+            "firmware_tools": True,
+            "das_mode": True,
+        },
+    }
+
+
+def make_demo_5d_status() -> dict[str, Any]:
+    """Offline Demo snapshot for a USB 3.0 / Thunderbolt Drobo 5D (FW 4.2.3)."""
+    fw_info = classify_das_firmware("4.2.3 [8.124.115726]")
+    return {
+        "ok": True,
+        "demo": True,
+        "transport": "das",
+        "host": "das://demo-5d",
+        "model": "Drobo 5D (Demo — USB 3.0 / Thunderbolt DAS)",
+        "name": "Drobo-5D-DAS",
+        "serial": "DRB5D000000DEMO",
+        "firmware": "4.2.3 [8.124.115726]",
+        "firmware_info": fw_info,
+        "health": "Good",
+        "uptime": "2d 06h 14m",
+        "temperature_c": 33,
+        "cap_total": 2_000_000_000_000,
+        "cap_used": 640_000_000_000,
+        "cap_free": 1_360_000_000_000,
+        "cap_pct": 32.0,
+        "relayout_count": 0,
+        "capabilities": {
+            "cmd51": False,
+            "v2_bays": False,
+            "v2_activity": False,
+            "ssh_open": False,
+            "das_scsi": True,
+        },
+        "network": {
+            "Transport": "Direct-Attached SCSI (USB 3.0 / Thunderbolt)",
+            "Device Path": r"\\.\PhysicalDrive3 (Demo)",
+            "Protocol": "SCSI Mode Page 0x3A (0x7A) + 0xEA SysOps",
+            "Disk Pack Layout": "0/34 (DAS — Host NTFS / HFS+ / exFAT)",
+            "Architecture": "ArmMarvell (Monolithic VxWorks 6.8 + ROMFS)",
+        },
+        "battery": {},
+        "temps": {},
+        "history": {"battery_mv": [], "cpu_c": []},
+        "slots": [
+            {"slot": "0", "health": "Good", "make": "Hitachi HDS721050CLA362", "serial": "", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "", "errors": "0"},
+            {"slot": "1", "health": "Good", "make": "WDC WD10EZRX-00D8PB0", "serial": "", "fw": "80.00A80", "capacity": 1_000_204_886_016, "temp_c": "", "errors": "0"},
+            {"slot": "2", "health": "Good", "make": "ST2000DM008-2FR102", "serial": "", "fw": "0001", "capacity": 2_000_398_934_016, "temp_c": "", "errors": "0"},
+            {"slot": "3", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
+            {"slot": "4", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
+        ],
+        "shares": [],
+        "apps": [],
+        "panel": {
+            "bays": ["green", "green", "green", "off", "off"],
+            "blue_mask": 0b0000000111,
+            "power": "green",
+            "activity": False,
+            "brightness": 26,
+            "label": "Drobo 5D (USB 3.0 / TB DAS Demo)",
+        },
+    }
+
+
+def _fmt_uptime(secs: int) -> str:
+    d, rem = divmod(max(0, secs), 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    return f"{d}d {h:02d}h {m:02d}m"
+
+
+def fetch_das_status(host_or_path: str) -> dict[str, Any]:
+    """Query a local USB 3.0 / Thunderbolt Drobo DAS unit (`5D`, `5D3`, `Mini`, etc.) over SCSI Mode Page 0x3A."""
+    dev_path = normalize_das_path(host_or_path)
+    if dev_path == "demo-5d":
+        return make_demo_5d_status()
+
+    with DroboDasClient(dev_path) as cli:
+        inq = cli.inquiry()
+        serial = ""
+        try:
+            serial = cli.vpd_serial().upper()
+        except Exception:  # noqa: BLE001
+            pass
+
+        cap = parse_capacity_02(cli.mode_sense_3a(0x02, alloc_len=128))
+        slots, bay_leds = parse_slots_03(cli.mode_sense_3a(0x03, alloc_len=1024))
+        settings = parse_settings_05(cli.mode_sense_3a(0x05, alloc_len=128))
+        fw = parse_firmware_08(cli.mode_sense_3a(0x08, alloc_len=512))
+        st09 = parse_status_09(cli.mode_sense_3a(0x09, alloc_len=128))
+        sys33: dict[str, int | None] = {"uptime_s": None, "temperature_c": None}
+        try:
+            sys33 = parse_sys_status_33(cli.mode_sense_3a(0x33, alloc_len=128))
+        except Exception:  # noqa: BLE001
+            pass
+
+    fw_info = classify_das_firmware(fw["version"])
+    cap_total = cap["total"]
+    cap_used = cap["used"]
+    cap_free = cap["free"]
+    cap_pct = round((cap_used / cap_total) * 100.0, 1) if cap_total else 0.0
+    blue_cnt = min(10, max(0, round(cap_pct / 10.0))) if cap_total else 0
+    blue_mask = ((1 << blue_cnt) - 1) if blue_cnt else 0
+    if all(c == "off" for c in bay_leds):
+        bay_leds[0] = "red"
+
+    return {
+        "ok": True,
+        "demo": False,
+        "transport": "das",
+        "host": f"das://{dev_path}",
+        "model": inq["product"] or "Drobo DAS",
+        "name": settings["name"] or inq["product"] or "Drobo DAS",
+        "serial": serial,
+        "firmware": fw["version"],
+        "firmware_info": fw_info,
+        "health": st09["health"],
+        "uptime": _fmt_uptime(sys33["uptime_s"]) if sys33["uptime_s"] is not None else "?",
+        "temperature_c": sys33["temperature_c"],
+        "cap_total": cap_total,
+        "cap_used": cap_used,
+        "cap_free": cap_free,
+        "cap_pct": cap_pct,
+        "relayout_count": st09["relayout_count"],
+        "capabilities": {
+            "cmd51": False,
+            "v2_bays": False,
+            "v2_activity": False,
+            "ssh_open": False,
+            "das_scsi": True,
+        },
+        "network": {
+            "Transport": "Direct-Attached SCSI (USB 3.0 / Thunderbolt)",
+            "Device Path": dev_path,
+            "SCSI Vendor / Rev": f"{inq['vendor']} / {inq['revision']}",
+            "Architecture": fw["arch"] or "ArmMarvell",
+            "Build Date": fw["build_date"] or "—",
+        },
+        "battery": {},
+        "temps": {},
+        "history": {"battery_mv": [], "cpu_c": []},
+        "slots": slots,
+        "shares": [],
+        "apps": [],
+        "panel": {
+            "bays": bay_leds,
+            "blue_mask": blue_mask,
+            "power": "green",
+            "activity": False,
+            "brightness": 25,
+            "label": f"{inq['product'] or 'Drobo DAS'} (SCSI 0x3A)",
+        },
+    }

@@ -1,6 +1,16 @@
 # OpenDrobo Web Dashboard (`dashboard/web/`)
 
-A **full-featured, zero-dependency, self-hosted web control center** that runs on any Windows, macOS, or Linux PC using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
+A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
+
+---
+
+## Drobo 5D / DAS Direct USB 3.0 & Thunderbolt Support (`drobo_das.py`)
+
+When running on the same Windows or Linux PC your Drobo 5D (or other DAS Drobo) is plugged into:
+- **Click `Scan USB/TB (5D/DAS)`** in the top bar (or enter `das://\\.\PhysicalDriveN` on Windows / `das:///dev/sgX` on Linux).
+- **Windows Note:** Detecting plugged-in Drobo DAS drives works as a standard user (`IOCTL_STORAGE_QUERY_PROPERTY`), while live SCSI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`, Mode Page `0x3A` + `0xEA` SysOps) requires **Administrator privileges** — simply **right-click [`launch_windows.bat`](./launch_windows.bat) → Run as administrator** (or launch PowerShell as Administrator)!
+- **Supported Live 5D / DAS Features:** Protected BeyondRAID Capacity bar, Drive Bays (`1–5` health, model, capacity, FW), Uptime & Backplane Temp (`Subpage 0x33`), Blink Identify (`SysOp 0x06`), Night Mode (`SysOp 0x08`), LED Dimming (`SysOp 0x18`), Clock Sync (`MODE SELECT Subpage 0x05`), Standby (`0x0D`), Safe Reboot (`0x03`), Safe Shutdown (`0x17`), User Event Log (`0x22`), **Raw SCSI Mode Page `0x3A` Explorer**, and JSON Export!
+- Try **`Demo: Drobo 5D (USB 3.0 / TB DAS)`** in the Demo dropdown to preview DAS mode offline!
 
 ---
 
@@ -54,7 +64,9 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
 |---|---|---|
 | `GET /api/info` | *(none)* | Lists 14 LED presets, common `<TMCmd>` presets, local `.tdf` files & active show state |
 | `POST /api/status` | `{"host": "192.168.0.112"}` | Full telemetry + `firmware_info` tier & feature gates (also accepts `"demo"`, `"demo-v1"`, `"demo-stock"`) |
-| `POST /api/discover` | `{"subnet_hint": "192.168.0.112"}` | Fast parallel `/24` LAN scan (`UDP 5002` + `TCP 5000`) |
+| `POST /api/discover` | `{"subnet_hint": "192.168.0.112"}` | Fast parallel `/24` LAN scan (`UDP 5002` + `TCP 5000`) for Drobo 5N/5N2 NAS units |
+| `POST /api/discover-das` | `{}` | Scans locally attached USB 3.0 / Thunderbolt Drobo DAS drives (5D, 5D3, Mini, 5C) |
+| `POST /api/das/modepage` | `{"host": "das://\\\\.\\PhysicalDrive3", "subpage": 8}` | Reads any raw SCSI Mode Page `0x3A` subpage (`0x01`–`0x3A`) as hex + ASCII dump |
 | `POST /api/show/start` | `{"host": "...", "preset": "apeshit", "speed": 2.0, "cycles": 0}` | Starts non-blocking background light show (`403 locked` on Stock FW) |
 | `POST /api/show/stop` | `{"host": "..."}` | Stops active light show & restores stock Drobo LEDs |
 | `POST /api/leds/set` | `{"host": "...", "bays": [...], "blue_mask": 31, "power": "green", "activity": true, "brightness": 26}` | Paints custom static LEDs (`403 locked` on Stock FW) |
