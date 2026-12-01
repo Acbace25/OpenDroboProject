@@ -567,20 +567,27 @@ def encode_bay_leds(bay_colors: Sequence[str]) -> tuple[int, int]:
     return port0, port1
 
 
-def encode_bay_leds_vxworks(bay_colors: Sequence[str]) -> int:
-    """Convert 5 bay color names (Bay 0 Top .. Bay 4 Bottom) to a VxWorks `LEDMan` 12-bit slot mask.
+def encode_bay_leds_vxworks(bay_colors: Sequence[str], activity: bool | None = None) -> int:
+    """Convert 5 bay colors (Bay 0 Top .. Bay 4 Bottom) + optional Activity LED to a VxWorks `LEDMan` mask.
 
-    Verified from `LEDMan::SetSlotLed` (`0x00493458`) and `LEDMan::Initialize` (`0x0049364c`):
-      - 2 bits per slot, active-LOW: `0=amber`, `1=red`, `2=green`, `3=off`
-      - Slot 0 (Top) = bits 1:0, Slot 1 = bits 3:2, Slot 2 = bits 5:4,
-        Slot 3 = bits 7:6, Slot 4 (Bottom) = bits 9:8, unused slot 5 = bits 11:10 (`0b11`).
-      - Examples: All Green = `0xEAA`, All Red = `0xD55`, All Amber = `0xC00`, All Off = `0xFFF`.
+    Verified from `LEDMan::SetSlotLed` (`0x00493458`), `LEDMan::Initialize` (`0x0049364c`),
+    and `esaRegisterDeviceIoctl` (`0x54440021`):
+      - Bits 0..9  : 2 bits/bay, active-LOW (`0=amber`, `1=red`, `2=green`, `3=off`)
+                     Bay 0 (Top)=bits 1:0 .. Bay 4 (Bottom)=bits 9:8
+      - Bits 10..11: unused slot 5 kept `0b11` (`0xC00`), matching `LEDMan::Initialize()`
+      - Bit 12     : `v2` Activity LED (`⇌`, GPIO 26) override enable (`0` = stock untouched, `1` = apply bit 13)
+      - Bit 13     : `v2` Activity LED state (`1` = ON, `0` = OFF via `bspSetHDActivity`)
+      - Examples   : All Green = `0xEAA` (act untouched), `0x1EAA` (act OFF), `0x3EAA` (act ON).
     """
     if len(bay_colors) != 5:
         raise ValueError("Expected exactly 5 bay color entries (Bay 0 Top .. Bay 4 Bottom)")
     mask = 0xC00  # Keep unused slot 5 bits (11:10) = 0b11 (OFF), matching LEDMan::Initialize()
     for slot_idx, col in enumerate(bay_colors):
         mask |= BAY_COLOR_BITS[_norm_color(col)] << (slot_idx * 2)
+    if activity is not None:
+        mask |= 0x1000  # Bit 12: enable v2 Activity LED override in vxWorks ioctl 0x54440021
+        if activity:
+            mask |= 0x2000  # Bit 13: bspSetHDActivity(1) -> Activity LED ON
     return mask
 
 
@@ -978,7 +985,7 @@ def patch_runesa_v2_bays(runesa_elf: bytes) -> tuple[bytes, dict[str, object]]:
     if runesa_elf[req_fo : req_fo + len(orig_usage)] != orig_usage:
         raise ValueError(f"Unexpected usage string at 0x{req_fo:x}: {runesa_elf[req_fo : req_fo + len(orig_usage)]!r}")
 
-    new_usage = b" [v2]: power <col> | bays <hex10>\x00"
+    new_usage = b" [v2]: power <col> | bays <hex14>\x00"
     assert len(new_usage) <= len(orig_usage)
     new_usage_padded = new_usage.ljust(len(orig_usage), b"\x00")
 
@@ -1023,6 +1030,71 @@ def patch_runesa_v2_bays(runesa_elf: bytes) -> tuple[bytes, dict[str, object]]:
         "bladefault_fo": bf_fo,
         "usage_fo": req_fo,
         "words_patched": len(patch_main) + len(patch_tail),
+    }
+
+
+def patch_vxworks_v2_activity(vxworks_elf: bytes) -> tuple[bytes, dict[str, object]]:
+    """Patch `esaRegisterDeviceIoctl` (`0x54440021`) in `vxWorks` (`VXI2`/`VXIM`) to drive the Activity LED.
+
+    Symbol-driven — verified identical layout on Drobo 5N `4.2.1`, Drobo 5N `4.3.1`, and Drobo 5D `4.2.3`!
+      - Stock `LEDMan` only writes bits `0..11` into `0x54440021` (bit 12 is always `0`), so normal
+        SATA/host activity LED blinking is 100% untouched.
+      - When bit 12 (`0x1000`) is set in `ledtest bays <hex>`, `case 0x21` updates all 5 Drive Bay LEDs
+        AND immediately calls `bspSetHDActivity((val >> 13) & 1)` (GPIO 26 `⇌` Activity LED) in one ioctl!
+      - Uses 4 words of the unused `case 0x22` (`0x54440022`, `bladefault`) cave and redirects `jt[0x22]`
+        to the clean `semGive; return 0` exit.
+    """
+    ioctl_va, ioctl_fo = _find_elf_symbol(vxworks_elf, b"esaRegisterDeviceIoctl")
+    mask_va, _ = _find_elf_symbol(vxworks_elf, b"bspGetLEDMask")
+    each_va, _ = _find_elf_symbol(vxworks_elf, b"bspSetEachDriveLEDColors")
+    act_va, _ = _find_elf_symbol(vxworks_elf, b"bspSetHDActivity")
+    va_delta = ioctl_va - ioctl_fo
+
+    jt_fo = ioctl_fo + 0xA4
+    exit_va, = struct.unpack_from("<I", vxworks_elf, jt_fo + 0x00 * 4)
+    c21_va, c22_va = struct.unpack_from("<II", vxworks_elf, jt_fo + 0x21 * 4)
+    c21_fo = c21_va - va_delta
+    c22_fo = c22_va - va_delta
+
+    # Strict byte verification before patching a single byte of vxWorks!
+    exp_c21_mid = bytes.fromhex("00a0a0e100e09be50eb0c0e10b00a0e1")
+    exp_c22_head = bytes.fromhex("0020dbe5000052e30f00000a010052e3")
+    if vxworks_elf[c21_fo + 4 : c21_fo + 20] != exp_c21_mid:
+        raise ValueError(f"Unexpected bytes at esaRegisterDeviceIoctl case 0x21 (fo=0x{c21_fo:x})")
+    if vxworks_elf[c22_fo : c22_fo + 16] != exp_c22_head:
+        raise ValueError(f"Unexpected bytes at esaRegisterDeviceIoctl case 0x22 (fo=0x{c22_fo:x})")
+
+    patched = bytearray(vxworks_elf)
+    # Redirect jump-table entry 0x22 to clean exit (returns 0 safely if ever called)
+    struct.pack_into("<I", patched, jt_fo + 0x22 * 4, exit_va)
+
+    patch_c21 = [
+        (0x00, _arm_b(c21_va + 0x00, mask_va, cond=0xE, link=True)),  # bl bspGetLEDMask
+        (0x04, 0xE59BA000),                                           # ldr r10, [r11, #0]
+        (0x08, 0xE1C0000A),                                           # bic r0, r0, r10
+        (0x0C, _arm_b(c21_va + 0x0C, each_va, cond=0xE, link=True)),  # bl bspSetEachDriveLEDColors
+        (0x10, 0xE31A0A01),                                           # tst r10, #0x1000
+        (0x14, _arm_b(c21_va + 0x14, c22_va, cond=0x1)),              # bne c22_va (Activity tail)
+        (0x18, _arm_b(c21_va + 0x18, exit_va, cond=0xE)),             # b exit_va
+    ]
+    patch_c22 = [
+        (0x00, 0xE1A006AA),                                           # mov r0, r10, lsr #13
+        (0x04, 0xE2000001),                                           # and r0, r0, #1
+        (0x08, _arm_b(c22_va + 0x08, act_va, cond=0xE, link=True)),   # bl bspSetHDActivity
+        (0x0C, _arm_b(c22_va + 0x0C, exit_va, cond=0xE)),             # b exit_va
+    ]
+    for rel, word in patch_c21:
+        struct.pack_into("<I", patched, c21_fo + rel, word)
+    for rel, word in patch_c22:
+        struct.pack_into("<I", patched, c22_fo + rel, word)
+
+    return bytes(patched), {
+        "ioctl_va": ioctl_va,
+        "case21_va": c21_va,
+        "case22_va": c22_va,
+        "act_va": act_va,
+        "exit_va": exit_va,
+        "words_patched": len(patch_c21) + len(patch_c22) + 1,
     }
 
 
@@ -1329,9 +1401,9 @@ def build_v2_tdf(
     full_labmode: bool = False,
     enable_ssh: bool = True,
 ) -> dict[str, object]:
-    """Build & self-verify Drobo 5N Custom Firmware v2 (`CmdID 51` + `ledtest bays` + Persistent Admin SSH).
+    """Build & self-verify Drobo 5N Custom Firmware v2 (`CmdID 51` + 5-Bay & Activity LEDs + Admin SSH).
 
-    Never touches U-Boot (`UBSW`) or the MSP430 PMU. Leaves `VXI2` and `LXKI` bit-for-bit identical.
+    Never touches U-Boot (`UBSW`) or the MSP430 PMU. Leaves `LXKI` (`LxImage`) bit-for-bit identical.
     """
     raw = base_tdf.read_bytes()
     hdr, segs = tdf_pack.parse_tdf(raw)
@@ -1351,11 +1423,15 @@ def build_v2_tdf(
 
     runesa_patched, bays_meta = patch_runesa_v2_bays(runesa_step1)
 
+    activity_meta: dict[str, object] | None = None
     ssh_meta: dict[str, object] | None = None
     new_segs: list[tuple[str, bytes, int, int]] = []
     for tag, seg_off, seg_sz, flags, seg_bt, _crc in segs:
         seg_data = payload[seg_off : seg_off + seg_sz]
-        if tag == "RTPI":
+        if tag in ("VXI2", "VXIM"):
+            vx_patched, activity_meta = patch_vxworks_v2_activity(seg_data)
+            new_segs.append((tag, vx_patched, flags, seg_bt))
+        elif tag == "RTPI":
             new_segs.append((tag, runesa_patched, flags, seg_bt))
         elif tag == "LXFS" and enable_ssh:
             lxfs_patched, ssh_meta = patch_rootfs_jffs2_ssh(
@@ -1378,6 +1454,7 @@ def build_v2_tdf(
         "patch_kind": patch_kind,
         "cmd51_gate_offset": gate_off,
         "bays_meta": bays_meta,
+        "activity_meta": activity_meta,
         "ssh_meta": ssh_meta,
         "output_size": len(rebuilt),
         "sha256": hashlib.sha256(rebuilt).hexdigest(),
@@ -1731,11 +1808,12 @@ def detect_v2_bays_net(client: DroboNetClient) -> bool:
 
 
 def restore_stock_leds_net(client: DroboNetClient, restore_bays: bool = True) -> None:
-    """Stop active sequencers, restore default brightness, and refresh stock bay health LEDs."""
+    """Stop active sequencers, restore default brightness, clear Activity LED, and refresh stock bay LEDs."""
     for c in ("ledseq capacity stop", "ledseq power stop", "ledLevel 50"):
         client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
     if restore_bays:
-        # Toggling Night Mode twice fires EventManager::NewEvent(2, true, ...) -> restores true bay health LEDs!
+        # Turn off v2 Activity LED (bit 12=1, bit 13=0 -> 0x1fff), then toggle Night Mode twice to restore real bay health!
+        client.send_tmcmd(51, "<Params><ESACommand>ledtest bays 1fff</ESACommand></Params>")
         client.send_tmcmd(51, "<Params><ESACommand>toggleNightMode</ESACommand></Params>")
         if not client.dry_run:
             time.sleep(0.15)
@@ -1750,7 +1828,7 @@ def _stream_frames_v2_net(
     dry_run: bool,
     allow_fast: bool = False,
 ) -> None:
-    """Stream frame-synced 5-Bay + 10-Blue + Power + PWM updates over LAN TCP 5001 (v2 firmware)."""
+    """Stream frame-synced ALL 17 LEDs (5 Bays + Activity + 10 Blue + Power + PWM) over LAN TCP 5001 (v2)."""
     min_frame_s = 0.02 if allow_fast else MIN_SAFE_DELAY_SEC
     last_bay_mask: int | None = None
     last_blue_mask: int | None = None
@@ -1761,7 +1839,7 @@ def _stream_frames_v2_net(
         cycle_idx += 1
         for fr in frames:
             t0 = time.monotonic()
-            bay_mask = encode_bay_leds_vxworks(fr.bays)
+            bay_mask = encode_bay_leds_vxworks(fr.bays, activity=fr.activity)
             cmds: list[str] = []
             if bay_mask != last_bay_mask:
                 cmds.append(f"ledtest bays {bay_mask:x}")
@@ -1867,7 +1945,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         use_v2_bays = bool(getattr(args, "bays_v2", False)) and not bool(getattr(args, "no_bays", False))
         restore_sh = "esa vxcmd ledseq capacity stop && esa vxcmd ledseq power stop && esa vxcmd ledLevel 50"
         if use_v2_bays:
-            restore_sh += " && esa vxcmd toggleNightMode && sleep 1 && esa vxcmd toggleNightMode"
+            restore_sh += " && esa vxcmd ledtest bays 1fff && esa vxcmd toggleNightMode && sleep 1 && esa vxcmd toggleNightMode"
         if args.preset == "restore":
             runner.run_sh(restore_sh)
             return 0
@@ -1877,7 +1955,7 @@ def cmd_show(args: argparse.Namespace) -> int:
                 while cycles == 0 or cycle_idx < cycles:
                     cycle_idx += 1
                     for fr in frames:
-                        bay_mask = encode_bay_leds_vxworks(fr.bays)
+                        bay_mask = encode_bay_leds_vxworks(fr.bays, activity=fr.activity)
                         parts = [
                             f"esa vxcmd ledtest bays {bay_mask:x}",
                             f"esa vxcmd ledseq capacity default {fr.blue_mask:x}",
@@ -1920,7 +1998,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 
             if not args.dry_run:
                 info = client.device_info
-                bay_note = "FULL PANEL (5 Drive Bays + 10 Blue + Power + PWM!)" if use_v2_bays else "10 Blue + Power + PWM (v1)"
+                bay_note = "ALL 17 LEDs (5 Drive Bays + Activity + 10 Blue + Power + PWM!)" if use_v2_bays else "10 Blue + Power + PWM (v1)"
                 print(
                     f"Connected to {info.get('model', 'Drobo 5N')} ({client.esaid or args.host}, "
                     f"FW {info.get('firmware', '?')}) — streaming '{args.preset}' show [{bay_note}] "
@@ -1986,8 +2064,8 @@ def cmd_set(args: argparse.Namespace) -> int:
         return 0
 
     cmds: list[str] = []
-    if args.bays is not None:
-        cmds.append(f"ledtest bays {encode_bay_leds_vxworks(bays):x}")
+    if args.bays is not None or args.activity == "on":
+        cmds.append(f"ledtest bays {encode_bay_leds_vxworks(bays, activity=activity):x}")
     if args.blue is not None:
         cmds.append(f"ledseq capacity default {blue_mask:x}")
     if args.power is not None:
@@ -2125,9 +2203,10 @@ def cmd_test_net(args: argparse.Namespace) -> int:
             lt_resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
             lt_txt = extract_result_details(lt_resp)
             if "[v2]" in lt_txt:
-                print("  v2 5-Bay LEDs (ledtest bays): UNLOCKED! (ALL 5 Drive Bays + 10 Blue + Power + PWM live!)")
+                act_tag = " + Activity ⇌" if "hex14" in lt_txt else ""
+                print(f"  v2 LEDs (ledtest bays)      : UNLOCKED! (ALL 5 Drive Bays{act_tag} + 10 Blue + Power + PWM live!)")
             else:
-                print("  v2 5-Bay LEDs (ledtest bays): Not present (v1 firmware — flash v2 for 5-bay LEDs + SSH)")
+                print("  v2 LEDs (ledtest bays)      : Not present (v1 firmware — flash v2 for 5-bay/Activity LEDs + SSH)")
         else:
             print("  CmdID 51 (eCmdRunESACommand): Blocked by stock RunEsaCommand gate (or returned error).")
             print("  -> Flash custom firmware v1 or v2 (`build-tdf --variant v2`) via Drobo Dashboard to unlock!")
@@ -2201,6 +2280,12 @@ def cmd_build_tdf(args: argparse.Namespace) -> int:
             f"  RTPI 5-Bay LEDs  : ledTestCommandHandler @ 0x{bm['ledtest_va']:08x} "  # type: ignore[index]
             f"({bm['words_patched']} ARM32 words + LEDMan @ 0x{bm['ledman_va']:08x})"  # type: ignore[index]
         )
+        am = info["activity_meta"]
+        if am is not None:
+            print(
+                f"  VXI2 Activity LED: esaRegisterDeviceIoctl case 0x21 @ 0x{am['case21_va']:08x} "  # type: ignore[index]
+                f"-> bspSetHDActivity @ 0x{am['act_va']:08x} ({am['words_patched']} words)"  # type: ignore[index]
+            )
         sm = info["ssh_meta"]
         if sm is not None:
             print(

@@ -114,7 +114,7 @@ Disassembling `ledSeqTestCommandHandler` (`0x00492698` in `runesa.vxe`) and `LED
 | **Power LED (Green / Amber / Red / Off)** | ✅ Full (`GPIO 28/35`) | ✅ Full (`ledseq power` / `ledtest power`) | ✅ Full (`CmdID 51` → `ledseq power`) |
 | **Master Brightness Dimming (PWM)** | ✅ Full (`/dev/ttyS2` `LT00..LT31`) | ✅ Full (`ledLevel 1..64`) | ✅ Full (`CmdID 8` & `CmdID 51 ledLevel`) |
 | **All 5 Drive Bay LEDs (Green / Amber / Red)** | ✅ **100% Independent (`i2c-1 0x20`)** | ✅ **Full with Custom FW `v2`** (`ledtest bays <hex>` via `--bays-v2`); 🔒 Stock/v1 owned by `LEDMan` | ✅ **Full with Custom FW `v2`** (auto-detected `ledtest bays <hex>`!); 🔒 Stock/v1 owned by `LEDMan` (`CmdID 26` blinks all) |
-| **Activity LED** | ✅ Full (`GPIO 26`) | 🔒 Owned by VxWorks SATA ISR | 🔒 Owned by VxWorks SATA ISR |
+| **Activity LED (`⇌`, GPIO 26)** | ✅ Full (`GPIO 26`) | ✅ **Full with Custom FW `v2`** (`ledtest bays <hex14>` bit 12/13); 🔒 Stock/v1 owned by VxWorks ISR | ✅ **Full with Custom FW `v2`** (auto-synced in `ledtest bays <hex14>`!); 🔒 Stock/v1 owned by VxWorks ISR |
 | **Remote PC Control (`--ssh` / `--host`)** | ✅ `--ssh root@<5n-ip>` | ✅ `--ssh root@<5n-ip>` | ✅ `--host <5n-ip>` (no SSH!) |
 
 > **Summary:**

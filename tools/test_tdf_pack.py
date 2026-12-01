@@ -276,12 +276,14 @@ class TestTdfPack(unittest.TestCase):
         for pw, sa, rds, exp in drepper_vectors:
             self.assertEqual(drobo5n_leds.sha512_crypt(pw, sa, rds), exp)
 
-        # 2. VxWorks LEDMan 12-bit slot mask encoding (0=amber, 1=red, 2=green, 3=off; slot 5 = 0b11)
+        # 2. VxWorks LEDMan 12/14-bit slot + Activity LED mask encoding (0=amber, 1=red, 2=green, 3=off; slot 5=0b11)
         self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["green"] * 5), 0xEAA)
         self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["red"] * 5), 0xD55)
         self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["amber"] * 5), 0xC00)
         self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["off"] * 5), 0xFFF)
         self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["red", "off", "off", "off", "off"]), 0xFFD)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["green"] * 5, activity=False), 0x1EAA)
+        self.assertEqual(drobo5n_leds.encode_bay_leds_vxworks(["green"] * 5, activity=True), 0x3EAA)
 
         # 3. v2 LAN streaming, static --bays, vxsh dry-run & menu module checks
         self.assertEqual(
@@ -289,13 +291,13 @@ class TestTdfPack(unittest.TestCase):
             0,
         )
         self.assertEqual(
-            drobo5n_leds.main(["set", "--mode", "net", "--host", "192.0.2.10", "--bays", "green", "amber", "red", "off", "green", "--dry-run"]),
+            drobo5n_leds.main(["set", "--mode", "net", "--host", "192.0.2.10", "--bays", "green", "amber", "red", "off", "green", "--activity", "on", "--dry-run"]),
             0,
         )
         self.assertEqual(drobo5n_leds.main(["vxsh", "--host", "192.0.2.10", "--dry-run"]), 0)
         self.assertTrue(callable(drobo5n_menu.run_menu))
 
-        # 4. End-to-end v2 TDF build (5-bay LEDs + JFFS2 Admin SSH + vxsh) on 4.2.1 AND 4.3.1!
+        # 4. End-to-end v2 TDF build (5-bay + Activity LED + JFFS2 Admin SSH + vxsh) on 4.2.1 AND 4.3.1!
         for ver in ("4.2.1", "4.3.1"):
             tdf_p = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
             if not tdf_p.exists():
@@ -309,16 +311,18 @@ class TestTdfPack(unittest.TestCase):
                 ok, _ = tdf_pack.verify_tdf_bytes(raw_v2)
                 self.assertTrue(ok)
 
-                # Confirm VXI2 & LXKI unchanged and full JFFS2 CRC scan + file readback pass!
+                # Confirm LXKI unchanged, VXI2 Activity LED patched cleanly, RTPI hex14 & JFFS2 CRC pass!
                 _, o_segs = tdf_pack.parse_tdf(raw_orig)
                 _, v_segs = tdf_pack.parse_tdf(raw_v2)
                 op = raw_orig[tdf_pack.TDIH_HEADER_SIZE :]
                 vp = raw_v2[tdf_pack.TDIH_HEADER_SIZE :]
                 omap = {t: op[o : o + s] for t, o, s, *_ in o_segs}
                 vmap = {t: vp[o : o + s] for t, o, s, *_ in v_segs}
-                self.assertEqual(omap["VXI2"], vmap["VXI2"])
                 self.assertEqual(omap["LXKI"], vmap["LXKI"])
-                self.assertIn(b" [v2]: power <col> | bays <hex10>\x00", vmap["RTPI"])
+                vxi_diffs = sum(1 for a, b in zip(omap["VXI2"], vmap["VXI2"]) if a != b)
+                self.assertGreater(vxi_diffs, 20)
+                self.assertLessEqual(vxi_diffs, 48)
+                self.assertIn(b" [v2]: power <col> | bays <hex14>\x00", vmap["RTPI"])
 
                 scan = drobo5n_leds.jffs2_scan(vmap["LXFS"], verify_all_crcs=True)
                 self.assertTrue(scan["trailing_all_ff"])
@@ -329,6 +333,17 @@ class TestTdfPack(unittest.TestCase):
                 self.assertIn(info["ssh_meta"]["root_hash"].encode("ascii"), shadow)  # type: ignore[index]
                 self.assertIn(b"/bin/esa vxcmd", vxsh)
                 self.assertEqual(vxsh_mode, 0o100755)
+
+        # 4b. Verify Activity LED patcher ALSO resolves & patches cleanly on Drobo 5D 4.2.3 VXIM!
+        tdf_5d = REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "release.Drobo5D.4-2-3.tdf"
+        if tdf_5d.exists():
+            raw_5d = tdf_5d.read_bytes()
+            _, segs_5d = tdf_pack.parse_tdf(raw_5d)
+            pl_5d = raw_5d[tdf_pack.TDIH_HEADER_SIZE :]
+            vxim = next(pl_5d[o : o + s] for t, o, s, *_ in segs_5d if t == "VXIM")
+            vxim_patched, meta_5d = drobo5n_leds.patch_vxworks_v2_activity(vxim)
+            self.assertEqual(len(vxim_patched), len(vxim))
+            self.assertEqual(meta_5d["words_patched"], 12)
 
         # 5. Verify archived custom v1 & v2 firmware images if present
         for rel in (

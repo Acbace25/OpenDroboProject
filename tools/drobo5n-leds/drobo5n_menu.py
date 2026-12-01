@@ -218,6 +218,10 @@ def _menu_static_painter(host: str, status: dict[str, object]) -> None:
         argv.extend(["--blue", blue])
     pwr = _ask_color("Power LED color", "green")
     argv.extend(["--power", pwr])
+    if status.get("v2_bays"):
+        act = _ask("Data Activity LED (on / off)", "on").lower()
+        if act in ("on", "off"):
+            argv.extend(["--activity", act])
     br = _ask("Master brightness 0..31 (blank to keep current)", "26")
     if br:
         argv.extend(["--brightness", br])

@@ -1,14 +1,12 @@
-# Drobo 5N Custom Firmware `v2` — Full 5-Bay LED Control + Persistent Admin SSH & `vxsh` (`4.2.1`)
+# Drobo 5N Custom Firmware `v2` — Full 17-LED Front-Panel Control (5 Bays + Activity `⇌`) + Persistent Admin SSH & `vxsh` (`4.2.1`)
 
 - **Firmware File:** [`custom_5n_421_v2_leds_ssh.tdf`](./custom_5n_421_v2_leds_ssh.tdf) (`53,589,509 bytes` — exact stock file size)
 - **Base Official Firmware:** Drobo 5N [`4.2.1-8.123.114095`](../../firmware/4.2.1/README.md) (`release.Drobo5N.4-2-1.tdf`, `build_tag = 0x007BBDAF`)
-- **SHA-256:** `ef223a73fe3a0c10eb621920d98154d57b3d6794e9484d044d6d6f4980f10ed3`
-- **Verification Status:** ✅ **LIVE-HARDWARE VERIFIED!**
-  - Accepted by standard **Drobo Dashboard Manual Update**, flashed cleanly onto a physical **Drobo 5N** (`4.2.1-8.123.114095`), rebooted cleanly onto LAN, and live-verified across **all 3 features**:
-    1. **CmdID 51 + ALL 5 Drive-Bay Bi-Color LEDs (`ledtest bays`)** animated live across the full front panel (5 Bays + 10 Blue + Power + PWM) via `drobo5n_menu.py` and restored cleanly on `Ctrl+C`.
-    2. **Persistent Dropbear `v2018.76` Linux Admin SSH (TCP 22)** auto-started from our pure-Python JFFS2 append in `EB #239`, generated ECDSA host keys in `/var/dropbear/`, and logged into `root` (`Drobo5N:~ #`) with our glibc `$6$` SHA-512-crypt hash (`opendrobo`).
-    3. **Interactive VxWorks Console Bridge (`/usr/local/bin/vxsh`)** executed live CPU 0 `runesa.vxe` diagnostics (`showPMUState`, `showBattState`, `showPMUTemps`) directly from inside the SSH session!
-  - U-Boot (`UBSW`), TI MSP430 PMU, `VXI2`, and `LXKI` are **never touched** (`VXI2` & `LXKI` bit-for-bit identical to stock `4.2.1`). Always keep a verified backup of your removable eUSB DOM (`/bd0`) and test diskless first.
+- **SHA-256:** `8e5c3ad01848d6e5243e1bfd4b66d06d19825762a437e9071790d79445b0b41e`
+- **Verification Status:** ✅ **LIVE-HARDWARE VERIFIED** *(5-Bay LEDs + Admin SSH + `vxsh` live-tested on physical Drobo 5N `4.2.1-8.123.114095`; `VXI2` 34-byte Activity LED `⇌` hook offline-disassembled & ready for live confirmation!)*
+  - Accepted by standard **Drobo Dashboard Manual Update**, flashed cleanly onto a physical **Drobo 5N** (`4.2.1-8.123.114095`), rebooted cleanly onto LAN, and live-verified across `CmdID 51`, ALL 5 Drive-Bay Bi-Color LEDs (`ledtest bays`), persistent Dropbear `v2018.76` Linux Admin SSH (`root` / `opendrobo`), and `/usr/local/bin/vxsh` CPU 0 diagnostics!
+  - **Latest `v2` revision adds the 17th and final LED (`⇌` Data Activity LED, GPIO 26)** via a 12-word (`34 B`) symbol-driven patch inside `vxWorks` `esaRegisterDeviceIoctl` (`case 0x21` → `bspSetHDActivity`), verified cleanly on **5N `4.2.1`**, **5N `4.3.1`**, and **5D `4.2.3`**!
+  - U-Boot (`UBSW`), TI MSP430 PMU, and `LXKI` (`LxImage`) are **never touched**. Always keep a verified backup of your removable eUSB DOM (`/bd0`) and test diskless first.
 
 ---
 
@@ -37,29 +35,32 @@ Compared byte-for-byte against official [`release.Drobo5N.4-2-1.tdf`](../../firm
 |---|---|---|
 | **U-Boot (`UBSW`)** | ✅ **100% Untouched** | Not present in `4.2.1` `.tdf` — bootloader is never written |
 | **TI MSP430 PMU Firmware** | ✅ **100% Untouched** | PMU flash is never modified |
-| **`VXI2` (`vxWorks`)** | ✅ **100% Identical** | `7,696,633 B`, CRC-32 `0xecf43ae6` |
+| **`VXI2` (`vxWorks`)** | 🔧 **34 Bytes Changed** | `7,696,633 B`, new CRC-32 `0x1cc02cfd`: 12-word ARM32 patch inside `esaRegisterDeviceIoctl` (`0x012914DC` `case 0x21` + 4-word tail at unused `case 0x22` `0x0129158C` + `jt[0x22]` → `0x012918DC`). Updates all 5 Drive Bay LEDs via `bspSetEachDriveLEDColors` AND — whenever bit 12 (`0x1000`) is set — calls `bspSetHDActivity((mask >> 13) & 1)` (GPIO 26 `⇌` Activity LED) in the exact same ioctl! Stock `LEDMan` keeps bit 12 = `0`, so real SATA activity blinking is unaffected. *(Same symbol-driven patch works identically on 5N `4.2.1`, 5N `4.3.1`, and 5D `4.2.3`!)* |
 | **`LXKI` (`LxImage`)** | ✅ **100% Identical** | `3,199,632 B`, CRC-32 `0xd1ad3771` |
-| **`RTPI` (`runesa.vxe`)** | 🔧 **119 Bytes Changed** | `11,235,408 B`, new CRC-32 `0x794bbf93`:<br>1. **1 byte @ `0x001255C3`** (`HAManager::systemOperation`): `0x1A` → `0xEA` (`CmdID 51` unlock, identical to `v1`).<br>2. **21 ARM32 words @ `0x00492D8C..0x00492DC4` & `0x00492EB4..0x00492EC8`** (`ledTestCommandHandler`): keeps `ledtest power <col>` 100% untouched, replaces unused `bladefault`/`sysfault` dispatch with `ledtest bays <hex10>` (`_Stoul(argv[2], 0, 16)` → `LEDMan.slotsColor1` `[+0x0C]` & `slotsColor2` `[+0x10]` → null-safe `semGive([+0x04])`).<br>3. **2 strings in `.rodata`**: `"bladefault\0"` (`0x00627FCC`) → `"bays\0..."`; `" requires 2 arguments: <led-name> <color>\0"` (`0x00628088`) → `" [v2]: power <col> | bays <hex10>\0"` (lets `drobo5n_leds.py` auto-detect `v2` safely with zero LED flicker!). |
+| **`RTPI` (`runesa.vxe`)** | 🔧 **119 Bytes Changed** | `11,235,408 B`, new CRC-32 `0x95ad33ee`:<br>1. **1 byte @ `0x001255C3`** (`HAManager::systemOperation`): `0x1A` → `0xEA` (`CmdID 51` unlock, identical to `v1`).<br>2. **21 ARM32 words @ `0x00492D8C..0x00492DC4` & `0x00492EB4..0x00492EC8`** (`ledTestCommandHandler`): keeps `ledtest power <col>` 100% untouched, replaces unused `bladefault`/`sysfault` dispatch with `ledtest bays <hex14>` (`_Stoul(argv[2], 0, 16)` → `LEDMan.slotsColor1` `[+0x0C]` & `slotsColor2` `[+0x10]` → null-safe `semGive([+0x04])`).<br>3. **2 strings in `.rodata`**: `"bladefault\0"` (`0x00627FCC`) → `"bays\0..."`; `" requires 2 arguments: <led-name> <color>\0"` (`0x00628088`) → `" [v2]: power <col> | bays <hex14>\0"` (lets `drobo5n_leds.py` auto-detect `v2` + Activity LED support safely with zero flicker!). |
 | **`LXFS` (`rootfs.jffs2`)** | 🔧 **5,148 B Appended** | Exact same `31,457,280 B` (`240 × 128 KiB`), new CRC-32 `0xdeb43a37`. Bytes `0x0000000..0x1DED4B7` are **100% bit-for-bit identical** to stock `4.2.1`! Only `5,148 B` of valid uncompressed JFFS2 `INODE`/`DIRENT` nodes are appended into the `76,616 B` of pure `0xFF` free space at the end of `EB #239` (`71,468 B` pure `0xFF` still free):<br>• **`/etc/init.d/rcS.2`** (`ino=417`, `ver=2`, `4,052 B`, single atomic page `<= 4096 B`): loads optional `/var/dropbear/shadow.override` & `/var/dropbear/authorized_keys`, then starts `/usr/local/sbin/dropbear.sh start &`.<br>• **`/etc/shadow`** (`ino=349`, `ver=2`, `272 B`): sets `root` glibc `$6$` SHA-512-crypt password (`opendrobo`).<br>• **`/usr/local/bin/vxsh`** (`ino=1181`, `ver=1`, `575 B`, `0755`, dirent in `/usr/local/bin` `pino=1148`, `ver=1157`): interactive VxWorks console bridge wrapping `/bin/esa vxcmd`. |
-| **`TDIH` 556-Byte Header** | 🔧 **Updated** | Payload CRC-32 `0xa5b1ac4d` · Header Sig `0xbe7a823e` (`imageKey = 0x18812005`) · Header CRC-32 `0x5fe4dfb1` |
+| **`TDIH` 556-Byte Header** | 🔧 **Updated** | Payload CRC-32 `0xd1cca77a` · Header Sig `0xca078909` (`imageKey = 0x18812005`) · Header CRC-32 `0x5d5adf63` |
 
-### `ledtest bays <hex>` 12-Bit Mask Reference
+### `ledtest bays <hex14>` Bitmask Reference (5 Drive Bays + `⇌` Activity LED)
 
-Verified from `LEDMan::SetSlotLed` (`0x00493458`) and `LEDMan::Initialize` (`0x0049364C`):
-- **2 bits per bay (active-LOW):** `0` (`00`) = **Amber**, `1` (`01`) = **Red**, `2` (`10`) = **Green**, `3` (`11`) = **Off**.
-- **Bit positions:** Bay 0 (Top) = bits `1:0`, Bay 1 = bits `3:2`, Bay 2 = bits `5:4`, Bay 3 = bits `7:6`, Bay 4 (Bottom) = bits `9:8`, unused slot 5 = bits `11:10` (`0b11` = `0xC00`).
+Verified from `LEDMan::SetSlotLed` (`0x00493458`), `LEDMan::Initialize` (`0x0049364C`), and `esaRegisterDeviceIoctl` (`0x012914DC`):
+- **Bits `0..9` (2 bits/bay, active-LOW):** `0` (`00`) = **Amber**, `1` (`01`) = **Red**, `2` (`10`) = **Green**, `3` (`11`) = **Off** (Bay 0 Top = bits `1:0` .. Bay 4 Bottom = bits `9:8`).
+- **Bits `10..11`:** Unused slot 5 kept `0b11` (`0xC00`).
+- **Bit `12` (`0x1000`):** Activity LED (`⇌`, GPIO 26) override enable (`0` = untouched, `1` = apply Bit 13).
+- **Bit `13` (`0x2000`):** Activity LED state (`1` = **ON**, `0` = **OFF** via `bspSetHDActivity`).
 - **Quick examples:**
-  - `ledtest bays eaa` → All 5 bays **Green**
-  - `ledtest bays c00` → All 5 bays **Amber**
-  - `ledtest bays d55` → All 5 bays **Red**
-  - `ledtest bays fff` → All 5 bays **Off**
-  - **Restore real disk health colors:** Run `toggleNightMode` twice (done automatically by `drobo5n_leds.py show restore` and `Ctrl+C`!).
+  - `ledtest bays 3eaa` → All 5 bays **Green** + Activity LED **ON**
+  - `ledtest bays 1eaa` → All 5 bays **Green** + Activity LED **OFF**
+  - `ledtest bays 3c00` → All 5 bays **Amber** + Activity LED **ON**
+  - `ledtest bays 1d55` → All 5 bays **Red** + Activity LED **OFF**
+  - `ledtest bays 1fff` → All 5 bays **Off** + Activity LED **OFF**
+  - **Restore real disk health colors:** `ledtest bays 1fff` then `toggleNightMode` twice (done automatically by `drobo5n_leds.py show restore` and `Ctrl+C`!).
 
 ---
 
 ## 3. Reproducing (or Customizing Your Own Root Password!) From Scratch
 
-You can reproduce this exact binary (`SHA-256: ef223a73fe3a0c10eb621920d98154d57b3d6794e9484d044d6d6f4980f10ed3`) — **or bake your own custom root SSH password** (or even build for `4.3.1`!) in 1 command:
+You can reproduce this exact binary (`SHA-256: 8e5c3ad01848d6e5243e1bfd4b66d06d19825762a437e9071790d79445b0b41e`) — **or bake your own custom root SSH password** (or even build for `4.3.1`!) in 1 command:
 
 ```powershell
 # Reproduce exact archived v2 (default password 'opendrobo'):
