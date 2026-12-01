@@ -43,12 +43,12 @@ Pop the magnetic front bezel off a Drobo 5N and you have **17 individually addre
   │                                     [Bay 3]  │  ← Drive Bay 3      (Green / Amber / Red / Off)
   │                                     [Bay 4]  │  ← Bottom Drive Bay (Green / Amber / Red / Off)
   │                                              │
-  │  (PWR) [ACT]   ■ ■ ■ ■ ■ ■ ■ ■ ■ ■           │
-  │   │      │     0 1 2 3 4 5 6 7 8 9           │
-  └───┼──────┼─────┴─────────────────┴───────────┘
-      │      │      └── 10 Blue Capacity-Gauge LEDs (i2c-0 @ 0x21, Active-HIGH)
-      │      └───────── Drive Activity LED          (SoC GPIO 26, Active-LOW)
-      └──────────────── Power LED (G/A/R/Off)       (SoC GPIO 28 + 35, Active-LOW)
+  │  (PWR)   ■ ■ ■ ■ ■ ■ ■ ■ ■ ■   [ACT ⇌]      │
+  │   │      0 1 2 3 4 5 6 7 8 9      │          │
+  └───┼──────┴─────────────────┴──────┼──────────┘
+      │               │               └── Data Activity LED          (SoC GPIO 26, Active-LOW)
+      │               └────────────────── 10 Blue Capacity-Gauge LEDs (i2c-0 @ 0x21, Active-HIGH)
+      └────────────────────────────────── Power LED (G/A/R/Off)       (SoC GPIO 28 + 35, Active-LOW)
 
   ALL 17 LEDs share Master PWM Brightness Dimming via TI MSP430F1611 PMU (/dev/ttyS2, 0..31)
 ```

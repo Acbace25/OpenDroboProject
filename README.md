@@ -4,6 +4,10 @@
 
 > **Current Release (`v1.2` — Drobo 5N, Drobo 5D, 17-Model Matrix, MSP430 Death Analysis & LED Light-Show Suite):** Full 1–5 bay Drobo 5N (`ext4`) **AND** live mixed-size Drobo 5D (`500 GB + 1 TB + 2 TB`, `64 TiB` `NTFS` + `TI0Z-MA`) hardware-free recovery (CLI + built-in Desktop GUI), complete 17-model hardware/firmware matrix (`imageKey = 0x18812005`), MSP430 PMU battery-death proof, 104-`<CmdID>` Dashboard & 52-DroboApp catalog, dedicated [`tools/drobo5n-leds/`](tools/drobo5n-leds/README.md) light-show & Lab-Mode `.tdf` controller, and unified [`tools/CLI-REFERENCE.md`](tools/CLI-REFERENCE.md) wiki ([`CHANGELOG.md`](CHANGELOG.md)).
 
+> [!WARNING]
+> **USE STRICTLY AT YOUR OWN RISK — NO WARRANTY / NO LIABILITY:**
+> This repository contains experimental reverse-engineered tools, hardware guides, and **custom firmware images (`.tdf`)** that flash directly to Drobo devices. **The repository author/owner and all contributors are NOT responsible or liable for anything that breaks** — including bricked devices, corrupted firmware or flash DOMs, hardware damage, security exposure, or data loss. Always work strictly on **read-only `.img` clones** of your drives, always back up your internal flash DOM before flashing custom firmware, and never run unlocked custom firmware on untrusted networks. Provided **"AS IS"** without warranty of any kind under **GNU GPL-3.0 (Sections 15–16)**.
+
 ---
 
 ## About OpenDroboProject
@@ -34,11 +38,11 @@
 
 ---
 
-> ### Disclaimer & AI Transparency Notice
+> ### Disclaimer, No Liability & AI Transparency Notice
 >
 > Drobo, BeyondRAID, and Drobo device names (such as Drobo 5N, Drobo 5D, DroboPro, etc.) and all related trademarks are the property of Data Robotics, Inc. / their respective owners. This repository is not affiliated with, endorsed by, or supported by Data Robotics, Inc., Drobo, StorCentric, or Nexsan in any way.
 >
-> The information, documentation, and software provided in this repository are provided **as-is, without warranty or guarantee of any kind**, and may be used strictly at your own risk. Always work on **read-only clones** of your drives.
+> **No Liability / Use At Your Own Risk:** All software, scripts, custom `.tdf` firmware images, disassembly notes, and hardware repair/teardown guides in this repository are provided **"AS IS", without warranty or guarantee of any kind** (GNU GPL-3.0 Sections 15–16). **Neither the project author/owner nor any contributors accept any responsibility or liability if anything breaks** — including bricked Drobos, damaged hardware/batteries/PMUs, lost or corrupted data, or network security issues. By downloading, building, flashing, or running anything from this repository, **you assume 100% of the risk**. Always work on **read-only `.img` clones** of your drives and keep verified internal DOM backups before modifying firmware.
 >
 > **AI Notice:** This project is developed with AI assistance. Because there is little to no public technical documentation for Drobo hardware or BeyondRAID, everything this project discovers and builds is documented openly — however, there is **no guarantee that everything is 100% accurate**, and it is likely that some documentation or edge cases still contain errors until verified against more hardware and disk-pack configurations. Contributions, corrections, and test reports are warmly welcome!
 

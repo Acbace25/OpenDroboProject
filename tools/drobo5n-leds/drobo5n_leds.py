@@ -1424,7 +1424,7 @@ def render_front_panel(frame: LedFrame, use_ansi: bool = True) -> str:
         f"  │                      [{bays_glyph[2]}]  │   Bay 2      : {frame.bays[2]}",
         f"  │                      [{bays_glyph[3]}]  │   Bay 3      : {frame.bays[3]}",
         f"  │                      [{bays_glyph[4]}]  │   Bay 4 (Bot): {frame.bays[4]}",
-        f"  │  {pwr_glyph} {act_glyph}  {blue_bar} │   Power: {frame.power:<5s} | Activity: {'ON' if frame.activity else 'OFF'}",
+        f"  │  {pwr_glyph}  {blue_bar}  {act_glyph} │   Power: {frame.power:<5s} | Activity: {'ON' if frame.activity else 'OFF'}",
         "  └───────────────────────────┘",
     ]
     return "\n".join(lines)
