@@ -1,10 +1,24 @@
 # OpenDrobo Web Dashboard (`dashboard/web/`)
 
-A **zero-dependency, self-hosted web dashboard** that runs on any Windows, macOS, or Linux PC using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
+A **full-featured, zero-dependency, self-hosted web control center** that runs on any Windows, macOS, or Linux PC using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
 
-> **Works on Stock Firmware, Custom FW `v1`, AND Custom FW `v2`!**
-> - **Stock Drobo 5N:** Live capacity, drive bay health/temps/serials, uptime, network info, DroboApps list, **Blink Identify** (`CmdID 26`), and **Toggle Night Mode** (`CmdID 76`).
-> - **Custom FW `v1` / `v2`:** Adds live **AC & Backup Battery Voltage (`showBattState`)** with dead-battery alerts, **CPU/PMU/slot thermistors (`showPMUTemps`)**, full **17-LED Light Show Studio** (`apeshit` + 14 presets + `0.25x–5.0x` turbo speed + click-to-paint front panel!), and an **Interactive VxWorks Console (`vxsh`)** right in the browser!
+---
+
+## Automatic Firmware Tier Detection & Feature Gating
+
+When you connect to your Drobo 5N, the dashboard automatically probes whether your unit is running **Stock Official Firmware**, **OpenDrobo Custom FW `v1`**, **Custom FW `v2` (5-Bay)**, or **Custom FW `v2` (Full 17-LED + SSH)** — clearly badges the detected tier in the header & left rail, and strictly enables/locks features both visually in the UI **and** on the backend REST API (HTTP `403`):
+
+| Feature | Stock Official FW | Custom FW `v1` | Custom FW `v2` (5-Bay) | Custom FW `v2` (Full 17-LED + SSH) |
+|---|:---:|:---:|:---:|:---:|
+| **Live Vitals, Capacity Bar, Drive Bays (1–5), Network (`CmdID 30`), Shares (`CmdID 81`), DroboApps (`CmdID 77`)** | ✓ | ✓ | ✓ | ✓ |
+| **LAN Auto-Discovery Scanner (`UDP 5002` + `TCP 5000`) & Auto-Refresh (`5s/15s/30s`)** | ✓ | ✓ | ✓ | ✓ |
+| **Stock Actions: Blink Identify (`26`), Night Mode (`76`), Stock Dimming (`8`), Sync Clock (`82`), Standby (`22`), Reboot (`21`), Shutdown (`23`), Event Logs (`91`/`83`), Raw `<TMCmd>` Explorer, JSON Export** | ✓ | ✓ | ✓ | ✓ |
+| **10 Blue + Power + PWM Light Shows (`0.25x–5.0x` Turbo) & Live Battery/PMU/Thermal Sparklines** | 🔒 Locked | ✓ | ✓ | ✓ |
+| **VxWorks Interactive Console (`CmdID 51`) & CLI Read-Only Mode (`readonly on/off`)** | 🔒 Locked | ✓ | ✓ | ✓ |
+| **All 5 Drive Bay LED Control (`ledtest bays`)** | 🔒 Locked | 🔒 Locked | ✓ | ✓ |
+| **17th Data Activity LED (`⇌`, GPIO 26 `hex14`)** | 🔒 Locked | 🔒 Locked | 🔒 Locked | ✓ |
+| **Persistent Linux Admin SSH (`TCP 22` + `vxsh`)** | 🔒 Locked | 🔒 Locked | ✓ *(if SSH enabled)* | ✓ *(if SSH enabled)* |
+| **Offline `.tdf` CRC Verifier & Custom `v1`/`v2` Firmware Builder** | ✓ *(local PC)* | ✓ *(local PC)* | ✓ *(local PC)* | ✓ *(local PC)* |
 
 ---
 
@@ -19,20 +33,36 @@ A **zero-dependency, self-hosted web dashboard** that runs on any Windows, macOS
   # Also allow your Android/iOS phone on the same private home Wi-Fi to open it!
   py dashboard/web/opendrobo_web.py --lan --port 8085
   ```
-- Click **Demo Mode** in the top bar to test every widget, light show, and console command offline with zero Drobo hardware!
+- Use the **Demo Modes…** switcher in the header (**Demo: Custom v2**, **Demo: Custom v1**, **Demo: Stock Official FW**) to preview every tab and test feature gating offline with zero hardware connected!
 
 ---
 
-## REST JSON API (Included for Scripting / Home Assistant)
+## 6 Built-In Tabs
+
+1. **Overview & Storage:** Vitals grid, Protected BeyondRAID Capacity bar, Drive Bays table (Slots 1–5), inline SVG **Battery mV** & **CPU °C** sparklines (`v1+`), Network (`CmdID 30`), SMB/AFP Shares (`CmdID 81`), and DroboApps (`CmdID 77`).
+2. **17-LED Studio:** Locked upgrade banner on Stock FW (keeping Stock Blink, Night Mode & Stock Dimming `CmdID 8` working!). On `v1`/`v2`: **LAUNCH APESHIT SHOW**, 14 clickable presets, `0.25x–5.0x` Turbo slider, PWM brightness slider, and Quick-Painter for bays, blue bar, power, and Activity `⇌`.
+3. **Power & Safety:** Blink Identify (`5s`/`10s`/`30s`), Night Mode, Sync Clock (`CmdID 82`), Stock Dimming (`CmdID 8`), Standby (`22`), confirm-guarded Safe Reboot (`21`) & Safe Shutdown (`23`), `v1`/`v2`-gated Hardware Read-Only mode (`readonly on/off`), `wake-ssh` (`UDP 4999`), and **Download Full Diagnostics JSON Bundle**.
+4. **Diagnostics & Logs:** Stock User Event Log (`CmdID 91`), System Event Log (`CmdID 83`), Firmware/OS metadata (`32`/`69`), plus `v1`/`v2`-gated one-click hardware diagnostics (`showBattState`, `showPMUTemps`, `batVoltHistory`, `cpuTempHistory`, `listSlots`, `SmartStatus`, `ledman`, `ledtest`, `version`).
+5. **Console & `<TMCmd>`:** Interactive VxWorks Console (`CmdID 51`, Up/Down arrow history, locked on Stock) + **Raw `<TMCmd>` Explorer (`CmdID 0–103`)** with 12 verified presets.
+6. **SSH & Firmware:** Live TCP 22 Admin SSH status & copyable commands (`ssh root@<IP>`, `vxsh`, persistent `passwd`), local repository `.tdf` inventory with 1-click **CRC/Structure Verifier (`tdf_pack`)**, and an offline **Custom `v1`/`v2` `.tdf` Builder** (saves to `dashboard/web/builds/`, **never auto-flashes!**).
+
+---
+
+## REST JSON API (Scripting / Home Assistant)
 
 | Method & Endpoint | JSON Body | Purpose |
 |---|---|---|
-| `GET /api/info` | *(none)* | Lists all 14 LED presets and active light-show state |
-| `POST /api/status` | `{"host": "192.168.0.112"}` | Full live `<ESATMUpdate>`, `CmdID 61/30/77`, `v1`/`v2`/SSH probe, battery & temps (or `"demo"`) |
-| `POST /api/show/start` | `{"host": "...", "preset": "apeshit", "speed": 2.0, "cycles": 0}` | Starts non-blocking background light show (`0.25x`–`5.0x` turbo!) |
+| `GET /api/info` | *(none)* | Lists 14 LED presets, common `<TMCmd>` presets, local `.tdf` files & active show state |
+| `POST /api/status` | `{"host": "192.168.0.112"}` | Full telemetry + `firmware_info` tier & feature gates (also accepts `"demo"`, `"demo-v1"`, `"demo-stock"`) |
+| `POST /api/discover` | `{"subnet_hint": "192.168.0.112"}` | Fast parallel `/24` LAN scan (`UDP 5002` + `TCP 5000`) |
+| `POST /api/show/start` | `{"host": "...", "preset": "apeshit", "speed": 2.0, "cycles": 0}` | Starts non-blocking background light show (`403 locked` on Stock FW) |
 | `POST /api/show/stop` | `{"host": "..."}` | Stops active light show & restores stock Drobo LEDs |
-| `POST /api/leds/set` | `{"host": "...", "bays": [...], "blue_mask": 31, "power": "green", "activity": true, "brightness": 26}` | Paints custom static colors across all 17 front-panel LEDs |
-| `POST /api/action` | `{"host": "...", "action": "identify"\|"night_mode"\|"dim"\|"restore", "value": 10}` | Sends stock/v2 quick actions |
-| `POST /api/vxcmd` | `{"host": "...", "command": "showBattState"}` | Runs any of the 276 VxWorks `runesa.vxe` commands via `CmdID 51` |
+| `POST /api/leds/set` | `{"host": "...", "bays": [...], "blue_mask": 31, "power": "green", "activity": true, "brightness": 26}` | Paints custom static LEDs (`403 locked` on Stock FW) |
+| `POST /api/action` | `{"host": "...", "action": "identify"\|"night_mode"\|"stock_dim"\|"dim"\|"sync_time"\|"standby"\|"reboot"\|"shutdown"\|"wake_ssh"\|"readonly_on"\|"readonly_off"\|"restore", "value": 10}` | Sends Stock or `v1`/`v2` actions (`readonly_*` returns `403 locked` on Stock FW) |
+| `POST /api/vxcmd` | `{"host": "...", "command": "showBattState"}` | Runs any of the 276 VxWorks commands via `CmdID 51` (`403 locked` on Stock FW) |
+| `POST /api/tmcmd` | `{"host": "...", "cmd_id": 61, "params_xml": ""}` | Sends any raw TCP 5001 `<TMCmd>` (`CmdID 0–103`; blocks `51` on Stock FW) |
+| `POST /api/export` | `{"host": "..."}` | Returns full JSON diagnostics bundle (`status` + `vxworks_diags`) |
+| `POST /api/firmware/verify` | `{"rel_path": "devices/drobo-5n/...tdf"}` | Runs `tdf_pack.verify_tdf_bytes()` on a local repository `.tdf` |
+| `POST /api/firmware/build` | `{"base_version": "4.2.1", "variant": "v2", "root_password": "opendrobo", "enable_ssh": true}` | Offline builds & verifies custom `v1`/`v2` `.tdf` into `dashboard/web/builds/` |
 
-> **Security Note:** Only use `--lan` on a private trusted home/lab network — never port-forward the dashboard or Drobo ports `5000–5002` to the public internet. Provided AS-IS under GNU GPL-3.0 with no warranty.
+> **Security & Liability Notice:** Only use `--lan` on a private trusted home/lab network — never port-forward the dashboard or Drobo ports `5000–5002` to the public internet. The firmware builder only writes local `.tdf` files and never auto-flashes your device. Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.

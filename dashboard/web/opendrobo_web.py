@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""OpenDrobo Web Dashboard — Zero-Dependency Self-Hosted Dashboard for Windows, macOS & Linux.
+"""OpenDrobo Web Dashboard — Full-Featured Zero-Dependency Control Center (Windows/macOS/Linux/LAN).
 
-Talks directly to your Drobo 5N (stock firmware, Custom FW v1, or Custom FW v2) over Ethernet
+Talks directly to your Drobo 5N (Stock Official FW, Custom FW v1, or Custom FW v2) over Ethernet
 using our verified UDP 5002 + TCP 5000 + TCP 5001 protocol — no Drobo cloud servers, no pip
-installs, and no external CDNs!
+installs, and no external CDN scripts!
 
-Quick Start (Windows / macOS / Linux):
-    python dashboard/web/opendrobo_web.py
-    # Opens http://127.0.0.1:8085 automatically in your browser!
+Key Features:
+  - Automatic Firmware Tier Detection (`stock`, `v1`, `v2_bays`, `v2_full`) with strict backend + UI
+    feature gating so unsupported features are clearly locked on stock firmware.
+  - Live `<ESATMUpdate>` status, capacity bar, drive bays, network (`CmdID 30`), shares (`CmdID 81`),
+    DroboApps (`CmdID 77`), event logs (`CmdID 91`), and live AC/battery/thermal telemetry (`v1`/`v2`).
+  - Interactive clickable Drobo 5N front panel & 17-LED Light Show Studio (`0.25x–5.0x` turbo).
+  - Power/Safety actions (Blink Identify, Night Mode, Sync Clock `CmdID 82`, Stock Dimming `CmdID 8`,
+    Standby `CmdID 22`, Reboot `CmdID 21`, Shutdown `CmdID 23`, Read-Only mode `v1`/`v2`, `wake-ssh`).
+  - Interactive VxWorks Console (`CmdID 51`), Raw `<TMCmd>` Explorer, Diagnostics JSON export,
+    LAN Drobo scanner, and built-in `.tdf` Verifier & Custom `v2` Builder!
 
-    # Allow phones/tablets on your private home Wi-Fi to access it too:
-    python dashboard/web/opendrobo_web.py --lan --port 8085
+Quick Start:
+    python dashboard/web/opendrobo_web.py           # Local PC browser (http://127.0.0.1:8085)
+    python dashboard/web/opendrobo_web.py --lan     # Also reachable from Android/iOS on private Wi-Fi
 
 WARNING: Use strictly on a private trusted home/lab LAN. Provided AS-IS under GPL-3.0 with no warranty.
 """
@@ -18,7 +26,9 @@ WARNING: Use strictly on a private trusted home/lab LAN. Provided AS-IS under GP
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import html
+import ipaddress
 import json
 import mimetypes
 import os
@@ -28,6 +38,7 @@ import sys
 import threading
 import time
 import webbrowser
+import xml.etree.ElementTree as ET
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,21 +48,89 @@ from urllib.parse import urlparse
 _WEB_DIR = Path(__file__).resolve().parent
 _DASH_DIR = _WEB_DIR.parent
 _REPO_ROOT = _DASH_DIR.parent
-_LEDS_DIR = _REPO_ROOT / "tools" / "drobo5n-leds"
+_TOOLS_DIR = _REPO_ROOT / "tools"
+_LEDS_DIR = _TOOLS_DIR / "drobo5n-leds"
 _TSAK_DIR = _DASH_DIR / "reference" / "tsak"
 
-for _p in (str(_LEDS_DIR), str(_TSAK_DIR)):
+for _p in (str(_TOOLS_DIR), str(_LEDS_DIR), str(_TSAK_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import drobo5n_leds as leds  # noqa: E402
 import drobo_vitals as vitals  # noqa: E402
+import tdf_pack  # noqa: E402
 
 STATIC_DIR = _WEB_DIR / "static"
+BUILDS_DIR = _WEB_DIR / "builds"
+
+# Verified stock/common TCP 5001 <CmdID> reference for Raw <TMCmd> Explorer
+COMMON_TMCMDS: list[dict[str, Any]] = [
+    {"id": 61, "name": "eCmdGetSysInfo", "params": "", "stock": True, "desc": "Uptime & chassis temperature"},
+    {"id": 30, "name": "eCmdGetConfig (Network)", "params": "<Params><Network>Network</Network></Params>", "stock": True, "desc": "IP, MAC, link speed, gateway & DNS"},
+    {"id": 77, "name": "eCmdGetDroboAppsStatus", "params": "", "stock": True, "desc": "Installed DroboApps & status"},
+    {"id": 81, "name": "eCmdGetSharesConfig", "params": "", "stock": True, "desc": "Configured SMB/AFP shares"},
+    {"id": 9, "name": "eCmdGetDimming", "params": "", "stock": True, "desc": "Current LED dimming setting"},
+    {"id": 91, "name": "eCmdGetUserEventLog", "params": "", "stock": True, "desc": "Recent user event log entries"},
+    {"id": 83, "name": "eCmdGetEventLogs", "params": "", "stock": True, "desc": "System event logs"},
+    {"id": 32, "name": "eCmdGetFirmwareInfo", "params": "", "stock": True, "desc": "Firmware info metadata"},
+    {"id": 69, "name": "eCmdGetOSInfo", "params": "", "stock": True, "desc": "Embedded OS version info"},
+    {"id": 26, "name": "eCmdIdentify (Blink 10s)", "params": "<Params><IdentifyInterval>10</IdentifyInterval></Params>", "stock": True, "desc": "Blink front-panel LEDs for 10s"},
+    {"id": 76, "name": "eCmdToggleNightMode", "params": "", "stock": True, "desc": "Toggle front-panel Night Mode"},
+    {"id": 51, "name": "eCmdRunESACommand (v1/v2)", "params": "<Params><ESACommand>version</ESACommand></Params>", "stock": False, "desc": "Run VxWorks runesa.vxe CLI command"},
+]
 
 
 # ---------------------------------------------------------------------------
-# Telemetry Parsers & Demo Snapshot
+# Firmware Tier Classification & Feature Gating
+# ---------------------------------------------------------------------------
+
+def classify_firmware(caps: dict[str, bool]) -> dict[str, Any]:
+    """Classify detected Drobo 5N firmware tier and exact unlocked feature flags."""
+    cmd51 = bool(caps.get("cmd51"))
+    v2_bays = bool(caps.get("v2_bays"))
+    v2_act = bool(caps.get("v2_activity"))
+    ssh_open = bool(caps.get("ssh_open"))
+
+    if cmd51 and v2_bays and v2_act:
+        tier = "v2_full"
+        label = "OpenDrobo Custom v2 (Full 17-LED + SSH)"
+        summary = "All 17 front-panel LEDs (5 Bays + Activity ⇌ + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked!"
+    elif cmd51 and v2_bays:
+        tier = "v2_bays"
+        label = "OpenDrobo Custom v2 (5-Bay LEDs + SSH)"
+        summary = "5 Drive Bays + 10 Blue + Power + PWM, VxWorks Console & Admin SSH unlocked. Flash updated v2 (hex14) to also animate the Activity LED (⇌)."
+    elif cmd51:
+        tier = "v1"
+        label = "OpenDrobo Custom v1 (CmdID 51 Unlock)"
+        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to Custom FW v2 for all 5 Drive Bays, Activity LED & persistent Admin SSH."
+    else:
+        tier = "stock"
+        label = "Stock Official Firmware"
+        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW v2 to unlock 17-LED Studio, Battery/PMU telemetry, VxWorks Console & Admin SSH."
+
+    features = {
+        "stock_vitals": True,
+        "stock_controls": True,
+        "led_shows_basic": cmd51,
+        "led_bays": cmd51 and v2_bays,
+        "led_activity": cmd51 and v2_bays and v2_act,
+        "vxworks_console": cmd51,
+        "pmu_telemetry": cmd51,
+        "readonly_cli": cmd51,
+        "admin_ssh": ssh_open,
+        "firmware_tools": True,
+    }
+    return {
+        "tier": tier,
+        "label": label,
+        "is_custom": cmd51,
+        "summary": summary,
+        "features": features,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Telemetry Parsers & Multi-Tier Demo Snapshots
 # ---------------------------------------------------------------------------
 
 def parse_batt_state(text: str) -> dict[str, Any]:
@@ -93,6 +172,39 @@ def parse_pmu_temps(text: str) -> dict[str, Any]:
     return out
 
 
+def parse_shares_config(body: bytes) -> list[dict[str, Any]]:
+    """Parse `CmdID 81` (`eCmdGetSharesConfig`) XML into a clean list of shares."""
+    text = html.unescape(body.decode("utf-8", "replace"))
+    shares: list[dict[str, Any]] = []
+    for m in re.finditer(r"<Share\b[^>]*>(.*?)</Share>", text, re.DOTALL | re.IGNORECASE):
+        blk = m.group(1)
+        def _t(tag: str) -> str:
+            hit = re.search(rf"<{tag}>([^<]*)</{tag}>", blk, re.IGNORECASE)
+            return hit.group(1).strip() if hit else ""
+        name = _t("ShareName") or _t("Name")
+        if name:
+            shares.append({
+                "name": name,
+                "protocol": _t("Protocol") or "SMB/AFP",
+                "timemachine": _t("TimeMachineEnabled") in ("1", "true", "True"),
+                "everyone": _t("EveryoneAccess") or _t("Access") or "—",
+            })
+    return shares
+
+
+def parse_numeric_history(text: str) -> list[float]:
+    """Extract numeric samples from `batVoltHistory` / `cpuTempHistory` output for sparklines."""
+    vals: list[float] = []
+    for tok in re.findall(r"(?<![A-Za-z0-9_:])(-?\d+(?:\.\d+)?)\s*(?:mV|V|C|°C)?", text):
+        try:
+            v = float(tok)
+            if abs(v) < 100000:
+                vals.append(v)
+        except ValueError:
+            pass
+    return vals[-30:]
+
+
 def _fmt_uptime(secs: int) -> str:
     d, rem = divmod(max(0, secs), 86400)
     h, rem = divmod(rem, 3600)
@@ -101,7 +213,6 @@ def _fmt_uptime(secs: int) -> str:
 
 
 def _bay_colors_from_slots(slots: list[dict[str, Any]]) -> list[str]:
-    """Map `<mSlotsExp>` health labels onto 5 front-panel LED colors (Bay 0 Top .. Bay 4 Bot)."""
     colors = ["off"] * 5
     for idx, s in enumerate(slots[:5]):
         label = vitals.disk_state_label(s.get("disk_state", ""), s.get("status", ""))
@@ -114,20 +225,45 @@ def _bay_colors_from_slots(slots: list[dict[str, Any]]) -> list[str]:
         else:
             colors[idx] = "off"
     if all(c == "off" for c in colors):
-        colors[0] = "red"  # Diskless "Add a drive" indicator on Bay 0
+        colors[0] = "red"
     return colors
 
 
-def make_demo_status() -> dict[str, Any]:
-    """Rich offline demo snapshot so anyone can explore the Dashboard UI with zero hardware."""
+def make_demo_status(mode: str = "demo") -> dict[str, Any]:
+    """Rich offline demo snapshots for Stock (`demo-stock`), v1 (`demo-v1`), and v2 Full (`demo`)."""
+    m = mode.strip().lower()
+    if m == "demo-stock":
+        caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False}
+        model = "Drobo 5N (Demo — Stock FW)"
+        batt: dict[str, Any] = {}
+        temps: dict[str, Any] = {}
+        batt_hist: list[float] = []
+        cpu_hist: list[float] = []
+    elif m == "demo-v1":
+        caps = {"cmd51": True, "v2_bays": False, "v2_activity": False, "ssh_open": False}
+        model = "Drobo 5N (Demo — Custom v1)"
+        batt = {"ac_mv": 12145, "battery_mv": 12, "battery_status": "DEAD / FLAT", "raw": "AC rail = 12145mV, battery = 12mV (Demo Dead Cell)"}
+        temps = {"max_c": 34, "avg_c": 31, "fan_speed": 1, "cpu_c": 55, "pmu_c": 43, "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 29}}
+        batt_hist = [14, 13, 12, 12, 12, 12, 12, 12]
+        cpu_hist = [51, 52, 53, 54, 55, 54, 55, 55]
+    else:
+        caps = {"cmd51": True, "v2_bays": True, "v2_activity": True, "ssh_open": True}
+        model = "Drobo 5N (Demo — Custom v2 Full)"
+        batt = {"ac_mv": 12145, "battery_mv": 4120, "battery_status": "HEALTHY", "raw": "AC rail = 12145mV, battery = 4120mV (Demo)"}
+        temps = {"max_c": 34, "avg_c": 31, "fan_speed": 1, "cpu_c": 54, "pmu_c": 42, "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 29}}
+        batt_hist = [4095, 4102, 4110, 4115, 4118, 4120, 4120, 4120]
+        cpu_hist = [49, 51, 53, 55, 54, 53, 54, 54]
+
+    fw_info = classify_firmware(caps)
     return {
         "ok": True,
         "demo": True,
-        "host": "demo",
-        "model": "Drobo 5N (Demo Simulation)",
+        "host": m,
+        "model": model,
         "name": "OpenDrobo-Lab",
         "serial": "DRB134201A0DEMO",
         "firmware": "4.2.1-8.123.114095",
+        "firmware_info": fw_info,
         "health": "Good",
         "uptime": "4d 11h 28m",
         "temperature_c": 34,
@@ -136,74 +272,90 @@ def make_demo_status() -> dict[str, Any]:
         "cap_free": 2_150_000_000_000,
         "cap_pct": 46.3,
         "relayout_count": 0,
-        "capabilities": {
-            "cmd51": True,
-            "v2_bays": True,
-            "v2_activity": True,
-            "ssh_open": True,
-        },
+        "capabilities": caps,
         "network": {
             "IP Address": "192.168.0.112 (Demo)",
             "MAC Address": "00:1A:62:DE:MO:5N",
             "Port Speed": "1000 Mbps",
             "Port Duplex": "Full",
+            "Subnet Mask": "255.255.255.0",
+            "Default Gateway": "192.168.0.1",
         },
-        "battery": {
-            "ac_mv": 12145,
-            "battery_mv": 4120,
-            "battery_status": "HEALTHY",
-            "raw": "AC rail = 12145mV, battery = 4120mV (Demo)",
-        },
-        "temps": {
-            "max_c": 34,
-            "avg_c": 31,
-            "fan_speed": 1,
-            "cpu_c": 54,
-            "pmu_c": 42,
-            "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 29},
-        },
+        "battery": batt,
+        "temps": temps,
+        "history": {"battery_mv": batt_hist, "cpu_c": cpu_hist},
         "slots": [
-            {"slot": "0", "health": "Good", "make": "WDC WD20EFRX", "capacity": 2_000_398_934_016, "temp_c": "31", "errors": "0"},
-            {"slot": "1", "health": "Good", "make": "ST2000DM008", "capacity": 2_000_398_934_016, "temp_c": "30", "errors": "0"},
-            {"slot": "2", "health": "Good", "make": "WDC WD10EZRX", "capacity": 1_000_204_886_016, "temp_c": "32", "errors": "0"},
-            {"slot": "3", "health": "Warning", "make": "Hitachi HDS721050", "capacity": 500_107_862_016, "temp_c": "34", "errors": "0"},
-            {"slot": "4", "health": "empty", "make": "", "capacity": 0, "temp_c": "", "errors": "0"},
+            {"slot": "0", "health": "Good", "make": "WDC WD20EFRX", "serial": "WD-DEMO001", "fw": "82.00A82", "capacity": 2_000_398_934_016, "temp_c": "31", "errors": "0"},
+            {"slot": "1", "health": "Good", "make": "ST2000DM008", "serial": "ST-DEMO002", "fw": "0001", "capacity": 2_000_398_934_016, "temp_c": "30", "errors": "0"},
+            {"slot": "2", "health": "Good", "make": "WDC WD10EZRX", "serial": "WD-DEMO003", "fw": "01.01A01", "capacity": 1_000_204_886_016, "temp_c": "32", "errors": "0"},
+            {"slot": "3", "health": "Warning", "make": "Hitachi HDS721050", "serial": "HT-DEMO004", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "34", "errors": "0"},
+            {"slot": "4", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
+        ],
+        "shares": [
+            {"name": "Public", "protocol": "SMB / AFP", "timemachine": False, "everyone": "Read/Write"},
+            {"name": "Backups", "protocol": "SMB / AFP", "timemachine": True, "everyone": "Admin Only"},
         ],
         "apps": [
-            {"name": "OpenDrobo SSH (Dropbear)", "version": "2018.76", "running": True, "description": "Built-in Custom FW v2 persistent Admin SSH + vxsh"},
+            {"name": "OpenDrobo SSH (Dropbear)", "version": "2018.76", "running": caps["ssh_open"], "description": "Built-in Custom FW v2 persistent Admin SSH + vxsh"},
+            {"name": "Samba File Sharing", "version": "4.4.16", "running": True, "description": "Built-in SMB/CIFS file server"},
         ],
         "panel": {
             "bays": ["green", "green", "green", "amber", "off"],
             "blue_mask": 0b0000011111,
             "power": "green",
-            "activity": True,
+            "activity": caps["v2_activity"],
             "brightness": 26,
-            "label": "Demo Live Status",
+            "label": f"{fw_info['label']}",
         },
     }
+
+
+# Cache last known firmware capabilities per host so backend gating works cleanly!
+_HOST_CAPS_LOCK = threading.Lock()
+_HOST_CAPS: dict[str, dict[str, bool]] = {}
+
+
+def _cache_caps(host: str, caps: dict[str, bool]) -> None:
+    with _HOST_CAPS_LOCK:
+        _HOST_CAPS[host.lower()] = dict(caps)
+
+
+def _get_caps_for_host(host: str) -> dict[str, bool]:
+    key = host.strip().lower()
+    if key.startswith("demo"):
+        return make_demo_status(key)["capabilities"]
+    with _HOST_CAPS_LOCK:
+        if key in _HOST_CAPS:
+            return dict(_HOST_CAPS[key])
+    # Live probe if not yet cached
+    st = fetch_full_status(host)
+    return st["capabilities"]
 
 
 def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
     """Query a real Drobo 5N over UDP 5002 + TCP 5000 + TCP 5001 (+ v1/v2 CmdID 51 & SSH)."""
     host = host.strip()
     if not host:
-        raise ValueError("Please enter a Drobo 5N IP address (or 'demo').")
-    if host.lower() == "demo":
-        return make_demo_status()
+        raise ValueError("Please enter a Drobo 5N IP address (or pick a Demo mode).")
+    if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2"):
+        demo = make_demo_status(host)
+        _cache_caps(host, demo["capabilities"])
+        return demo
 
     update: dict[str, Any] = {}
     sysinfo: dict[str, Any] = {}
     network: dict[str, str] = {}
+    shares: list[dict[str, Any]] = []
     apps: list[dict[str, Any]] = []
     caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False}
     battery: dict[str, Any] = {}
     temps: dict[str, Any] = {}
+    history: dict[str, list[float]] = {"battery_mv": [], "cpu_c": []}
 
     caps["ssh_open"] = leds.probe_tcp_port(host, 22, timeout=1.2)
     src_ip = leds._local_ip_for(host)
     src_addr = (src_ip, 0) if src_ip else None
 
-    # 1. UDP 5002 announce
     pkt = leds.build_discovery_packet()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -221,7 +373,6 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
                     pass
             time.sleep(0.15)
 
-    # 2. TCP 5000 notify stream (<ESATMUpdate>)
     notify = socket.create_connection((host, 5000), timeout=timeout, source_address=src_addr)
     notify.settimeout(timeout)
     cmd_sock: socket.socket | None = None
@@ -233,7 +384,6 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
                 break
         esaid = update.get("serial", "")
 
-        # 3. TCP 5001 login + stock CmdIDs (61, 30, 77) + v1/v2 CmdID 51!
         cmd_sock = socket.create_connection((host, 5001), timeout=timeout, source_address=src_addr)
         cmd_sock.settimeout(timeout)
         cmd_sock.sendall(leds.build_login_frame(esaid))
@@ -263,8 +413,11 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         b77 = _tmcmd(77)
         if b77 and b"<DroboApps" in b77:
             apps = vitals.parse_droboapps(b77)
+        b81 = _tmcmd(81)
+        if b81:
+            shares = parse_shares_config(b81)
 
-        # Probe v1 CmdID 51 & v2 LEDs + live Battery/Temps!
+        # Probe OpenDrobo Custom FW v1 / v2 capabilities
         b51 = _tmcmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
         s51 = b51.decode("utf-8", "replace")
         if "showLEDCommandHandler" in s51 or "LEDMan" in s51 or "<Result>0</Result>" in s51:
@@ -275,16 +428,30 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             if "[v2]" in lt:
                 caps["v2_bays"] = True
                 caps["v2_activity"] = "hex14" in lt
+
             batt_txt = leds.extract_result_details(
                 _tmcmd(51, "<Params><ESACommand>showBattState</ESACommand></Params>").decode("utf-8", "replace")
             )
             if batt_txt:
                 battery = parse_batt_state(batt_txt)
+
             temp_txt = leds.extract_result_details(
                 _tmcmd(51, "<Params><ESACommand>showPMUTemps</ESACommand></Params>").decode("utf-8", "replace")
             )
             if temp_txt:
                 temps = parse_pmu_temps(temp_txt)
+
+            bh_txt = leds.extract_result_details(
+                _tmcmd(51, "<Params><ESACommand>batVoltHistory</ESACommand></Params>").decode("utf-8", "replace")
+            )
+            if bh_txt:
+                history["battery_mv"] = parse_numeric_history(bh_txt)
+
+            ch_txt = leds.extract_result_details(
+                _tmcmd(51, "<Params><ESACommand>cpuTempHistory</ESACommand></Params>").decode("utf-8", "replace")
+            )
+            if ch_txt:
+                history["cpu_c"] = parse_numeric_history(ch_txt)
     finally:
         for sk in (cmd_sock, notify):
             if sk is not None:
@@ -292,6 +459,9 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
                     sk.close()
                 except OSError:
                     pass
+
+    _cache_caps(host, caps)
+    fw_info = classify_firmware(caps)
 
     cap_total = int(update.get("cap_total", 0) or 0)
     cap_used = int(update.get("cap_used", 0) or 0)
@@ -323,6 +493,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         "name": update.get("name") or "Drobo",
         "serial": (update.get("serial") or "").upper(),
         "firmware": update.get("firmware") or "?",
+        "firmware_info": fw_info,
         "health": vitals.overall_health(update) if update else "Connected",
         "uptime": _fmt_uptime(uptime_s) if uptime_s is not None else "?",
         "temperature_c": int(sysinfo["temperature_C"]) if sysinfo.get("temperature_C") else temps.get("max_c"),
@@ -335,7 +506,9 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         "network": network or {"IP Address": host},
         "battery": battery,
         "temps": temps,
+        "history": history,
         "slots": clean_slots,
+        "shares": shares,
         "apps": apps,
         "panel": {
             "bays": _bay_colors_from_slots(raw_slots),
@@ -343,13 +516,121 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             "power": "green",
             "activity": False,
             "brightness": 25,
-            "label": "Live Hardware Status",
+            "label": fw_info["label"],
         },
     }
 
 
+def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[dict[str, str]]:
+    """Fast parallel TCP port 5000 probe across the local /24 subnet to discover Drobo NAS units."""
+    base_ip = subnet_hint.strip() or _lan_ip_hint()
+    try:
+        net = ipaddress.ip_network(f"{base_ip}/24", strict=False)
+    except ValueError:
+        return []
+
+    # Send one UDP 5002 discovery burst first so Drobos wake up!
+    try:
+        pkt = leds.build_discovery_packet()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            udp.sendto(pkt, ("255.255.255.255", 5002))
+            udp.sendto(pkt, (str(net.broadcast_address), 5002))
+    except OSError:
+        pass
+
+    found: list[dict[str, str]] = []
+
+    def _check(ip_str: str) -> dict[str, str] | None:
+        try:
+            with socket.create_connection((ip_str, 5000), timeout=timeout) as s:
+                s.settimeout(1.0)
+                fr = vitals.read_frame(s)
+                if fr and b"<ESATMUpdate>" in fr[3]:
+                    upd = vitals.parse_esaupdate(fr[3])
+                    return {
+                        "ip": ip_str,
+                        "model": upd.get("model") or "Drobo NAS",
+                        "name": upd.get("name") or "Drobo",
+                        "serial": (upd.get("serial") or "").upper(),
+                        "firmware": upd.get("firmware") or "?",
+                    }
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    hosts = [str(ip) for ip in net.hosts()]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=48) as ex:
+        for res in ex.map(_check, hosts):
+            if res is not None:
+                found.append(res)
+    return found
+
+
 # ---------------------------------------------------------------------------
-# Background Light-Show Streamer (Thread-Safe, Clean Restore on Stop!)
+# Local Firmware Inventory, Verifier & Custom v2 Builder (Never Auto-Flashes!)
+# ---------------------------------------------------------------------------
+
+def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
+    """List official stock 5N 4.x .tdf files and custom v1/v2 builds found in the repo."""
+    stocks: list[dict[str, Any]] = []
+    customs: list[dict[str, Any]] = []
+    fw_root = _REPO_ROOT / "devices" / "drobo-5n" / "firmware"
+    for ver in ("4.2.1", "4.3.1"):
+        p = fw_root / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
+        if p.is_file():
+            stocks.append({"version": ver, "name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
+    cfw_root = _REPO_ROOT / "devices" / "drobo-5n" / "custom-firmware"
+    for p in sorted(cfw_root.rglob("*.tdf")):
+        customs.append({"name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
+    if BUILDS_DIR.is_dir():
+        for p in sorted(BUILDS_DIR.glob("*.tdf")):
+            customs.append({"name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
+    return {"stock": stocks, "custom": customs}
+
+
+def verify_local_tdf(rel_path: str) -> dict[str, Any]:
+    target = (_REPO_ROOT / rel_path).resolve()
+    if not str(target).startswith(str(_REPO_ROOT.resolve())) or not target.is_file() or target.suffix.lower() != ".tdf":
+        raise ValueError("Invalid .tdf path inside repository.")
+    ok, lines = tdf_pack.verify_tdf_bytes(target.read_bytes())
+    return {"ok": ok, "path": rel_path, "size": target.stat().st_size, "report": lines}
+
+
+def build_custom_tdf_from_ui(
+    base_version: str,
+    variant: str = "v2",
+    root_password: str = "opendrobo",
+    enable_ssh: bool = True,
+) -> dict[str, Any]:
+    if base_version not in ("4.2.1", "4.3.1"):
+        raise ValueError("Supported base versions for v1/v2 custom builds: '4.2.1' or '4.3.1'.")
+    base_p = _REPO_ROOT / "devices" / "drobo-5n" / "firmware" / base_version / f"release.Drobo5N.{base_version.replace('.', '-')}.tdf"
+    if not base_p.is_file():
+        raise FileNotFoundError(f"Official stock base firmware not found: {base_p.name}")
+    BUILDS_DIR.mkdir(parents=True, exist_ok=True)
+    vtag = base_version.replace(".", "")
+    if variant == "v1":
+        out_p = BUILDS_DIR / f"custom_5n_{vtag}_v1_cmd51.tdf"
+        info = leds.build_labmode_tdf(base_p, out_p)
+    else:
+        if enable_ssh and not root_password:
+            raise ValueError("Root password cannot be empty when SSH is enabled.")
+        suffix = "v2_full_ssh" if enable_ssh else "v2_leds_only"
+        out_p = BUILDS_DIR / f"custom_5n_{vtag}_{suffix}.tdf"
+        info = leds.build_v2_tdf(base_p, out_p, root_password=root_password, enable_ssh=enable_ssh)
+    return {
+        "ok": True,
+        "output_path": str(out_p),
+        "rel_path": str(out_p.relative_to(_REPO_ROOT)).replace("\\", "/"),
+        "size": out_p.stat().st_size,
+        "sha256": info.get("sha256", ""),
+        "verify_lines": info.get("verify_lines", []),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Background Light-Show Streamer (Thread-Safe, Feature-Gated, Clean Restore!)
 # ---------------------------------------------------------------------------
 
 class ShowController:
@@ -398,15 +679,24 @@ class ShowController:
             self.active = False
             self.preset = ""
             self._thread = None
-        if target and target.lower() != "demo":
+        if target and not target.lower().startswith("demo"):
             try:
-                with leds.DroboNetClient(target, timeout=5.0) as client:
-                    use_v2 = leds.detect_v2_bays_net(client)
-                    leds.restore_stock_leds_net(client, restore_bays=use_v2)
+                caps = _HOST_CAPS.get(target.lower(), {})
+                if caps.get("cmd51", True):
+                    with leds.DroboNetClient(target, timeout=5.0) as client:
+                        use_v2 = leds.detect_v2_bays_net(client)
+                        leds.restore_stock_leds_net(client, restore_bays=use_v2)
             except Exception:  # noqa: BLE001
                 pass
 
     def start(self, host: str, preset: str, speed: float = 1.0, cycles: int = 0) -> dict[str, Any]:
+        caps = _get_caps_for_host(host)
+        if not caps.get("cmd51"):
+            raise PermissionError(
+                "LED Light Show Studio is locked on Stock Official Firmware (requires OpenDrobo Custom FW v1 or v2). "
+                "Use Blink Identify, Night Mode, or build Custom FW v2 in the Firmware tab!"
+            )
+
         frames = leds.build_preset_frames(preset)
         speed = max(0.25, min(5.0, float(speed)))
         allow_fast = speed > 2.0
@@ -422,9 +712,10 @@ class ShowController:
             self.last_error = ""
 
         def _worker() -> None:
-            is_demo = host.lower() == "demo"
+            is_demo = host.lower().startswith("demo")
             client: leds.DroboNetClient | None = None
-            use_v2 = False
+            use_v2 = bool(caps.get("v2_bays"))
+            use_act = bool(caps.get("v2_activity"))
             try:
                 if not is_demo:
                     client = leds.DroboNetClient(host, timeout=6.0)
@@ -445,10 +736,10 @@ class ShowController:
                         t0 = time.monotonic()
                         self.set_panel(
                             {
-                                "bays": list(fr.bays),
+                                "bays": list(fr.bays) if use_v2 else ["green"] * 5,
                                 "blue_mask": fr.blue_mask,
                                 "power": fr.power,
-                                "activity": fr.activity,
+                                "activity": fr.activity if use_act else False,
                                 "brightness": fr.brightness if fr.brightness is not None else 25,
                                 "label": f"{preset} — {fr.label}",
                             }
@@ -456,7 +747,7 @@ class ShowController:
                         if client is not None:
                             cmds: list[str] = []
                             if use_v2:
-                                bm = leds.encode_bay_leds_vxworks(fr.bays, activity=fr.activity)
+                                bm = leds.encode_bay_leds_vxworks(fr.bays, activity=fr.activity if use_act else None)
                                 if bm != last_bay:
                                     cmds.append(f"ledtest bays {bm:x}")
                                     last_bay = bm
@@ -502,17 +793,23 @@ SHOW_CTRL = ShowController()
 
 
 # ---------------------------------------------------------------------------
-# HTTP Server & JSON API
+# HTTP Server & Full REST JSON API
 # ---------------------------------------------------------------------------
 
 def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     host = str(data.get("host", "")).strip()
+    is_demo = host.lower().startswith("demo")
 
     if path == "/api/status":
         status = fetch_full_status(host)
         if not SHOW_CTRL.active:
             SHOW_CTRL.set_panel(status["panel"])
         return 200, status
+
+    if path == "/api/discover":
+        subnet_hint = str(data.get("subnet_hint", "")).strip()
+        devices = scan_lan_for_drobos(subnet_hint=subnet_hint)
+        return 200, {"ok": True, "devices": devices}
 
     if path == "/api/show/start":
         preset = str(data.get("preset", "apeshit")).strip().lower()
@@ -526,14 +823,17 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         return 200, {"ok": True, **SHOW_CTRL.state_dict()}
 
     if path == "/api/leds/set":
+        caps = _get_caps_for_host(host or "demo")
+        if not caps.get("cmd51"):
+            raise PermissionError("Custom LED Painting requires OpenDrobo Custom FW v1 or v2 (blocked on Stock FW).")
         SHOW_CTRL.stop()
         bays = [leds._norm_color(str(c)) for c in data.get("bays", ["green"] * 5)]
         blue_mask = int(data.get("blue_mask", 0)) & 0x3FF
         power = leds._norm_color(str(data.get("power", "green")))
-        activity = bool(data.get("activity", False))
+        activity = bool(data.get("activity", False)) if caps.get("v2_activity") else False
         brightness = int(data.get("brightness", 25))
         panel = {
-            "bays": bays,
+            "bays": bays if caps.get("v2_bays") else ["green"] * 5,
             "blue_mask": blue_mask,
             "power": power,
             "activity": activity,
@@ -541,16 +841,15 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             "label": "Custom Static Lights",
         }
         SHOW_CTRL.set_panel(panel)
-        if host and host.lower() != "demo":
+        if host and not is_demo:
             with leds.DroboNetClient(host, timeout=6.0) as client:
-                use_v2 = leds.detect_v2_bays_net(client)
                 cmds = [
                     f"ledseq capacity default {blue_mask:x}",
                     f"ledtest power {power}",
                     f"ledLevel {leds.pmu_to_esa_ledlevel(brightness)}",
                 ]
-                if use_v2:
-                    bm = leds.encode_bay_leds_vxworks(bays, activity=activity)
+                if caps.get("v2_bays"):
+                    bm = leds.encode_bay_leds_vxworks(bays, activity=activity if caps.get("v2_activity") else None)
                     cmds.insert(0, f"ledtest bays {bm:x}")
                 for c in cmds:
                     client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
@@ -559,11 +858,31 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
     if path == "/api/action":
         action = str(data.get("action", "")).strip().lower()
         val = data.get("value")
-        if host.lower() == "demo":
-            return 200, {"ok": True, "message": f"[Demo] Executed action '{action}' (value={val})"}
+        caps = _get_caps_for_host(host or "demo")
+
+        if action == "wake_ssh":
+            if is_demo:
+                return 200, {"ok": True, "message": "[Demo] Sent UDP 4999 wake-ssh burst."}
+            leds.wake_stock_ssh(host, port=4999, count=6, interval=0.35)
+            return 200, {"ok": True, "message": f"Sent 6x UDP 4999 wake-ssh packets to {host} (triggers stock Dropbear during 10s boot window)."}
+
+        if action in ("readonly_on", "readonly_off"):
+            if not caps.get("cmd51"):
+                raise PermissionError("CLI Read-Only toggle requires OpenDrobo Custom FW v1 or v2 (on Stock FW, use Drobo Dashboard Ctrl+Alt+Shift+R).")
+            mode_arg = "on" if action == "readonly_on" else "off"
+            if is_demo:
+                return 200, {"ok": True, "message": f"[Demo] Executed `readonly {mode_arg}`."}
+            with leds.DroboNetClient(host, timeout=6.0) as client:
+                resp = client.send_tmcmd(51, f"<Params><ESACommand>readonly {mode_arg}</ESACommand></Params>")
+                return 200, {"ok": True, "message": leds.extract_result_details(resp) or f"Sent `readonly {mode_arg}`."}
+
+        if is_demo:
+            return 200, {"ok": True, "message": f"[Demo] Executed action '{action}' (value={val})."}
+
         if action == "restore":
             SHOW_CTRL.stop(restore_host=host)
-            return 200, {"ok": True, "message": "Restored stock Drobo LEDs."}
+            return 200, {"ok": True, "message": "Restored normal stock Drobo LEDs."}
+
         with leds.DroboNetClient(host, timeout=6.0) as client:
             if action == "identify":
                 sec = max(1, min(120, int(val or 10)))
@@ -572,23 +891,54 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             if action == "night_mode":
                 client.send_tmcmd(76)
                 return 200, {"ok": True, "message": "Toggled Night Mode (CmdID 76)."}
+            if action == "stock_dim":
+                lvl = max(0, min(100, int(val or 100)))
+                client.send_tmcmd(8, f"<Params><Dim>{lvl}</Dim></Params>")
+                return 200, {"ok": True, "message": f"Set Stock LED Dimming to {lvl} (CmdID 8)."}
             if action == "dim":
                 lvl = max(1, min(64, int(val or 50)))
-                client.send_tmcmd(51, f"<Params><ESACommand>ledLevel {lvl}</ESACommand></Params>")
-                return 200, {"ok": True, "message": f"Set LED brightness level to {lvl}/64."}
+                if caps.get("cmd51"):
+                    client.send_tmcmd(51, f"<Params><ESACommand>ledLevel {lvl}</ESACommand></Params>")
+                    return 200, {"ok": True, "message": f"Set MSP430 LED brightness to {lvl}/64 (ledLevel)."}
+                stock_lvl = max(0, min(100, round((lvl / 64.0) * 100)))
+                client.send_tmcmd(8, f"<Params><Dim>{stock_lvl}</Dim></Params>")
+                return 200, {"ok": True, "message": f"Set Stock LED Dimming to {stock_lvl}% (CmdID 8)."}
+            if action == "sync_time":
+                now_ts = int(time.time())
+                gmt_min = int(-time.timezone // 60)
+                client.send_tmcmd(82, f"<Params><Time>{now_ts}</Time><GMTOffset>{gmt_min}</GMTOffset></Params>")
+                return 200, {"ok": True, "message": f"Synced Drobo clock to PC epoch {now_ts} (CmdID 82)."}
+            if action == "standby":
+                client.send_tmcmd(22)
+                return 200, {"ok": True, "message": "Sent Standby / Spin-Down command (CmdID 22)."}
+            if action == "reboot":
+                client.send_tmcmd(21)
+                return 200, {"ok": True, "message": "Sent Safe Restart command (CmdID 21) — Drobo is rebooting!"}
+            if action == "shutdown":
+                client.send_tmcmd(23)
+                return 200, {"ok": True, "message": "Sent Safe Shutdown command (CmdID 23) — Drobo is powering off!"}
         raise ValueError(f"Unsupported action: {action!r}")
 
     if path == "/api/vxcmd":
+        caps = _get_caps_for_host(host or "demo")
+        if not caps.get("cmd51"):
+            raise PermissionError("VxWorks Console (CmdID 51) is blocked on Stock Official Firmware — flash Custom FW v1 or v2 to unlock!")
         cmd_str = str(data.get("command", "")).strip()
         if not cmd_str:
             raise ValueError("Enter a VxWorks command (e.g. showBattState, showPMUTemps, help).")
-        if host.lower() == "demo":
+        if is_demo:
             demo_out = {
-                "showbattstate": "AC rail = 12145mV, battery = 4120mV (Demo Simulation)",
+                "showbattstate": "AC rail = 12145mV, battery = 4120mV (Demo Simulation)\nBattery charger: trickle/healthy | Li-Ion backup pack READY",
                 "showpmutemps": "PMU Maximum temp = 34C, Average temp = 31C, Fan speed = 1\nSlot 0: 31C, Slot 1: 30C, Slot 2: 32C, Slot 3: 34C, Slot 4: 29C\nCPU Core Temp = 54C, PMU Core Temp = 42C",
-                "ledtest": "ledtest [v2]: power <col> | bays <hex14>",
-                "version": "OpenDrobo Demo Mode — Drobo 5N FW 4.2.1-8.123.114095",
-            }.get(cmd_str.lower(), f"[Demo] Simulated output for `{cmd_str}` — enter a real Drobo 5N IP to run live!")
+                "batvolthistory": "Battery Voltage History (mV): 4095 4102 4110 4115 4118 4120",
+                "cputemphistory": "CPU Core Temp History (C): 49 51 53 55 54 53 54",
+                "listslots": "Slot 0: WDC WD20EFRX (2000 GB) ONLINE\nSlot 1: ST2000DM008 (2000 GB) ONLINE\nSlot 2: WDC WD10EZRX (1000 GB) ONLINE\nSlot 3: Hitachi HDS721050 (500 GB) WARNING\nSlot 4: EMPTY",
+                "ledman": "showLEDCommandHandler:\nLEDMan : SlotLEDs=[G, G, G, A, OFF] CapacityMask=0x01F Power=GREEN Brightness=26",
+                "ledtest": "ledtest [v2]: power <col> | bays <hex14>" if caps.get("v2_activity") else "ledtest requires 2 arguments: <led-name> <color>",
+                "version": "OpenDrobo Demo Mode — Drobo 5N FW 4.2.1-8.123.114095 (BeyondRAID VxWorks 6.9)",
+                "smartstatus": "Slot 0: PASSED (31C, Realloc=0) | Slot 1: PASSED (30C, Realloc=0) | Slot 2: PASSED (32C, Realloc=0) | Slot 3: WARNING (34C, Pending=2) | Slot 4: EMPTY",
+                "help": "Available VxWorks ESA commands (276 total): showBattState, showPMUTemps, batVoltHistory, cpuTempHistory, listSlots, SmartStatus, ledman, ledtest, ledseq, ledLevel, readonly, version, ...",
+            }.get(cmd_str.lower(), f"[Demo] Simulated output for `{cmd_str}` — connect to a real Drobo 5N to run live!")
             return 200, {"ok": True, "command": cmd_str, "output": demo_out}
 
         with leds.DroboNetClient(host, timeout=8.0) as client:
@@ -598,13 +948,56 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
                 out += "\n(Note: stock `showPMUState` calls printf() -> UART0 JP3 serial only; use `showBattState`, `showPMUTemps`, `batVoltHistory`, or `cpuTempHistory` over LAN!)"
             return 200, {"ok": True, "command": cmd_str, "output": out or "(empty reply)"}
 
+    if path == "/api/tmcmd":
+        cmd_id = int(data.get("cmd_id", 61))
+        params_xml = str(data.get("params_xml", "")).strip()
+        if not (0 <= cmd_id <= 103):
+            raise ValueError("CmdID must be between 0 and 103.")
+        if cmd_id == 51 and not _get_caps_for_host(host or "demo").get("cmd51"):
+            raise PermissionError("CmdID 51 is blocked by Stock Official Firmware (requires OpenDrobo Custom FW v1 or v2).")
+        if is_demo:
+            demo_tm = {
+                91: "<TMCmd><CmdID>91</CmdID><Result>0</Result><UserEventLog>\n  [2026-12-01 09:12:04] INFO: Drobo 5N started normally (FW 4.2.1-8.123.114095)\n  [2026-12-01 09:12:18] INFO: BeyondRAID volume mounted cleanly (4.0 TB protected)\n  [2026-12-01 09:44:02] WARN: Bay 4 (Hitachi HDS721050) nearing capacity threshold\n</UserEventLog></TMCmd>",
+                83: "<TMCmd><CmdID>83</CmdID><Result>0</Result><EventLogs>\n  [SYS] Link UP eth0 1000Mbps Full-Duplex\n  [SYS] Samba 4.4.16 serving shares: Public, Backups\n  [SYS] Thermal loop nominal (CPU 54C, Drives max 34C, Fan speed 1)\n</EventLogs></TMCmd>",
+                61: "<TMCmd><CmdID>61</CmdID><Result>0</Result><SysInfo><UpTime>386880</UpTime><Temperature>34</Temperature></SysInfo></TMCmd>",
+            }.get(
+                cmd_id,
+                f"<!-- [Demo] Simulated <TMCmd> reply for CmdID={cmd_id} -->\n<TMCmd><CmdID>{cmd_id}</CmdID><Result>0</Result><ResultDetails>Demo OK</ResultDetails></TMCmd>",
+            )
+            return 200, {"ok": True, "cmd_id": cmd_id, "raw": demo_tm}
+        with leds.DroboNetClient(host, timeout=8.0) as client:
+            resp = client.send_tmcmd(cmd_id, params_xml)
+            return 200, {"ok": True, "cmd_id": cmd_id, "raw": resp or "(empty reply)"}
+
+    if path == "/api/export":
+        st = fetch_full_status(host or "demo")
+        extras: dict[str, str] = {}
+        if st["capabilities"].get("cmd51") and not is_demo:
+            with leds.DroboNetClient(host, timeout=8.0) as client:
+                for cmd in ("showBattState", "showPMUTemps", "listSlots", "SmartStatus", "ledman", "version"):
+                    r = client.send_tmcmd(51, f"<Params><ESACommand>{cmd}</ESACommand></Params>")
+                    extras[cmd] = leds.extract_result_details(r)
+        return 200, {"ok": True, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "status": st, "vxworks_diags": extras}
+
+    if path == "/api/firmware/verify":
+        return 200, verify_local_tdf(str(data.get("rel_path", "")))
+
+    if path == "/api/firmware/build":
+        res = build_custom_tdf_from_ui(
+            base_version=str(data.get("base_version", "4.2.1")),
+            variant=str(data.get("variant", "v2")),
+            root_password=str(data.get("root_password", "opendrobo")),
+            enable_ssh=bool(data.get("enable_ssh", True)),
+        )
+        return 200, res
+
     return 404, {"ok": False, "error": f"Unknown API endpoint: {path}"}
 
 
 class OpenDroboHandler(BaseHTTPRequestHandler):
     server_version = "OpenDroboWeb/1.2"
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # keep console clean
+    def log_message(self, fmt: str, *args: Any) -> None:
         if os.environ.get("OPENDROBO_WEB_VERBOSE"):
             super().log_message(fmt, *args)
 
@@ -630,6 +1023,8 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
                         {"id": name, "description": desc}
                         for name, desc in leds.PRESET_DESCRIPTIONS.items()
                     ],
+                    "common_tmcmds": COMMON_TMCMDS,
+                    "firmwares": list_local_firmwares(),
                     "show": SHOW_CTRL.state_dict(),
                 },
             )
@@ -659,6 +1054,8 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
                 raise ValueError("JSON body must be an object")
             code, payload = _handle_api_post(parsed.path, data)
             self._send_json(code, payload)
+        except PermissionError as exc:
+            self._send_json(403, {"ok": False, "locked": True, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             self._send_json(400, {"ok": False, "error": str(exc)})
 
@@ -693,15 +1090,15 @@ def main(argv: list[str] | None = None) -> int:
     srv = create_server(bind=bind_addr, port=args.port)
     actual_port = srv.server_address[1]
     local_url = f"http://127.0.0.1:{actual_port}"
-    print("=" * 68)
-    print("  OpenDrobo Web Dashboard (v1.2 — Zero-Dependency Local Server)")
-    print("=" * 68)
+    print("=" * 70)
+    print("  OpenDrobo Web Dashboard (v1.2 — Full-Featured Local Control Center)")
+    print("=" * 70)
     print(f"  Local URL : {local_url}")
     if bind_addr == "0.0.0.0":
         print(f"  Phone/LAN : http://{_lan_ip_hint()}:{actual_port}  (trusted private Wi-Fi only!)")
-    print("  Tip       : Enter your Drobo 5N IP (e.g. 192.168.0.112) or click 'Demo Mode'")
+    print("  Tip       : Click 'Scan LAN', enter your 5N IP, or test Demo Stock/v1/v2!")
     print("  Stop      : Press Ctrl+C to stop server cleanly")
-    print("=" * 68)
+    print("=" * 70)
 
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(local_url)).start()

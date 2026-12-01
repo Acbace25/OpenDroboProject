@@ -357,16 +357,19 @@ class TestTdfPack(unittest.TestCase):
                     self.assertTrue(ok)
 
     def test_web_dashboard_api_and_parsers(self) -> None:
-        """Verify OpenDrobo Web Dashboard (`dashboard/web/opendrobo_web.py`) parsers, static assets & REST API."""
+        """Verify OpenDrobo Web Dashboard (`dashboard/web/opendrobo_web.py`) tier gating, parsers & REST API."""
         web_dir = REPO_ROOT / "dashboard" / "web"
         if str(web_dir) not in sys.path:
             sys.path.insert(0, str(web_dir))
         import opendrobo_web as w
 
         html_body = (w.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn("OpenDrobo Dashboard", html_body)
+        self.assertIn("OpenDrobo Web Dashboard", html_body)
         self.assertIn("LAUNCH APESHIT SHOW", html_body)
+        self.assertIn("Demo: Stock Official FW", html_body)
+        self.assertIn("Build &amp; Verify Custom", html_body)
 
+        # 1. Telemetry parsers (Battery, PMU temps, Shares XML, History sparklines)
         batt = w.parse_batt_state("AC rail = 12145mV, battery = 12mV (NOTE: batt voltage inaccurate when charging)")
         self.assertEqual(batt["ac_mv"], 12145)
         self.assertEqual(batt["battery_mv"], 12)
@@ -380,13 +383,80 @@ class TestTdfPack(unittest.TestCase):
         self.assertEqual(temps["pmu_c"], 43)
         self.assertEqual(temps["slots_c"]["4"], 32)
 
+        shares = w.parse_shares_config(
+            b"<Shares><Share><ShareName>Public</ShareName><Protocol>SMB</Protocol><TimeMachineEnabled>0</TimeMachineEnabled><EveryoneAccess>RW</EveryoneAccess></Share>"
+            b"<Share><ShareName>TM</ShareName><TimeMachineEnabled>1</TimeMachineEnabled></Share></Shares>"
+        )
+        self.assertEqual(len(shares), 2)
+        self.assertEqual(shares[0]["name"], "Public")
+        self.assertTrue(shares[1]["timemachine"])
+
+        hist = w.parse_numeric_history("Battery History: 4095mV 4102mV 4110mV 4120mV")
+        self.assertEqual(hist, [4095.0, 4102.0, 4110.0, 4120.0])
+
+        # 2. Firmware tier classification across all 4 tiers
+        fw_stock = w.classify_firmware({"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False})
+        self.assertEqual(fw_stock["tier"], "stock")
+        self.assertFalse(fw_stock["is_custom"])
+        self.assertFalse(fw_stock["features"]["led_shows_basic"])
+        self.assertFalse(fw_stock["features"]["vxworks_console"])
+        self.assertTrue(fw_stock["features"]["stock_controls"])
+
+        fw_v1 = w.classify_firmware({"cmd51": True, "v2_bays": False, "v2_activity": False, "ssh_open": False})
+        self.assertEqual(fw_v1["tier"], "v1")
+        self.assertTrue(fw_v1["features"]["led_shows_basic"])
+        self.assertFalse(fw_v1["features"]["led_bays"])
+
+        fw_v2b = w.classify_firmware({"cmd51": True, "v2_bays": True, "v2_activity": False, "ssh_open": True})
+        self.assertEqual(fw_v2b["tier"], "v2_bays")
+        self.assertTrue(fw_v2b["features"]["led_bays"])
+        self.assertFalse(fw_v2b["features"]["led_activity"])
+        self.assertTrue(fw_v2b["features"]["admin_ssh"])
+
+        fw_v2f = w.classify_firmware({"cmd51": True, "v2_bays": True, "v2_activity": True, "ssh_open": True})
+        self.assertEqual(fw_v2f["tier"], "v2_full")
+        self.assertTrue(fw_v2f["features"]["led_activity"])
+
+        # 3. Strict backend feature gating on Stock Official FW (`demo-stock`)!
+        code, st_stock = w._handle_api_post("/api/status", {"host": "demo-stock"})
+        self.assertEqual(code, 200)
+        self.assertEqual(st_stock["firmware_info"]["tier"], "stock")
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/show/start", {"host": "demo-stock", "preset": "apeshit", "speed": 1.0})
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/leds/set", {"host": "demo-stock", "bays": ["red"] * 5, "blue_mask": 1})
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/vxcmd", {"host": "demo-stock", "command": "showBattState"})
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/tmcmd", {"host": "demo-stock", "cmd_id": 51})
+        with self.assertRaises(PermissionError):
+            w._handle_api_post("/api/action", {"host": "demo-stock", "action": "readonly_on"})
+
+        # Stock actions, Raw <TMCmd> (non-51), and Diagnostics Export MUST work on Stock FW!
+        for act in ("identify", "night_mode", "sync_time", "stock_dim", "wake_ssh"):
+            c_act, r_act = w._handle_api_post("/api/action", {"host": "demo-stock", "action": act, "value": 10})
+            self.assertEqual(c_act, 200)
+            self.assertTrue(r_act["ok"])
+        c_tm, r_tm = w._handle_api_post("/api/tmcmd", {"host": "demo-stock", "cmd_id": 91})
+        self.assertEqual(c_tm, 200)
+        self.assertIn("UserEventLog", r_tm["raw"])
+        c_ex, r_ex = w._handle_api_post("/api/export", {"host": "demo-stock"})
+        self.assertEqual(c_ex, 200)
+        self.assertEqual(r_ex["status"]["firmware_info"]["tier"], "stock")
+
+        # 4. Unlocked Custom FW v2 Full (`demo`) endpoints
         code, st = w._handle_api_post("/api/status", {"host": "demo"})
         self.assertEqual(code, 200)
+        self.assertEqual(st["firmware_info"]["tier"], "v2_full")
         self.assertTrue(st["ok"] and st["capabilities"]["v2_activity"])
 
         code, vx = w._handle_api_post("/api/vxcmd", {"host": "demo", "command": "showBattState"})
         self.assertEqual(code, 200)
         self.assertIn("12145mV", vx["output"])
+
+        code, ro = w._handle_api_post("/api/action", {"host": "demo", "action": "readonly_on"})
+        self.assertEqual(code, 200)
+        self.assertTrue(ro["ok"])
 
         code, ls = w._handle_api_post(
             "/api/leds/set",
@@ -401,6 +471,14 @@ class TestTdfPack(unittest.TestCase):
         code, sp = w._handle_api_post("/api/show/stop", {"host": "demo"})
         self.assertEqual(code, 200)
         self.assertFalse(sp["active"])
+
+        # 5. Local firmware inventory & offline verifier API
+        fws = w.list_local_firmwares()
+        self.assertGreaterEqual(len(fws["stock"]), 1)
+        if fws["custom"]:
+            c_ver, r_ver = w._handle_api_post("/api/firmware/verify", {"rel_path": fws["custom"][0]["rel_path"]})
+            self.assertEqual(c_ver, 200)
+            self.assertTrue(r_ver["ok"])
 
 
 if __name__ == "__main__":

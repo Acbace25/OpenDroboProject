@@ -9,6 +9,9 @@ local-assets/
 *.raw
 *.dd
 
+# Local user-built custom firmware images generated via Web Dashboard Builder
+dashboard/web/builds/
+
 # Python / build artifacts
 __pycache__/
 *.py[cod]

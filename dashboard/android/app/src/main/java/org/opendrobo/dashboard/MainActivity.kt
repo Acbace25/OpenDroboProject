@@ -139,8 +139,35 @@ fun OpenDroboApp() {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header & Connect Row
-            Text("OpenDrobo Dashboard", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            // Header & Firmware Tier Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("OpenDrobo Dashboard", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                val tier = status.firmwareTier
+                val tierColor = when (tier) {
+                    FirmwareTier.V2_FULL -> Color(0xFF22C55E)
+                    FirmwareTier.V2_BAYS -> Color(0xFFA855F7)
+                    FirmwareTier.V1 -> Color(0xFF38BDF8)
+                    FirmwareTier.STOCK -> Color(0xFFF59E0B)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(tierColor.copy(alpha = 0.18f))
+                        .border(1.dp, tierColor, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = (if (tier.isCustom) "✓ " else "🔒 ") + tier.shortBadge,
+                        color = tierColor,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -161,7 +188,11 @@ fun OpenDroboApp() {
                         res.onSuccess { st ->
                             status = st
                             panel = st.panel
-                            bannerMsg = if (st.isDemo) "Demo Mode active" else "Connected to ${st.model} (${st.serial})"
+                            bannerMsg = if (st.isDemo) {
+                                "Demo (${st.firmwareTier.label})"
+                            } else {
+                                "Connected to ${st.model} — ${st.firmwareTier.label}"
+                            }
                         }.onFailure { err ->
                             bannerMsg = "Error: ${err.message}"
                         }
@@ -169,14 +200,22 @@ fun OpenDroboApp() {
                 }) { Text("Connect") }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
-                    host = "demo"
-                    status = DroboSession.demoStatus()
+                    status = DroboSession.demoStatus(FirmwareTier.V2_FULL)
                     panel = status.panel
-                    bannerMsg = "Demo Mode loaded"
-                }) { Text("Demo") }
+                    bannerMsg = "Demo: ${status.firmwareTier.label}"
+                }) { Text("Demo v2") }
+                OutlinedButton(onClick = {
+                    stopShow(restore = false)
+                    status = DroboSession.demoStatus(FirmwareTier.STOCK)
+                    panel = status.panel
+                    bannerMsg = "Demo: Stock Official FW (custom LEDs & console locked)"
+                }) { Text("Demo Stock") }
                 OutlinedButton(onClick = {
                     scope.launch(Dispatchers.IO) {
                         if (!status.isDemo) {
@@ -203,38 +242,72 @@ fun OpenDroboApp() {
                     }
                     bannerMsg = "Toggled Night Mode"
                 }) { Text("Night") }
+                OutlinedButton(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        if (!status.isDemo) {
+                            runCatching {
+                                DroboSession(status.host).use { s ->
+                                    s.connect()
+                                    s.syncTime()
+                                }
+                            }
+                        }
+                    }
+                    bannerMsg = "Synced Drobo clock to phone time (CmdID 82)"
+                }) { Text("Sync Clock") }
             }
 
             Text(bannerMsg, color = Color(0xFF93C5FD), fontSize = 13.sp)
 
-            // Interactive Drobo 5N Front-Panel Visual
+            // Interactive Drobo 5N Front-Panel Visual (strictly gated by detected firmware tier!)
             FrontPanelCard(
                 frame = panel,
                 onCycleBay = { idx ->
-                    val next = panel.bays.toMutableList()
-                    next[idx] = next[idx].next()
-                    panel = panel.copy(bays = next, label = "Custom Paint")
+                    if (!status.v2BaysUnlocked) {
+                        bannerMsg = "🔒 Drive Bay LED control requires Custom FW v2 (detected: ${status.firmwareTier.shortBadge})"
+                    } else {
+                        val next = panel.bays.toMutableList()
+                        next[idx] = next[idx].next()
+                        panel = panel.copy(bays = next, label = "Custom Paint")
+                    }
                 },
                 onToggleBlue = { idx ->
-                    panel = panel.copy(blueMask = panel.blueMask xor (1 shl idx), label = "Custom Paint")
+                    if (!status.cmd51Unlocked) {
+                        bannerMsg = "🔒 Blue LED painting requires Custom FW v1 or v2 (locked on Stock FW)"
+                    } else {
+                        panel = panel.copy(blueMask = panel.blueMask xor (1 shl idx), label = "Custom Paint")
+                    }
                 },
                 onCyclePower = {
-                    panel = panel.copy(power = panel.power.next(), label = "Custom Paint")
+                    if (!status.cmd51Unlocked) {
+                        bannerMsg = "🔒 Power LED override requires Custom FW v1 or v2 (locked on Stock FW)"
+                    } else {
+                        panel = panel.copy(power = panel.power.next(), label = "Custom Paint")
+                    }
                 },
                 onToggleActivity = {
-                    panel = panel.copy(activity = !panel.activity, label = "Custom Paint")
+                    if (!status.v2ActivityUnlocked) {
+                        bannerMsg = "🔒 Activity LED (⇌) requires Custom FW v2 Full (hex14)"
+                    } else {
+                        panel = panel.copy(activity = !panel.activity, label = "Custom Paint")
+                    }
                 },
             )
 
             when (tab) {
                 0 -> StatusSection(status)
                 1 -> StudioSection(
+                    status = status,
                     speed = speed,
                     onSpeedChange = { speed = it },
                     brightness = brightness,
                     onBrightnessChange = { brightness = it },
                     isRunning = showJob != null,
                     onStartPreset = { preset ->
+                        if (!status.cmd51Unlocked) {
+                            bannerMsg = "🔒 17-LED Light Shows require OpenDrobo Custom FW v1 or v2 (blocked on Stock FW)."
+                            return@StudioSection
+                        }
                         stopShow(restore = false)
                         val frames = LedShows.framesFor(preset)
                         val spd = speed.toDouble().coerceIn(0.25, 5.0)
@@ -259,7 +332,10 @@ fun OpenDroboApp() {
                                         withContext(Dispatchers.Main) { panel = fr }
                                         if (session != null) {
                                             if (status.v2BaysUnlocked) {
-                                                val bm = DroboSession.encodeBayMask(fr.bays, fr.activity)
+                                                val bm = DroboSession.encodeBayMask(
+                                                    fr.bays,
+                                                    if (status.v2ActivityUnlocked) fr.activity else null,
+                                                )
                                                 if (bm != lastBay) {
                                                     session.sendEsaCommand("ledtest bays ${bm.toString(16)}")
                                                     lastBay = bm
@@ -294,6 +370,10 @@ fun OpenDroboApp() {
                         }
                     },
                     onApplyPaint = {
+                        if (!status.cmd51Unlocked) {
+                            bannerMsg = "🔒 Custom LED painting requires OpenDrobo Custom FW v1 or v2."
+                            return@StudioSection
+                        }
                         stopShow(restore = false)
                         val cur = panel
                         val br = brightness.toInt()
@@ -303,7 +383,10 @@ fun OpenDroboApp() {
                                     DroboSession(status.host).use { s ->
                                         s.connect()
                                         if (status.v2BaysUnlocked) {
-                                            val bm = DroboSession.encodeBayMask(cur.bays, cur.activity)
+                                            val bm = DroboSession.encodeBayMask(
+                                                cur.bays,
+                                                if (status.v2ActivityUnlocked) cur.activity else null,
+                                            )
                                             s.sendEsaCommand("ledtest bays ${bm.toString(16)}")
                                         }
                                         s.sendEsaCommand("ledseq capacity default ${cur.blueMask.toString(16)}")
@@ -321,10 +404,15 @@ fun OpenDroboApp() {
                     },
                 )
                 2 -> ConsoleSection(
+                    status = status,
                     input = consoleInput,
                     onInputChange = { consoleInput = it },
                     output = consoleOut,
                     onRun = { cmd ->
+                        if (!status.cmd51Unlocked) {
+                            consoleOut = "LOCKED: VxWorks Console (CmdID 51) is blocked on Stock Official Firmware — flash Custom FW v1 or v2!"
+                            return@ConsoleSection
+                        }
                         consoleInput = cmd
                         consoleOut = "> $cmd\nRunning..."
                         scope.launch {
@@ -446,26 +534,41 @@ private fun FrontPanelCard(
 
 @Composable
 private fun StatusSection(status: DroboStatus) {
+    val tier = status.firmwareTier
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("System Vitals", fontWeight = FontWeight.Bold, color = Color.White)
+            Text("System Vitals & Detected Firmware", fontWeight = FontWeight.Bold, color = Color.White)
             Text("Model: ${status.model} (${status.name})", color = Color(0xFFCBD5E1), fontSize = 13.sp)
             Text("Serial: ${status.serial.ifEmpty { "—" }}  |  FW: ${status.firmware}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-            Text("Uptime: ${status.uptime}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-            val battColor = if ((status.batteryMv ?: 4000) < 500) Color(0xFFF87171) else Color(0xFF86EFAC)
             Text(
-                "Power: AC ${status.acMv?.let { "${it}mV" } ?: "—"}  |  Battery ${status.batteryMv?.let { "${it}mV" } ?: "—"}",
-                color = battColor,
+                "Detected Tier: ${tier.label}",
+                color = if (tier.isCustom) Color(0xFF86EFAC) else Color(0xFFFCD34D),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            Text("Uptime: ${status.uptime}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+            if (status.cmd51Unlocked) {
+                val battColor = if ((status.batteryMv ?: 4000) < 500) Color(0xFFF87171) else Color(0xFF86EFAC)
+                Text(
+                    "Power: AC ${status.acMv?.let { "${it}mV" } ?: "—"}  |  Battery ${status.batteryMv?.let { "${it}mV" } ?: "—"}",
+                    color = battColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Temps: CPU ${status.cpuTempC ?: "—"}°C  |  PMU ${status.pmuTempC ?: "—"}°C  |  Fan ${status.fanSpeed ?: "—"}",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 13.sp,
+                )
+            } else {
+                Text(
+                    "🔒 Battery & PMU Telemetry locked on Stock Official FW (flash Custom FW v1 or v2 to unlock).",
+                    color = Color(0xFFFCD34D),
+                    fontSize = 12.sp,
+                )
+            }
             Text(
-                "Temps: CPU ${status.cpuTempC ?: "—"}°C  |  PMU ${status.pmuTempC ?: "—"}°C  |  Fan ${status.fanSpeed ?: "—"}",
-                color = Color(0xFFCBD5E1),
-                fontSize = 13.sp,
-            )
-            Text(
-                "Capabilities: CmdID51=${status.cmd51Unlocked} | v2Bays=${status.v2BaysUnlocked} | Act=${status.v2ActivityUnlocked} | SSH=${status.sshOpen}",
+                "Features: Cmd51=${if (status.cmd51Unlocked) "✓" else "🔒"} | 5-Bay=${if (status.v2BaysUnlocked) "✓" else "🔒"} | Act⇌=${if (status.v2ActivityUnlocked) "✓" else "🔒"} | SSH=${if (status.sshOpen) "✓" else "🔒"}",
                 color = Color(0xFF93C5FD),
                 fontSize = 12.sp,
             )
@@ -489,6 +592,7 @@ private fun StatusSection(status: DroboStatus) {
 
 @Composable
 private fun StudioSection(
+    status: DroboStatus,
     speed: Float,
     onSpeedChange: (Float) -> Unit,
     brightness: Float,
@@ -498,16 +602,36 @@ private fun StudioSection(
     onApplyPaint: () -> Unit,
     onStopRestore: () -> Unit,
 ) {
+    val unlocked = status.cmd51Unlocked
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("17-LED Light Show Studio", fontWeight = FontWeight.Bold, color = Color.White)
+            Text(
+                if (unlocked) "17-LED Light Show Studio" else "🔒 17-LED Studio (Locked on Stock FW)",
+                fontWeight = FontWeight.Bold,
+                color = if (unlocked) Color.White else Color(0xFFFCD34D),
+            )
+            if (!unlocked) {
+                Text(
+                    "Stock Official Firmware blocks VxWorks CmdID 51. Blink, Night Mode, and Sync Clock in the top bar still work! Flash OpenDrobo Custom FW v2 to unlock all 17 LEDs.",
+                    color = Color(0xFFFDE68A),
+                    fontSize = 12.sp,
+                )
+            } else if (!status.v2BaysUnlocked) {
+                Text(
+                    "Custom FW v1 detected: 10 Blue LEDs, Power & PWM work. Upgrade to Custom FW v2 to also animate all 5 Drive Bays + Activity LED (⇌).",
+                    color = Color(0xFF93C5FD),
+                    fontSize = 12.sp,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { onStartPreset("apeshit") },
+                    enabled = unlocked,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B), contentColor = Color.Black),
                 ) { Text("APESHIT SHOW", fontWeight = FontWeight.ExtraBold) }
                 Button(
                     onClick = onStopRestore,
+                    enabled = unlocked,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B)),
                 ) { Text(if (isRunning) "Stop & Restore" else "Restore LEDs") }
             }
@@ -516,14 +640,14 @@ private fun StudioSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 LedShows.presetNames.filter { it != "apeshit" }.forEach { preset ->
-                    OutlinedButton(onClick = { onStartPreset(preset) }) { Text(preset) }
+                    OutlinedButton(onClick = { onStartPreset(preset) }, enabled = unlocked) { Text(preset) }
                 }
             }
             Text("Speed: ${"%.2f".format(speed)}x (up to 5.0x Turbo)", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-            Slider(value = speed, onValueChange = onSpeedChange, valueRange = 0.25f..5.0f)
+            Slider(value = speed, onValueChange = onSpeedChange, valueRange = 0.25f..5.0f, enabled = unlocked)
             Text("Brightness: ${brightness.toInt()}/31", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-            Slider(value = brightness, onValueChange = onBrightnessChange, valueRange = 1f..31f)
-            Button(onClick = onApplyPaint, modifier = Modifier.fillMaxWidth()) {
+            Slider(value = brightness, onValueChange = onBrightnessChange, valueRange = 1f..31f, enabled = unlocked)
+            Button(onClick = onApplyPaint, enabled = unlocked, modifier = Modifier.fillMaxWidth()) {
                 Text("Apply Painted Front-Panel LEDs")
             }
         }
@@ -532,20 +656,33 @@ private fun StudioSection(
 
 @Composable
 private fun ConsoleSection(
+    status: DroboStatus,
     input: String,
     onInputChange: (String) -> Unit,
     output: String,
     onRun: (String) -> Unit,
 ) {
+    val unlocked = status.cmd51Unlocked
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("VxWorks Console (CmdID 51)", fontWeight = FontWeight.Bold, color = Color.White)
+            Text(
+                if (unlocked) "VxWorks Console (CmdID 51)" else "🔒 VxWorks Console (Locked on Stock FW)",
+                fontWeight = FontWeight.Bold,
+                color = if (unlocked) Color.White else Color(0xFFFCD34D),
+            )
+            if (!unlocked) {
+                Text(
+                    "Stock Official Firmware blocks CmdID 51 (eCmdRunESACommand). Flash OpenDrobo Custom FW v1 or v2 to unlock VxWorks console commands.",
+                    color = Color(0xFFFDE68A),
+                    fontSize = 12.sp,
+                )
+            }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 listOf("showBattState", "showPMUTemps", "batVoltHistory", "listSlots", "SmartStatus", "ledman", "version", "help")
-                    .forEach { cmd -> OutlinedButton(onClick = { onRun(cmd) }) { Text(cmd) } }
+                    .forEach { cmd -> OutlinedButton(onClick = { onRun(cmd) }, enabled = unlocked) { Text(cmd) } }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -553,9 +690,10 @@ private fun ConsoleSection(
                     onValueChange = onInputChange,
                     label = { Text("Command") },
                     singleLine = true,
+                    enabled = unlocked,
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = { onRun(input.trim()) }) { Text("Run") }
+                Button(onClick = { onRun(input.trim()) }, enabled = unlocked) { Text("Run") }
             }
             Box(
                 modifier = Modifier

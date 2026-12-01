@@ -8,6 +8,14 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.TimeZone
+
+enum class FirmwareTier(val label: String, val shortBadge: String, val isCustom: Boolean) {
+    STOCK("Stock Official Firmware", "STOCK FW", false),
+    V1("OpenDrobo Custom v1 (CmdID 51)", "CUSTOM v1", true),
+    V2_BAYS("OpenDrobo Custom v2 (5-Bay + SSH)", "CUSTOM v2", true),
+    V2_FULL("OpenDrobo Custom v2 (Full 17-LED + SSH)", "v2 FULL", true),
+}
 
 enum class LedColor(val vxBits: Int, val cliName: String) {
     AMBER(0, "amber"),
@@ -64,7 +72,15 @@ data class DroboStatus(
     val fanSpeed: Int? = null,
     val slots: List<DriveSlot> = emptyList(),
     val panel: LedFrame = LedFrame(0, List(5) { LedColor.OFF }),
-)
+) {
+    val firmwareTier: FirmwareTier
+        get() = when {
+            cmd51Unlocked && v2BaysUnlocked && v2ActivityUnlocked -> FirmwareTier.V2_FULL
+            cmd51Unlocked && v2BaysUnlocked -> FirmwareTier.V2_BAYS
+            cmd51Unlocked -> FirmwareTier.V1
+            else -> FirmwareTier.STOCK
+        }
+}
 
 data class FramePacket(
     val magic: String,
@@ -153,6 +169,12 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
         return hasV2 to hasAct
     }
 
+    fun syncTime(): String {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val gmtMin = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000
+        return sendTmCmd(82, "<Params><Time>$nowSec</Time><GMTOffset>$gmtMin</GMTOffset></Params>")
+    }
+
     fun restoreStockLeds(restoreBays: Boolean) {
         sendEsaCommand("ledseq capacity stop")
         sendEsaCommand("ledseq power stop")
@@ -197,8 +219,14 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
 
         fun fetchStatus(host: String): DroboStatus {
             val cleanHost = host.trim()
+            if (cleanHost.equals("demo-stock", ignoreCase = true)) {
+                return demoStatus(FirmwareTier.STOCK)
+            }
+            if (cleanHost.equals("demo-v1", ignoreCase = true)) {
+                return demoStatus(FirmwareTier.V1)
+            }
             if (cleanHost.equals("demo", ignoreCase = true) || cleanHost.isEmpty()) {
-                return demoStatus()
+                return demoStatus(FirmwareTier.V2_FULL)
             }
             val sshOpen = probeTcpPort(cleanHost, 22)
             DroboSession(cleanHost).use { session ->
@@ -280,42 +308,48 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
             }
         }
 
-        fun demoStatus(): DroboStatus = DroboStatus(
-            host = "demo",
-            isDemo = true,
-            model = "Drobo 5N (Demo)",
-            name = "OpenDrobo-Lab",
-            serial = "DRB134201A0DEMO",
-            firmware = "4.2.1-8.123.114095",
-            uptime = "4d 11h 28m",
-            capTotal = 4_000_000_000_000L,
-            capUsed = 1_850_000_000_000L,
-            capFree = 2_150_000_000_000L,
-            cmd51Unlocked = true,
-            v2BaysUnlocked = true,
-            v2ActivityUnlocked = true,
-            sshOpen = true,
-            acMv = 12145,
-            batteryMv = 4120,
-            cpuTempC = 54,
-            pmuTempC = 42,
-            fanSpeed = 1,
-            slots = listOf(
-                DriveSlot(0, "Good", "WDC WD20EFRX", 2_000_398_934_016L, "31", "0"),
-                DriveSlot(1, "Good", "ST2000DM008", 2_000_398_934_016L, "30", "0"),
-                DriveSlot(2, "Good", "WDC WD10EZRX", 1_000_204_886_016L, "32", "0"),
-                DriveSlot(3, "Warning", "Hitachi HDS721050", 500_107_862_016L, "34", "0"),
-                DriveSlot(4, "empty", "", 0L, "", "0"),
-            ),
-            panel = LedFrame(
-                blueMask = 0x01F,
-                bays = listOf(LedColor.GREEN, LedColor.GREEN, LedColor.GREEN, LedColor.AMBER, LedColor.OFF),
-                power = LedColor.GREEN,
-                activity = true,
-                brightness = 26,
-                label = "Demo Simulation",
-            ),
-        )
+        fun demoStatus(tier: FirmwareTier = FirmwareTier.V2_FULL): DroboStatus {
+            val isCmd51 = tier != FirmwareTier.STOCK
+            val isV2Bays = tier == FirmwareTier.V2_BAYS || tier == FirmwareTier.V2_FULL
+            val isV2Act = tier == FirmwareTier.V2_FULL
+            val isSsh = isV2Bays
+            return DroboStatus(
+                host = if (tier == FirmwareTier.STOCK) "demo-stock" else "demo",
+                isDemo = true,
+                model = "Drobo 5N (Demo — ${tier.shortBadge})",
+                name = "OpenDrobo-Lab",
+                serial = "DRB134201A0DEMO",
+                firmware = "4.2.1-8.123.114095",
+                uptime = "4d 11h 28m",
+                capTotal = 4_000_000_000_000L,
+                capUsed = 1_850_000_000_000L,
+                capFree = 2_150_000_000_000L,
+                cmd51Unlocked = isCmd51,
+                v2BaysUnlocked = isV2Bays,
+                v2ActivityUnlocked = isV2Act,
+                sshOpen = isSsh,
+                acMv = if (isCmd51) 12145 else null,
+                batteryMv = if (isCmd51) 4120 else null,
+                cpuTempC = if (isCmd51) 54 else null,
+                pmuTempC = if (isCmd51) 42 else null,
+                fanSpeed = if (isCmd51) 1 else null,
+                slots = listOf(
+                    DriveSlot(0, "Good", "WDC WD20EFRX", 2_000_398_934_016L, "31", "0"),
+                    DriveSlot(1, "Good", "ST2000DM008", 2_000_398_934_016L, "30", "0"),
+                    DriveSlot(2, "Good", "WDC WD10EZRX", 1_000_204_886_016L, "32", "0"),
+                    DriveSlot(3, "Warning", "Hitachi HDS721050", 500_107_862_016L, "34", "0"),
+                    DriveSlot(4, "empty", "", 0L, "", "0"),
+                ),
+                panel = LedFrame(
+                    blueMask = 0x01F,
+                    bays = listOf(LedColor.GREEN, LedColor.GREEN, LedColor.GREEN, LedColor.AMBER, LedColor.OFF),
+                    power = LedColor.GREEN,
+                    activity = isV2Act,
+                    brightness = 26,
+                    label = tier.label,
+                ),
+            )
+        }
 
         private fun resolveLocalIp(host: String): InetAddress? = runCatching {
             DatagramSocket().use { s ->
