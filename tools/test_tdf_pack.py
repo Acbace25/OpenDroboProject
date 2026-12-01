@@ -156,6 +156,49 @@ class TestTdfPack(unittest.TestCase):
         if tested == 0:
             self.skipTest("No official unpacked firmware files present locally")
 
+    def test_drobo5n_leds_encoding_and_labmode_tdf(self) -> None:
+        """Verify Drobo 5N LED encoders and 8-byte RTPI InLabMode custom .tdf patch builder."""
+        import drobo5n_leds
+
+        # 50% blue capacity = logical LEDs 0..4 -> hw bits 0,4,1,5,2 = 0x37, port1 = 0x00
+        self.assertEqual(drobo5n_leds.encode_blue_leds(0b0000011111), (0x37, 0x00))
+        self.assertEqual(drobo5n_leds.encode_blue_leds(0x3FF), (0xFF, 0x03))
+        self.assertEqual(drobo5n_leds.encode_blue_leds(0x000), (0x00, 0x00))
+
+        # Bay LEDs active-LOW: all green = (0xAA, 0x02), all red = (0x55, 0x01), all amber = (0x00, 0x00)
+        self.assertEqual(drobo5n_leds.encode_bay_leds(["green"] * 5), (0xAA, 0x02))
+        self.assertEqual(drobo5n_leds.encode_bay_leds(["red"] * 5), (0x55, 0x01))
+        self.assertEqual(drobo5n_leds.encode_bay_leds(["amber"] * 5), (0x00, 0x00))
+        self.assertEqual(drobo5n_leds.encode_bay_leds(["off"] * 5), (0xFF, 0x03))
+
+        # TCP 5001 TMCmd frame encoding (CmdID 26 = eCmdIdentify)
+        frame = drobo5n_leds.build_tmcmd_frame(26)
+        self.assertTrue(frame.startswith(b"DRINETTM\x0a\x01\x00\x00"))
+        self.assertIn(b"<TMCmd><CmdID>26</CmdID></TMCmd>\x00", frame)
+
+        # End-to-end Lab-Mode .tdf patch verification on official 4.2.1 & 4.3.1 if present locally
+        for ver, expected_off in drobo5n_leds.KNOWN_INLABMODE_OFFSETS.items():
+            tdf_p = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
+            if not tdf_p.exists():
+                continue
+            with self.subTest(labmode_release=ver), tempfile.TemporaryDirectory() as td:
+                out_tdf = Path(td) / f"custom_5n_{ver}_labmode.tdf"
+                info = drobo5n_leds.build_labmode_tdf(tdf_p, out_tdf)
+                self.assertEqual(info["patch_offset"], expected_off)
+                ok, _ = tdf_pack.verify_tdf_bytes(out_tdf.read_bytes())
+                self.assertTrue(ok)
+                # Exact same file size; ONLY the 8-byte InLabMode span differs (7 changed bytes: byte +2 is 0xA0 in both)
+                orig_raw = tdf_p.read_bytes()
+                new_raw = out_tdf.read_bytes()
+                self.assertEqual(len(orig_raw), len(new_raw))
+                payload_diffs = [
+                    i
+                    for i in range(tdf_pack.TDIH_HEADER_SIZE, len(orig_raw))
+                    if orig_raw[i] != new_raw[i]
+                ]
+                self.assertEqual(len(payload_diffs), 7)
+                self.assertLessEqual(max(payload_diffs) - min(payload_diffs), 7)
+
 
 if __name__ == "__main__":
     unittest.main()

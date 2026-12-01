@@ -30,7 +30,39 @@ header_sig   = IMAGE_KEY ^ payload_crc ^ payload_size ^ build_tag  # stored BE u
 | `4.3.0` | `0x007dca98` | `53,607,167` | `0x154a9e36` | `0x0e878e54` | ✅ **EXACT** |
 | `4.3.1` | `0x007ecaf9` | `53,607,167` | `0xca5f185a` | `0xd1910859` | ✅ **EXACT** |
 
-**What this means:** Our zero-dependency Python packer **[`tools/tdf_pack.py`](../../tools/tdf_pack.py)** is **built and verified** — it reproduces **all 5 official Drobo 5N `.tdf` releases (`3.1.1`–`4.3.1`) AND Drobo 5D releases (`4.1.3` & `4.2.3`) byte-for-byte with identical SHA-256 hashes**, can replace individual segments (such as `LXFS` = `rootfs.jffs2`, 240 × `128 KiB` LE JFFS2 eraseblocks = `30 MiB`), and blocks U-Boot (`UBSW` / `UBBB` / `UBWH`) modifications unless `--allow-uboot` is explicitly supplied! The exact same `imageKey = 0x18812005` formula has also been confirmed on Drobo 5D/Mini, Drobo 5D3 (`Marvin`), Drobo 5N2, and DroboPro ([`devices/README.md`](../README.md)).
+**What this means:** Our zero-dependency Python packer **[`tools/tdf_pack.py`](../../tools/tdf_pack.py)** is **built and verified** — it reproduces **all 5 official Drobo 5N `.tdf` releases (`3.1.1`–`4.3.1`) AND Drobo 5D releases (`4.1.3` & `4.2.3`) byte-for-byte with identical SHA-256 hashes**, can replace individual segments (such as `RTPI` = `runesa.vxe` or `LXFS` = `rootfs.jffs2`, 240 × `128 KiB` LE JFFS2 eraseblocks = `30 MiB`), and blocks U-Boot (`UBSW` / `UBBB` / `UBWH`) modifications unless `--allow-uboot` is explicitly supplied! The exact same `imageKey = 0x18812005` formula has been confirmed across **all 17/17 Drobo models** ([`devices/all-models-hardware-matrix.md`](../all-models-hardware-matrix.md)).
+
+### 1.2. Complete End-to-End `.tdf` Update Pipeline (Machine-Code Verified!)
+
+Disassembling `SledCommandThread::DownloadUpgradeFile` + `FirmwareUpg` (`0x0002741c`–`0x00027698`) in `/sbin/nasd`, `fwDUpgrade` (`0x00252d40`–`0x00257138`) in `runesa.vxe`, and `flashCheckHeader` / `flashUpgradeInit` / `flashUpgradeEnd` (`0x01289bfc`–`0x0128ab78`) in `vxWorks` proves the exact update path on Drobo 5N:
+
+1. **Upload (`DDService.exe` → `/sbin/nasd`):** Dashboard sends `CmdID 27` (`eCmdInstallFirmware`) over TCP `5001` (`DRINETTM`), streaming the `.tdf` into `SledCommandThread::DownloadUpgradeFile` on Linux.
+2. **Header Validation (`runesa.vxe` `fwDUpgrade::validImageHdr` @ `0x00252eb8` & `sendHeader` @ `0x00253874`):** Verifies `"TDIH"` magic, `header_version >= 5`, and header IEEE CRC-32 (`0x134`). Writes the 556-byte header to `/bd0/hdr1` on the internal FAT16 eUSB DOM (translating `VXI2` → `VXIM` if needed).
+3. **Segment Splitting (`fwDUpgrade::writeDataChunk` @ `0x00254628` & `sendChunkToLx` @ `0x00252d40`):**
+   - `VXI2`/`VXIM`, `RTPI`, and `LXKI` are written directly to staged files on the eUSB DOM (`/bd0/`).
+   - `LXFS` (`30 MiB` JFFS2 rootfs) is streamed back to Linux via `ioctl("/networkinfo")` into `/sbin/nasd` `FirmwareUpg::InprogressHandler`, which writes the inactive NOR flash slot (`rfs0`/`rfs1`) and updates NOR primary/secondary headers.
+   - *(On NOR-only models, `vxWorks` `flashUpgradeEnd` @ `0x0128a880` calls `flashCheckSignature` @ `0x01289dfc` against `imageKey = 0x18812005`.)*
+4. **Atomic Flip (`fwDUpgrade::renameImages` @ `0x00256da0` & `createENVY` @ `0x00256224`):** Atomically renames staged DOM binaries into active A/B names (preserving `*_prev` backups), deletes `/bd0/hdr1`, writes `/bd0/ENVY.bin` if U-Boot needs updating (`set ubootNeedsUpgrade 1`), flushes `/bd0`, and reboots!
+
+### 1.3. Ready-to-Build Proof-of-Concept: 8-Byte Custom `.tdf` Lab-Mode & Custom LED Patch
+
+To prove end-to-end `.tdf` repackaging and unlock full scriptable LED/diagnostic control on stock Drobo 5N firmware **without touching U-Boot (`UBSW`) or Linux rootfs (`LXFS`)**, our disassembler identified the exact single gate blocking remote/CLI `runesa.vxe` commands (`ledtest`, `ledseq`, `ledLevel`, `toggleNightMode`, `showPMUState`, `showBattState`, `readonly`): **`InLabMode()`**!
+
+- **Drobo 5N `4.2.1` (`RTPI` / `runesa.vxe`):** `InLabMode` @ file offset **`0x002ad05c`**
+- **Drobo 5N `4.3.1` (`RTPI` / `runesa.vxe`):** `InLabMode` @ file offset **`0x002ae9e8`**
+- **Exact 8-Byte Patch:**
+  - Original prologue: `0d c0 a0 e1  70 d8 2d e9` (`mov r12, sp; push {r4, r5, r6, r11, r12, lr, pc}`)
+  - Patched prologue : **`01 00 a0 e3  1e ff 2f e1`** (`mov r0, #1; bx lr`)
+
+Our tool **[`tools/drobo5n_leds.py`](../../tools/drobo5n_leds.py)** automatically verifies the original prologue bytes, applies the 8-byte patch to `RTPI`, recalculates all segment/payload/header CRC-32s + `imageKey = 0x18812005` signature via [`tools/tdf_pack.py`](../../tools/tdf_pack.py), and self-verifies the output `.tdf`:
+
+```bash
+python tools/drobo5n_leds.py build-tdf \
+    --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \
+    --out custom_5n_431_labmode.tdf
+```
+
+Once flashed via Drobo Dashboard's normal manual firmware update, `InLabMode() == 1` enables **`CmdID 51` (`eCmdRunESACommand`)** over TCP `5001` AND full **`esa vxcmd ...`** over SSH (see [`leds-and-i2c.md`](leds-and-i2c.md) Section 6 and [`docs/protocols/droboapps-and-dashboard-catalog.md`](../../docs/protocols/droboapps-and-dashboard-catalog.md))!
 
 ---
 

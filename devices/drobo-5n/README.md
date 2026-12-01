@@ -22,8 +22,9 @@
 - [**Dual-OS AMP Architecture**](dual-os-amp.md) — Core 0 VxWorks + Cores 1–3 Linux split, `SHMQueue` (`VxToLx`/`LxToVx`) IPC, shared-memory arenas, and NOR flash rootfs slots.
 - [**MSP430 PMU UART2 Protocol**](pmu-msp430-protocol.md) — Complete 38400 8N1 ASCII commands (`V`, `Y`, `B`, `D`, `R`, `S`, `K`, `A`, `T`, `FD`/`FT`/`FA`, `LD`/`LT`/`LA`) and decoded variable tokens (`a`, `v`, `Cd/Cc/Cp`, `Sd/Sc/Sp`, `Td/Tc/Tp`, `w`, `X`, `s`, `L`).
 - [**Serial Console & U-Boot Guide**](serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps (`flinfo`, `tdsetup`).
-- [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt`.
-- [**Custom Firmware Feasibility (`.tdf` Signing & Dual-OS Root)**](custom-firmware-feasibility.md) — Proof of `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), built-in `dropbear` root SSH, Samba `4.4.16`/`4.10.6` hardening, and safe A/B custom `.tdf` roadmap.
+- [**PMU Battery Logic & "Dead Drobo" Brick Analysis**](pmu-battery-and-death-analysis.md) — Full MSP430F22xx (`App_v122` + `Failsafe_v3`) + `vxWorks` disassembly proving why AC masks dead Li-ion cells (`"unknown, probably <= "`), how zero-`SVSCTL` brownout flash writes corrupt Info Flash, and the exact constant-fan + dim/rapid blinking `P4.6` rear LED Failsafe trap.
+- [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt` (preserving Info Segment A `0x10FC`–`0x10FF`!).
+- [**Custom Firmware Feasibility (`.tdf` Pipeline, Signing & Lab-Mode LED Patch)**](custom-firmware-feasibility.md) — Proof of `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), full `nasd` → `fwDUpgrade` → `/bd0` update chain, ready-to-build 8-byte `InLabMode` custom `.tdf` patch (`tools/drobo5n_leds.py`), built-in UDP `4999` Dropbear SSH hook, and Samba hardening.
 - [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
 
 ### Firmware Releases & Internal DOM OS

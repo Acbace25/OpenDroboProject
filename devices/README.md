@@ -16,6 +16,8 @@ Drobo firmware, hardware architecture, internal boot OS, and host interfaces **d
 
 ## 2. Cross-Model `TDIH` Firmware Discovery (`imageKey = 0x18812005` — **17 / 17 Models Verified!**)
 
+> **Full 17-Model Deep-Dive Matrix:** See [**`all-models-hardware-matrix.md`**](all-models-hardware-matrix.md) for the complete internal Board-ID/Codename map (`01A`–`02D`), per-model I²C expander (`0x20`/`0x23`/`0x22`), Blue LED (`bspBlueLedMap`), and `PMU_DiskTempDelta` tables, Drobo Mini (`Wheems`) & B1200i (Cavium Octeon MIPS64 BE) profiles, all 13 Drobo 5N firmware releases (`3.1.1` → `4.3.1`), and the DroboShare `.tds` (`DSIH` v1) header spec!
+
 Using the community-preserved **`DroboApps_Full`** archive (**Dhomas1**), we tested the latest official firmware for **every single one of all 17 Drobo product models** (noting that `.tdz` releases on Gen2, Drobo FS, B800fs, and B800i are simply standard ZIP files wrapping a `.tdf`). **100% (`17/17`) of Drobo's entire product history uses the exact same unsigned `TDIH` header & hardcoded `imageKey = 0x18812005` XOR signature — zero RSA or ECDSA signing anywhere:**
 
 | Model | `TDIH` Model ID | Verified Release | Container / Arch | Segment Layout | `imageKey = 0x18812005` |

@@ -167,3 +167,30 @@ Under stock mainline Linux (`george-debian-drobo-5n`), pressing the front power 
 4. **Cut Chassis Power (`pmuShutdownNow`):** In a late `systemd-shutdown` hook (after rootfs is read-only), send **`S\n`** over **`/dev/ttyS2` (`38400 8N1`)** — the MSP430 PMU replies `'s'` (`PMU responded to Shutdown system command`) and powers down the mainboard cleanly into standby!
 
 > **Safety Note:** Always test `S\n` shutdown on a bench setup with **no mounted read-write disk array** first so you can confirm the PMU cuts power cleanly without abrupt disk head-park!
+
+---
+
+## 6. Scripting Custom LEDs on Stock Dual-OS 5N & Mainline Debian 13 (`tools/drobo5n_leds.py`)
+
+Disassembling `/sbin/nasd` (which is also symlinked to `/bin/esa` and `/sbin/esa`) and `runesa.vxe` revealed that **stock Drobo 5N firmware already contains a built-in LED sequencer engine (`tLedSeq`) and CLI commands** reachable from the Linux shell via `esa vxcmd` or over LAN TCP `5001` (`CmdID 51 = eCmdRunESACommand`, unlocked by our 8-byte Lab-Mode `.tdf` patch in [`custom-firmware-feasibility.md`](custom-firmware-feasibility.md)):
+
+| `runesa.vxe` CLI Command | Symbol & Address (`4.2.1`) | Exact Syntax & Capability |
+|---|---|---|
+| **`ledtest`** | `ledTestCommandHandler` (`0x00492d54`) | `ledtest <power\|sysfault\|bladefault> <off\|red\|green\|amber>` — direct LED override |
+| **`ledseq`** | `ledSeqTestCommandHandler` (`0x00492698`) | `ledseq <power\|capacity\|sysfault\|powerwait\|bladefault\|expfault\|fanfault> [stop \| default <color> \| loop <N> <color0> <ms0> ...]` — arbitrary multi-step timed animations! |
+| **`ledLevel`** | `LEDLevelCommandHandler` (`0x000a2140`) | `ledLevel <1-64>` — master MSP430 PWM LED brightness dimming |
+| **`toggleNightMode`** | `toggleNightModeCommandHandler` (`0x001db854`) | Toggles Night Mode for slot & capacity LEDs (also `CmdID 76` over TCP `5001`!) |
+| **`showLED`** | `showLEDCommandHandler` (`0x00492f54`) | Dumps all live `LEDMan` states |
+
+Use our zero-dependency script **[`tools/drobo5n_leds.py`](../../tools/drobo5n_leds.py)** for both **Mainline Debian 13** (direct `i2c-0 0x21` + `i2c-1 0x20` presets: `cylon`, `fill`, `traffic`, `disco`), **Stock Dual-OS 5N** (`esa vxcmd ledseq` + UDP `4999` `wake-ssh` helper), and building the verified **Lab-Mode `.tdf`** patch:
+
+```bash
+# Preview a Knight-Rider/Cylon sweep on the 10 Blue LEDs (Mainline Debian 13):
+python tools/drobo5n_leds.py animate cylon --mode i2c --cycles 3 --dry-run
+
+# Trigger stock 5N boot-time Dropbear SSH on UDP 4999 (no firmware mod required):
+python tools/drobo5n_leds.py wake-ssh --host 192.168.1.50
+
+# Run a custom Power LED color sequence on stock 5N over SSH (`esa vxcmd`):
+python tools/drobo5n_leds.py esa-seq --led power --loops 5 --pattern green 300 amber 300 red 300 --dry-run
+```

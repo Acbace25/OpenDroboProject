@@ -9,7 +9,11 @@ Verified troubleshooting and repair workflow for dead/boot-looping Drobo 5N and 
 ### Why Drobos Enter PMU Boot Loops / Fail to Power On
 Drobo 5N/5D3 units rely on a **TI MSP430F1611** Power Management Unit (PMU) microcontroller (and an internal Li-ion backup battery) to supervise power rails, fan speed, LED dimming, and graceful power-loss hibernation. Power brownouts during shutdown or age-related flash corruption can **corrupt the MSP430's App flash image** (leaving it stuck in Failsafe mode or unresponsive), or wear out the MSP430 flash entirely.
 
-> **Important Note on Battery Replacement:** Simply replacing the internal backup battery does **not** reliably fix a dead or boot-looping PMU once the MSP430 flash is already corrupted. Reflashing the MSP430F1611 chip directly (below) is the recommended recovery method.
+> **Complete Machine-Code Root-Cause Proof:** See [**MSP430 PMU Battery Logic & "Dead Drobo" Analysis**](pmu-battery-and-death-analysis.md) for the full disassembly of `PMU_Full_v307a.txt` (`App_v122` + `Failsafe_v3`) proving why **AC power masks dead Li-ion cells (`"unknown, probably <= X.XXXV"`)**, how brownout flash writes (`writeInfoC` @ `0xDD78` with zero `SVSCTL` guard) corrupt Info Flash, why Failsafe locks the fan constant and blinks the rear power LED (`P4.6`) dimly/rapidly, and why **the 5N/5D3 unified PMU binary targets the TI MSP430F22xx family (`ADC10` + `USCI_A0` + Spy-Bi-Wire + 64-byte Info Segments D/C/B/A)**.
+
+> **CRITICAL — NEVER Erase Info Segment A (`0x10C0`–`0x10FF`):** `Failsafe_v3` (`0xF382`) reads TI factory 8 MHz DCO calibration bytes at `0x10FC`–`0x10FF` to drive the flash timing generator (`FCTL2 = 0xA599`, `8 MHz / 26 = 307.7 kHz`). Erasing `0x10C0`–`0x10FF` drops DCO to 1 MHz (`38.5 kHz` flash clock — 7× below TI spec!) and causes persistent flash/S-Record corruption errors!
+
+> **Important Note on Battery Replacement:** Simply replacing the internal backup battery does **not** reliably fix a dead or boot-looping PMU once the MSP430 flash is already corrupted. Reflashing the MSP430 chip directly (below) — AND replacing the flat Li-ion cell so it does not re-corrupt on the next power outage — is the recommended recovery method.
 
 ### Diagnostic Symptoms (UART0 `JP3` @ 115200 8N1)
 - **Totally dead / fan spins only, no serial output:** MSP430 fails to release main SoC power rails.

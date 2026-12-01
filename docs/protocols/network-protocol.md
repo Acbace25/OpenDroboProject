@@ -85,7 +85,7 @@ Static inspection of Drobo Dashboard `3.5.0` (`DDService.exe`, C++ RTTI & string
 
 ---
 
-## 7. Phase 5 Roadmap Items
+## 7. Complete `<CmdID>` Table, SCSI Mode Pages & Phase 5 Roadmap
 
-- [ ] Extract `nasd` from `LXFS` and map all remaining `CmdID` numeric IDs in `DDService.exe` (blink LEDs, diagnostics pull, reboot/shutdown, share/user management, dual-disk redundancy toggle, firmware upload, authentication flow for mutating commands).
-- [ ] Implement a full open-source Dashboard CLI/UI under `dashboard/` covering both LAN (`TCP 5000–5001`) and USB/Thunderbolt SCSI Mode Pages!
+- [x] **Decoded All 104 `<CmdID>` Values (`0..103`), All 21 SCSI Mode Page `0x3A` (`0x7A`) Subpages, All 29 `ESA_SYSOPID` Operations, `Ctrl+Alt+Shift+R` Read-Only Mode, All 52 DroboApps, and the UDP 4999 Built-In SSH Recovery Trigger!** See the full reference in [**`droboapps-and-dashboard-catalog.md`**](droboapps-and-dashboard-catalog.md).
+- [ ] Implement a full open-source Dashboard CLI/UI under `dashboard/` covering both LAN (`TCP 5000–5001`) and USB/Thunderbolt SCSI Mode Pages (`0x5A`/`0x55`/`0xEA`)!
