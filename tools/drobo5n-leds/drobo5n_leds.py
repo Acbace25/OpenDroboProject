@@ -73,9 +73,21 @@ import tdf_pack  # noqa: E402
 # Verified Hardware Constants & Firmware Offsets (Drobo 5N "Shockwave")
 # ---------------------------------------------------------------------------
 
-# Verified `InLabMode` ELF file offsets & ARM32 prologue in Drobo 5N `runesa.vxe` (`RTPI`):
+# Verified surgical 1-byte `RunEsaCommand` gate in `HAManager::systemOperation` (`runesa.vxe` `RTPI`):
+#   Original (12 B): `cmp r0, #0; bne +0x38; mov r0, r7`  (`000050e3 0e00001a 0700a0e1`)
+#   Patched  (12 B): `cmp r0, #0; b   +0x38; mov r0, r7`  (`000050e3 0e0000ea 0700a0e1`)
+#   ONLY 1 SINGLE BYTE changes (`0x1A` -> `0xEA`), unlocking TCP 5001 `CmdID 51` (`eCmdRunESACommand`)
+#   without touching any of the 211 other `InLabMode()` QA assertion sites in BeyondRAID!
+RUNESA_GATE_ORIGINAL = bytes.fromhex("000050e30e00001a0700a0e1")
+RUNESA_GATE_PATCHED = bytes.fromhex("000050e30e0000ea0700a0e1")
+KNOWN_RUNESA_GATE_OFFSETS: dict[str, int] = {
+    "4.2.1": 0x001255BC,
+    "4.3.1": 0x00126634,
+}
+
+# Optional full-Lab-Mode `InLabMode()` prologue (only used if `--full-labmode` is explicitly passed):
 #   Original prologue: `mov r12, sp; push {r4, r5, r6, r11, r12, lr, pc}`
-#   Patched prologue : `mov r0, #1; bx lr` (always returns 1 = Lab Mode enabled)
+#   Patched prologue : `mov r0, #1; bx lr`
 INLABMODE_ORIGINAL = bytes.fromhex("0dc0a0e170d82de9")
 INLABMODE_PATCHED = bytes.fromhex("0100a0e31eff2fe1")
 KNOWN_INLABMODE_OFFSETS: dict[str, int] = {
@@ -566,20 +578,22 @@ def pmu_to_esa_ledlevel(level_0_to_31: int) -> int:
 
 
 def build_tmcmd_frame(cmd_id: int, inner_xml: str = "", esaid: str = "") -> bytes:
-    """Build a 16-byte DRINETTM TCP 5001 `<TMCmd>` frame (`cmd=0x0A`, `ver=0x01`, NUL-terminated)."""
+    """Build a 16-byte DRINETTM TCP 5001 `<TMCmd>` frame matching live Drobo Dashboard captures."""
     esa_tag = f"<ESAID>{esaid}</ESAID>" if esaid else ""
-    xml = f"<TMCmd><CmdID>{cmd_id}</CmdID>{esa_tag}{inner_xml}</TMCmd>\x00".encode("utf-8")
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<TMCmd><CmdID>{cmd_id}</CmdID>{inner_xml}{esa_tag}</TMCmd>\x00"
+    ).encode("utf-8")
     return struct.pack(">8sBBBBI", b"DRINETTM", 0x0A, 0x01, 0x00, 0x00, len(xml)) + xml
 
 
-def build_discovery_packet(service_id: str = "open-drobo-leds") -> bytes:
-    """Build the verified 306-byte UDP 5002 `DRINETTM` announce packet required before TCP 5001."""
+def build_discovery_packet(service_id: str | None = None) -> bytes:
+    """Build the verified 306-byte UDP 5002 `DRINETTM` announce packet (live pcap exact match)."""
     pkt = bytearray(306)
     pkt[0:8] = b"DRINETTM"
-    pkt[8] = 0x01
-    pkt[9] = 0x01
     pkt[12] = 0xC0
-    sid = service_id.encode("ascii")[:32]
+    sid_txt = service_id if service_id is not None else f"{0x76801A8C0:x}-{int(time.time())}"
+    sid = sid_txt.encode("ascii")[:32]
     pkt[17 : 17 + len(sid)] = sid
     return bytes(pkt)
 
@@ -609,8 +623,8 @@ def parse_blue_spec(spec: str) -> int:
 # Lab-Mode `.tdf` Patch Builder (`InLabMode` 8-Byte Patch in `RTPI`)
 # ---------------------------------------------------------------------------
 
-def find_inlabmode_offset(runesa_elf: bytes) -> int:
-    """Locate the exact file offset of `InLabMode` in an unstripped ARM32 `runesa.vxe` ELF."""
+def _find_elf_symbol(runesa_elf: bytes, sym_name: bytes) -> tuple[int, int]:
+    """Return `(vaddr, file_offset)` of an exact symbol in an unstripped ARM32 ELF."""
     if runesa_elf[:4] != b"\x7fELF":
         raise ValueError("RTPI segment is not an ELF binary")
     e_shoff = struct.unpack_from("<I", runesa_elf, 0x20)[0]
@@ -625,21 +639,71 @@ def find_inlabmode_offset(runesa_elf: bytes) -> int:
         end = runesa_elf.index(b"\x00", shstr_off + s[0])
         secs[runesa_elf[shstr_off + s[0] : end].decode("ascii", "replace")] = s
     if ".symtab" not in secs or ".strtab" not in secs:
-        raise ValueError("runesa.vxe is stripped (.symtab missing); cannot locate InLabMode safely")
+        raise ValueError("runesa.vxe is stripped (.symtab missing); cannot locate symbols safely")
     symtab, strtab = secs[".symtab"], secs[".strtab"]
     for off in range(symtab[4], symtab[4] + symtab[5], symtab[9]):
         st_name, st_value, _st_size, *_ = struct.unpack_from("<IIIBBH", runesa_elf, off)
         if st_name:
             end = runesa_elf.index(b"\x00", strtab[4] + st_name)
-            if runesa_elf[strtab[4] + st_name : end] == b"InLabMode":
+            if runesa_elf[strtab[4] + st_name : end] == sym_name:
                 for s in shdrs:
                     if s[3] and s[3] <= st_value < s[3] + s[5] and s[1] != 8:
-                        return s[4] + (st_value - s[3])
-    raise ValueError("Symbol `InLabMode` not found in RTPI ELF")
+                        return st_value, s[4] + (st_value - s[3])
+    raise ValueError(f"Symbol `{sym_name.decode('ascii', 'replace')}` not found in RTPI ELF")
+
+
+def find_inlabmode_offset(runesa_elf: bytes) -> int:
+    """Locate the exact file offset of `InLabMode` in an unstripped ARM32 `runesa.vxe` ELF."""
+    _va, fo = _find_elf_symbol(runesa_elf, b"InLabMode")
+    return fo
+
+
+def find_runesa_cmd51_gate_offset(runesa_elf: bytes) -> int:
+    """Locate the unique `HAManager::systemOperation` `RunEsaCommand` gate (verified `BL InLabMode` + `cmp; bne; mov`)."""
+    inlab_va, inlab_fo = _find_elf_symbol(runesa_elf, b"InLabMode")
+    va_delta = inlab_va - inlab_fo  # .text vaddr - file_offset (0 on Drobo 5N runesa.vxe)
+
+    matches: list[int] = []
+    pos = 0
+    while True:
+        hit = runesa_elf.find(RUNESA_GATE_ORIGINAL, pos)
+        if hit == -1:
+            break
+        pos = hit + 4
+        if hit < 4 or hit + 20 > len(runesa_elf):
+            continue
+        # Verify the immediately preceding ARM32 instruction is literally `BL InLabMode`!
+        bl_word, = struct.unpack_from("<I", runesa_elf, hit - 4)
+        if (bl_word >> 24) != 0xEB:
+            continue
+        imm = bl_word & 0xFFFFFF
+        if imm & 0x800000:
+            imm -= 0x1000000
+        bl_pc = (hit - 4) + va_delta
+        target_va = (bl_pc + 8 + (imm << 2)) & 0xFFFFFFFF
+        # Also confirm `mov r2, #0xa` (`strlen("proc uboot")`) follows at hit + 16!
+        len_word, = struct.unpack_from("<I", runesa_elf, hit + 16)
+        if target_va == inlab_va and len_word == 0xE3A0200A:
+            matches.append(hit)
+
+    if len(matches) != 1:
+        raise ValueError(
+            f"Expected exactly 1 verified `BL InLabMode` RunEsaCommand gate in RTPI ELF, "
+            f"found {len(matches)}: {[hex(m) for m in matches]}"
+        )
+    return matches[0]
+
+
+def patch_runesa_cmd51_gate(runesa_elf: bytes) -> tuple[bytes, int]:
+    """Surgically patch ONLY the 1-byte `bne -> b` (`0x1A -> 0xEA`) gate for `CmdID 51` (`RunEsaCommand`)."""
+    fo = find_runesa_cmd51_gate_offset(runesa_elf)
+    patched = bytearray(runesa_elf)
+    patched[fo : fo + len(RUNESA_GATE_PATCHED)] = RUNESA_GATE_PATCHED
+    return bytes(patched), fo
 
 
 def patch_runesa_labmode(runesa_elf: bytes) -> tuple[bytes, int]:
-    """Patch `InLabMode()` in `runesa.vxe` to `mov r0, #1; bx lr`, verifying original bytes."""
+    """Patch global `InLabMode()` in `runesa.vxe` to `mov r0, #1; bx lr`, verifying original bytes."""
     fo = find_inlabmode_offset(runesa_elf)
     actual = runesa_elf[fo : fo + len(INLABMODE_ORIGINAL)]
     if actual != INLABMODE_ORIGINAL:
@@ -656,8 +720,15 @@ def build_labmode_tdf(
     base_tdf: Path,
     out_tdf: Path,
     build_tag: int | None = None,
+    full_labmode: bool = False,
 ) -> dict[str, object]:
-    """Build and self-verify a Lab-Mode custom `.tdf` from a stock Drobo 5N `4.x` `.tdf`."""
+    """Build and self-verify a custom `.tdf` from a stock Drobo 5N `4.x` `.tdf`.
+
+    Default (`full_labmode=False`) applies the surgical **1-byte** `RunEsaCommand` gate patch
+    (`0x1A -> 0xEA` in `HAManager::systemOperation`), unlocking LAN TCP 5001 `CmdID 51`
+    without enabling QA debug assertions across BeyondRAID. Pass `full_labmode=True` only if
+    you specifically want global `InLabMode() == 1`.
+    """
     raw = base_tdf.read_bytes()
     hdr, segs = tdf_pack.parse_tdf(raw)
     payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
@@ -666,7 +737,14 @@ def build_labmode_tdf(
         raise ValueError(f"{base_tdf.name} has no RTPI segment (requires Drobo 5N 4.1.2+)")
     _, rel_off, size, *_ = rtpi_seg
     runesa_orig = payload[rel_off : rel_off + size]
-    runesa_patched, patch_off = patch_runesa_labmode(runesa_orig)
+    if full_labmode:
+        runesa_patched, patch_off = patch_runesa_labmode(runesa_orig)
+        patch_kind = "full-labmode"
+        orig_hex, new_hex = INLABMODE_ORIGINAL.hex(), INLABMODE_PATCHED.hex()
+    else:
+        runesa_patched, patch_off = patch_runesa_cmd51_gate(runesa_orig)
+        patch_kind = "cmd51-1byte"
+        orig_hex, new_hex = RUNESA_GATE_ORIGINAL.hex(), RUNESA_GATE_PATCHED.hex()
 
     new_segs: list[tuple[str, bytes, int, int]] = []
     for tag, seg_off, seg_sz, flags, seg_bt, _crc in segs:
@@ -682,7 +760,10 @@ def build_labmode_tdf(
     out_tdf.parent.mkdir(parents=True, exist_ok=True)
     out_tdf.write_bytes(rebuilt)
     return {
+        "patch_kind": patch_kind,
         "patch_offset": patch_off,
+        "orig_hex": orig_hex,
+        "new_hex": new_hex,
         "output_size": len(rebuilt),
         "verify_lines": report,
     }
@@ -756,20 +837,40 @@ class ShellRunner:
         subprocess.run(argv, check=True)
 
 
+def _local_ip_for(host: str) -> str:
+    """Return the local NIC IP used to reach `host` (keeps UDP 5002 & TCP 5000/5001 consistent)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((host, 5002))
+        return str(s.getsockname()[0])
+    except OSError:
+        return ""
+    finally:
+        s.close()
+
+
 class DroboNetClient:
-    """Zero-dependency LAN TCP 5001 (`DRINETTM`) + UDP 5002 + TCP 5000 client for stock 5N."""
+    """Zero-dependency LAN TCP 5001 (`DRINETTM`) + UDP 5002 + TCP 5000 client for stock 5N.
+
+    Reproduces the exact live-verified Drobo Dashboard cold-start handshake (`drobo_vitals.py`):
+      1. 4x UDP 5002 `DRINETTM` announce (bound to local NIC IP) to broadcast + subnet + unicast.
+      2. Persistent TCP 5000 `DRINASD\\0` notify socket (kept open; auto-reads `<mSerial>` / info).
+      3. TCP 5001 `cmd=0x07` 220-byte login frame -> `cmd=0x87` ack.
+      4. TCP 5001 `cmd=0x0A` NUL-terminated `<TMCmd>` XML frames -> `cmd=0x8A` replies.
+    """
 
     def __init__(
         self,
         host: str,
         esaid: str = "",
-        timeout: float = 4.0,
+        timeout: float = 6.0,
         dry_run: bool = False,
     ) -> None:
         self.host = host
         self.esaid = esaid
         self.timeout = timeout
         self.dry_run = dry_run
+        self.device_info: dict[str, str] = {}
         self._notify_sock: socket.socket | None = None
         self._cmd_sock: socket.socket | None = None
 
@@ -784,7 +885,7 @@ class DroboNetClient:
 
     def _read_frame(self, sock: socket.socket) -> tuple[bytes, int, int, bytes]:
         hdr = self._recv_exact(sock, 16)
-        magic, cmd, ver, status, _pad, plen = struct.unpack(">8sBBBBI", hdr)
+        magic, cmd, _ver, status, _pad, plen = struct.unpack(">8sBBBBI", hdr)
         payload = self._recv_exact(sock, plen) if plen else b""
         return magic, cmd, status, payload
 
@@ -792,35 +893,50 @@ class DroboNetClient:
         if self.dry_run:
             if not self.esaid:
                 self.esaid = "DRB000000000000"
-            print(f"[dry-run net] UDP 5002 announce -> {self.host}; TCP 5000 notify + TCP 5001 login (ESAID={self.esaid})")
+            print(f"[dry-run net] UDP 5002 announce (4x) -> {self.host}; TCP 5000 notify + TCP 5001 login (ESAID={self.esaid})")
             return
 
-        # 1. UDP 5002 announce (unicast + broadcast) so nasd accepts TCP 5001
+        src_ip = _local_ip_for(self.host)
+
+        # 1. UDP 5002 announce (4x to 255.255.255.255, subnet broadcast, and unicast host)
         pkt = build_discovery_packet()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            udp.sendto(pkt, (self.host, 5002))
-            try:
-                udp.sendto(pkt, ("255.255.255.255", 5002))
-            except OSError:
-                pass
-        time.sleep(0.25)
+            if src_ip:
+                udp.bind((src_ip, 0))
+            subnet_bcast = src_ip.rsplit(".", 1)[0] + ".255" if src_ip else "192.168.1.255"
+            for _ in range(4):
+                for dst in ("255.255.255.255", subnet_bcast, self.host):
+                    try:
+                        udp.sendto(pkt, (dst, 5002))
+                    except OSError:
+                        pass
+                time.sleep(0.2)
 
-        # 2. TCP 5000 persistent notify stream (gives us <mSerial> / ESAID if not provided)
-        ns = socket.create_connection((self.host, 5000), timeout=self.timeout)
+        # 2. TCP 5000 persistent notify stream (gives us <mSerial> / ESAID, model, firmware)
+        src_addr = (src_ip, 0) if src_ip else None
+        ns = socket.create_connection((self.host, 5000), timeout=self.timeout, source_address=src_addr)
         self._notify_sock = ns
-        if not self.esaid:
+        for _ in range(6):
             _magic, _cmd, _st, payload = self._read_frame(ns)
             text = payload.decode("utf-8", "ignore")
-            m = re.search(r"<mSerial>([^<]+)</mSerial>", text)
-            if m:
-                self.esaid = m.group(1).strip()
+            if "<ESATMUpdate>" in text:
+                for key, tag in (("serial", "mSerial"), ("model", "mModel"), ("name", "mName"), ("firmware", "mVersion")):
+                    m = re.search(rf"<{tag}>([^<]+)</{tag}>", text)
+                    if m:
+                        self.device_info[key] = m.group(1).strip()
+                if not self.esaid and "serial" in self.device_info:
+                    self.esaid = self.device_info["serial"]
+                break
 
-        # 3. TCP 5001 command socket + cmd=0x07 login
-        cs = socket.create_connection((self.host, 5001), timeout=self.timeout)
+        # 3. TCP 5001 command socket + cmd=0x07 login (wait for cmd=0x87 ack)
+        cs = socket.create_connection((self.host, 5001), timeout=self.timeout, source_address=src_addr)
         self._cmd_sock = cs
         cs.sendall(build_login_frame(self.esaid))
-        self._read_frame(cs)
+        for _ in range(4):
+            _magic, cmd, _st, _payload = self._read_frame(cs)
+            if cmd == 0x87:
+                break
 
     def send_tmcmd(self, cmd_id: int, inner_xml: str = "") -> str:
         frame = build_tmcmd_frame(cmd_id, inner_xml=inner_xml, esaid=self.esaid)
@@ -830,8 +946,13 @@ class DroboNetClient:
             return ""
         assert self._cmd_sock is not None
         self._cmd_sock.sendall(frame)
-        _magic, _cmd, _st, payload = self._read_frame(self._cmd_sock)
-        return payload.rstrip(b"\x00").decode("utf-8", "replace")
+        for _ in range(6):
+            _magic, cmd, _st, payload = self._read_frame(self._cmd_sock)
+            if cmd == 0x8A:
+                text = payload.rstrip(b"\x00").decode("utf-8", "replace")
+                if text:
+                    return text
+        return ""
 
     def close(self) -> None:
         for sock in (self._cmd_sock, self._notify_sock):
@@ -1241,12 +1362,45 @@ def cmd_pmu(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_test_net(args: argparse.Namespace) -> int:
+    if not args.host:
+        raise ValueError("--host <DROBO_5N_IP> (or DROBO_HOST env var) is required")
+    with DroboNetClient(args.host, esaid=args.esaid, dry_run=args.dry_run) as client:
+        info = client.device_info
+        print(f"Connected to Drobo 5N at {args.host}!")
+        if info:
+            print(
+                f"  Model={info.get('model', '?')} | Name={info.get('name', '?')!r} | "
+                f"Serial/ESAID={client.esaid or '?'} | Firmware={info.get('firmware', '?')}"
+            )
+        sys_resp = client.send_tmcmd(61)
+        if sys_resp:
+            print(f"  CmdID 61 (GetSysInfo) OK ({len(sys_resp)} B reply)")
+        esa_resp = client.send_tmcmd(51, "<Params><ESACommand>showLED</ESACommand></Params>")
+        if args.dry_run:
+            return 0
+        if "showLEDCommandHandler" in esa_resp or "<Result>0</Result>" in esa_resp:
+            print("  CmdID 51 (eCmdRunESACommand): UNLOCKED! Ready to run light shows with `--mode net`!")
+        else:
+            print("  CmdID 51 (eCmdRunESACommand): Blocked by stock RunEsaCommand gate (or returned error).")
+            print("  -> Flash your 1-byte patched `.tdf` (`build-tdf`) via Drobo Dashboard to unlock LAN light shows!")
+            if esa_resp:
+                print(f"  Raw CmdID 51 reply: {esa_resp[:240]}")
+    return 0
+
+
 def cmd_build_tdf(args: argparse.Namespace) -> int:
-    info = build_labmode_tdf(args.base, args.out, build_tag=args.build_tag)
-    print(f"Built verified Lab-Mode .tdf -> {args.out} ({info['output_size']:,} B)")
+    info = build_labmode_tdf(
+        args.base,
+        args.out,
+        build_tag=args.build_tag,
+        full_labmode=args.full_labmode,
+    )
+    label = "Full Lab-Mode (8 B)" if info["patch_kind"] == "full-labmode" else "Surgical 1-Byte CmdID 51 Unlock"
+    print(f"Built verified {label} .tdf -> {args.out} ({info['output_size']:,} B)")
     print(
-        f"Patched RTPI InLabMode @ file+0x{info['patch_offset']:06x} "
-        f"({INLABMODE_ORIGINAL.hex()} -> {INLABMODE_PATCHED.hex()})"
+        f"Patched RTPI @ file+0x{info['patch_offset']:06x} "
+        f"({info['orig_hex']} -> {info['new_hex']})"
     )
     for ln in info["verify_lines"]:  # type: ignore[union-attr]
         print(" ", ln)
@@ -1361,10 +1515,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_set.set_defaults(func=cmd_set)
 
     # 3. build-tdf
-    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify an 8-byte Lab-Mode custom .tdf (4.2.1 / 4.3.1)")
+    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify the surgical 1-byte CmdID 51 custom .tdf (4.2.1 / 4.3.1)")
     p_tdf.add_argument("--base", required=True, type=Path, help="Official stock Drobo 5N 4.x .tdf file")
     p_tdf.add_argument("--out", required=True, type=Path, help="Destination custom .tdf path")
     p_tdf.add_argument("--build-tag", type=lambda x: int(x, 0), default=None, help="Optional override TDIH build_tag (hex or int)")
+    p_tdf.add_argument(
+        "--full-labmode",
+        action="store_true",
+        help="Patch global InLabMode() (affects 212 QA sites) instead of the safer 1-byte RunEsaCommand gate",
+    )
     p_tdf.set_defaults(func=cmd_build_tdf)
 
     # 4. esa-seq
@@ -1414,7 +1573,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_wake.add_argument("--dry-run", action="store_true", help="Print packets without sending")
     p_wake.set_defaults(func=lambda a: (wake_stock_ssh(a.host, a.port, a.count, a.interval, a.dry_run), 0)[1])
 
-    # 9. list-presets
+    # 9. test-net (verify live LAN handshake + CmdID 51 status before/after flashing!)
+    p_tn = sub.add_parser("test-net", help="Test live LAN UDP 5002 / TCP 5000 / TCP 5001 handshake and check if CmdID 51 is unlocked")
+    _add_transport_args(p_tn)
+    p_tn.set_defaults(func=cmd_test_net)
+
+    # 10. list-presets
     p_ls = sub.add_parser("list-presets", help="List all built-in LED light-show presets and frame counts")
     p_ls.set_defaults(func=cmd_list_presets)
 
@@ -1423,7 +1587,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 _KNOWN_SUBCMDS = {
     "show", "animate", "set", "build-tdf", "esa-seq",
-    "esa-cmd", "net-cmd", "pmu", "wake-ssh", "list-presets",
+    "esa-cmd", "net-cmd", "pmu", "wake-ssh", "test-net", "list-presets",
 }
 
 

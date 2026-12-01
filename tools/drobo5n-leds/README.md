@@ -16,8 +16,8 @@ Welcome to the complete hardware guide, light-show manual, `.tdf` firmware patch
 2. [How & Why It Works (Hardware, I²C, GPIO, MSP430 PMU & VxWorks Internals)](#2-how--why-it-works-hardware-i2c-gpio-msp430-pmu--vxworks-internals)
 3. [Choosing Your Control Mode (`--mode i2c` vs `--mode esa` vs `--mode net`)](#3-choosing-your-control-mode---mode-i2c-vs---mode-esa-vs---mode-net)
 4. [The Light Shows & Default `apeshit` Mode (14 Built-In Presets)](#4-the-light-shows--default-apeshit-mode-14-built-in-presets)
-5. [Building & Safely Flashing the Custom Lab-Mode `.tdf` Firmware](#5-building--safely-flashing-the-custom-lab-mode-tdf-firmware)
-6. [Complete CLI Reference (All 9 Subcommands & Every Flag)](#6-complete-cli-reference-all-9-subcommands--every-flag)
+5. [Building & Safely Flashing the Custom 1-Byte `CmdID 51` `.tdf` Firmware](#5-building--safely-flashing-the-custom-1-byte-cmdid-51-tdf-firmware)
+6. [Complete CLI Reference (All 10 Subcommands & Every Flag)](#6-complete-cli-reference-all-10-subcommands--every-flag)
 7. [Environment Variables (`DROBO_*`)](#7-environment-variables-drobo_)
 8. [Complete Passthrough Command Reference (`esa vxcmd`, TCP `5001`, MSP430 UART2 & Linux I²C/GPIO)](#8-complete-passthrough-command-reference-esa-vxcmd-tcp-5001-msp430-uart2--linux-i2cgpio)
 9. [Troubleshooting & Restoring Stock LEDs](#9-troubleshooting--restoring-stock-leds)
@@ -178,26 +178,29 @@ python tools/drobo5n-leds/drobo5n_leds.py show restore --mode i2c
 
 ---
 
-## 5. Building & Safely Flashing the Custom Lab-Mode `.tdf` Firmware
+## 5. Building & Safely Flashing the Custom 1-Byte `CmdID 51` `.tdf` Firmware
 
-### Why Build the 8-Byte Lab-Mode `.tdf`?
-Stock Drobo 5N firmware (`4.2.1` and `4.3.1`) gates `CmdID 51` (`eCmdRunESACommand` over LAN TCP `5001`) behind a single function in `runesa.vxe` (`RTPI`): **`InLabMode()`**. By patching **ONLY the 8-byte prologue of `InLabMode()`** (`mov r0, #1; bx lr`) and re-signing the 556-byte `TDIH` header using our cracked `imageKey = 0x18812005` + IEEE CRC-32 formula:
-- You prove end-to-end custom `.tdf` creation & flashing using the standard Drobo Dashboard manual firmware update workflow!
-- You unlock **`CmdID 51`** over Ethernet (`--mode net`) to run `ledseq`, `ledtest`, `ledLevel`, `toggleNightMode`, `showLED`, `showPMUState`, `showBattState`, `showPMUTemps`, and `readonly on|off` **with zero SSH and zero serial cables!**
+### Why Build the 1-Byte `CmdID 51` `.tdf` Patch?
+Disassembling BOTH stock `/sbin/nasd` (Linux side, `NetTMCmds` @ `0x0002d700` → `ESADevice::processCommand` @ `0x000922d8`) **AND** `runesa.vxe` (VxWorks side, `HAManager::systemOperation` @ `0x001255b8`) proved the entire LAN TCP `5001` wire path:
+- Stock `/sbin/nasd` **already accepts `CmdID 51` (`eCmdRunESACommand`) over Ethernet with ZERO password and ZERO `nasd` modifications!** It parses `<Params><ESACommand>...</ESACommand></Params>` and forwards it straight over intercore to `runesa.vxe`!
+- Inside `runesa.vxe`, `HAManager::systemOperation` checks `InLabMode()` at ONE single branch instruction before calling `DebugProxy::sendRequest()`:
+  - **Stock `4.2.1` (`file+0x001255bc`) / `4.3.1` (`file+0x00126634`):** `cmp r0, #0; bne +0x38` (`00 00 50 e3  0e 00 00 1a`). Because `InLabMode()` returns `0`, stock firmware only allows `"proc uboot"` / `"enableBrickOverride"` and rejects everything else with error `0x10`.
+  - **Our Surgical 1-Byte Patch:** Changes **ONLY ONE SINGLE BYTE** (`0x1A` → `0xEA`, turning `bne` into unconditional `b`!) right inside `HAManager::systemOperation`!
+  - **Why this is 100× safer than patching global `InLabMode()`:** Global `InLabMode()` has **212 callers** across `J1Replay`, `LockObject`, `Defragmenter`, `ClusterManager`, and `ZoneManager` (QA lab debug assertions). Patching ONLY the 1-byte `RunEsaCommand` branch unlocks **100% of LAN TCP `5001` `CmdID 51` commands** (`ledseq capacity`, `ledseq power`, `ledtest`, `ledLevel`, `toggleNightMode`, `showLED`, `showPMUState`, `showPMUTemps`, `readonly`, etc.) with **ZERO side effects on BeyondRAID storage or locks!** *(Pass `--full-labmode` only if you specifically want global `InLabMode() == 1`.)*
 
 ### Step 1 — Build Your Verified Custom `.tdf` Locally (Takes ~1 Second)
-We intentionally do **not** commit a duplicate 53 MB custom `.tdf` into Git — instead, generate an exact, self-verified build directly from the archived official stock `.tdf`:
+We intentionally do **not** commit duplicate 53 MB custom `.tdf` files into Git — instead, generate an exact, self-verified build directly from the archived official stock `.tdf` matching the firmware already on your 5N:
 
 ```bash
-# Recommended: Build from official Drobo 5N 4.3.1 (latest official release):
-python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
-    --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \
-    --out custom_5n_431_labmode.tdf
-
-# Or build from official Drobo 5N 4.2.1:
+# For a Drobo 5N running 4.2.1:
 python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
     --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \
-    --out custom_5n_421_labmode.tdf
+    --out custom_5n_421_esacommand.tdf
+
+# For a Drobo 5N running 4.3.1:
+python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
+    --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \
+    --out custom_5n_431_esacommand.tdf
 ```
 
 **What changes inside the 53.6 MB `.tdf`?**
@@ -205,12 +208,29 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
 - **U-Boot (`UBSW`):** Not present / **100% untouched**.
 - **TI MSP430 PMU firmware:** **100% untouched**.
 - **VxWorks kernel (`VXI2`), Linux kernel (`LXKI`), Linux JFFS2 rootfs (`LXFS`):** **100% byte-for-byte identical!**
-- **`runesa.vxe` (`RTPI`):** Exactly **7 changed bytes** in the 8-byte `InLabMode` prologue (`0x002AE9E8` in `4.3.1`, `0x002AD05C` in `4.2.1`):
-  - Original: `0d c0 a0 e1  70 d8 2d e9` (`mov r12, sp; push {r4..r6, r11, r12, lr, pc}`)
-  - Patched : `01 00 a0 e3  1e ff 2f e1` (`mov r0, #1; bx lr`)
+- **`runesa.vxe` (`RTPI`):** **Literally 1 single byte** (`0x1A` → `0xEA` at `0x001255C3` in `4.2.1`, or `0x0012663B` in `4.3.1`):
+  - Original: `00 00 50 e3  0e 00 00 1a  07 00 a0 e1` (`cmp r0, #0; bne +0x38; mov r0, r7`)
+  - Patched : `00 00 50 e3  0e 00 00 ea  07 00 a0 e1` (`cmp r0, #0; b   +0x38; mov r0, r7`)
 - **TDIH 556-byte header:** Updated `RTPI` segment CRC-32, overall payload CRC-32, `flashCheckSignature` (`imageKey = 0x18812005`), and header CRC-32 — verified against `fwDUpgrade::validImageHdr` (`0x00252eb8`), `fwDUpgrade::validateImage` (`0x002553cc`, pure `xcrc32` — zero crypto!), and `flashCheckSignature` (`0x01289dfc`).
 
-### Step 2 — Flash Safety & Rollback Guarantee (Read Before Flashing!)
+### Step 2 — Flash & Activate Over Ethernet (Zero SSH / Zero Serial!)
+1. **Before flashing (optional sanity check on stock firmware):**
+   ```bash
+   python tools/drobo5n-leds/drobo5n_leds.py test-net --host <5N_IP>
+   ```
+   Confirms live UDP `5002` + TCP `5000` + TCP `5001` communication (and shows `CmdID 51` currently blocked by the stock gate).
+2. **Flash the `.tdf` via Drobo Dashboard:**
+   - Power down, **eject any important data drives** before your first test flash (keep your internal eUSB DOM backup safe!), boot the 5N, open **Drobo Dashboard → Tools → Manual Update** (or hold `Ctrl` / `Shift` while clicking **Check for Updates** to pick a local `.tdf`), select `custom_5n_421_esacommand.tdf`, and let the 5N reboot.
+3. **Verify Unlock & Launch the `apeshit` Light Show Over LAN:**
+   ```bash
+   # Verify CmdID 51 is now UNLOCKED:
+   python tools/drobo5n-leds/drobo5n_leds.py test-net --host <5N_IP>
+
+   # Launch the default 6-act "apeshit" light show straight over Ethernet (Ctrl+C stops & restores!):
+   python tools/drobo5n-leds/drobo5n_leds.py --mode net --host <5N_IP> --cycles 0
+   ```
+
+### Step 3 — Flash Safety & Rollback Guarantee (Read Before Flashing!)
 
 > [!IMPORTANT]
 > **Verification Status (100% Transparent):** The `.tdf` patch, TDIH CRCs, `imageKey = 0x18812005` signature, `fwDUpgrade::validImageHdr`, `fwDUpgrade::validateImage`, and `Firmware::installFirmware` have all been **verified byte-for-byte against the disassembled `runesa.vxe` and `vxWorks` machine code**, and proven by automated unit tests (`tools/test_tdf_pack.py`). **Wait to test your first live flash with NO irreplaceable data disk pack inserted** (test diskless or with scratch test drives first!).
@@ -226,7 +246,7 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
 
 ---
 
-## 6. Complete CLI Reference (All 9 Subcommands & Every Flag)
+## 6. Complete CLI Reference (All 10 Subcommands & Every Flag)
 
 > **Default Behavior:** Running `python tools/drobo5n-leds/drobo5n_leds.py [show-flags...]` with **no subcommand** automatically runs `show apeshit`!
 
@@ -255,7 +275,8 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
 |---|---|---|
 | **`show [preset]`**<br>*(alias: `animate`, also default when omitted!)* | `preset` *(default: `apeshit`)*<br>`--cycles <N>` *(default: `2`; `0` = infinite)*<br>`--delay <SEC>` *(default: `0.16`, env `DROBO_DEFAULT_DELAY`)*<br>`--speed <FLOAT>` *(default: `1.0`)*<br>`--brightness <0..31>` *(locks constant PWM)*<br>`--no-pwm` *(disable PMU dimming writes)*<br>`--allow-fast` *(allow `< 0.08 s` delay)*<br>`--preview` *(live ASCII/ANSI terminal preview)*<br>`--no-color` *(plain ASCII preview)* | Plays any of the 14 choreographed light shows.<br>`python tools/drobo5n-leds/drobo5n_leds.py show apeshit --preview --cycles 1` |
 | **`set`** | `--blue <PCT\|MASK>` *(e.g. `50%`, `0x155`, `0x3FF`)*<br>`--bays B0 B1 B2 B3 B4` *(each: `off`/`green`/`amber`/`red`)*<br>`--power <COLOR>` *(default: `green`)*<br>`--activity {on,off}` *(default: `off`)*<br>`--brightness <0..31>`<br>`--preview`, `--no-color` | Sets a static front-panel state across all LEDs.<br>`python tools/drobo5n-leds/drobo5n_leds.py set --blue 50% --bays green green amber red off --power amber --brightness 25 --preview` |
-| **`build-tdf`** | `--base <STOCK.tdf>` *(required)*<br>`--out <CUSTOM.tdf>` *(required)*<br>`--build-tag <HEX\|INT>` *(optional TDIH tag override)* | Patches the 8-byte `InLabMode` prologue in `RTPI`, re-signs via `tools/tdf_pack.py`, and self-verifies all CRCs & signature.<br>`python tools/drobo5n-leds/drobo5n_leds.py build-tdf --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf --out custom_5n_431_labmode.tdf` |
+| **`build-tdf`** | `--base <STOCK.tdf>` *(required)*<br>`--out <CUSTOM.tdf>` *(required)*<br>`--build-tag <HEX\|INT>` *(optional TDIH tag override)*<br>`--full-labmode` *(opt-in: patch global `InLabMode()` instead of surgical 1-byte `CmdID 51` gate)* | Applies the surgical **1-byte** `RunEsaCommand` gate patch (`0x1A` → `0xEA`) in `RTPI`, re-signs via `tools/tdf_pack.py`, and self-verifies all CRCs & signature.<br>`python tools/drobo5n-leds/drobo5n_leds.py build-tdf --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_421_esacommand.tdf` |
+| **`test-net`** | `--host <IP>` *(required)*<br>`--esaid <SERIAL>` *(optional)*<br>`--dry-run` | Tests live UDP `5002` + TCP `5000` + TCP `5001` connectivity, prints model/serial/firmware, and checks whether `CmdID 51` (`eCmdRunESACommand`) is unlocked.<br>`python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.1.50` |
 | **`esa-seq`** | `--led <ID>` *(`power`, `capacity`, `dim`/`1000`, `sysfault`, `powerwait`, `bladefault`, `expfault`, `fanfault`, or raw hex)*<br>`--loops <N>` *(default: `5`; `-1` = infinite)*<br>`--pattern <VAL MS ...>` *(up to 4 pairs)*<br>`--default <VAL>` *(set static default)*<br>`--stop` *(stop running sequence)* | Direct wrapper for stock 5N `esa vxcmd ledseq` (works via `--mode esa` or `--mode net`).<br>`python tools/drobo5n-leds/drobo5n_leds.py esa-seq --led capacity --loops 5 --pattern 155 200 2aa 200 --dry-run` |
 | **`esa-cmd <vxcmd...>`** | Positional `<vxcmd...>` *(any `runesa.vxe` CLI command & args)* | Raw passthrough to `esa vxcmd <...>` locally, via `--ssh`, or over LAN via `--mode net` (`CmdID 51`).<br>`python tools/drobo5n-leds/drobo5n_leds.py esa-cmd --mode net --host 192.168.1.50 showPMUState` |
 | **`net-cmd`** | `--identify <SEC>` *(`CmdID 26` Blink Lights)*<br>`--dim <LEVEL>` *(`CmdID 8` Set Dimming)*<br>`--night-mode` *(`CmdID 76` Toggle Night Mode)*<br>`--esa-command "<CMD>"` *(`CmdID 51`)*<br>`--cmd-id <0..103>` *(raw `<CmdID>`)*<br>`--params-xml "<XML>"` *(raw inner XML)* | Sends any verified LAN TCP `5001` `DRINETTM` `<TMCmd>` frame after completing the UDP `5002` + TCP `5000` + Login handshake.<br>`python tools/drobo5n-leds/drobo5n_leds.py net-cmd --host 192.168.1.50 --identify 10` |

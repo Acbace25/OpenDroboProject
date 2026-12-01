@@ -76,13 +76,14 @@ python tools/dump_drobo_disks.py --drives 1 2 3 --include-cache --sha256 --dest 
 > Full hardware explanations, physical LED layout, 14-preset visual catalog, `.tdf` flash safety guide, and all `esa vxcmd` / `TCP 5001` / MSP430 / I²C passthrough commands live in [**`tools/drobo5n-leds/README.md`**](./drobo5n-leds/README.md).
 
 - **Default action (no subcommand):** Runs **`show apeshit`** (6-act multi-color, multi-pattern, brightness-modulated show at smooth `160 ms` non-epileptic cadence).
-- **Subcommands:** `show` (alias `animate`), `set`, `build-tdf`, `esa-seq`, `esa-cmd`, `net-cmd`, `pmu`, `wake-ssh`, `list-presets`.
+- **Subcommands:** `show` (alias `animate`), `set`, `build-tdf` (surgical 1-byte `CmdID 51` unlock by default; optional `--full-labmode`), `test-net`, `esa-seq`, `esa-cmd`, `net-cmd`, `pmu`, `wake-ssh`, `list-presets`.
 - **Environment variables:** `DROBO_MODE`, `DROBO_HOST`, `DROBO_SSH`, `DROBO_ESAID`, `DROBO_DEFAULT_DELAY`, `DROBO_PMU_DEV`, `DROBO_PMU_BAUD`, `DROBO_I2C_BLUE_BUS`, `DROBO_I2C_BLUE_ADDR`, `DROBO_I2C_BAY_BUS`, `DROBO_I2C_BAY_ADDR`, `DROBO_GPIO_METHOD`.
 
 ```bash
 python tools/drobo5n-leds/drobo5n_leds.py --preview --cycles 1
-python tools/drobo5n-leds/drobo5n_leds.py --mode i2c --ssh root@192.168.1.50 --force-i2c --cycles 0
-python tools/drobo5n-leds/drobo5n_leds.py build-tdf --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf --out custom_5n_431_labmode.tdf
+python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.1.50
+python tools/drobo5n-leds/drobo5n_leds.py --mode net --host 192.168.1.50 --cycles 0
+python tools/drobo5n-leds/drobo5n_leds.py build-tdf --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_421_esacommand.tdf
 python tools/drobo5n-leds/drobo5n_leds.py esa-cmd --mode net --host 192.168.1.50 showPMUState
 python tools/drobo5n-leds/drobo5n_leds.py wake-ssh --host 192.168.1.50
 ```

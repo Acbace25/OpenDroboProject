@@ -44,25 +44,25 @@ Disassembling `SledCommandThread::DownloadUpgradeFile` + `FirmwareUpg` (`0x00027
    - *(On NOR-only models, `vxWorks` `flashUpgradeEnd` @ `0x0128a880` calls `flashCheckSignature` @ `0x01289dfc` against `imageKey = 0x18812005`.)*
 4. **Atomic Flip (`fwDUpgrade::renameImages` @ `0x00256da0` & `createENVY` @ `0x00256224`):** Atomically renames staged DOM binaries into active A/B names (preserving `*_prev` backups), deletes `/bd0/hdr1`, writes `/bd0/ENVY.bin` if U-Boot needs updating (`set ubootNeedsUpgrade 1`), flushes `/bd0`, and reboots!
 
-### 1.3. Ready-to-Build Proof-of-Concept: 8-Byte Custom `.tdf` Lab-Mode & Custom LED Patch
+### 1.3. Ready-to-Build Proof-of-Concept: Surgical 1-Byte Custom `.tdf` `CmdID 51` & LED Unlock Patch
 
-To prove end-to-end `.tdf` repackaging and unlock full scriptable LED/diagnostic control on stock Drobo 5N firmware **without touching U-Boot (`UBSW`) or Linux rootfs (`LXFS`)**, our disassembler identified the exact single gate blocking remote/CLI `runesa.vxe` commands (`ledtest`, `ledseq`, `ledLevel`, `toggleNightMode`, `showPMUState`, `showBattState`, `readonly`): **`InLabMode()`**!
+To prove end-to-end `.tdf` repackaging and unlock full scriptable LED/diagnostic control over Ethernet on stock Drobo 5N firmware **without touching U-Boot (`UBSW`), Linux rootfs (`LXFS`), or any BeyondRAID storage code**, disassembling `/sbin/nasd` (`0x0002d700` → `0x000922d8`) and `runesa.vxe` (`HAManager::systemOperation` @ `0x001255b8`) proved the exact single-byte gate blocking `CmdID 51` (`eCmdRunESACommand`) over LAN TCP `5001`:
 
-- **Drobo 5N `4.2.1` (`RTPI` / `runesa.vxe`):** `InLabMode` @ file offset **`0x002ad05c`**
-- **Drobo 5N `4.3.1` (`RTPI` / `runesa.vxe`):** `InLabMode` @ file offset **`0x002ae9e8`**
-- **Exact 8-Byte Patch:**
-  - Original prologue: `0d c0 a0 e1  70 d8 2d e9` (`mov r12, sp; push {r4, r5, r6, r11, r12, lr, pc}`)
-  - Patched prologue : **`01 00 a0 e3  1e ff 2f e1`** (`mov r0, #1; bx lr`)
+- **Drobo 5N `4.2.1` (`RTPI` / `runesa.vxe`):** `HAManager::systemOperation` gate @ file offset **`0x001255bc`** (1 changed byte @ **`0x001255c3`**)
+- **Drobo 5N `4.3.1` (`RTPI` / `runesa.vxe`):** `HAManager::systemOperation` gate @ file offset **`0x00126634`** (1 changed byte @ **`0x0012663b`**)
+- **Exact Surgical 1-Byte Patch (avoids touching the 211 other `InLabMode()` QA assertion sites!):**
+  - Original: `00 00 50 e3  0e 00 00 1a  07 00 a0 e1` (`cmp r0, #0; bne +0x38; mov r0, r7`)
+  - Patched : **`00 00 50 e3  0e 00 00 ea  07 00 a0 e1`** (`cmp r0, #0; b   +0x38; mov r0, r7`)
 
-Our tool **[`tools/drobo5n-leds/drobo5n_leds.py`](../../tools/drobo5n-leds/README.md)** automatically verifies the original prologue bytes, applies the 8-byte patch to `RTPI`, recalculates all segment/payload/header CRC-32s + `imageKey = 0x18812005` signature via [`tools/tdf_pack.py`](../../tools/tdf_pack.py), and self-verifies the output `.tdf`:
+Our tool **[`tools/drobo5n-leds/drobo5n_leds.py`](../../tools/drobo5n-leds/README.md)** automatically locates the unique 12-byte gate, flips the single branch byte (`0x1A` → `0xEA`), recalculates all segment/payload/header CRC-32s + `imageKey = 0x18812005` signature via [`tools/tdf_pack.py`](../../tools/tdf_pack.py), and self-verifies the output `.tdf`:
 
 ```bash
 python tools/drobo5n-leds/drobo5n_leds.py build-tdf \
-    --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \
-    --out custom_5n_431_labmode.tdf
+    --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \
+    --out custom_5n_421_esacommand.tdf
 ```
 
-Once flashed via Drobo Dashboard's normal manual firmware update (with your internal eUSB DOM backed up and no irreplaceable data disks inserted — see the full safety & rollback walkthrough in [`tools/drobo5n-leds/README.md`](../../tools/drobo5n-leds/README.md#5-building--safely-flashing-the-custom-lab-mode-tdf-firmware)), `InLabMode() == 1` enables **`CmdID 51` (`eCmdRunESACommand`)** over TCP `5001` AND full **`esa vxcmd ...`** over SSH (see [`leds-and-i2c.md`](leds-and-i2c.md) Section 6 and [`docs/protocols/droboapps-and-dashboard-catalog.md`](../../docs/protocols/droboapps-and-dashboard-catalog.md))!
+Once flashed via Drobo Dashboard's normal manual firmware update (with your internal eUSB DOM backed up and no irreplaceable data disks inserted — see the full safety & rollback walkthrough in [`tools/drobo5n-leds/README.md`](../../tools/drobo5n-leds/README.md#5-building--safely-flashing-the-custom-1-byte-cmdid-51-tdf-firmware)), **`CmdID 51` (`eCmdRunESACommand`)** works directly over Ethernet TCP `5001` (`--mode net --host <5N_IP>`) with zero SSH and zero password!
 
 ---
 

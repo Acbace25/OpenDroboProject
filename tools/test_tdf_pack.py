@@ -182,12 +182,13 @@ class TestTdfPack(unittest.TestCase):
         self.assertEqual(drobo5n_leds.pmu_to_esa_ledlevel(0), 1)
         self.assertEqual(drobo5n_leds.pmu_to_esa_ledlevel(31), 64)
 
-        # TCP 5001 TMCmd frame encoding (verified <ESAID> + <Params> tags from DDService.exe)
+        # TCP 5001 TMCmd frame encoding (verified live pcap format with <?xml?> + <Params> + <ESAID>)
         frame = drobo5n_leds.build_tmcmd_frame(26, "<Params><IdentifyInterval>10</IdentifyInterval></Params>", esaid="DRB123")
         self.assertTrue(frame.startswith(b"DRINETTM\x0a\x01\x00\x00"))
-        self.assertIn(b"<TMCmd><CmdID>26</CmdID><ESAID>DRB123</ESAID>", frame)
-        self.assertTrue(frame.endswith(b"\x00"))
-        self.assertEqual(len(drobo5n_leds.build_discovery_packet()), 306)
+        self.assertIn(b"<TMCmd><CmdID>26</CmdID><Params><IdentifyInterval>10</IdentifyInterval></Params><ESAID>DRB123</ESAID></TMCmd>\x00", frame)
+        disc = drobo5n_leds.build_discovery_packet()
+        self.assertEqual(len(disc), 306)
+        self.assertEqual(disc[8:13], b"\x00\x00\x00\x00\xc0")
         self.assertEqual(len(drobo5n_leds.build_login_frame("DRB123")), 16 + 220)
 
         # Verify ALL light-show presets build valid frames, render ASCII front-panel, and chunk for `esa`
@@ -205,22 +206,24 @@ class TestTdfPack(unittest.TestCase):
                 self.assertGreater(len(batches), 0)
                 self.assertTrue(batches[0][0][0].startswith("ledseq capacity loop 1 "))
 
-        # Default CLI invocation (no subcommand) must route to `show apeshit` cleanly in dry-run mode
+        # Default CLI invocation (no subcommand) + test-net must route cleanly in dry-run mode
         self.assertEqual(drobo5n_leds.main(["--cycles", "1", "--dry-run", "--mode", "esa"]), 0)
         self.assertEqual(drobo5n_leds.main(["--cycles", "1", "--preview", "--dry-run", "--no-color"]), 0)
+        self.assertEqual(drobo5n_leds.main(["test-net", "--host", "192.168.1.50", "--dry-run"]), 0)
 
-        # End-to-end Lab-Mode .tdf patch verification on official 4.2.1 & 4.3.1 if present locally
-        for ver, expected_off in drobo5n_leds.KNOWN_INLABMODE_OFFSETS.items():
+        # End-to-end 1-byte surgical CmdID 51 patch (default!) AND optional --full-labmode on 4.2.1 & 4.3.1
+        for ver, expected_off in drobo5n_leds.KNOWN_RUNESA_GATE_OFFSETS.items():
             tdf_p = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
             if not tdf_p.exists():
                 continue
-            with self.subTest(labmode_release=ver), tempfile.TemporaryDirectory() as td:
-                out_tdf = Path(td) / f"custom_5n_{ver}_labmode.tdf"
+            with self.subTest(cmd51_release=ver), tempfile.TemporaryDirectory() as td:
+                out_tdf = Path(td) / f"custom_5n_{ver}_cmd51.tdf"
                 info = drobo5n_leds.build_labmode_tdf(tdf_p, out_tdf)
+                self.assertEqual(info["patch_kind"], "cmd51-1byte")
                 self.assertEqual(info["patch_offset"], expected_off)
                 ok, _ = tdf_pack.verify_tdf_bytes(out_tdf.read_bytes())
                 self.assertTrue(ok)
-                # Exact same file size; ONLY the 8-byte InLabMode span differs (7 changed bytes: byte +2 is 0xA0 in both)
+                # Exact same file size; LITERALLY ONLY 1 SINGLE PAYLOAD BYTE differs (`0x1A -> 0xEA`)!
                 orig_raw = tdf_p.read_bytes()
                 new_raw = out_tdf.read_bytes()
                 self.assertEqual(len(orig_raw), len(new_raw))
@@ -229,8 +232,15 @@ class TestTdfPack(unittest.TestCase):
                     for i in range(tdf_pack.TDIH_HEADER_SIZE, len(orig_raw))
                     if orig_raw[i] != new_raw[i]
                 ]
-                self.assertEqual(len(payload_diffs), 7)
-                self.assertLessEqual(max(payload_diffs) - min(payload_diffs), 7)
+                self.assertEqual(len(payload_diffs), 1)
+                self.assertEqual((orig_raw[payload_diffs[0]], new_raw[payload_diffs[0]]), (0x1A, 0xEA))
+
+                # Also verify opt-in --full-labmode (7 changed payload bytes)
+                out_full = Path(td) / f"custom_5n_{ver}_labmode.tdf"
+                info_full = drobo5n_leds.build_labmode_tdf(tdf_p, out_full, full_labmode=True)
+                self.assertEqual(info_full["patch_offset"], drobo5n_leds.KNOWN_INLABMODE_OFFSETS[ver])
+                ok_full, _ = tdf_pack.verify_tdf_bytes(out_full.read_bytes())
+                self.assertTrue(ok_full)
 
 
 if __name__ == "__main__":
