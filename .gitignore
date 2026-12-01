@@ -12,6 +12,13 @@ local-assets/
 # Local user-built custom firmware images generated via Web Dashboard Builder
 dashboard/web/builds/
 
+# Android Studio / Gradle local SDK paths & build caches
+.gradle/
+local.properties
+*.iml
+dashboard/android/app/build/
+dashboard/android/build/
+
 # Python / build artifacts
 __pycache__/
 *.py[cod]

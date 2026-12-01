@@ -131,7 +131,7 @@ Therefore, getting root/shell access on VxWorks has two paths:
 1. **Before flashing ANY custom `.tdf`:**
    - Pull the internal eUSB DOM and keep a byte-for-byte backup image safe (already done!).
    - Back up NOR `mtd0`–`mtd3` (`nor_hdr`, `var`, `rfs0`, `rfs1`) over `JP2` serial/network (`cat /dev/mtdN | nc ...`), and **never include a `UBSW` (U-Boot) segment** in custom `.tdf` builds so U-Boot stays 100% untouched!
-2. **Milestone 1 — Minimal "Root & Security" Custom `.tdf` (`4.2.1` or `4.3.1` base):**
+2. **Milestone 1 — Minimal "Root & Security" Custom `.tdf` (Known-Good `4.2.1` Base ONLY — NEVER use pulled `4.3.0`/`4.3.1`!):**
    - ✅ **[`tools/tdf_pack.py`](../../tools/tdf_pack.py) built & 5/5 SHA-256 round-trip verified** on `3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, and `4.3.1` (covered by [`tools/test_tdf_pack.py`](../../tools/test_tdf_pack.py)).
    - Next: Unpack `rootfs.jffs2`, enable hardened `dropbear` SSH with Ed25519 key auth + root password, enforce `server min protocol = SMB2` (disabling SMBv1), strip UDP `4999`, repack with `mkfs.jffs2 -l -e 0x20000 --pad=0x1e00000`, patch `LXFS` via `tools/tdf_pack.py patch`, and test safely in the inactive A/B slot (`rfs0`/`rfs1`).
 3. **Milestone 2 — VxWorks Intercore Console Bridge & Front-Panel LEDs:**

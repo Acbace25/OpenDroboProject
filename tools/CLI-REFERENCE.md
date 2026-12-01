@@ -105,7 +105,7 @@ Inspects the 556-byte Big-Endian `TDIH` header, verifies per-segment IEEE CRC-32
 ```bash
 python tools/tdf_unpack.py info devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf
 python tools/tdf_unpack.py info devices/drobo-5d/firmware/4.2.3/release.Drobo5D.4-2-3.tdf
-python tools/tdf_unpack.py unpack devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf --out /tmp/5n_431
+python tools/tdf_unpack.py unpack devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out /tmp/5n_421
 ```
 
 ---
@@ -123,7 +123,7 @@ Verifies, repacks, or patches Drobo `.tdf` containers using the exact disassembl
 ```bash
 python tools/tdf_pack.py verify devices/drobo-5d/firmware/4.2.3/release.Drobo5D.4-2-3.tdf
 python tools/tdf_pack.py pack --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --from-dir devices/drobo-5n/firmware/4.2.1/unpacked --out rebuilt.tdf
-python tools/tdf_pack.py patch --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf --replace LXFS=custom_rootfs.jffs2 --out custom_5n.tdf
+python tools/tdf_pack.py patch --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --replace LXFS=custom_rootfs.jffs2 --out custom_5n.tdf
 ```
 
 ---

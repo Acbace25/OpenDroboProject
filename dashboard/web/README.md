@@ -63,6 +63,6 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
 | `POST /api/tmcmd` | `{"host": "...", "cmd_id": 61, "params_xml": ""}` | Sends any raw TCP 5001 `<TMCmd>` (`CmdID 0–103`; blocks `51` on Stock FW) |
 | `POST /api/export` | `{"host": "..."}` | Returns full JSON diagnostics bundle (`status` + `vxworks_diags`) |
 | `POST /api/firmware/verify` | `{"rel_path": "devices/drobo-5n/...tdf"}` | Runs `tdf_pack.verify_tdf_bytes()` on a local repository `.tdf` |
-| `POST /api/firmware/build` | `{"base_version": "4.2.1", "variant": "v2", "root_password": "opendrobo", "enable_ssh": true}` | Offline builds & verifies custom `v1`/`v2` `.tdf` into `dashboard/web/builds/` |
+| `POST /api/firmware/build` | `{"base_version": "4.2.1", "variant": "v2", "root_password": "opendrobo", "enable_ssh": true}` | Offline builds & verifies custom `v1`/`v2` `.tdf` on known-good `4.2.1` ONLY (refuses pulled/bad `4.3.0` & `4.3.1`!) into `dashboard/web/builds/` |
 
 > **Security & Liability Notice:** Only use `--lan` on a private trusted home/lab network — never port-forward the dashboard or Drobo ports `5000–5002` to the public internet. The firmware builder only writes local `.tdf` files and never auto-flashes your device. Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.

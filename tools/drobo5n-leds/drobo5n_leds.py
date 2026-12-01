@@ -35,10 +35,11 @@ Quick Examples:
     python tools/drobo5n-leds/drobo5n_leds.py --mode esa --ssh root@192.168.1.50 --cycles 2
     python tools/drobo5n-leds/drobo5n_leds.py --mode net --host 192.168.1.50 --cycles 2
 
-    # Build & verify an 8-byte Lab-Mode custom .tdf from official 4.3.1 (safe offline build):
+    # Build & verify a Custom FW v2 .tdf from known-good official 4.2.1 (safe offline build):
     python tools/drobo5n-leds/drobo5n_leds.py build-tdf \\
-        --base devices/drobo-5n/firmware/4.3.1/release.Drobo5N.4-3-1.tdf \\
-        --out custom_5n_431_labmode.tdf
+        --variant v2 \\
+        --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \\
+        --out custom_5n_421_v2_leds_ssh.tdf
 
     # Trigger stock 5N boot-time Dropbear SSH on UDP 4999:
     python tools/drobo5n-leds/drobo5n_leds.py wake-ssh --host 192.168.1.50
@@ -76,6 +77,13 @@ import tdf_pack  # noqa: E402
 # Verified Hardware Constants & Firmware Offsets (Drobo 5N "Shockwave")
 # ---------------------------------------------------------------------------
 
+# Known PULLED / VERIFIED BAD Drobo 5N firmware releases — REFUSE to build custom images on these!
+# Drobo pulled 4.3.0 and 4.3.1 after verified bugs; ALWAYS use known-good 4.2.1!
+PULLED_BAD_TDF_BUILD_TAGS: dict[int, str] = {
+    0x007DCA98: "Drobo 5N 4.3.0 (PULLED BY DROBO — VERIFIED BAD)",
+    0x007ECAF9: "Drobo 5N 4.3.1 (PULLED BY DROBO — VERIFIED BAD)",
+}
+
 # Verified surgical 1-byte `RunEsaCommand` gate in `HAManager::systemOperation` (`runesa.vxe` `RTPI`):
 #   Original (12 B): `cmp r0, #0; bne +0x38; mov r0, r7`  (`000050e3 0e00001a 0700a0e1`)
 #   Patched  (12 B): `cmp r0, #0; b   +0x38; mov r0, r7`  (`000050e3 0e0000ea 0700a0e1`)
@@ -85,7 +93,6 @@ RUNESA_GATE_ORIGINAL = bytes.fromhex("000050e30e00001a0700a0e1")
 RUNESA_GATE_PATCHED = bytes.fromhex("000050e30e0000ea0700a0e1")
 KNOWN_RUNESA_GATE_OFFSETS: dict[str, int] = {
     "4.2.1": 0x001255BC,
-    "4.3.1": 0x00126634,
 }
 
 # Optional full-Lab-Mode `InLabMode()` prologue (only used if `--full-labmode` is explicitly passed):
@@ -95,7 +102,6 @@ INLABMODE_ORIGINAL = bytes.fromhex("0dc0a0e170d82de9")
 INLABMODE_PATCHED = bytes.fromhex("0100a0e31eff2fe1")
 KNOWN_INLABMODE_OFFSETS: dict[str, int] = {
     "4.2.1": 0x002AD05C,
-    "4.3.1": 0x002AE9E8,
 }
 
 # Verified `bspBlueLedMap` (vxWorks 4.2.1 @ 0x013a1fb8) for PCA9555 on i2c-0 @ 0x21 (active-HIGH)
@@ -760,14 +766,31 @@ def patch_runesa_labmode(runesa_elf: bytes) -> tuple[bytes, int]:
     return bytes(patched), fo
 
 
+def _assert_safe_base_tdf(base_tdf: Path, hdr: bytes) -> None:
+    """Hard safety block: REFUSE to build custom firmware on pulled/bad 4.3.0 or 4.3.1 images."""
+    btag, = struct.unpack_from(">I", hdr, 0x00C)
+    if btag in PULLED_BAD_TDF_BUILD_TAGS:
+        raise ValueError(
+            f"REFUSED: {base_tdf.name} is {PULLED_BAD_TDF_BUILD_TAGS[btag]} (build_tag=0x{btag:08x}). "
+            "NEVER build or flash Drobo 4.3.0 / 4.3.1! Use known-good Drobo 5N 4.2.1 (`release.Drobo5N.4-2-1.tdf`) instead."
+        )
+    low = base_tdf.name.lower()
+    if any(tok in low for tok in ("4-3-0", "4.3.0", "4-3-1", "4.3.1")):
+        raise ValueError(
+            f"REFUSED: {base_tdf.name} appears to be pulled/bad firmware 4.3.0 or 4.3.1! "
+            "Use known-good Drobo 5N 4.2.1 (`release.Drobo5N.4-2-1.tdf`) instead."
+        )
+
+
 def build_labmode_tdf(
     base_tdf: Path,
     out_tdf: Path,
     build_tag: int | None = None,
     full_labmode: bool = False,
 ) -> dict[str, object]:
-    """Build and self-verify a custom `.tdf` from a stock Drobo 5N `4.x` `.tdf`.
+    """Build and self-verify a custom `.tdf` from known-good Drobo 5N `4.2.1` `.tdf`.
 
+    Refuses pulled/bad `4.3.0` and `4.3.1` base images.
     Default (`full_labmode=False`) applies the surgical **1-byte** `RunEsaCommand` gate patch
     (`0x1A -> 0xEA` in `HAManager::systemOperation`), unlocking LAN TCP 5001 `CmdID 51`
     without enabling QA debug assertions across BeyondRAID. Pass `full_labmode=True` only if
@@ -775,6 +798,7 @@ def build_labmode_tdf(
     """
     raw = base_tdf.read_bytes()
     hdr, segs = tdf_pack.parse_tdf(raw)
+    _assert_safe_base_tdf(base_tdf, hdr)
     payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
     rtpi_seg = next((s for s in segs if s[0] == "RTPI"), None)
     if rtpi_seg is None:
@@ -1403,10 +1427,12 @@ def build_v2_tdf(
 ) -> dict[str, object]:
     """Build & self-verify Drobo 5N Custom Firmware v2 (`CmdID 51` + 5-Bay & Activity LEDs + Admin SSH).
 
+    Refuses pulled/bad `4.3.0` and `4.3.1` base images — use known-good `4.2.1` only!
     Never touches U-Boot (`UBSW`) or the MSP430 PMU. Leaves `LXKI` (`LxImage`) bit-for-bit identical.
     """
     raw = base_tdf.read_bytes()
     hdr, segs = tdf_pack.parse_tdf(raw)
+    _assert_safe_base_tdf(base_tdf, hdr)
     payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
 
     rtpi_seg = next((s for s in segs if s[0] == "RTPI"), None)

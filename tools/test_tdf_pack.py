@@ -297,8 +297,8 @@ class TestTdfPack(unittest.TestCase):
         self.assertEqual(drobo5n_leds.main(["vxsh", "--host", "192.0.2.10", "--dry-run"]), 0)
         self.assertTrue(callable(drobo5n_menu.run_menu))
 
-        # 4. End-to-end v2 TDF build (5-bay + Activity LED + JFFS2 Admin SSH + vxsh) on 4.2.1 AND 4.3.1!
-        for ver in ("4.2.1", "4.3.1"):
+        # 4. End-to-end v2 TDF build (5-bay + Activity LED + JFFS2 Admin SSH + vxsh) on known-good 4.2.1 ONLY!
+        for ver in ("4.2.1",):
             tdf_p = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
             if not tdf_p.exists():
                 continue
@@ -334,6 +334,16 @@ class TestTdfPack(unittest.TestCase):
                 self.assertIn(b"/bin/esa vxcmd", vxsh)
                 self.assertEqual(vxsh_mode, 0o100755)
 
+        # 4a. HARD SAFETY GUARD: CLI builders MUST REFUSE pulled/bad 4.3.0 & 4.3.1 base images!
+        for bad_ver in ("4.3.0", "4.3.1"):
+            bad_p = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / bad_ver / f"release.Drobo5N.{bad_ver.replace('.', '-')}.tdf"
+            if bad_p.exists():
+                with tempfile.TemporaryDirectory() as td:
+                    with self.assertRaises(ValueError):
+                        drobo5n_leds.build_labmode_tdf(bad_p, Path(td) / "nope_v1.tdf")
+                    with self.assertRaises(ValueError):
+                        drobo5n_leds.build_v2_tdf(bad_p, Path(td) / "nope_v2.tdf")
+
         # 4b. Verify Activity LED patcher ALSO resolves & patches cleanly on Drobo 5D 4.2.3 VXIM!
         tdf_5d = REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "release.Drobo5D.4-2-3.tdf"
         if tdf_5d.exists():
@@ -367,7 +377,8 @@ class TestTdfPack(unittest.TestCase):
         self.assertIn("OpenDrobo Web Dashboard", html_body)
         self.assertIn("LAUNCH APESHIT SHOW", html_body)
         self.assertIn("Demo: Stock Official FW", html_body)
-        self.assertIn("Build &amp; Verify Custom", html_body)
+        self.assertIn("Build &amp; Verify Custom .tdf", html_body)
+        self.assertNotIn('<option value="4.3.1">', html_body)
 
         # 1. Telemetry parsers (Battery, PMU temps, Shares XML, History sparklines)
         batt = w.parse_batt_state("AC rail = 12145mV, battery = 12mV (NOTE: batt voltage inaccurate when charging)")
@@ -472,9 +483,17 @@ class TestTdfPack(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(sp["active"])
 
-        # 5. Local firmware inventory & offline verifier API
+        # 5. Local firmware inventory, pulled-4.3.x refusal & offline verifier API
         fws = w.list_local_firmwares()
-        self.assertGreaterEqual(len(fws["stock"]), 1)
+        self.assertEqual([s["version"] for s in fws["stock"]], ["4.2.1"])
+        with self.assertRaises(ValueError):
+            w._handle_api_post("/api/firmware/build", {"base_version": "4.3.1", "variant": "v2"})
+        with self.assertRaises(ValueError):
+            w._handle_api_post("/api/firmware/build", {"base_version": "4.3.0", "variant": "v1"})
+        fw_pulled = w.classify_firmware({"cmd51": False}, firmware_version="4.3.1-8.126.117497")
+        self.assertTrue(fw_pulled["is_pulled_bad"])
+        self.assertIn("4.2.1", fw_pulled["pulled_warning"])
+        self.assertFalse(w.classify_firmware({"cmd51": False}, firmware_version="4.2.1-8.123.114095")["is_pulled_bad"])
         if fws["custom"]:
             c_ver, r_ver = w._handle_api_post("/api/firmware/verify", {"rel_path": fws["custom"][0]["rel_path"]})
             self.assertEqual(c_ver, 200)

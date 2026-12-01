@@ -80,6 +80,9 @@ data class DroboStatus(
             cmd51Unlocked -> FirmwareTier.V1
             else -> FirmwareTier.STOCK
         }
+
+    val isPulledBadFirmware: Boolean
+        get() = firmware.trim().startsWith("4.3.0") || firmware.trim().startsWith("4.3.1")
 }
 
 data class FramePacket(

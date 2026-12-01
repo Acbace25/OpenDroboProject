@@ -60,7 +60,7 @@ Verified from `LEDMan::SetSlotLed` (`0x00493458`), `LEDMan::Initialize` (`0x0049
 
 ## 3. Reproducing (or Customizing Your Own Root Password!) From Scratch
 
-You can reproduce this exact binary (`SHA-256: 8e5c3ad01848d6e5243e1bfd4b66d06d19825762a437e9071790d79445b0b41e`) — **or bake your own custom root SSH password** (or even build for `4.3.1`!) in 1 command:
+You can reproduce this exact `4.2.1` binary (`SHA-256: 8e5c3ad01848d6e5243e1bfd4b66d06d19825762a437e9071790d79445b0b41e`) — **or bake your own custom root SSH password** in 1 command *(note: `build-tdf` permanently refuses pulled/bad `4.3.0` & `4.3.1` base images — ALWAYS use `4.2.1`!)*:
 
 ```powershell
 # Reproduce exact archived v2 (default password 'opendrobo'):
@@ -136,7 +136,7 @@ Once logged in:
 
 ## 5. Returning to 100% Stock Firmware (Rollback)
 
-- **Over Network (Easiest):** Flash official [`release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/release.Drobo5N.4-2-1.tdf) (or `4.3.1`) via Drobo Dashboard Manual Update. (Optionally remove `/var/dropbear/shadow.override` over SSH first if you created one.)
+- **Over Network (Easiest):** Flash known-good official [`release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/release.Drobo5N.4-2-1.tdf) via Drobo Dashboard Manual Update. *(NEVER flash `4.3.0` or `4.3.1` — Drobo pulled both as bad releases!)* (Optionally remove `/var/dropbear/shadow.override` over SSH first if you created one.)
 - **Offline Emergency Rollback:** Pull the internal removable eUSB Flash DOM (`/bd0` FAT16) and restore your backup image (or swap `*_prev` files on `/bd0`). Because U-Boot and the MSP430 PMU are **never modified**, recovery via DOM backup is always possible!
 
 ---

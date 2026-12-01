@@ -252,6 +252,18 @@
   @media (max-width: 680px) { .form-grid { grid-template-columns: 1fr; } }
   label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   .check-fld { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); margin-top: 6px; cursor: pointer; }
+  code { font-family: var(--mono); background: rgba(15,23,42,0.8); border: 1px solid rgba(56,189,248,0.22); padding: 1px 5px; border-radius: 5px; font-size: 0.9em; color: #bae6fd; }
+  .danger-banner {
+    display: none; margin: 10px 20px 0; padding: 11px 15px; border-radius: 10px;
+    background: linear-gradient(135deg, rgba(153,27,27,0.65), rgba(127,29,29,0.88));
+    border: 1px solid #f87171; color: #fee2e2; font-size: 12.5px; font-weight: 600; line-height: 1.45;
+  }
+  .danger-banner.show { display: block; }
+  .danger-inline {
+    padding: 10px 12px; border-radius: 9px; margin-bottom: 10px;
+    background: rgba(127,29,29,0.42); border: 1px solid rgba(248,113,113,0.6);
+    color: #fecaca; font-size: 12px; line-height: 1.45;
+  }
   footer { text-align: center; color: var(--dim); font-size: 11.5px; padding: 10px 20px 24px; }
 </style>
 </head>
@@ -293,6 +305,7 @@
   <span id="toast-msg">Ready — enter your Drobo 5N IP, click Scan LAN, or pick a Demo mode above to preview Stock vs Custom FW gating.</span>
   <span id="toast-meta" style="font-family:var(--mono);font-size:11px;opacity:0.8;"></span>
 </div>
+<div id="pulled-fw-banner" class="danger-banner"></div>
 
 <div class="shell">
   <!-- LEFT RAIL: Persistent Live Front Panel + Firmware Gate Matrix + Power/Thermal -->
@@ -455,7 +468,7 @@
       <div id="studio-lock-banner" class="lock-banner">
         <div>
           <strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong>
-          Stock Drobo 5N firmware blocks VxWorks `CmdID 51` (`eCmdRunESACommand`), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode, and Stock Dimming (`CmdID 8`) still work below!
+          Stock Drobo 5N firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode, and Stock Dimming (<code>CmdID 8</code>) still work below!
         </div>
         <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v2 →</button>
       </div>
@@ -555,10 +568,10 @@
       <div class="two-col">
         <section class="card">
           <h2><span>Hardware Read-Only Mode</span><span id="ro-gate-pill" class="pill pill-v1">v1 / v2 Only</span></h2>
-          <p class="sub">Locks BeyondRAID writes on CPU 0 (`readonly on/off`) — ideal for forensic stability. On Stock FW, use Drobo Dashboard `Ctrl+Alt+Shift+R`.</p>
+          <p class="sub">Locks BeyondRAID writes on CPU 0 (<code>readonly on/off</code>) — ideal for forensic stability. On Stock FW, use Drobo Dashboard <code>Ctrl+Alt+Shift+R</code>.</p>
           <div class="row-wrap" style="margin-top:10px;">
-            <button class="btn btn-warn gate-cmd51" onclick="runAction('readonly_on')">Enable Read-Only (`readonly on`)</button>
-            <button class="btn btn-ok gate-cmd51" onclick="runAction('readonly_off')">Disable Read-Only (`readonly off`)</button>
+            <button class="btn btn-warn gate-cmd51" onclick="runAction('readonly_on')">Enable Read-Only (readonly on)</button>
+            <button class="btn btn-ok gate-cmd51" onclick="runAction('readonly_off')">Disable Read-Only (readonly off)</button>
           </div>
         </section>
 
@@ -567,7 +580,7 @@
           <p class="sub">Exports live vitals, drive bays, shares, DroboApps, capabilities, and (on v1/v2) SMART &amp; PMU diagnostics into one local JSON file.</p>
           <div class="row-wrap" style="margin-top:10px;">
             <button class="btn btn-primary" onclick="exportBundle()">Download Diagnostics Bundle (.json)</button>
-            <button class="btn" onclick="runAction('wake_ssh')">Send Stock Boot `wake-ssh` (UDP 4999)</button>
+            <button class="btn" onclick="runAction('wake_ssh')">Send Stock Boot wake-ssh (UDP 4999)</button>
           </div>
         </section>
       </div>
@@ -601,7 +614,7 @@
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('ledtest')">ledtest</button>
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('version')">version</button>
         </div>
-        <p class="sub" style="margin-top:8px;">Note: stock `showPMUState` calls `printf()` to the internal UART0 (`JP3`) header only — use `showBattState` and `showPMUTemps` over LAN.</p>
+        <p class="sub" style="margin-top:8px;">Note: stock <code>showPMUState</code> calls <code>printf()</code> to the internal UART0 (<code>JP3</code>) header only — use <code>showBattState</code> and <code>showPMUTemps</code> over LAN.</p>
       </section>
 
       <section class="card">
@@ -619,9 +632,9 @@
     <!-- TAB 5: INTERACTIVE VXWORKS CONSOLE & RAW <TMCmd> EXPLORER -->
     <div id="tab-console" class="tab-pane">
       <section class="card">
-        <h2><span>Interactive VxWorks Console (`CmdID 51` / `runesa.vxe`)</span><span id="con-gate-pill" class="pill pill-v1">v1 / v2 Only</span></h2>
+        <h2><span>Interactive VxWorks Console (<code>CmdID 51</code> / <code>runesa.vxe</code>)</span><span id="con-gate-pill" class="pill pill-v1">v1 / v2 Only</span></h2>
         <div id="console-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Locked on Stock FW:</strong> Stock firmware blocks `CmdID 51` (`eCmdRunESACommand`). Flash Custom FW v1 or v2 to unlock all 276 VxWorks commands over LAN — or use the Raw `&lt;TMCmd&gt;` Explorer below for stock commands!</div>
+          <div><strong>🔒 Locked on Stock FW:</strong> Stock firmware blocks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>). Flash Custom FW v1 or v2 (4.2.1 base) to unlock all 276 VxWorks commands over LAN — or use the Raw <code>&lt;TMCmd&gt;</code> Explorer below for stock commands!</div>
           <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v2 →</button>
         </div>
         <div class="row-wrap" style="margin-bottom:8px;">
@@ -640,7 +653,7 @@
       </section>
 
       <section class="card">
-        <h2><span>Raw `&lt;TMCmd&gt;` Protocol Explorer (TCP 5001)</span><span class="pill pill-v2f">Stock+ (Cmd 0–103)</span></h2>
+        <h2><span>Raw <code>&lt;TMCmd&gt;</code> Protocol Explorer (TCP 5001)</span><span class="pill pill-v2f">Stock+ (Cmd 0–103)</span></h2>
         <div class="row-wrap" style="margin-bottom:8px;">
           <select id="tm-preset" class="inp" style="flex:1;" onchange="pickTmPreset(this.value)"></select>
           <input id="tm-id" class="inp" style="width:95px;font-family:var(--mono);" type="number" min="0" max="103" value="61" title="CmdID (0-103)">
@@ -654,9 +667,9 @@
     <!-- TAB 6: ADMIN SSH & CUSTOM FIRMWARE (.TDF) BUILDER / VERIFIER -->
     <div id="tab-firmware" class="tab-pane">
       <section class="card">
-        <h2><span>Persistent Linux Admin SSH (CPU 1) &amp; `vxsh` (CPU 0)</span><span id="ssh-state-pill" class="pill pill-stock">TCP 22 Closed</span></h2>
+        <h2><span>Persistent Linux Admin SSH (CPU 1) &amp; <code>vxsh</code> (CPU 0)</span><span id="ssh-state-pill" class="pill pill-stock">TCP 22 Closed</span></h2>
         <div id="ssh-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Persistent Admin SSH Not Detected on TCP 22:</strong> Stock Official FW and Custom FW v1 do not keep Dropbear SSH open after boot. Build &amp; flash <strong>Custom FW v2 (Full 17-LED + SSH)</strong> below — or use `wake-ssh` during the 10-second boot window on stock FW!</div>
+          <div><strong>🔒 Persistent Admin SSH Not Detected on TCP 22:</strong> Stock Official FW and Custom FW v1 do not keep Dropbear SSH open after boot. Build &amp; flash <strong>Custom FW v2 (4.2.1 base — Full 17-LED + SSH)</strong> below — or use <code>wake-ssh</code> during the 10-second boot window on stock FW!</div>
         </div>
         <p class="sub">With Custom FW v2 flashed, connect directly from Windows PowerShell, macOS, Linux, or Termux on Android:</p>
         <div class="code-copy"><span id="ssh-cmd-login">ssh root@192.168.0.112</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-login').textContent)">Copy</button></div>
@@ -665,16 +678,18 @@
       </section>
 
       <section class="card">
-        <h2><span>Offline Custom Firmware `.tdf` Builder (`v1` &amp; `v2`)</span><span class="pill pill-warn">Local Build Only — Never Auto-Flashes</span></h2>
+        <h2><span>Offline Custom Firmware <code>.tdf</code> Builder (<code>v1</code> &amp; <code>v2</code>)</span><span class="pill pill-warn">Local Build Only — Never Auto-Flashes</span></h2>
+        <div class="danger-inline">
+          <strong>⛔ Firmware 4.3.0 &amp; 4.3.1 Are Permanently Blocked:</strong> Drobo pulled releases <code>4.3.0</code> and <code>4.3.1</code> as verified bad firmware! NEVER install or build custom images on <code>4.3.x</code> — <strong>always use known-good Drobo 5N <code>4.2.1</code></strong>.
+        </div>
         <p class="sub" style="margin-bottom:10px;">
-          Patches an official stock Drobo 5N `.tdf` locally on your PC using `tools/drobo5n-leds/drobo5n_leds.py` + `tools/tdf_pack.py`, verifies every CRC32 and container section, and saves to `dashboard/web/builds/`.
+          Patches official known-good Drobo 5N <code>4.2.1</code> locally on your PC using <code>tools/drobo5n-leds/drobo5n_leds.py</code> + <code>tools/tdf_pack.py</code>, verifies every CRC32 and container section, and saves to <code>dashboard/web/builds/</code>.
           <strong>Always back up your data/DOM first and flash manually via Drobo Dashboard. Provided AS-IS with no warranty.</strong>
         </p>
         <div class="form-grid">
-          <label class="fld">Base Official Firmware
+          <label class="fld">Base Official Firmware (Known-Good Only)
             <select id="bld-base" class="inp">
-              <option value="4.2.1">Drobo 5N 4.2.1 (Live-Hardware Verified)</option>
-              <option value="4.3.1">Drobo 5N 4.3.1 (Latest 5N Release)</option>
+              <option value="4.2.1">Drobo 5N 4.2.1 (Recommended — Last Known-Good Live-Verified Release)</option>
             </select>
           </label>
           <label class="fld">Custom Firmware Variant
@@ -683,22 +698,22 @@
               <option value="v1">Custom FW v1 (1-Byte CmdID 51 Lab-Mode Only, No SSH)</option>
             </select>
           </label>
-          <label class="fld">Initial `root` SSH Password (v2 only)
+          <label class="fld">Initial root SSH Password (v2 only)
             <input id="bld-pass" class="inp" type="text" value="opendrobo" placeholder="opendrobo">
           </label>
           <div style="display:flex;align-items:flex-end;">
-            <label class="check-fld"><input id="bld-ssh" type="checkbox" checked onchange="toggleBuildFields()"> Include Persistent Dropbear Admin SSH + `vxsh`</label>
+            <label class="check-fld"><input id="bld-ssh" type="checkbox" checked onchange="toggleBuildFields()"> Include Persistent Dropbear Admin SSH + <code>vxsh</code></label>
           </div>
         </div>
         <div class="row-wrap" style="margin-top:12px;">
-          <button id="btn-build-tdf" class="btn btn-primary" onclick="buildCustomTdf()">Build &amp; Verify Custom `.tdf`</button>
+          <button id="btn-build-tdf" class="btn btn-primary" onclick="buildCustomTdf()">Build &amp; Verify Custom .tdf</button>
           <span class="sub" id="bld-status"></span>
         </div>
         <div id="bld-out" class="term" style="min-height:110px;margin-top:10px;display:none;"></div>
       </section>
 
       <section class="card">
-        <h2><span>Local Repository `.tdf` Inventory &amp; CRC Verifier</span><button class="btn btn-sm" onclick="loadInfo()">Refresh List</button></h2>
+        <h2><span>Local Repository <code>.tdf</code> Inventory &amp; CRC Verifier</span><button class="btn btn-sm" onclick="loadInfo()">Refresh List</button></h2>
         <div class="tbl-wrap">
           <table>
             <thead><tr><th>Kind</th><th>File</th><th>Size</th><th>Action</th></tr></thead>
@@ -891,6 +906,15 @@ function applyFeatureGates(st) {
   // Tab lock icons
   document.getElementById('lock-studio').textContent = f.led_shows_basic ? '' : '🔒 ';
   document.getElementById('lock-console').textContent = f.vxworks_console ? '' : '🔒 ';
+
+  // Pulled / Bad Firmware 4.3.0 / 4.3.1 Danger Alert Banner
+  const pulledBanner = document.getElementById('pulled-fw-banner');
+  if (fw.is_pulled_bad) {
+    pulledBanner.textContent = '⛔ ' + (fw.pulled_warning || 'Pulled/bad firmware 4.3.x detected — downgrade to known-good 4.2.1!');
+    pulledBanner.classList.add('show');
+  } else {
+    pulledBanner.classList.remove('show');
+  }
 
   // Banners
   document.getElementById('pmu-lock-note').classList.toggle('show', !f.pmu_telemetry);

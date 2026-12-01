@@ -83,7 +83,7 @@ python tools/drobo5n-leds/drobo5n_leds.py show restore --mode net --host <5N_IP>
 > **What LEDs animate in `v1`?** All **10 Blue Capacity-Gauge LEDs** (arbitrary 10-bit hex patterns), the **Power LED** (Green/Amber/Red/Off), and **MSP430 Master PWM Brightness** (smooth breathing across the whole front panel), plus `CmdID 26` Blink Lights and `CmdID 76` Night Mode. The **5 individual Drive Bay LEDs** remain owned by VxWorks `LEDMan` in `v1` (direct 5-bay control is planned for `v2` and already works under Mainline Debian 13 `--mode i2c`).
 
 ### Returning to 100% Stock Firmware
-- **Over Network (Easiest):** Flash official [`release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/release.Drobo5N.4-2-1.tdf) (or `4.3.1`) via Drobo Dashboard Manual Update.
+- **Over Network (Easiest):** Flash known-good official [`release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/release.Drobo5N.4-2-1.tdf) via Drobo Dashboard Manual Update. *(NEVER flash `4.3.0` or `4.3.1` — Drobo pulled both as bad releases!)*
 - **Offline Emergency Rollback:** Pull the internal removable eUSB Flash DOM (`/bd0` FAT16) and restore your original backup image (or swap `runesa_prev.vxe` → `runesa.vxe` and `rtphdr_prev` → `rtphdr`). U-Boot and the MSP430 PMU are never modified by `v1`.
 
 ---

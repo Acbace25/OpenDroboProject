@@ -195,16 +195,19 @@ Disassembling BOTH stock `/sbin/nasd` (Linux side, `NetTMCmds` @ `0x0002d700` �
   - **Why this is 100× safer than patching global `InLabMode()`:** Global `InLabMode()` has **212 callers** across `J1Replay`, `LockObject`, `Defragmenter`, `ClusterManager`, and `ZoneManager` (QA lab debug assertions). Patching ONLY the 1-byte `RunEsaCommand` branch unlocks **100% of LAN TCP `5001` `CmdID 51` commands** (`ledseq capacity`, `ledseq power`, `ledtest`, `ledLevel`, `toggleNightMode`, `showLED`, `showPMUState`, `showPMUTemps`, `readonly`, etc.) with **ZERO side effects on BeyondRAID storage or locks!** *(Pass `--full-labmode` only if you specifically want global `InLabMode() == 1`.)*
 
 ### Step 1 — Use Pre-Built Custom `.tdf` (`v1` or `v2`) OR Build Locally (~1 Second)
-Pre-built, verified `4.2.1` custom firmware builds are archived in [`devices/drobo-5n/custom-firmware/`](../../devices/drobo-5n/custom-firmware/README.md) (**[`v1`](../../devices/drobo-5n/custom-firmware/v1/README.md)** live-hardware verified; **[`v2`](../../devices/drobo-5n/custom-firmware/v2/README.md)** adds 5-bay `ledtest bays` + persistent Admin SSH + `vxsh`). You can also reproduce or customize either variant (`4.2.1` or `4.3.1`) locally:
+> [!CAUTION]
+> **NEVER build or flash Drobo `4.3.0` or `4.3.1`!** Drobo pulled both `4.3.0` and `4.3.1` after verified bugs — ALWAYS use known-good **`4.2.1`** (`release.Drobo5N.4-2-1.tdf`). `build-tdf` permanently refuses `4.3.0`/`4.3.1` base images!
+
+Pre-built, verified `4.2.1` custom firmware builds are archived in [`devices/drobo-5n/custom-firmware/`](../../devices/drobo-5n/custom-firmware/README.md) (**[`v1`](../../devices/drobo-5n/custom-firmware/v1/README.md)** live-hardware verified; **[`v2`](../../devices/drobo-5n/custom-firmware/v2/README.md)** adds 5-bay `ledtest bays` + Activity LED `⇌` + persistent Admin SSH + `vxsh`). You can reproduce or customize either variant on `4.2.1` locally:
 
 ```bash
-# Build v2 (CmdID 51 + ALL 5 Drive Bay LEDs + Persistent Dropbear Admin SSH + vxsh):
+# Build v2 (CmdID 51 + ALL 17 LEDs + Persistent Dropbear Admin SSH + vxsh — 4.2.1 ONLY):
 python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v2 \
     --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \
     --root-password "opendrobo" \
     --out devices/drobo-5n/custom-firmware/v2/custom_5n_421_v2_leds_ssh.tdf
 
-# Build v1 (Surgical 1-byte CmdID 51 LAN unlock only — 4.2.1 or 4.3.1):
+# Build v1 (Surgical 1-byte CmdID 51 LAN unlock only — 4.2.1 ONLY):
 python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v1 \
     --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf \
     --out custom_5n_421_esacommand.tdf
@@ -214,8 +217,8 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v1 \
 - **File size:** Identical to the byte!
 - **U-Boot (`UBSW`):** Not present / **100% untouched**.
 - **TI MSP430 PMU firmware:** **100% untouched**.
-- **VxWorks kernel (`VXI2`), Linux kernel (`LXKI`), Linux JFFS2 rootfs (`LXFS`):** **100% byte-for-byte identical!**
-- **`runesa.vxe` (`RTPI`):** **Literally 1 single byte** (`0x1A` → `0xEA` at `0x001255C3` in `4.2.1`, or `0x0012663B` in `4.3.1`):
+- **VxWorks kernel (`VXI2`), Linux kernel (`LXKI`), Linux JFFS2 rootfs (`LXFS`):** **100% byte-for-byte identical!** *(in `v1`; `v2` adds 34 B to `VXI2` for the Activity LED and JFFS2 SSH nodes in `EB #239` of `LXFS`)*
+- **`runesa.vxe` (`RTPI`):** **Literally 1 single byte** (`0x1A` → `0xEA` at `0x001255C3` in known-good `4.2.1`):
   - Original: `00 00 50 e3  0e 00 00 1a  07 00 a0 e1` (`cmp r0, #0; bne +0x38; mov r0, r7`)
   - Patched : `00 00 50 e3  0e 00 00 ea  07 00 a0 e1` (`cmp r0, #0; b   +0x38; mov r0, r7`)
 - **TDIH 556-byte header:** Updated `RTPI` segment CRC-32, overall payload CRC-32, `flashCheckSignature` (`imageKey = 0x18812005`), and header CRC-32 — verified against `fwDUpgrade::validImageHdr` (`0x00252eb8`), `fwDUpgrade::validateImage` (`0x002553cc`, pure `xcrc32` — zero crypto!), and `flashCheckSignature` (`0x01289dfc`).
@@ -282,7 +285,7 @@ python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v1 \
 |---|---|---|
 | **`show [preset]`**<br>*(alias: `animate`, also default when omitted!)* | `preset` *(default: `apeshit`)*<br>`--cycles <N>` *(default: `2`; `0` = infinite)*<br>`--delay <SEC>` *(default: `0.16`, env `DROBO_DEFAULT_DELAY`)*<br>`--speed <FLOAT>` *(default: `1.0`)*<br>`--brightness <0..31>` *(locks constant PWM)*<br>`--no-pwm` *(disable PMU dimming writes)*<br>`--bays-v2` / `--no-bays` *(force/disable v2 5-bay LAN/ESA streaming; auto-detected in `--mode net`)*<br>`--allow-fast` *(allow `< 0.08 s` delay)*<br>`--preview` *(live ASCII/ANSI terminal preview)*<br>`--no-color` *(plain ASCII preview)* | Plays any of the 14 choreographed light shows.<br>`python tools/drobo5n-leds/drobo5n_leds.py show apeshit --preview --cycles 1` |
 | **`set`** | `--blue <PCT\|MASK>` *(e.g. `50%`, `0x155`, `0x3FF`)*<br>`--bays B0 B1 B2 B3 B4` *(each: `off`/`green`/`amber`/`red`; works in `i2c`, `v2 net`, `v2 esa`!)*<br>`--power <COLOR>` *(default: `green`)*<br>`--activity {on,off}` *(default: `off`)*<br>`--brightness <0..31>`<br>`--preview`, `--no-color` | Sets a static front-panel state across all LEDs.<br>`python tools/drobo5n-leds/drobo5n_leds.py set --mode net --host 192.168.0.112 --blue 50% --bays green green amber red off --power amber --brightness 25` |
-| **`build-tdf`** | `--base <STOCK.tdf>` *(required)*<br>`--out <CUSTOM.tdf>` *(required)*<br>`--variant {v1,v2}` *(default `v1`: 1-byte CmdID 51; `v2`: +5-bay `ledtest bays` + persistent Dropbear Admin SSH + `vxsh`)*<br>`--root-password <PW>` *(default `opendrobo`, for `v2`)*<br>`--root-salt <SALT>` *(default `OpenDrobo5Nv2`)*<br>`--no-ssh` *(for `v2`: patch RTPI 5-bay LEDs only, leave LXFS untouched)*<br>`--build-tag <HEX\|INT>` *(optional TDIH tag override)*<br>`--full-labmode` *(opt-in: global `InLabMode()`)* | Builds, re-signs (`imageKey = 0x18812005`), and self-verifies `v1` or `v2` custom `.tdf` firmware (both `4.2.1` & `4.3.1`!).<br>`python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v2 --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_v2.tdf` |
+| **`build-tdf`** | `--base <STOCK.tdf>` *(required — `4.2.1` ONLY; refuses pulled `4.3.0`/`4.3.1`!)*<br>`--out <CUSTOM.tdf>` *(required)*<br>`--variant {v1,v2}` *(default `v1`: 1-byte CmdID 51; `v2`: +5-bay & Activity LEDs + persistent Dropbear Admin SSH + `vxsh`)*<br>`--root-password <PW>` *(default `opendrobo`, for `v2`)*<br>`--root-salt <SALT>` *(default `OpenDrobo5Nv2`)*<br>`--no-ssh` *(for `v2`: patch LEDs only, leave LXFS untouched)*<br>`--build-tag <HEX\|INT>` *(optional TDIH tag override)*<br>`--full-labmode` *(opt-in: global `InLabMode()`)* | Builds, re-signs (`imageKey = 0x18812005`), and self-verifies `v1` or `v2` custom `.tdf` firmware on known-good `4.2.1` (refuses pulled `4.3.0`/`4.3.1`!).<br>`python tools/drobo5n-leds/drobo5n_leds.py build-tdf --variant v2 --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --out custom_5n_v2.tdf` |
 | **`test-net`** | `--host <IP>` *(required)*<br>`--esaid <SERIAL>` *(optional)*<br>`--dry-run` | Tests live UDP `5002` + TCP `5000` + TCP `5001` connectivity, prints model/serial/firmware, and probes `v1` `CmdID 51`, `v2` 5-Bay LEDs (`ledtest`), and Linux Admin SSH (TCP `22`).<br>`python tools/drobo5n-leds/drobo5n_leds.py test-net --host 192.168.0.112` |
 | **`vxsh`** | `--host <IP>` *(required)*<br>`--esaid <SERIAL>` *(optional)* | Opens an interactive `vxworks@<IP>>` console straight to CPU 0 `runesa.vxe` over LAN TCP `5001` (`CmdID 51`, zero SSH needed!).<br>`python tools/drobo5n-leds/drobo5n_leds.py vxsh --host 192.168.0.112` |
 | **`menu`** | `--host <IP>` *(optional — prompts interactively if omitted)* | Launches the friendly plain-English self-service menu ([`drobo5n_menu.py`](./drobo5n_menu.py)).<br>`python tools/drobo5n-leds/drobo5n_menu.py` |

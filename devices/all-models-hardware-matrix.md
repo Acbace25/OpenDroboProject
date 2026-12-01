@@ -92,8 +92,8 @@ Verified across all 13 official Drobo 5N `.tdf` packages in `DroboApps_Full`:
 | `3.5.6` | `0x00543646` | **`UBSW:782K`**, `VXIM:17226K`, `LXKI:3628K`, `LXFS:30720K` | `Linux-3.2.58-2` | **Last 5N release shipping U-Boot (`UBSW`)**; kernel bumped to `3.2.58-2` |
 | `3.5.7`, `3.5.13` | `0x00553898`, `0x0063669e` | `VXIM:17264K`, `LXKI:3628K`, `LXFS:30720K` | `Linux-3.2.58-2` | No `UBSW`; final `3.x` monolithic `VXIM` series |
 | **`4.1.2`** | `0x00739c98` | **`VXI2:7511K`, `RTPI:10760K`**, `LXKI:3124K`, `LXFS:30720K` | **`Linux-3.2.96-3`** | **Major Architecture Split:** `VXIM` split into `VXI2` (VxWorks kernel) + `RTPI` (`runesa.vxe` RTP process); `64 TiB` volumes & Samba 4.4 |
-| `4.2.1` | `0x007bbdaf` | `VXI2:7516K`, `RTPI:10972K`, `LXKI:3124K`, `LXFS:30720K` | `Linux-3.2.96-3` | Archived & unpacked in [`drobo-5n/firmware/4.2.1/`](drobo-5n/firmware/4.2.1/README.md) |
-| `4.3.0`, `4.3.1` | `0x007dca98`, `0x007ecaf9` | `VXI2:7520K`, `RTPI:10997K`, `LXKI:3113K`, `LXFS:30720K` | `Linux-3.2.96-3` | Final 5N release (Samba `4.10.6`, SMBv2/3 support); archived in [`drobo-5n/firmware/4.3.1/`](drobo-5n/firmware/4.3.1/README.md) |
+| **`4.2.1`** | `0x007bbdaf` | `VXI2:7516K`, `RTPI:10972K`, `LXKI:3124K`, `LXFS:30720K` | `Linux-3.2.96-3` | **✅ Recommended / Last Known-Good Stable Release**; archived in [`drobo-5n/firmware/4.2.1/`](drobo-5n/firmware/4.2.1/README.md) |
+| `4.3.0`, `4.3.1` | `0x007dca98`, `0x007ecaf9` | `VXI2:7520K`, `RTPI:10997K`, `LXKI:3113K`, `LXFS:30720K` | `Linux-3.2.96-3` | **⛔ PULLED BY DROBO (VERIFIED BAD) — DO NOT FLASH!** Archived strictly for offline research in [`drobo-5n/firmware/4.3.1/`](drobo-5n/firmware/4.3.1/README.md) |
 
 ---
 

@@ -84,12 +84,21 @@ COMMON_TMCMDS: list[dict[str, Any]] = [
 # Firmware Tier Classification & Feature Gating
 # ---------------------------------------------------------------------------
 
-def classify_firmware(caps: dict[str, bool]) -> dict[str, Any]:
-    """Classify detected Drobo 5N firmware tier and exact unlocked feature flags."""
+def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict[str, Any]:
+    """Classify detected Drobo 5N firmware tier, pulled-bad-release status, and exact feature flags."""
     cmd51 = bool(caps.get("cmd51"))
     v2_bays = bool(caps.get("v2_bays"))
     v2_act = bool(caps.get("v2_activity"))
     ssh_open = bool(caps.get("ssh_open"))
+
+    fw_clean = (firmware_version or "").strip()
+    is_pulled_bad = fw_clean.startswith(("4.3.0", "4.3.1"))
+    pulled_warning = (
+        f"DANGER: Pulled/bad Drobo firmware {fw_clean} detected! Drobo pulled 4.3.0 and 4.3.1 after verified bugs — "
+        "NEVER build on or stay on 4.3.x; downgrade to known-good 4.2.1!"
+        if is_pulled_bad
+        else ""
+    )
 
     if cmd51 and v2_bays and v2_act:
         tier = "v2_full"
@@ -102,11 +111,11 @@ def classify_firmware(caps: dict[str, bool]) -> dict[str, Any]:
     elif cmd51:
         tier = "v1"
         label = "OpenDrobo Custom v1 (CmdID 51 Unlock)"
-        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to Custom FW v2 for all 5 Drive Bays, Activity LED & persistent Admin SSH."
+        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to Custom FW v2 (4.2.1 base) for all 5 Drive Bays, Activity LED & persistent Admin SSH."
     else:
         tier = "stock"
         label = "Stock Official Firmware"
-        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW v2 to unlock 17-LED Studio, Battery/PMU telemetry, VxWorks Console & Admin SSH."
+        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW v2 (4.2.1 base) to unlock 17-LED Studio, Battery/PMU telemetry, VxWorks Console & Admin SSH."
 
     features = {
         "stock_vitals": True,
@@ -124,6 +133,8 @@ def classify_firmware(caps: dict[str, bool]) -> dict[str, Any]:
         "tier": tier,
         "label": label,
         "is_custom": cmd51,
+        "is_pulled_bad": is_pulled_bad,
+        "pulled_warning": pulled_warning,
         "summary": summary,
         "features": features,
     }
@@ -461,7 +472,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
                     pass
 
     _cache_caps(host, caps)
-    fw_info = classify_firmware(caps)
+    fw_info = classify_firmware(caps, firmware_version=update.get("firmware") or "")
 
     cap_total = int(update.get("cap_total", 0) or 0)
     cap_used = int(update.get("cap_used", 0) or 0)
@@ -572,11 +583,12 @@ def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[di
 # ---------------------------------------------------------------------------
 
 def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
-    """List official stock 5N 4.x .tdf files and custom v1/v2 builds found in the repo."""
+    """List recommended known-good official 5N stock .tdf (`4.2.1` ONLY — 4.3.0/4.3.1 pulled!) and custom builds."""
     stocks: list[dict[str, Any]] = []
     customs: list[dict[str, Any]] = []
     fw_root = _REPO_ROOT / "devices" / "drobo-5n" / "firmware"
-    for ver in ("4.2.1", "4.3.1"):
+    # ONLY offer known-good 4.2.1! Never recommend or offer pulled/bad 4.3.0 / 4.3.1.
+    for ver in ("4.2.1",):
         p = fw_root / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
         if p.is_file():
             stocks.append({"version": ver, "name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
@@ -603,8 +615,11 @@ def build_custom_tdf_from_ui(
     root_password: str = "opendrobo",
     enable_ssh: bool = True,
 ) -> dict[str, Any]:
-    if base_version not in ("4.2.1", "4.3.1"):
-        raise ValueError("Supported base versions for v1/v2 custom builds: '4.2.1' or '4.3.1'.")
+    if base_version != "4.2.1":
+        raise ValueError(
+            f"REFUSED: Base version '{base_version}' is not allowed! "
+            "Drobo 4.3.0 and 4.3.1 were pulled by Drobo as verified bad releases — ONLY known-good Drobo 5N 4.2.1 is supported."
+        )
     base_p = _REPO_ROOT / "devices" / "drobo-5n" / "firmware" / base_version / f"release.Drobo5N.{base_version.replace('.', '-')}.tdf"
     if not base_p.is_file():
         raise FileNotFoundError(f"Official stock base firmware not found: {base_p.name}")

@@ -1,8 +1,13 @@
-# Drobo 5N Firmware `4.3.1`
+# Drobo 5N Firmware `4.3.1` — ⛔ PULLED / DO NOT FLASH (Research Archive Only)
+
+> [!CAUTION]
+> **DO NOT FLASH THIS FIRMWARE OR BUILD CUSTOM FIRMWARE ON IT!**
+> Drobo **pulled** versions `4.3.0` and `4.3.1` after verified user-reported issues. This `.tdf` is preserved here **strictly for offline historical/forensic reverse-engineering reference**.
+> **Use known-good Drobo 5N [`4.2.1`](../4.2.1/README.md) instead!** Both `drobo5n_leds.py build-tdf` and the OpenDrobo Web Dashboard permanently refuse to build custom firmware on `4.3.0` or `4.3.1`.
 
 - **Device:** Drobo 5N (5-Bay NAS, Marvell Armada XP MV78460)
 - **Package:** `release.Drobo5N.4-3-1.tdf` (`53,607,723` bytes, SHA-256: `8866889454ff0097cbd7f7fabfd8aadcbea5c65161e80b5ccdc486042a78bf25`)
-- **Role:** Latest known Drobo 5N firmware release (`runesa_symbols.txt` & `.json` exported alongside unpacked binaries for diffing against `4.2.1`).
+- **Status:** **⛔ Pulled by Drobo (Verified Bad) — Historical Archive Only** (`runesa_symbols.txt` & `.json` exported strictly for offline binary comparison against `4.2.1`).
 
 ## Unpacked Segments (`unpacked/`)
 

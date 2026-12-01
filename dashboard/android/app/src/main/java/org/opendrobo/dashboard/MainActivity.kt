@@ -259,6 +259,21 @@ fun OpenDroboApp() {
 
             Text(bannerMsg, color = Color(0xFF93C5FD), fontSize = 13.sp)
 
+            if (status.isPulledBadFirmware) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF7F1D1D)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "⛔ WARNING: Pulled/bad Drobo firmware (${status.firmware}) detected! Drobo pulled 4.3.0 & 4.3.1 after verified bugs — downgrade to known-good 4.2.1!",
+                        color = Color(0xFFFEE2E2),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
             // Interactive Drobo 5N Front-Panel Visual (strictly gated by detected firmware tier!)
             FrontPanelCard(
                 frame = panel,
