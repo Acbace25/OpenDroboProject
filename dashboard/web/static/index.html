@@ -468,11 +468,11 @@
     <!-- TAB 2: 17-LED LIGHT SHOW STUDIO -->
     <div id="tab-studio" class="tab-pane">
       <div id="studio-lock-banner" class="lock-banner">
-        <div>
+        <div id="studio-lock-msg">
           <strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong>
           Stock Drobo 5N firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode, and Stock Dimming (<code>CmdID 8</code>) still work below!
         </div>
-        <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v2 →</button>
+        <button id="studio-lock-cta" class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v3 →</button>
       </div>
       <div id="studio-partial-banner" class="lock-banner"></div>
 
@@ -679,46 +679,62 @@
     <!-- TAB 6: ADMIN SSH & CUSTOM FIRMWARE (.TDF) BUILDER / VERIFIER -->
     <div id="tab-firmware" class="tab-pane">
       <section class="card">
-        <h2><span>Persistent Linux Admin SSH (CPU 1) &amp; <code>vxsh</code> (CPU 0)</span><span id="ssh-state-pill" class="pill pill-stock">TCP 22 Closed</span></h2>
+        <h2><span>Persistent Linux Admin SSH (CPU 1), <code>vxsh</code> (CPU 0) &amp; UPS Shutdown</span><span id="ssh-state-pill" class="pill pill-stock">TCP 22 Closed</span></h2>
         <div id="ssh-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Persistent Admin SSH Not Detected on TCP 22:</strong> Stock Official FW and Custom FW v1 do not keep Dropbear SSH open after boot. Build &amp; flash <strong>Custom FW v2 (4.2.1 base — Full 17-LED + SSH)</strong> below — or use <code>wake-ssh</code> during the 10-second boot window on stock FW!</div>
+          <div><strong>🔒 Persistent Admin SSH Not Detected on TCP 22:</strong> Stock Official FW and Custom FW v1 do not keep Dropbear SSH open after boot. Build &amp; flash <strong>Custom FW v3 (4.2.1 base — Hardened + 17-LED + Boot Cylon + SSH/UPS)</strong> below — or use <code>wake-ssh</code> during the 10-second boot window on stock FW!</div>
         </div>
-        <p class="sub">With Custom FW v2 flashed, connect directly from Windows PowerShell, macOS, Linux, or Termux on Android:</p>
+        <p class="sub">With Custom FW v2 or v3 flashed, connect directly from Windows PowerShell, macOS, Linux, UnRAID, NUT, or Termux on Android:</p>
         <div class="code-copy"><span id="ssh-cmd-login">ssh root@192.168.0.112</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-login').textContent)">Copy</button></div>
         <div class="code-copy"><span>vxsh   # Jump from Linux (CPU 1) straight into VxWorks runesa.vxe (CPU 0)</span><button class="btn btn-sm" onclick="copyText('vxsh')">Copy</button></div>
+        <div class="code-copy"><span id="ssh-cmd-poweroff">ssh root@192.168.0.112 /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (v3)</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-poweroff').textContent.split('   #')[0])">Copy</button></div>
         <div class="code-copy"><span>passwd &amp;&amp; cp /etc/shadow /var/dropbear/shadow.override   # Change root password persistently</span><button class="btn btn-sm" onclick="copyText('passwd && cp /etc/shadow /var/dropbear/shadow.override')">Copy</button></div>
       </section>
 
       <section class="card">
-        <h2><span>Offline Custom Firmware <code>.tdf</code> Builder (<code>v1</code> &amp; <code>v2</code>)</span><span class="pill pill-warn">Local Build Only — Never Auto-Flashes</span></h2>
+        <h2><span>Offline Custom Firmware <code>.tdf</code> Builder (<code>v1</code>, <code>v2</code> &amp; <code>v3 Hardened</code>)</span><span class="pill pill-warn">Local Build Only — Never Auto-Flashes</span></h2>
         <div class="danger-inline">
-          <strong>⛔ Firmware 4.3.0 &amp; 4.3.1 Are Permanently Blocked:</strong> Drobo pulled releases <code>4.3.0</code> and <code>4.3.1</code> as verified bad firmware! NEVER install or build custom images on <code>4.3.x</code> — <strong>always use known-good Drobo 5N <code>4.2.1</code></strong>.
+          <strong>⛔ Firmware 4.3.0 &amp; 4.3.1 Are Permanently Blocked:</strong> Drobo pulled releases <code>4.3.0</code> and <code>4.3.1</code> as verified bad firmware across 5N, 5N2 &amp; B810n! NEVER install or build custom images on <code>4.3.x</code> — <strong>always use known-good Drobo 5N <code>4.2.1</code></strong>.
+        </div>
+        <div style="background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.28);border-radius:10px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:#bbf7d0;">
+          <strong>✓ 100% Compatible with Official Drobo Dashboard:</strong> Both OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (<code>v1</code> / <code>v2</code> / <code>v3</code>) run cleanly side-by-side with the official Drobo Dashboard app without breaking or replacing it.
         </div>
         <p class="sub" style="margin-bottom:10px;">
-          Patches official known-good Drobo 5N <code>4.2.1</code> locally on your PC using <code>tools/drobo5n-leds/drobo5n_leds.py</code> + <code>tools/tdf_pack.py</code>, verifies every CRC32 and container section, and saves to <code>dashboard/web/builds/</code>.
+          Select any of the <strong>17 Drobo device models</strong> (auto-selected when connected!) to inspect &amp; verify official stock firmware CRCs (repo + local <code>DroboApps_Full</code> archive), or build patched custom <code>.tdf</code> images for live-verified models into <code>dashboard/web/builds/</code>.
           <strong>Always back up your data/DOM first and flash manually via Drobo Dashboard. Provided AS-IS with no warranty.</strong>
         </p>
         <div class="form-grid">
+          <label class="fld">Target Drobo Device (17 Models — Auto-Selected)
+            <select id="bld-device" class="inp" onchange="onSelectDevice(this.value)">
+              <option value="5n">Drobo 5N (NAS • 5 Bays — Custom v1/v2/v3 Ready)</option>
+            </select>
+          </label>
           <label class="fld">Base Official Firmware (Known-Good Only)
-            <select id="bld-base" class="inp">
+            <select id="bld-base" class="inp" onchange="onSelectBaseFw()">
               <option value="4.2.1">Drobo 5N 4.2.1 (Recommended — Last Known-Good Live-Verified Release)</option>
             </select>
           </label>
-          <label class="fld">Custom Firmware Variant
+          <label class="fld">Custom Firmware Variant (Drobo 5N)
             <select id="bld-var" class="inp" onchange="toggleBuildFields()">
-              <option value="v2">Custom FW v2 (All 17 LEDs: 5 Bays + Activity ⇌ + 10 Blue + SSH)</option>
+              <option value="v3" selected>Custom FW v3 (Recommended — All 17 LEDs + 60s Boot Cylon @ Full + Hardened Zero Phone-Home + UPS/SSH)</option>
+              <option value="v2">Custom FW v2 (All 17 LEDs: 5 Bays + Activity ⇌ + 10 Blue + Persistent Admin SSH)</option>
               <option value="v1">Custom FW v1 (1-Byte CmdID 51 Lab-Mode Only, No SSH)</option>
             </select>
           </label>
-          <label class="fld">Initial root SSH Password (v2 only)
+          <label class="fld">Initial root SSH Password (v2 / v3)
             <input id="bld-pass" class="inp" type="text" value="opendrobo" placeholder="opendrobo">
           </label>
-          <div style="display:flex;align-items:flex-end;">
+          <label class="fld">Boot-Time Speed-5 Cylon Duration (secs, v3)
+            <input id="bld-cylon-secs" class="inp" type="number" min="5" max="600" value="60">
+          </label>
+          <div style="display:flex;flex-direction:column;justify-content:flex-end;gap:6px;">
+            <label class="check-fld"><input id="bld-cylon" type="checkbox" checked onchange="toggleBuildFields()"> Boot-Time Speed-5 Cylon @ Full Brightness (v3 — no PC needed!)</label>
             <label class="check-fld"><input id="bld-ssh" type="checkbox" checked onchange="toggleBuildFields()"> Include Persistent Dropbear Admin SSH + <code>vxsh</code></label>
           </div>
         </div>
+        <div id="bld-device-note" class="sub" style="margin-top:8px;"></div>
         <div class="row-wrap" style="margin-top:12px;">
           <button id="btn-build-tdf" class="btn btn-primary" onclick="buildCustomTdf()">Build &amp; Verify Custom .tdf</button>
+          <button id="btn-verify-sel" class="btn" onclick="verifySelectedCatalogFw()">Verify Selected Firmware CRC</button>
           <span class="sub" id="bld-status"></span>
         </div>
         <div id="bld-out" class="term" style="min-height:110px;margin-top:10px;display:none;"></div>
@@ -739,7 +755,7 @@
 </div>
 
 <footer>
-  OpenDroboProject (GPL-3.0) — Provided AS-IS with NO WARRANTY or liability. Run strictly on a trusted private home/lab network.
+  OpenDroboProject (GPL-3.0) — 100% compatible with official Drobo Dashboard (runs cleanly side-by-side). Provided AS-IS with NO WARRANTY or liability. Run strictly on a trusted private home/lab network.
 </footer>
 
 <script>
@@ -755,8 +771,11 @@ let STATE = {
   presets: [],
   tmcmds: [],
   dasModepages: [],
+  deviceCatalog: [],
   showActive: false,
+  showHost: '',
   showPreset: '',
+  showSpeed: 1.0,
   vxHistory: [],
   vxHistIdx: -1,
   pollTimer: null,
@@ -944,6 +963,17 @@ function applyFeatureGates(st) {
   // Banners
   document.getElementById('pmu-lock-note').classList.toggle('show', !f.pmu_telemetry);
   document.getElementById('studio-lock-banner').classList.toggle('show', !f.led_shows_basic);
+  const studioMsg = document.getElementById('studio-lock-msg');
+  const studioCta = document.getElementById('studio-lock-cta');
+  if (studioMsg && studioCta) {
+    if (isDas) {
+      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Drobo 5D / DAS (Stock Firmware):</strong> Stock 5D firmware blocks SCSI <code>0xEA SysOp 0x0A</code> (<code>RunESACommand</code>) behind <code>InLabMode()</code>. Custom 5D firmware is intentionally paused until a full 5D DOM dump is verified for safe rollback! Stock Blink Identify, Night Mode &amp; Dimming work below.';
+      studioCta.style.display = 'none';
+    } else {
+      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong> Stock Drobo 5N firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode &amp; Stock Dimming still work below!';
+      studioCta.style.display = '';
+    }
+  }
   document.getElementById('diags-lock-banner').classList.toggle('show', !f.vxworks_console);
   document.getElementById('console-lock-banner').classList.toggle('show', !f.vxworks_console);
   document.getElementById('ssh-lock-banner').classList.toggle('show', !f.admin_ssh);
@@ -982,6 +1012,14 @@ function applyFeatureGates(st) {
   sshPill.textContent = f.admin_ssh ? '✓ TCP 22 OPEN' : '🔒 TCP 22 Closed';
   const sshHost = st.demo ? '192.168.0.112' : st.host;
   document.getElementById('ssh-cmd-login').textContent = `ssh root@${sshHost}`;
+  const pwrEl = document.getElementById('ssh-cmd-poweroff');
+  if (pwrEl) pwrEl.textContent = `ssh root@${sshHost} /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (v3)`;
+}
+
+function isShowOnCurrentHost(sh) {
+  const active = sh ? Boolean(sh.active) : STATE.showActive;
+  const host = sh ? String(sh.host || '') : STATE.showHost;
+  return Boolean(active && host && STATE.host && host.toLowerCase() === STATE.host.toLowerCase());
 }
 
 function renderStatus(st) {
@@ -1028,10 +1066,14 @@ function renderStatus(st) {
   document.getElementById('val-cpu').textContent = t.cpu_c != null ? `${t.cpu_c} °C` : (st.temperature_c != null ? `${st.temperature_c} °C (chassis)` : '—');
   document.getElementById('val-pmu').textContent = t.pmu_c != null ? `${t.pmu_c} °C / Fan ${t.fan_speed ?? '?'}` : '—';
 
-  // Drive Bays table
+  // Drive Bays table (Slot 5 on 5-bay 5N/5D models is the underside mSATA Hot Data Cache!)
   const slots = st.slots || [];
-  const populated = slots.filter(s => s.health && s.health.toLowerCase() !== 'empty').length;
-  document.getElementById('slot-summary').textContent = `${populated} of ${slots.length || 5} bays populated`;
+  const hasMsataBay = /5n|5d/i.test(st.model || '');
+  const baySlots = slots.filter(s => !(hasMsataBay && Number(s.slot) === 5));
+  const msataSlot = slots.find(s => hasMsataBay && Number(s.slot) === 5);
+  const populated = baySlots.filter(s => s.health && s.health.toLowerCase() !== 'empty').length;
+  const msataNote = (msataSlot && msataSlot.health && msataSlot.health.toLowerCase() !== 'empty') ? ' + mSATA Cache' : '';
+  document.getElementById('slot-summary').textContent = `${populated} of ${baySlots.length || 5} bays populated${msataNote}`;
   const stBody = document.getElementById('slots-tbody');
   if (!slots.length) {
     stBody.innerHTML = '<tr><td colspan="8" class="sub">No drives inserted (diskless chassis).</td></tr>';
@@ -1039,8 +1081,10 @@ function renderStatus(st) {
     stBody.innerHTML = slots.map(s => {
       const h = s.health || 'empty';
       const hc = h === 'Good' || h === 'Healed' ? 'pill-v2f' : (h === 'Warning' ? 'pill-warn' : (h === 'Failed' ? 'pill-danger' : 'pill-stock'));
+      const slotIdx = Number(s.slot);
+      const slotLabel = (hasMsataBay && slotIdx === 5) ? 'mSATA SSD' : `Bay ${slotIdx + 1}`;
       return `<tr>
-        <td><strong>Bay ${Number(s.slot) + 1}</strong></td>
+        <td><strong>${slotLabel}</strong></td>
         <td><span class="pill ${hc}" style="padding:2px 8px;font-size:11px;">${esc(h)}</span></td>
         <td>${esc(s.make || '(empty)')}</td>
         <td style="font-family:var(--mono);font-size:11.5px;">${esc(s.serial || '—')}</td>
@@ -1079,7 +1123,10 @@ function renderStatus(st) {
     ? apps.map(a => `<tr><td><strong>${esc(a.name)}</strong></td><td style="font-family:var(--mono);">${esc(a.version || '—')}</td><td><span class="pill ${a.running ? 'pill-v2f' : 'pill-stock'}" style="padding:2px 7px;font-size:10.5px;">${a.running ? 'Running' : 'Stopped'}</span></td><td style="white-space:normal;">${esc(a.description || '')}</td></tr>`).join('')
     : `<tr><td colspan="4" class="sub">${isDas ? 'NAS only — DroboApps run on 5N / 5N2 Linux side.' : 'No DroboApps installed.'}</td></tr>`;
 
-  if (!STATE.showActive) renderPanel(st.panel);
+  // Only keep animating from background show if the active show belongs to THIS device!
+  updateShowUi({ active: STATE.showActive, host: STATE.showHost, preset: STATE.showPreset, speed: STATE.showSpeed });
+  if (!isShowOnCurrentHost()) renderPanel(st.panel);
+  autoSelectBuilderDevice(st);
 }
 
 async function connectHost(overrideHost) {
@@ -1246,7 +1293,9 @@ async function startShow(preset) {
   try {
     const res = await apiPost('/api/show/start', { host: STATE.host, preset, speed, cycles: 0 });
     STATE.showActive = true;
+    STATE.showHost = res.host || STATE.host;
     STATE.showPreset = preset;
+    STATE.showSpeed = speed;
     updateShowUi(res);
     startShowPoller();
     toast(`Running '${preset}' light show at ${speed.toFixed(2)}x!`, 'ok');
@@ -1257,11 +1306,14 @@ async function startShow(preset) {
 
 async function stopShow() {
   try {
-    const res = await apiPost('/api/show/stop', { host: STATE.host });
+    const targetHost = STATE.showHost || STATE.host;
+    const res = await apiPost('/api/show/stop', { host: targetHost });
     STATE.showActive = false;
+    STATE.showHost = '';
     STATE.showPreset = '';
     stopShowPoller();
     updateShowUi(res);
+    if (STATE.status && STATE.status.panel) renderPanel(STATE.status.panel);
     toast('Stopped light show & restored normal stock Drobo LEDs.', 'ok');
   } catch (e) {
     toast(e.message, e.locked ? 'locked' : 'err');
@@ -1270,15 +1322,24 @@ async function stopShow() {
 
 function updateShowUi(sh) {
   STATE.showActive = Boolean(sh && sh.active);
+  STATE.showHost = (sh && sh.host) || '';
   STATE.showPreset = (sh && sh.preset) || '';
+  STATE.showSpeed = Number((sh && sh.speed) || 1.0);
+  const sameHost = isShowOnCurrentHost(sh);
   const pill = document.getElementById('studio-show-state');
   const railPill = document.getElementById('panel-mode-pill');
-  if (STATE.showActive) {
+  if (sameHost) {
     pill.className = 'pill pill-warn pulse';
-    pill.textContent = `LIVE: ${STATE.showPreset} (${Number(sh.speed || 1).toFixed(2)}x)`;
+    pill.textContent = `LIVE: ${STATE.showPreset} (${STATE.showSpeed.toFixed(2)}x)`;
     railPill.className = 'pill pill-warn pulse';
     railPill.textContent = STATE.showPreset;
-    if (sh.panel) renderPanel(sh.panel);
+    if (sh && sh.panel) renderPanel(sh.panel);
+  } else if (STATE.showActive) {
+    // Another Drobo (e.g. 5N) is running a show while user is viewing a different Drobo (e.g. 5D) — NEVER overwrite this panel!
+    pill.className = 'pill pill-stock';
+    pill.textContent = `Show active on ${STATE.showHost}`;
+    railPill.className = 'pill pill-stock';
+    railPill.textContent = 'Idle';
   } else {
     pill.className = 'pill pill-stock';
     pill.textContent = 'Stopped';
@@ -1286,7 +1347,7 @@ function updateShowUi(sh) {
     railPill.textContent = 'Idle';
   }
   document.querySelectorAll('.preset-card').forEach(b => {
-    b.classList.toggle('running', STATE.showActive && b.dataset.preset === STATE.showPreset);
+    b.classList.toggle('running', sameHost && b.dataset.preset === STATE.showPreset);
   });
 }
 
@@ -1443,12 +1504,161 @@ async function readDasModePage() {
   }
 }
 
-/* Firmware Inventory, Verifier & Builder */
+/* Firmware Inventory, 17-Device Auto-Selecting Catalog, Verifier & Builder */
+function _selectedDeviceObj() {
+  const id = document.getElementById('bld-device').value || '5n';
+  return STATE.deviceCatalog.find(d => d.id === id) || null;
+}
+
+function _selectedBaseFwObj() {
+  const dev = _selectedDeviceObj();
+  if (!dev) return null;
+  const ver = document.getElementById('bld-base').value;
+  return (dev.firmwares || []).find(f => f.version === ver) || null;
+}
+
+function populateDeviceCatalog(preserveSelection = true) {
+  const devSel = document.getElementById('bld-device');
+  if (!STATE.deviceCatalog.length) return;
+  const prev = preserveSelection ? devSel.value : '';
+  devSel.innerHTML = STATE.deviceCatalog.map(d => {
+    const cnt = (d.firmwares || []).length;
+    const tag = d.custom_build ? '★ Custom v1/v2/v3 Ready' : `${cnt} FW${cnt === 1 ? '' : 's'} — Verify/Catalog`;
+    return `<option value="${esc(d.id)}">${esc(d.name)} (${esc(d.family)} • ${d.bays}-Bay — ${tag})</option>`;
+  }).join('');
+  if (prev && STATE.deviceCatalog.some(d => d.id === prev)) {
+    devSel.value = prev;
+  } else {
+    devSel.value = '5n';
+  }
+  onSelectDevice(devSel.value);
+}
+
+function autoSelectBuilderDevice(st) {
+  if (!st || !STATE.deviceCatalog.length) return;
+  const m = String(st.model || '').toLowerCase();
+  const matchOrder = [
+    ['5n2', /\b5n2\b/],
+    ['5d3', /\b5d3\b/],
+    ['b1200i', /b1200i/],
+    ['b810n', /b810n/],
+    ['b810i', /b810i/],
+    ['b800fs', /b800fs|pro\s*fs/],
+    ['b800i', /b800i|elite/],
+    ['5n', /\b5n\b/],
+    ['5d', /\b5d\b/],
+    ['5c', /\b5c\b/],
+    ['8d', /\b8d\b/],
+    ['mini', /\bmini\b/],
+    ['fs', /\bdrobo\s*fs\b/],
+    ['pro', /\bpro\b/],
+    ['gen3', /gen\s*3|3rd/],
+    ['gen2', /gen\s*2|2nd/],
+    ['s', /\bdrobo\s*s\b/],
+  ];
+  for (const [id, rx] of matchOrder) {
+    if (rx.test(m) && STATE.deviceCatalog.some(d => d.id === id)) {
+      const devSel = document.getElementById('bld-device');
+      if (devSel.value !== id) {
+        devSel.value = id;
+        onSelectDevice(id);
+      }
+      break;
+    }
+  }
+}
+
+function onSelectDevice(devId) {
+  const dev = STATE.deviceCatalog.find(d => d.id === devId);
+  const fwSel = document.getElementById('bld-base');
+  if (!dev) return;
+  const fws = dev.firmwares || [];
+  fwSel.innerHTML = fws.map(f => {
+    const srcTag = f.source === 'repo' ? 'Repo' : (f.source === 'archive_zip' ? 'Local Archive ZIP' : 'Catalog');
+    if (f.pulled_bad) {
+      return `<option value="${esc(f.version)}" disabled>⛔ ${esc(dev.name)} ${esc(f.version)} — PULLED BY DROBO (VERIFIED BAD — BLOCKED)</option>`;
+    }
+    const rec = (dev.id === '5n' && f.version === '4.2.1') ? ' ★ Recommended Live-Verified' : '';
+    const sz = f.size ? ` • ${fmtBytes(f.size)}` : '';
+    return `<option value="${esc(f.version)}">${esc(dev.name)} ${esc(f.version)} [${srcTag}${sz}]${rec}</option>`;
+  }).join('');
+  const firstGood = fws.find(f => !f.pulled_bad);
+  if (firstGood) fwSel.value = firstGood.version;
+  onSelectBaseFw();
+}
+
+function onSelectBaseFw() {
+  toggleBuildFields();
+}
+
 function toggleBuildFields() {
-  const isV2 = document.getElementById('bld-var').value === 'v2';
+  const dev = _selectedDeviceObj();
+  const fw = _selectedBaseFwObj();
+  const canBuild = Boolean(dev && dev.custom_build && fw && fw.buildable && !fw.pulled_bad);
+  const canVerify = Boolean(fw && fw.verifiable && fw.rel_path);
+  const v = document.getElementById('bld-var').value;
+  const isV3 = v === 'v3';
+  const isV2 = v === 'v2';
+
+  document.getElementById('bld-var').disabled = !canBuild;
   const sshBox = document.getElementById('bld-ssh');
-  sshBox.disabled = !isV2;
-  document.getElementById('bld-pass').disabled = !isV2 || !sshBox.checked;
+  const cylonBox = document.getElementById('bld-cylon');
+  const cylonSecs = document.getElementById('bld-cylon-secs');
+  const passInp = document.getElementById('bld-pass');
+
+  if (isV3) {
+    sshBox.checked = true;
+    sshBox.disabled = true; // v3 always includes hardened Admin SSH + UPS drobo-poweroff
+    cylonBox.disabled = !canBuild;
+    cylonSecs.disabled = !canBuild || !cylonBox.checked;
+    passInp.disabled = !canBuild;
+  } else if (isV2) {
+    sshBox.disabled = !canBuild;
+    cylonBox.disabled = true;
+    cylonSecs.disabled = true;
+    passInp.disabled = !canBuild || !sshBox.checked;
+  } else {
+    sshBox.disabled = true;
+    cylonBox.disabled = true;
+    cylonSecs.disabled = true;
+    passInp.disabled = true;
+  }
+
+  document.getElementById('btn-build-tdf').disabled = !canBuild;
+  document.getElementById('btn-verify-sel').disabled = !canVerify;
+
+  const note = document.getElementById('bld-device-note');
+  if (canBuild) {
+    note.textContent = isV3
+      ? '✓ Ready to build Drobo 5N 4.2.1 Custom FW v3: All 17 LEDs + 60s Boot Speed-5 Cylon @ Full Brightness + Hardened Zero Phone-Home + Built-in UPS Shutdown & Persistent Admin SSH.'
+      : `✓ Ready to build Drobo 5N 4.2.1 Custom FW ${v}.`;
+  } else if (dev && dev.id === '5d') {
+    note.textContent = 'ℹ Drobo 5D 4.2.3 official .tdf CRC verification is ready! Custom 5D .tdf building is intentionally gated until a physical 5D DOM dump is verified for safe rollback.';
+  } else if (dev) {
+    note.textContent = canVerify
+      ? `ℹ ${dev.name}: Official firmware found in local archive — click 'Verify Selected Firmware CRC' to validate all container CRCs! Custom .tdf patching currently targets live-verified Drobo 5N (4.2.1).`
+      : `ℹ ${dev.name}: Listed in catalog (place official .tdf in devices/ or DroboApps_Full archive to verify CRCs). Custom .tdf building currently targets Drobo 5N (4.2.1).`;
+  }
+}
+
+async function verifySelectedCatalogFw() {
+  const fw = _selectedBaseFwObj();
+  if (!fw || !fw.rel_path) return toast('Selected firmware has no local .tdf file to verify.', 'locked');
+  const out = document.getElementById('bld-out');
+  const st = document.getElementById('bld-status');
+  out.style.display = 'block';
+  out.textContent = `Verifying ${fw.name} (${fw.rel_path})...`;
+  st.textContent = 'Checking container header & segment CRC32s...';
+  try {
+    const res = await apiPost('/api/firmware/verify', { rel_path: fw.rel_path });
+    st.textContent = res.ok ? 'All CRCs PASS!' : 'CRC check FAILED';
+    out.textContent = `=== VERIFY ${res.ok ? 'PASS' : 'FAIL'}: ${res.path} (${fmtBytes(res.size)}) ===\n` + (res.report || []).join('\n');
+    toast(res.ok ? `Verified ${fw.name} — ALL CRCs OK!` : `Verification failed for ${fw.name}`, res.ok ? 'ok' : 'err');
+  } catch (e) {
+    st.textContent = 'Verify failed';
+    out.textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  }
 }
 
 async function verifyTdf(relPath) {
@@ -1475,16 +1685,19 @@ async function buildCustomTdf() {
   out.textContent = 'Building custom .tdf locally...';
   try {
     const res = await apiPost('/api/firmware/build', {
+      device_id: document.getElementById('bld-device').value,
       base_version: document.getElementById('bld-base').value,
       variant: document.getElementById('bld-var').value,
       root_password: document.getElementById('bld-pass').value,
       enable_ssh: document.getElementById('bld-ssh').checked,
+      boot_cylon: document.getElementById('bld-cylon').checked,
+      boot_cylon_secs: Number(document.getElementById('bld-cylon-secs').value || 60),
     });
     st.textContent = 'Build complete & verified!';
     out.textContent =
       `BUILT SUCCESSFULLY!\nOutput : ${res.output_path}\nSize   : ${fmtBytes(res.size)}\nSHA-256: ${res.sha256}\n\n` +
       (res.verify_lines || []).join('\n') +
-      `\n\nNext step: Back up your Drobo data/DOM, then flash this .tdf manually in Drobo Dashboard (Tools -> Check for Updates -> Manual Update).`;
+      `\n\nNext step: Back up your Drobo data/DOM, then flash this .tdf manually in official Drobo Dashboard (Tools -> Check for Updates -> Manual Update).`;
     toast(`Built custom .tdf: ${res.rel_path}`, 'ok');
     loadInfo();
   } catch (e) {
@@ -1492,7 +1705,7 @@ async function buildCustomTdf() {
     out.textContent = `ERROR: ${e.message}`;
     toast(e.message, 'err');
   } finally {
-    btn.disabled = false;
+    toggleBuildFields();
   }
 }
 
@@ -1503,6 +1716,9 @@ async function loadInfo() {
     STATE.presets = info.presets || [];
     STATE.tmcmds = info.common_tmcmds || [];
     STATE.dasModepages = info.das_modepages || [];
+    STATE.deviceCatalog = info.device_catalog || [];
+
+    populateDeviceCatalog(true);
 
     // Presets grid
     const pg = document.getElementById('preset-grid');
@@ -1516,7 +1732,7 @@ async function loadInfo() {
     // Raw <TMCmd> dropdown
     const sel = document.getElementById('tm-preset');
     sel.innerHTML = STATE.tmcmds.map((c, i) =>
-      `<option value="${i}">CmdID ${c.id} — ${esc(c.name)} ${c.stock ? '(Stock+)' : '(v1/v2 only)'}</option>`
+      `<option value="${i}">CmdID ${c.id} — ${esc(c.name)} ${c.stock ? '(Stock+)' : '(v1/v2/v3 only)'}</option>`
     ).join('');
 
     // Raw DAS Mode Page 0x3A dropdown

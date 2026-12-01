@@ -355,16 +355,85 @@ class TestTdfPack(unittest.TestCase):
             self.assertEqual(len(vxim_patched), len(vxim))
             self.assertEqual(meta_5d["words_patched"], 12)
 
-        # 5. Verify archived custom v1 & v2 firmware images if present
+        # 5. Verify archived custom v1, v2 & v3 firmware images if present
         for rel in (
             "devices/drobo-5n/custom-firmware/v1/custom_5n_421_esacommand.tdf",
             "devices/drobo-5n/custom-firmware/v2/custom_5n_421_v2_leds_ssh.tdf",
+            "devices/drobo-5n/custom-firmware/v3/custom_5n_421_v3_hardened.tdf",
         ):
             p = REPO_ROOT / rel
             if p.exists():
                 with self.subTest(archived_custom=rel):
                     ok, _ = tdf_pack.verify_tdf_bytes(p.read_bytes())
                     self.assertTrue(ok)
+
+    def test_v3_hardened_boot_cylon_and_ups_builder(self) -> None:
+        """Verify Custom FW v3 (4.2.1 base): 60s Boot Cylon + Zero Phone-Home Hardening + UPS/SSH + JFFS2 CRC readback."""
+        leds_dir = REPO_ROOT / "tools" / "drobo5n-leds"
+        if str(leds_dir) not in sys.path:
+            sys.path.insert(0, str(leds_dir))
+        import drobo5n_leds
+
+        tdf_421 = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.2.1" / "release.Drobo5N.4-2-1.tdf"
+        if not tdf_421.exists():
+            self.skipTest("4.2.1 stock .tdf not present")
+
+        with tempfile.TemporaryDirectory() as td:
+            out_v3 = Path(td) / "custom_5n_421_v3_test.tdf"
+            info = drobo5n_leds.build_v3_tdf(
+                tdf_421, out_v3, root_password="testpass_v3", boot_cylon=True, boot_cylon_secs=60
+            )
+            self.assertEqual(info["output_size"], tdf_421.stat().st_size)
+            self.assertEqual(out_v3.stat().st_size, tdf_421.stat().st_size)
+            v3m = info["v3_meta"]
+            self.assertGreater(v3m["free_bytes_remaining"], 50000)
+            self.assertTrue(v3m["boot_cylon"])
+
+            raw = out_v3.read_bytes()
+            ok, _ = tdf_pack.verify_tdf_bytes(raw)
+            self.assertTrue(ok)
+
+            # Inspect full JFFS2 filesystem readback across all 240 eraseblocks
+            _, segs = tdf_pack.parse_tdf(raw)
+            pl = raw[tdf_pack.TDIH_HEADER_SIZE :]
+            lxfs = next(pl[o : o + s] for t, o, s, *_ in segs if t == "LXFS")
+            vscan = drobo5n_leds.jffs2_scan(lxfs)
+            files: dict[str, bytes] = {}
+            for pth in (
+                "/etc/hosts",
+                "/usr/local/bin/analytics.sh",
+                "/usr/local/bin/analytics_boot.sh",
+                "/bin/DroboAppsAnalytics.sh",
+                "/usr/local/bin/drobo-poweroff",
+                "/usr/local/bin/opendrobo-boot-show.sh",
+                "/usr/local/bin/opendrobo-ups-watchdog.sh",
+                "/etc/opendrobo-release",
+                "/usr/local/bin/vxsh",
+                "/etc/init.d/rcS.2",
+                "/etc/shadow",
+            ):
+                _, data_bytes, _, _ = drobo5n_leds.jffs2_read_file(lxfs, vscan, pth)
+                files[pth] = data_bytes
+
+            self.assertIn(b"127.0.0.1\tssl.google-analytics.com", files["/etc/hosts"])
+            self.assertIn(b"www.drobo.com", files["/etc/hosts"])
+            self.assertIn(b"www.datarobotics.com", files["/etc/hosts"])
+            self.assertIn(b"exit 0", files["/usr/local/bin/analytics.sh"])
+            self.assertIn(b"exit 0", files["/usr/local/bin/analytics_boot.sh"])
+            self.assertIn(b"exit 0", files["/bin/DroboAppsAnalytics.sh"])
+            self.assertIn(b"ledLevel", files["/usr/local/bin/opendrobo-boot-show.sh"])
+            self.assertIn(b"ledtest bays", files["/usr/local/bin/opendrobo-boot-show.sh"])
+            self.assertIn(b"/sbin/poweroff", files["/usr/local/bin/drobo-poweroff"])
+            self.assertIn(b"ups_watchdog.conf", files["/usr/local/bin/opendrobo-ups-watchdog.sh"])
+            self.assertNotIn(b"dropbear.sh rcs_start", files["/etc/init.d/rcS.2"])
+            self.assertIn(b"/var/opendrobo/rc.local", files["/etc/init.d/rcS.2"])
+            self.assertIn(b"v3", files["/etc/opendrobo-release"])
+
+            # Pulled/bad 4.3.1 must STILL be refused by build_v3_tdf
+            tdf_431 = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.3.1" / "release.Drobo5N.4-3-1.tdf"
+            if tdf_431.exists():
+                with self.assertRaises(ValueError):
+                    drobo5n_leds.build_v3_tdf(tdf_431, Path(td) / "bad.tdf")
 
     def test_web_dashboard_api_and_parsers(self) -> None:
         """Verify OpenDrobo Web Dashboard (`dashboard/web/opendrobo_web.py`) tier gating, parsers & REST API."""
@@ -379,6 +448,10 @@ class TestTdfPack(unittest.TestCase):
         self.assertIn("Demo: 5N Stock Official FW", html_body)
         self.assertIn("Demo: Drobo 5D", html_body)
         self.assertIn("Build &amp; Verify Custom .tdf", html_body)
+        self.assertIn('id="bld-device"', html_body)
+        self.assertIn("isShowOnCurrentHost", html_body)
+        self.assertIn("mSATA SSD", html_body)
+        self.assertIn("100% Compatible with Official Drobo Dashboard", html_body)
         self.assertNotIn('<option value="4.3.1">', html_body)
 
         # 1. Telemetry parsers (Battery, PMU temps, Shares XML, History sparklines)
@@ -568,6 +641,34 @@ class TestTdfPack(unittest.TestCase):
             w._handle_api_post("/api/show/start", {"host": "das://demo-5d", "preset": "apeshit"})
         with self.assertRaises(PermissionError):
             w._handle_api_post("/api/action", {"host": "das://demo-5d", "action": "wake_ssh"})
+
+        # 7. 17-Device Auto-Selecting Firmware Catalog, pulled 4.3.x blocking & non-5N build guard
+        cat = w.build_device_firmware_catalog()
+        self.assertEqual(len(cat), 17)
+        by_id = {d["id"]: d for d in cat}
+        self.assertIn("5n", by_id)
+        self.assertIn("5d", by_id)
+        self.assertTrue(by_id["5n"]["custom_build"])
+        self.assertFalse(by_id["5d"]["custom_build"])
+        fw5n = {f["version"]: f for f in by_id["5n"]["firmwares"]}
+        self.assertTrue(fw5n["4.2.1"]["buildable"])
+        self.assertFalse(fw5n["4.2.1"]["pulled_bad"])
+        if "4.3.1" in fw5n:
+            self.assertTrue(fw5n["4.3.1"]["pulled_bad"])
+            self.assertFalse(fw5n["4.3.1"]["buildable"])
+        if "4.3.0" in fw5n:
+            self.assertTrue(fw5n["4.3.0"]["pulled_bad"])
+            self.assertFalse(fw5n["4.3.0"]["buildable"])
+        with self.assertRaises(ValueError):
+            w._handle_api_post("/api/firmware/build", {"device_id": "5d", "base_version": "4.2.3", "variant": "v3"})
+        with self.assertRaises(ValueError):
+            w._handle_api_post("/api/firmware/build", {"device_id": "5n", "base_version": "4.3.1", "variant": "v3"})
+        # If local DroboApps_Full archive exists, verify straight from a zip read-only!
+        arch_fw = next((f for d in cat for f in d["firmwares"] if f.get("source") == "archive_zip" and f.get("verifiable")), None)
+        if arch_fw is not None:
+            c_av, r_av = w._handle_api_post("/api/firmware/verify", {"rel_path": arch_fw["rel_path"]})
+            self.assertEqual(c_av, 200)
+            self.assertTrue(r_av["ok"])
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ import threading
 import time
 import webbrowser
 import xml.etree.ElementTree as ET
+import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -103,20 +104,20 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
 
     if cmd51 and v2_bays and v2_act:
         tier = "v2_full"
-        label = "OpenDrobo Custom v2 (Full 17-LED + SSH)"
-        summary = "All 17 front-panel LEDs (5 Bays + Activity ⇌ + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked!"
+        label = "OpenDrobo Custom v2/v3 (Full 17-LED + SSH)"
+        summary = "All 17 front-panel LEDs (5 Bays + Activity ⇌ + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked! (On v3: also Hardened Zero Phone-Home, 60s Boot Cylon & UPS Auto-Shutdown.)"
     elif cmd51 and v2_bays:
         tier = "v2_bays"
         label = "OpenDrobo Custom v2 (5-Bay LEDs + SSH)"
-        summary = "5 Drive Bays + 10 Blue + Power + PWM, VxWorks Console & Admin SSH unlocked. Flash updated v2 (hex14) to also animate the Activity LED (⇌)."
+        summary = "5 Drive Bays + 10 Blue + Power + PWM, VxWorks Console & Admin SSH unlocked. Flash Custom FW v3 (4.2.1 base) to also animate the Activity LED (⇌), block dead Drobo telemetry, and add 60s Boot Cylon + UPS support."
     elif cmd51:
         tier = "v1"
         label = "OpenDrobo Custom v1 (CmdID 51 Unlock)"
-        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to Custom FW v2 (4.2.1 base) for all 5 Drive Bays, Activity LED & persistent Admin SSH."
+        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to Custom FW v3 (4.2.1 base) for all 17 LEDs, 60s Boot Cylon, Zero Phone-Home Hardening & persistent Admin SSH."
     else:
         tier = "stock"
         label = "Stock Official Firmware"
-        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW v2 (4.2.1 base) to unlock 17-LED Studio, Battery/PMU telemetry, VxWorks Console & Admin SSH."
+        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW v3 (4.2.1 base) to unlock 17-LED Studio, 60s Boot Cylon, Zero Phone-Home Hardening, UPS/SSH & Battery/PMU telemetry."
 
     features = {
         "stock_vitals": True,
@@ -588,8 +589,139 @@ def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[di
 
 
 # ---------------------------------------------------------------------------
-# Local Firmware Inventory, Verifier & Custom v2 Builder (Never Auto-Flashes!)
+# Full 17-Model Firmware Catalog, Verifier & Custom v1/v2/v3 Builder (Never Auto-Flashes!)
 # ---------------------------------------------------------------------------
+
+def _discover_archive_root() -> Path | None:
+    """Locate optional read-only local firmware archive via OPENDROBO_ARCHIVE_DIR or sibling DroboApps_Full dir."""
+    env_dir = os.environ.get("OPENDROBO_ARCHIVE_DIR", "").strip()
+    if env_dir:
+        p = Path(env_dir)
+        if p.is_dir():
+            return p
+    for cand in (
+        _REPO_ROOT.parent / "DroboApps_Full",
+        *_REPO_ROOT.parent.glob("*/Software and firmware/DroboApps_Full*"),
+        *_REPO_ROOT.parent.glob("DroboApps_Full*"),
+    ):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+_ARCHIVE_ROOT: Path | None = _discover_archive_root()
+
+# All 17 Drobo device categories mapped to repo dirs & optional read-only DroboApps_Full archive dirs
+DROBO_DEVICE_SPECS: list[dict[str, Any]] = [
+    {"id": "5n", "name": "Drobo 5N", "family": "NAS", "bays": 5, "custom_build": True, "repo_dir": "devices/drobo-5n/firmware", "archive_dir": "5NFirmware", "known_versions": ["4.2.1", "4.1.2", "3.5.13", "3.5.7", "3.5.6", "3.3.0", "3.2.3", "3.2.2", "3.2.1", "3.2.0", "3.1.1"], "pulled_versions": ["4.3.0", "4.3.1"]},
+    {"id": "5d", "name": "Drobo 5D", "family": "DAS", "bays": 5, "custom_build": False, "repo_dir": "devices/drobo-5d/firmware", "archive_dir": "5DFirmware", "known_versions": ["4.2.3", "4.2.1", "4.1.3", "3.5.4", "3.5.3", "3.2.2"], "pulled_versions": []},
+    {"id": "5n2", "name": "Drobo 5N2", "family": "NAS", "bays": 5, "custom_build": False, "repo_dir": "", "archive_dir": "5N2Firmware", "known_versions": ["4.2.2", "4.0.2"], "pulled_versions": ["4.3.0", "4.3.1"]},
+    {"id": "5d3", "name": "Drobo 5D3", "family": "DAS", "bays": 5, "custom_build": False, "repo_dir": "", "archive_dir": "5D3Firmware", "known_versions": ["4.2.3", "4.2.1"], "pulled_versions": []},
+    {"id": "5c", "name": "Drobo 5C", "family": "DAS", "bays": 5, "custom_build": False, "repo_dir": "", "archive_dir": "5CFirmware", "known_versions": ["4.2.3", "4.2.1", "4.1.4", "4.1.2", "3.5.5", "3.5.4"], "pulled_versions": []},
+    {"id": "mini", "name": "Drobo Mini", "family": "DAS", "bays": 4, "custom_build": False, "repo_dir": "", "archive_dir": "MiniFirmware", "known_versions": ["3.5.5", "3.5.4", "3.5.2", "3.5.1", "3.5.0", "3.2.2", "3.2.1", "3.2.0", "3.1.1", "3.0.10"], "pulled_versions": []},
+    {"id": "gen3", "name": "Drobo Gen3 (4-Bay)", "family": "DAS", "bays": 4, "custom_build": False, "repo_dir": "", "archive_dir": "Gen3Firmware", "known_versions": ["4.2.3", "4.2.1", "4.1.4", "4.1.2", "4.1.1", "3.5.5", "3.2.2", "3.2.1", "3.2.0", "3.1.1", "3.1.0"], "pulled_versions": []},
+    {"id": "8d", "name": "Drobo 8D", "family": "DAS", "bays": 8, "custom_build": False, "repo_dir": "", "archive_dir": "8DFirmware", "known_versions": ["4.2.3"], "pulled_versions": []},
+    {"id": "b810n", "name": "Drobo B810n", "family": "NAS", "bays": 8, "custom_build": False, "repo_dir": "", "archive_dir": "B810NFirmware", "known_versions": ["4.2.2", "3.5.6"], "pulled_versions": ["4.3.0", "4.3.1"]},
+    {"id": "b810i", "name": "Drobo B810i", "family": "SAN", "bays": 8, "custom_build": False, "repo_dir": "", "archive_dir": "B810iFirmware", "known_versions": ["2.0.1", "2.0.0", "1.3.5", "1.3.3", "1.3.1"], "pulled_versions": []},
+    {"id": "b1200i", "name": "Drobo B1200i", "family": "SAN", "bays": 12, "custom_build": False, "repo_dir": "", "archive_dir": "B1200iFirmware", "known_versions": ["1.3.7", "1.2.0"], "pulled_versions": []},
+    {"id": "fs", "name": "Drobo FS", "family": "NAS", "bays": 5, "custom_build": False, "repo_dir": "", "archive_dir": "DroboFSFirmware", "known_versions": ["1.2.7"], "pulled_versions": []},
+    {"id": "b800fs", "name": "Drobo B800fs / ProFS", "family": "NAS", "bays": 8, "custom_build": False, "repo_dir": "", "archive_dir": "B800FS-ProFSFirmware", "known_versions": ["2.1.8", "2.1.6"], "pulled_versions": []},
+    {"id": "b800i", "name": "Drobo B800i / Elite", "family": "SAN", "bays": 8, "custom_build": False, "repo_dir": "", "archive_dir": "B800i-EliteFirmware", "known_versions": ["2.0.6", "2.0.5"], "pulled_versions": []},
+    {"id": "pro", "name": "DroboPro", "family": "DAS/SAN", "bays": 8, "custom_build": False, "repo_dir": "", "archive_dir": "DroboProFirmware", "known_versions": ["1.2.3"], "pulled_versions": []},
+    {"id": "s", "name": "Drobo S", "family": "DAS", "bays": 5, "custom_build": False, "repo_dir": "", "archive_dir": "DroboSFirmware", "known_versions": ["2.1.5"], "pulled_versions": []},
+    {"id": "gen2", "name": "Drobo Gen2", "family": "DAS", "bays": 4, "custom_build": False, "repo_dir": "", "archive_dir": "Gen2Firmware", "known_versions": ["1.4.2"], "pulled_versions": []},
+]
+
+
+def _extract_ver_from_name(name: str) -> str:
+    m = re.search(r"(\d+)[.-](\d+)[.-](\d+)", name)
+    return f"{m.group(1)}.{m.group(2)}.{m.group(3)}" if m else name
+
+
+def build_device_firmware_catalog() -> list[dict[str, Any]]:
+    """Return all 17 Drobo device categories & their discovered local/archive official firmwares (blocking 4.3.x)."""
+    catalog: list[dict[str, Any]] = []
+    for spec in DROBO_DEVICE_SPECS:
+        pulled = set(spec["pulled_versions"])
+        fw_by_ver: dict[str, dict[str, Any]] = {}
+
+        # 1. Scan repository devices/<model>/firmware/ first (preferred local .tdf files)
+        if spec["repo_dir"]:
+            rdir = _REPO_ROOT / spec["repo_dir"]
+            if rdir.is_dir():
+                for p in sorted(rdir.rglob("*.tdf")):
+                    ver = p.parent.name if re.match(r"^\d+\.\d+\.\d+$", p.parent.name) else _extract_ver_from_name(p.name)
+                    is_bad = ver in pulled
+                    fw_by_ver[ver] = {
+                        "version": ver,
+                        "name": p.name,
+                        "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"),
+                        "source": "repo",
+                        "size": p.stat().st_size,
+                        "pulled_bad": is_bad,
+                        "buildable": bool(spec["custom_build"] and ver == "4.2.1" and not is_bad),
+                        "verifiable": True,
+                    }
+
+        # 2. Also scan optional read-only sibling DroboApps_Full archive (.zip / .tdf) if present!
+        if spec["archive_dir"] and _ARCHIVE_ROOT is not None and _ARCHIVE_ROOT.is_dir():
+            adir = _ARCHIVE_ROOT / spec["archive_dir"]
+            if adir.is_dir():
+                for zp in sorted(adir.glob("*.zip")):
+                    ver = _extract_ver_from_name(zp.name)
+                    if ver in fw_by_ver:
+                        continue
+                    is_bad = ver in pulled
+                    member = ""
+                    try:
+                        with zipfile.ZipFile(zp) as zf:
+                            tdfs = [n for n in zf.namelist() if n.lower().endswith(".tdf")]
+                            if tdfs:
+                                member = tdfs[0]
+                    except Exception:  # noqa: BLE001
+                        pass
+                    fw_by_ver[ver] = {
+                        "version": ver,
+                        "name": Path(member).name if member else zp.name,
+                        "rel_path": f"archive::{spec['archive_dir']}/{zp.name}::{member}" if member else "",
+                        "source": "archive_zip",
+                        "size": zp.stat().st_size,
+                        "pulled_bad": is_bad,
+                        "buildable": False,
+                        "verifiable": bool(member),
+                    }
+
+        # 3. Ensure every known release version is represented in the catalog even on clean GitHub clones
+        for ver in spec["known_versions"] + spec["pulled_versions"]:
+            if ver not in fw_by_ver:
+                is_bad = ver in pulled
+                fw_by_ver[ver] = {
+                    "version": ver,
+                    "name": f"Official {spec['name']} {ver}",
+                    "rel_path": "",
+                    "source": "catalog",
+                    "size": 0,
+                    "pulled_bad": is_bad,
+                    "buildable": False,
+                    "verifiable": False,
+                }
+
+        def _vkey(item: dict[str, Any]) -> tuple[int, tuple[int, ...]]:
+            parts = tuple(int(x) for x in re.findall(r"\d+", item["version"]))
+            return (0 if not item["pulled_bad"] else 1, tuple(-x for x in parts))
+
+        catalog.append(
+            {
+                "id": spec["id"],
+                "name": spec["name"],
+                "family": spec["family"],
+                "bays": spec["bays"],
+                "custom_build": spec["custom_build"],
+                "firmwares": sorted(fw_by_ver.values(), key=_vkey),
+            }
+        )
+    return catalog
+
 
 def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
     """List recommended known-good official 5N stock .tdf (`4.2.1` ONLY — 4.3.0/4.3.1 pulled!) and custom builds."""
@@ -615,6 +747,21 @@ def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
 
 
 def verify_local_tdf(rel_path: str) -> dict[str, Any]:
+    """Verify a `.tdf` inside the repo OR read-only inside a sibling `DroboApps_Full` `.zip` archive."""
+    if rel_path.startswith("archive::"):
+        if _ARCHIVE_ROOT is None:
+            raise ValueError("No local firmware archive directory configured.")
+        parts = rel_path.split("::", 2)
+        if len(parts) != 3 or not parts[2].lower().endswith(".tdf"):
+            raise ValueError("Invalid archive .tdf specifier.")
+        zpath = (_ARCHIVE_ROOT / parts[1]).resolve()
+        if not str(zpath).startswith(str(_ARCHIVE_ROOT.resolve())) or not zpath.is_file():
+            raise ValueError("Archive .zip not found.")
+        with zipfile.ZipFile(zpath) as zf:
+            raw = zf.read(parts[2])
+        ok, lines = tdf_pack.verify_tdf_bytes(raw)
+        return {"ok": ok, "path": f"{parts[1]} -> {parts[2]}", "size": len(raw), "report": lines}
+
     target = (_REPO_ROOT / rel_path).resolve()
     if not str(target).startswith(str(_REPO_ROOT.resolve())) or not target.is_file() or target.suffix.lower() != ".tdf":
         raise ValueError("Invalid .tdf path inside repository.")
@@ -624,10 +771,19 @@ def verify_local_tdf(rel_path: str) -> dict[str, Any]:
 
 def build_custom_tdf_from_ui(
     base_version: str,
-    variant: str = "v2",
+    variant: str = "v3",
     root_password: str = "opendrobo",
     enable_ssh: bool = True,
+    device_id: str = "5n",
+    boot_cylon: bool = True,
+    boot_cylon_secs: int = 60,
 ) -> dict[str, Any]:
+    dev = (device_id or "5n").strip().lower()
+    if dev != "5n":
+        raise ValueError(
+            f"Custom .tdf building for device '{dev}' is not yet enabled (waiting on safe DOM backup verification). "
+            "Currently Drobo 5N (4.2.1) is live-hardware verified for v1, v2 & v3 custom builds; use 'Verify Selected Firmware' for other models!"
+        )
     if base_version != "4.2.1":
         raise ValueError(
             f"REFUSED: Base version '{base_version}' is not allowed! "
@@ -641,6 +797,18 @@ def build_custom_tdf_from_ui(
     if variant == "v1":
         out_p = BUILDS_DIR / f"custom_5n_{vtag}_v1_cmd51.tdf"
         info = leds.build_labmode_tdf(base_p, out_p)
+    elif variant == "v3":
+        if not root_password:
+            raise ValueError("Root password cannot be empty for v3 (Hardened + Admin SSH).")
+        suffix = "v3_hardened_cylon" if boot_cylon else "v3_hardened_nocylon"
+        out_p = BUILDS_DIR / f"custom_5n_{vtag}_{suffix}.tdf"
+        info = leds.build_v3_tdf(
+            base_p,
+            out_p,
+            root_password=root_password,
+            boot_cylon=bool(boot_cylon),
+            boot_cylon_secs=max(5, min(600, int(boot_cylon_secs))),
+        )
     else:
         if enable_ssh and not root_password:
             raise ValueError("Root password cannot be empty when SSH is enabled.")
@@ -1079,9 +1247,12 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
     if path == "/api/firmware/build":
         res = build_custom_tdf_from_ui(
             base_version=str(data.get("base_version", "4.2.1")),
-            variant=str(data.get("variant", "v2")),
+            variant=str(data.get("variant", "v3")),
             root_password=str(data.get("root_password", "opendrobo")),
             enable_ssh=bool(data.get("enable_ssh", True)),
+            device_id=str(data.get("device_id", "5n")),
+            boot_cylon=bool(data.get("boot_cylon", True)),
+            boot_cylon_secs=int(data.get("boot_cylon_secs", 60)),
         )
         return 200, res
 
@@ -1119,6 +1290,7 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
                     ],
                     "common_tmcmds": COMMON_TMCMDS,
                     "das_modepages": drobo_das.COMMON_DAS_MODEPAGES,
+                    "device_catalog": build_device_firmware_catalog(),
                     "firmwares": list_local_firmwares(),
                     "show": SHOW_CTRL.state_dict(),
                 },

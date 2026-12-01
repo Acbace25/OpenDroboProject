@@ -887,6 +887,171 @@ if [ -s /var/dropbear/authorized_keys ]; then
 fi
 /usr/local/sbin/dropbear.sh start &"""
 
+# ---------------------------------------------------------------------------
+# Custom Firmware v3 Assets (Hardened + 60s Boot Cylon @ Full Brightness + UPS)
+# ---------------------------------------------------------------------------
+
+_V3_ANALYTICS_STUB = """#!/bin/sh
+# OpenDrobo v3 Hardening: stock Drobo/Google-Analytics telemetry permanently disabled.
+exit 0
+"""
+
+_V3_HARDENED_HOSTS = """## OpenDrobo v3 Hardened /etc/hosts — dead Drobo/DataRobotics/Analytics domains null-routed.
+## Add custom entries in /var/hosts and run '/sbin/networking/update_hosts.sh'.
+
+127.0.0.1\tlocalhost localhost.localdomain
+127.0.1.1\tDrobo # hostname
+
+# OpenDrobo v3: block dead Drobo cloud phone-home & analytics domains
+127.0.0.1\tdrobo.com www.drobo.com updates.drobo.com myproducts.drobo.com reg.drobo.com
+127.0.0.1\tdashboard.drobo.com ftp.drobo.com droboports.com www.droboports.com
+127.0.0.1\tdatarobotics.com www.datarobotics.com updates.datarobotics.com
+127.0.0.1\tssl.google-analytics.com www.google-analytics.com
+
+::1\tip6-localhost ip6-loopback
+fe00::0\tip6-localnet
+ff00::0\tip6-mcastprefix
+ff02::1\tip6-allnodes
+ff02::2\tip6-allrouters
+"""
+
+_V3_POWEROFF_SCRIPT = """#!/bin/sh
+# OpenDrobo v3 — Safe BeyondRAID Shutdown (for UPS masters: UnRAID, Synology, NUT, Pi, SSH)
+# Usage over key-auth SSH: ssh -o BatchMode=yes root@<DROBO_IP> /usr/local/bin/drobo-poweroff
+logger -t drobo-poweroff -p "local0.info" "OpenDrobo v3 safe shutdown requested."
+sync
+exec /sbin/poweroff
+"""
+
+_V3_UPS_WATCHDOG_SCRIPT = """#!/bin/sh
+# OpenDrobo v3 — Optional Built-In Ping Watchdog for Cheap/Non-Networked UPS Units
+# Edit /var/opendrobo/ups_watchdog.conf (set ENABLED=1 & TARGET_IP=<mains-powered router/Pi>)
+export PATH=/usr/local/sbin:/usr/local/bin:/bin:/sbin
+CONF="/var/opendrobo/ups_watchdog.conf"
+mkdir -p /var/opendrobo
+if [ ! -f "$CONF" ]; then
+  cat > "$CONF" << 'EOF'
+# OpenDrobo v3 Built-In UPS Ping Watchdog (disabled by default)
+# Set ENABLED=1 and TARGET_IP to a device on wall mains (NOT on your UPS).
+# If TARGET_IP fails to answer pings FAIL_COUNT times in a row, Drobo cleanly shuts down.
+ENABLED=0
+TARGET_IP=192.168.0.1
+INTERVAL_SEC=60
+FAIL_COUNT=5
+EOF
+fi
+. "$CONF"
+[ "${ENABLED:-0}" = "1" ] || exit 0
+logger -t ups-watchdog "Enabled: monitoring ${TARGET_IP} every ${INTERVAL_SEC}s (threshold=${FAIL_COUNT})"
+fails=0
+while true; do
+  sleep "${INTERVAL_SEC:-60}"
+  if ping -c 1 -w 2 "${TARGET_IP}" >/dev/null 2>&1; then
+    fails=0
+  else
+    fails=$((fails + 1))
+    logger -t ups-watchdog "Ping miss ${fails}/${FAIL_COUNT} for ${TARGET_IP}"
+    if [ "$fails" -ge "${FAIL_COUNT:-5}" ]; then
+      logger -t ups-watchdog "Threshold reached — initiating safe drobo-poweroff!"
+      /usr/local/bin/drobo-poweroff
+      exit 0
+    fi
+  fi
+done
+"""
+
+
+def _make_v3_boot_show_script(default_enabled: bool = True, default_duration: int = 60) -> str:
+    en = "1" if default_enabled else "0"
+    dur = max(5, min(600, int(default_duration)))
+    return f"""#!/bin/sh
+# OpenDrobo v3 — Standalone Boot-Time Cylon Light Show @ Full Brightness (Speed 5, Zero PC Required!)
+# Configure persistently without reflashing in /var/opendrobo/boot_show.conf
+export PATH=/usr/local/sbin:/usr/local/bin:/bin:/sbin
+CONF="/var/opendrobo/boot_show.conf"
+PIDFILE="/tmp/opendrobo-boot-show.pid"
+
+restore_leds() {{
+  /bin/esa vxcmd ledseq capacity stop >/dev/null 2>&1 || true
+  /bin/esa vxcmd ledseq power stop >/dev/null 2>&1 || true
+  /bin/esa vxcmd ledLevel 50 >/dev/null 2>&1 || true
+  /bin/esa vxcmd ledtest bays 1fff >/dev/null 2>&1 || true
+  /bin/esa vxcmd toggleNightMode >/dev/null 2>&1 || true
+  sleep 1
+  /bin/esa vxcmd toggleNightMode >/dev/null 2>&1 || true
+  rm -f "$PIDFILE"
+}}
+
+if [ "${{1:-}}" = "stop" ]; then
+  if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+  fi
+  restore_leds
+  exit 0
+fi
+
+mkdir -p /var/opendrobo
+if [ ! -f "$CONF" ]; then
+  cat > "$CONF" << 'EOF'
+# OpenDrobo v3 Boot-Time Cylon Light Show Settings (persists across reboots!)
+ENABLED={en}
+DURATION={dur}
+BRIGHTNESS=64
+EOF
+fi
+. "$CONF"
+[ "${{ENABLED:-1}}" = "1" ] || exit 0
+
+# Wait up to 45s for CPU 0 VxWorks BeyondRAID intercore to come ready
+i=0
+while [ "$i" -lt 45 ]; do
+  /bin/esa vxver >/dev/null 2>&1 && break
+  sleep 1
+  i=$((i + 1))
+done
+sleep 3
+
+echo $$ > "$PIDFILE"
+trap 'restore_leds; exit 0' INT TERM EXIT
+
+/bin/esa vxcmd ledLevel "${{BRIGHTNESS:-64}}" >/dev/null 2>&1 || true
+START_TS="$(/bin/date +%s)"
+END_TS=$((START_TS + ${{DURATION:-60}}))
+
+# 18-step Speed-5 full-panel Cylon comet sweep (Blue + 5 Drive Bays + Power + Activity LED)
+FRAMES="003:3ffe:green 007:1ffe:green 00e:3ff3:green 01c:1ff3:green 038:3fdf:green 070:1fdf:green 0e0:3f3f:amber 1c0:1f3f:amber 380:3eff:amber 300:1eff:amber 380:3eff:amber 1c0:1f3f:amber 0e0:3f3f:amber 070:1fdf:green 038:3fdf:green 01c:1ff3:green 00e:3ff3:green 007:1ffe:green"
+
+while [ "$(/bin/date +%s)" -lt "$END_TS" ]; do
+  for fr in $FRAMES; do
+    [ "$(/bin/date +%s)" -lt "$END_TS" ] || break
+    bm="${{fr%%:*}}"
+    rest="${{fr#*:}}"
+    bay="${{rest%%:*}}"
+    pwr="${{rest#*:}}"
+    /bin/esa vxcmd ledtest bays "$bay" >/dev/null 2>&1
+    /bin/esa vxcmd ledseq capacity default "$bm" >/dev/null 2>&1
+    /bin/esa vxcmd ledtest power "$pwr" >/dev/null 2>&1
+  done
+done
+"""
+
+
+_RCS2_V3_SNIPPET = """# OpenDrobo v3: Hardened persistent Admin SSH (unauthenticated UDP 4999 disabled) + Boot Cylon + UPS
+mkdir -p /var/opendrobo /var/dropbear
+if [ -s /var/dropbear/shadow.override ]; then
+  cp /var/dropbear/shadow.override /etc/shadow && chmod 600 /etc/shadow
+fi
+if [ -s /var/dropbear/authorized_keys ]; then
+  mkdir -p /mnt/DroboFS/.ssh && chmod 700 /mnt/DroboFS/.ssh
+  cp /var/dropbear/authorized_keys /mnt/DroboFS/.ssh/authorized_keys && chmod 600 /mnt/DroboFS/.ssh/authorized_keys
+fi
+/usr/local/sbin/dropbear.sh start &
+setsid /usr/local/bin/opendrobo-boot-show.sh >/dev/null 2>&1 &
+setsid /usr/local/bin/opendrobo-ups-watchdog.sh >/dev/null 2>&1 &
+if [ -x /var/opendrobo/rc.local ]; then
+  /var/opendrobo/rc.local >/var/log/opendrobo-rclocal.log 2>&1 &
+fi"""
+
 
 def _b64_from_24bit(b2: int, b1: int, b0: int, n: int) -> str:
     w = (b2 << 16) | (b1 << 8) | b0
@@ -1482,6 +1647,209 @@ def build_v2_tdf(
         "bays_meta": bays_meta,
         "activity_meta": activity_meta,
         "ssh_meta": ssh_meta,
+        "output_size": len(rebuilt),
+        "sha256": hashlib.sha256(rebuilt).hexdigest(),
+        "verify_lines": report,
+    }
+
+
+def patch_rootfs_jffs2_v3(
+    rootfs_bytes: bytes,
+    *,
+    root_password: str = "opendrobo",
+    root_salt: str = "OpenDrobo5Nv3",
+    boot_cylon: bool = True,
+    boot_cylon_secs: int = 60,
+) -> tuple[bytes, dict[str, object]]:
+    """Append verified JFFS2 nodes into `EB #239` for OpenDrobo Custom Firmware v3 (Hardened + Boot Cylon + UPS/SSH).
+
+    Preserves 100% compatibility with official Drobo Dashboard and BeyondRAID while adding:
+      - Persistent Dropbear Admin SSH (password + `/var/dropbear/authorized_keys` + `shadow.override`) + `vxsh`
+      - Disables unauthenticated stock UDP 4999 backdoor (`dropbear.sh rcs_start`)
+      - Hardens `/etc/hosts` (null-routes dead `*.drobo.com` / `*.datarobotics.com` / Google Analytics domains)
+      - Replaces `/usr/local/bin/analytics.sh`, `/usr/local/bin/analytics_boot.sh` & `/bin/DroboAppsAnalytics.sh` with no-ops
+      - Adds `/usr/local/bin/opendrobo-boot-show.sh` (standalone 60s Speed-5 Cylon @ full brightness, user-configurable)
+      - Adds `/usr/local/bin/drobo-poweroff` (zero-hack root SSH UPS shutdown) & `/usr/local/bin/opendrobo-ups-watchdog.sh`
+      - Runs user-editable `/var/opendrobo/rc.local` hook on every boot & writes `/etc/opendrobo-release`
+    """
+    scan = jffs2_scan(rootfs_bytes)
+    if not scan["trailing_all_ff"]:
+        raise ValueError("Trailing bytes of final JFFS2 eraseblock are not pure 0xFF; refusing to append")
+
+    rcs2_ino, rcs2_orig, rcs2_ver, rcs2_mode = jffs2_read_file(rootfs_bytes, scan, "/etc/init.d/rcS.2")
+    rcs2_text = rcs2_orig.decode("utf-8")
+    if "dropbear.sh rcs_start" not in rcs2_text:
+        raise ValueError("Expected `dropbear.sh rcs_start` in /etc/init.d/rcS.2")
+    rcs2_new = rcs2_text.replace("dropbear.sh rcs_start", _RCS2_V3_SNIPPET, 1).encode("utf-8")
+
+    shadow_ino, shadow_orig, shadow_ver, shadow_mode = jffs2_read_file(rootfs_bytes, scan, "/etc/shadow")
+    root_hash = sha512_crypt(root_password, root_salt)
+    new_shadow_lines: list[str] = []
+    replaced_root = False
+    for ln in shadow_orig.decode("utf-8").splitlines(keepends=True):
+        if ln.startswith("root:"):
+            parts = ln.split(":")
+            parts[1] = root_hash
+            new_shadow_lines.append(":".join(parts))
+            replaced_root = True
+        else:
+            new_shadow_lines.append(ln)
+    if not replaced_root:
+        raise ValueError("No `root:` entry found in /etc/shadow")
+    shadow_new = "".join(new_shadow_lines).encode("utf-8")
+
+    hosts_ino, _, hosts_ver, hosts_mode = jffs2_read_file(rootfs_bytes, scan, "/etc/hosts")
+    hosts_new = _V3_HARDENED_HOSTS.encode("utf-8")
+    stub_bytes = _V3_ANALYTICS_STUB.encode("utf-8")
+
+    appended = bytearray()
+    appended.extend(_pack_file_inodes(rcs2_ino, rcs2_ver + 1, rcs2_mode, rcs2_new))
+    appended.extend(_pack_file_inodes(shadow_ino, shadow_ver + 1, shadow_mode, shadow_new))
+    appended.extend(_pack_file_inodes(hosts_ino, hosts_ver + 1, hosts_mode, hosts_new))
+
+    # Neutralize all 3 stock phone-home analytics scripts in place
+    for afp in ("/usr/local/bin/analytics.sh", "/usr/local/bin/analytics_boot.sh", "/bin/DroboAppsAnalytics.sh"):
+        a_ino, _, a_ver, a_mode = jffs2_read_file(rootfs_bytes, scan, afp)
+        appended.extend(_pack_file_inodes(a_ino, a_ver + 1, a_mode, stub_bytes))
+
+    dirents: dict[int, list[tuple[int, int, int, str, int]]] = scan["dirents"]  # type: ignore[assignment]
+    bin_ino = jffs2_resolve_ino(scan, "/usr/local/bin")
+    etc_ino = jffs2_resolve_ino(scan, "/etc")
+    bin_ver = max((d[0] for d in dirents.get(bin_ino, [])), default=0)
+    etc_ver = max((d[0] for d in dirents.get(etc_ino, [])), default=0)
+    next_ino = int(scan["max_ino"]) + 1  # type: ignore[arg-type]
+
+    boot_show_bytes = _make_v3_boot_show_script(boot_cylon, boot_cylon_secs).encode("utf-8")
+    release_bytes = (
+        f"OPENDROBO_FW_VARIANT=v3\n"
+        f"OPENDROBO_BASE=4.2.1\n"
+        f"OPENDROBO_HARDENED=1\n"
+        f"OPENDROBO_BOOT_CYLON={'1' if boot_cylon else '0'}\n"
+        f"OPENDROBO_BOOT_CYLON_SECS={int(boot_cylon_secs)}\n"
+    ).encode("utf-8")
+
+    new_bin_files: list[tuple[str, bytes, int]] = [
+        ("vxsh", VXSH_SCRIPT.encode("utf-8"), 0o100755),
+        ("drobo-poweroff", _V3_POWEROFF_SCRIPT.encode("utf-8"), 0o100755),
+        ("opendrobo-boot-show.sh", boot_show_bytes, 0o100755),
+        ("opendrobo-ups-watchdog.sh", _V3_UPS_WATCHDOG_SCRIPT.encode("utf-8"), 0o100755),
+    ]
+    for fname, content, fmode in new_bin_files:
+        bin_ver += 1
+        appended.extend(jffs2_pack_dirent(pino=bin_ino, version=bin_ver, ino=next_ino, name=fname.encode("ascii"), ftype=8))
+        appended.extend(_pack_file_inodes(next_ino, 1, fmode, content))
+        next_ino += 1
+
+    etc_ver += 1
+    appended.extend(jffs2_pack_dirent(pino=etc_ino, version=etc_ver, ino=next_ino, name=b"opendrobo-release", ftype=8))
+    appended.extend(_pack_file_inodes(next_ino, 1, 0o100644, release_bytes))
+    next_ino += 1
+
+    append_off = int(scan["last_eb_end"])  # type: ignore[arg-type]
+    free_bytes = int(scan["free_bytes"])  # type: ignore[arg-type]
+    if len(appended) > free_bytes:
+        raise ValueError(f"v3 JFFS2 nodes ({len(appended)} B) exceed EB #239 free space ({free_bytes} B)")
+
+    out = bytearray(rootfs_bytes)
+    out[append_off : append_off + len(appended)] = appended
+    out_bytes = bytes(out)
+
+    # Full CRC verification & exact file readback on every single added/modified file!
+    vscan = jffs2_scan(out_bytes, verify_all_crcs=True)
+    for chk_path, expected in (
+        ("/etc/init.d/rcS.2", rcs2_new),
+        ("/etc/shadow", shadow_new),
+        ("/etc/hosts", hosts_new),
+        ("/usr/local/bin/analytics.sh", stub_bytes),
+        ("/usr/local/bin/analytics_boot.sh", stub_bytes),
+        ("/bin/DroboAppsAnalytics.sh", stub_bytes),
+        ("/usr/local/bin/vxsh", VXSH_SCRIPT.encode("utf-8")),
+        ("/usr/local/bin/drobo-poweroff", _V3_POWEROFF_SCRIPT.encode("utf-8")),
+        ("/usr/local/bin/opendrobo-boot-show.sh", boot_show_bytes),
+        ("/usr/local/bin/opendrobo-ups-watchdog.sh", _V3_UPS_WATCHDOG_SCRIPT.encode("utf-8")),
+        ("/etc/opendrobo-release", release_bytes),
+    ):
+        _, got, _, _ = jffs2_read_file(out_bytes, vscan, chk_path)
+        if got != expected:
+            raise RuntimeError(f"v3 JFFS2 self-verification readback mismatch on {chk_path}!")
+
+    return out_bytes, {
+        "append_offset": append_off,
+        "appended_bytes": len(appended),
+        "free_bytes_remaining": free_bytes - len(appended),
+        "root_hash": root_hash,
+        "boot_cylon": boot_cylon,
+        "boot_cylon_secs": int(boot_cylon_secs),
+    }
+
+
+def build_v3_tdf(
+    base_tdf: Path,
+    out_tdf: Path,
+    *,
+    root_password: str = "opendrobo",
+    root_salt: str = "OpenDrobo5Nv3",
+    build_tag: int | None = None,
+    full_labmode: bool = False,
+    boot_cylon: bool = True,
+    boot_cylon_secs: int = 60,
+) -> dict[str, object]:
+    """Build & self-verify Drobo 5N Custom Firmware v3 (All 17 LEDs + Boot Cylon + Hardening + UPS/SSH).
+
+    Refuses pulled/bad `4.3.0` and `4.3.1` base images — ONLY known-good `4.2.1` is permitted!
+    Never touches U-Boot (`UBSW`), MSP430 PMU, or `LXKI` (`LxImage`). 100% compatible with official Drobo Dashboard.
+    """
+    raw = base_tdf.read_bytes()
+    hdr, segs = tdf_pack.parse_tdf(raw)
+    _assert_safe_base_tdf(base_tdf, hdr)
+    payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
+
+    rtpi_seg = next((s for s in segs if s[0] == "RTPI"), None)
+    if rtpi_seg is None:
+        raise ValueError(f"{base_tdf.name} has no RTPI segment (requires Drobo 5N 4.2.1)")
+    runesa_orig = payload[rtpi_seg[1] : rtpi_seg[1] + rtpi_seg[2]]
+
+    if full_labmode:
+        runesa_step1, gate_off = patch_runesa_labmode(runesa_orig)
+    else:
+        runesa_step1, gate_off = patch_runesa_cmd51_gate(runesa_orig)
+    runesa_patched, bays_meta = patch_runesa_v2_bays(runesa_step1)
+
+    activity_meta: dict[str, object] | None = None
+    v3_meta: dict[str, object] | None = None
+    new_segs: list[tuple[str, bytes, int, int]] = []
+    for tag, seg_off, seg_sz, flags, seg_bt, _crc in segs:
+        seg_data = payload[seg_off : seg_off + seg_sz]
+        if tag in ("VXI2", "VXIM"):
+            vx_patched, activity_meta = patch_vxworks_v2_activity(seg_data)
+            new_segs.append((tag, vx_patched, flags, seg_bt))
+        elif tag == "RTPI":
+            new_segs.append((tag, runesa_patched, flags, seg_bt))
+        elif tag == "LXFS":
+            lxfs_patched, v3_meta = patch_rootfs_jffs2_v3(
+                seg_data,
+                root_password=root_password,
+                root_salt=root_salt,
+                boot_cylon=boot_cylon,
+                boot_cylon_secs=boot_cylon_secs,
+            )
+            new_segs.append((tag, lxfs_patched, flags, seg_bt))
+        else:
+            new_segs.append((tag, seg_data, flags, seg_bt))
+
+    rebuilt = tdf_pack.rebuild_tdf(hdr, new_segs, build_tag=build_tag)
+    ok, report = tdf_pack.verify_tdf_bytes(rebuilt)
+    if not ok:
+        raise RuntimeError("Self-verification failed:\n" + "\n".join(report))
+
+    out_tdf.parent.mkdir(parents=True, exist_ok=True)
+    out_tdf.write_bytes(rebuilt)
+    return {
+        "patch_kind": "v3-hardened-cylon-ups-ssh",
+        "cmd51_gate_offset": gate_off,
+        "bays_meta": bays_meta,
+        "activity_meta": activity_meta,
+        "v3_meta": v3_meta,
         "output_size": len(rebuilt),
         "sha256": hashlib.sha256(rebuilt).hexdigest(),
         "verify_lines": report,
@@ -2288,6 +2656,40 @@ def cmd_menu(args: argparse.Namespace) -> int:
 
 
 def cmd_build_tdf(args: argparse.Namespace) -> int:
+    if args.variant == "v3":
+        info = build_v3_tdf(
+            args.base,
+            args.out,
+            root_password=args.root_password,
+            root_salt=args.root_salt if args.root_salt != "OpenDrobo5Nv2" else "OpenDrobo5Nv3",
+            build_tag=args.build_tag,
+            full_labmode=args.full_labmode,
+            boot_cylon=not args.no_boot_cylon,
+            boot_cylon_secs=args.boot_cylon_secs,
+        )
+        print(f"Built verified Drobo 5N Custom Firmware v3 ({info['patch_kind']}) -> {args.out} ({info['output_size']:,} B)")
+        print(f"  SHA-256          : {info['sha256']}")
+        print(f"  RTPI CmdID 51    : file+0x{info['cmd51_gate_offset']:06x} (1-byte unlock)")
+        bm = info["bays_meta"]  # type: ignore[assignment]
+        print(f"  RTPI 5-Bay LEDs  : ledTestCommandHandler @ 0x{bm['ledtest_va']:08x} ({bm['words_patched']} words)")  # type: ignore[index]
+        am = info["activity_meta"]
+        if am is not None:
+            print(f"  VXI2 Activity LED: case 0x21 @ 0x{am['case21_va']:08x} -> bspSetHDActivity ({am['words_patched']} words)")  # type: ignore[index]
+        vm = info["v3_meta"]
+        if vm is not None:
+            print(
+                f"  LXFS v3 Hardened : appended {vm['appended_bytes']:,} B @ 0x{vm['append_offset']:07x} "  # type: ignore[index]
+                f"({vm['free_bytes_remaining']:,} B free remaining in EB #239)"  # type: ignore[index]
+            )
+            print(
+                f"  v3 Features      : Zero Phone-Home (/etc/hosts + analytics off) | No UDP 4999 | "
+                f"Boot Cylon={'ON (' + str(vm['boot_cylon_secs']) + 's @ Full)' if vm['boot_cylon'] else 'OFF'} | "  # type: ignore[index]
+                f"UPS (/usr/local/bin/drobo-poweroff + ups-watchdog) | Root SSH + vxsh"
+            )
+        for ln in info["verify_lines"]:  # type: ignore[union-attr]
+            print(" ", ln)
+        return 0
+
     if args.variant == "v2":
         info = build_v2_tdf(
             args.base,
@@ -2450,18 +2852,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_set.set_defaults(func=cmd_set)
 
     # 3. build-tdf
-    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify Custom Firmware v1 (CmdID 51) or v2 (+5-Bay LEDs + Admin SSH)")
-    p_tdf.add_argument("--base", required=True, type=Path, help="Official stock Drobo 5N 4.x .tdf file")
+    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify Custom Firmware v1, v2, or v3 (Hardened + Boot Cylon + UPS/SSH)")
+    p_tdf.add_argument("--base", required=True, type=Path, help="Official stock Drobo 5N 4.2.1 .tdf file (4.3.0/4.3.1 refused)")
     p_tdf.add_argument("--out", required=True, type=Path, help="Destination custom .tdf path")
     p_tdf.add_argument(
         "--variant",
-        choices=["v1", "v2"],
+        choices=["v1", "v2", "v3"],
         default="v1",
-        help="v1 = 1-byte CmdID 51 unlock only; v2 = CmdID 51 + 5-bay `ledtest bays` + persistent Dropbear root SSH & `vxsh`",
+        help="v1 = CmdID 51; v2 = +17 LEDs + SSH; v3 = +Hardening (Zero Phone-Home) + 60s Boot Cylon + UPS Poweroff/Watchdog",
     )
-    p_tdf.add_argument("--root-password", default="opendrobo", help="Linux root SSH password for --variant v2 (default: opendrobo)")
-    p_tdf.add_argument("--root-salt", default="OpenDrobo5Nv2", help="SHA-512-crypt salt for --variant v2 (default: OpenDrobo5Nv2)")
-    p_tdf.add_argument("--no-ssh", action="store_true", help="For --variant v2: patch RTPI 5-bay LEDs only (leave LXFS rootfs untouched)")
+    p_tdf.add_argument("--root-password", default="opendrobo", help="Linux root SSH password for v2/v3 (default: opendrobo)")
+    p_tdf.add_argument("--root-salt", default="OpenDrobo5Nv2", help="SHA-512-crypt salt for v2/v3")
+    p_tdf.add_argument("--no-ssh", action="store_true", help="For --variant v2: patch LEDs only (leave LXFS rootfs untouched)")
+    p_tdf.add_argument("--no-boot-cylon", action="store_true", help="For --variant v3: disable the 60s standalone boot-time Cylon show by default")
+    p_tdf.add_argument("--boot-cylon-secs", type=int, default=60, help="For --variant v3: duration in seconds for boot-time Cylon show (default: 60)")
     p_tdf.add_argument("--build-tag", type=lambda x: int(x, 0), default=None, help="Optional override TDIH build_tag (hex or int)")
     p_tdf.add_argument(
         "--full-labmode",

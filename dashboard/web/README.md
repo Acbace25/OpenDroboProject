@@ -2,6 +2,9 @@
 
 A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
 
+> [!NOTE]
+> **100% Compatible with Official Drobo Dashboard:** OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (`v1`/`v2`/`v3`) run cleanly side-by-side with the official Drobo Dashboard app without interfering with it!
+
 ---
 
 ## Drobo 5D / DAS Direct USB 3.0 & Thunderbolt Support (`drobo_das.py`)
@@ -54,7 +57,7 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
 3. **Power & Safety:** Blink Identify (`5s`/`10s`/`30s`), Night Mode, Sync Clock (`CmdID 82`), Stock Dimming (`CmdID 8`), Standby (`22`), confirm-guarded Safe Reboot (`21`) & Safe Shutdown (`23`), `v1`/`v2`-gated Hardware Read-Only mode (`readonly on/off`), `wake-ssh` (`UDP 4999`), and **Download Full Diagnostics JSON Bundle**.
 4. **Diagnostics & Logs:** Stock User Event Log (`CmdID 91`), System Event Log (`CmdID 83`), Firmware/OS metadata (`32`/`69`), plus `v1`/`v2`-gated one-click hardware diagnostics (`showBattState`, `showPMUTemps`, `batVoltHistory`, `cpuTempHistory`, `listSlots`, `SmartStatus`, `ledman`, `ledtest`, `version`).
 5. **Console & `<TMCmd>`:** Interactive VxWorks Console (`CmdID 51`, Up/Down arrow history, locked on Stock) + **Raw `<TMCmd>` Explorer (`CmdID 0–103`)** with 12 verified presets.
-6. **SSH & Firmware:** Live TCP 22 Admin SSH status & copyable commands (`ssh root@<IP>`, `vxsh`, persistent `passwd`), local repository `.tdf` inventory with 1-click **CRC/Structure Verifier (`tdf_pack`)**, and an offline **Custom `v1`/`v2` `.tdf` Builder** (saves to `dashboard/web/builds/`, **never auto-flashes!**).
+6. **SSH & Firmware:** Live TCP 22 Admin SSH status & copyable commands (`ssh root@<IP>`, `vxsh`, `drobo-poweroff`, persistent `passwd`), **17-Device Auto-Selecting Firmware Catalog & CRC Verifier** (scans repo + local `DroboApps_Full` archive, permanently blocks pulled `4.3.0`/`4.3.1`), and an offline **Custom `v1`/`v2`/`v3 Hardened` `.tdf` Builder** (with 60s Boot-Time Speed-5 Cylon toggle; saves to `dashboard/web/builds/`, **never auto-flashes!**).
 
 ---
 
@@ -75,6 +78,6 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
 | `POST /api/tmcmd` | `{"host": "...", "cmd_id": 61, "params_xml": ""}` | Sends any raw TCP 5001 `<TMCmd>` (`CmdID 0–103`; blocks `51` on Stock FW) |
 | `POST /api/export` | `{"host": "..."}` | Returns full JSON diagnostics bundle (`status` + `vxworks_diags`) |
 | `POST /api/firmware/verify` | `{"rel_path": "devices/drobo-5n/...tdf"}` | Runs `tdf_pack.verify_tdf_bytes()` on a local repository `.tdf` |
-| `POST /api/firmware/build` | `{"base_version": "4.2.1", "variant": "v2", "root_password": "opendrobo", "enable_ssh": true}` | Offline builds & verifies custom `v1`/`v2` `.tdf` on known-good `4.2.1` ONLY (refuses pulled/bad `4.3.0` & `4.3.1`!) into `dashboard/web/builds/` |
+| `POST /api/firmware/build` | `{"device_id": "5n", "base_version": "4.2.1", "variant": "v3", "root_password": "opendrobo", "boot_cylon": true, "boot_cylon_secs": 60}` | Offline builds & verifies custom `v1`/`v2`/`v3` `.tdf` on known-good `4.2.1` ONLY (refuses non-5N and pulled/bad `4.3.0`/`4.3.1`!) into `dashboard/web/builds/` |
 
 > **Security & Liability Notice:** Only use `--lan` on a private trusted home/lab network — never port-forward the dashboard or Drobo ports `5000–5002` to the public internet. The firmware builder only writes local `.tdf` files and never auto-flashes your device. Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.
