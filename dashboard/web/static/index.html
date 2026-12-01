@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenDrobo Web Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card: #141923;
+      --card-2: #1b2230;
+      --border: #273144;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue-led: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #121a2a 0%, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      background: rgba(20, 25, 35, 0.92);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(8px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.4px; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill.ok { color: #86efac; border-color: #166534; background: rgba(34, 197, 94, 0.14); }
+    .pill.warn { color: #fde68a; border-color: #854d0e; background: rgba(245, 158, 11, 0.16); }
+    .pill.err { color: #fca5a5; border-color: #991b1b; background: rgba(239, 68, 68, 0.16); }
+
+    .connect-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    input[type="text"], select {
+      background: #0d1119;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.92rem;
+    }
+    button {
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { background: #242e40; border-color: #3d4d6b; }
+    button:active { transform: scale(0.98); }
+    button.primary { background: var(--accent); border-color: #60a5fa; color: #fff; }
+    button.primary:hover { background: #2563eb; }
+    button.danger { background: rgba(239, 68, 68, 0.18); border-color: #b91c1c; color: #fecaca; }
+    button.danger:hover { background: rgba(239, 68, 68, 0.32); }
+    button.apeshit {
+      background: linear-gradient(135deg, #22c55e, #f59e0b 48%, #ef4444);
+      border: none;
+      color: #0b0e14;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+    main {
+      max-width: 1220px;
+      margin: 20px auto;
+      padding: 0 16px 40px;
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.98rem;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    /* Photorealistic Drobo 5N Front-Panel Visual */
+    .chassis {
+      background: linear-gradient(180deg, #1b1f27 0%, #0d0f14 100%);
+      border: 2px solid #2b3240;
+      border-radius: 18px;
+      padding: 18px 16px 14px;
+      max-width: 280px;
+      margin: 0 auto 12px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 32px rgba(0,0,0,0.6);
+    }
+    .bezel {
+      background: linear-gradient(155deg, #171a20, #090b0f);
+      border: 1px solid #232934;
+      border-radius: 12px;
+      padding: 14px 16px 18px;
+      position: relative;
+      min-height: 225px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .drobo-logo {
+      text-align: center;
+      font-weight: 800;
+      font-size: 1.35rem;
+      letter-spacing: 1px;
+      color: #cbd5e1;
+      text-shadow: 0 1px 6px rgba(255,255,255,0.2);
+      margin-bottom: 6px;
+    }
+    .bays-col {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 14px;
+      padding-right: 4px;
+    }
+    .bay-led {
+      width: 9px;
+      height: 24px;
+      border-radius: 4px;
+      background: #232833;
+      border: 1px solid #303746;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .bay-led.green { background: var(--green); box-shadow: 0 0 12px var(--green), 0 0 4px #fff; }
+    .bay-led.amber { background: var(--amber); box-shadow: 0 0 12px var(--amber), 0 0 4px #fff; }
+    .bay-led.red { background: var(--red); box-shadow: 0 0 12px var(--red), 0 0 4px #fff; }
+
+    .bottom-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 12px;
+      padding: 4px 4px 0;
+    }
+    .pwr-led {
+      width: 11px; height: 11px; border-radius: 50%;
+      background: #262c38; cursor: pointer;
+    }
+    .pwr-led.green { background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .pwr-led.amber { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+    .pwr-led.red { background: var(--red); box-shadow: 0 0 10px var(--red); }
+
+    .blue-bar { display: flex; gap: 6px; align-items: center; }
+    .blue-led {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: #1d2534; border: 1px solid #293448;
+      cursor: pointer; transition: all 0.1s ease;
+    }
+    .blue-led.on { background: var(--blue-led); box-shadow: 0 0 10px var(--blue-led), 0 0 4px #fff; }
+
+    .act-led {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: #1d2534; border: 1px solid #293448;
+      cursor: pointer;
+    }
+    .act-led.on { background: #a3e635; box-shadow: 0 0 10px #a3e635, 0 0 4px #fff; }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .kv {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .kv .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .kv .v { font-size: 1.02rem; font-weight: 700; margin-top: 3px; word-break: break-word; }
+
+    .cap-track {
+      height: 12px; border-radius: 999px; background: #0e131d;
+      border: 1px solid var(--border); overflow: hidden; margin: 8px 0 4px;
+    }
+    .cap-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #3b82f6); width: 0%; transition: width 0.4s; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
+
+    .terminal {
+      background: #070a0f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 0.82rem;
+      color: #a7f3d0;
+      min-height: 170px;
+      max-height: 300px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+    .tab { background: var(--card-2); padding: 7px 14px; border-radius: 8px; font-size: 0.85rem; }
+    .tab.active { background: var(--accent); color: #fff; border-color: #60a5fa; }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .notice {
+      max-width: 1220px; margin: 0 auto 24px; padding: 10px 16px;
+      font-size: 0.76rem; color: var(--muted); text-align: center;
+    }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; background: #1e293b; color: #fff;
+      border: 1px solid #3b82f6; border-radius: 10px; padding: 10px 14px;
+      font-size: 0.85rem; display: none; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>OpenDrobo Dashboard</h1>
+      <span id="badge-conn" class="pill">Disconnected</span>
+      <span id="badge-c51" class="pill">CmdID 51: ?</span>
+      <span id="badge-v2" class="pill">v2 LEDs: ?</span>
+      <span id="badge-ssh" class="pill">SSH 22: ?</span>
+    </div>
+    <div class="connect-bar">
+      <input id="host-input" type="text" value="192.168.0.112" placeholder="Drobo 5N IP (e.g. 192.168.0.112)" size="22" />
+      <button class="primary" onclick="connectDrobo()">Connect / Refresh</button>
+      <button onclick="connectDrobo('demo')">Demo Mode</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- LEFT COLUMN: Interactive Live Front Panel & Quick Actions -->
+    <div class="stack">
+      <div class="card">
+        <h2>
+          <span>Front Panel (Click LEDs to Paint)</span>
+          <span id="panel-label" class="pill">Idle</span>
+        </h2>
+        <div class="chassis" id="chassis">
+          <div class="bezel">
+            <div class="drobo-logo">drobo</div>
+            <div class="bays-col" id="bays-col">
+              <div class="bay-led off" data-bay="0" title="Bay 0 (Top) — click to cycle color" onclick="cycleBay(0)"></div>
+              <div class="bay-led off" data-bay="1" title="Bay 1 — click to cycle color" onclick="cycleBay(1)"></div>
+              <div class="bay-led off" data-bay="2" title="Bay 2 — click to cycle color" onclick="cycleBay(2)"></div>
+              <div class="bay-led off" data-bay="3" title="Bay 3 — click to cycle color" onclick="cycleBay(3)"></div>
+              <div class="bay-led off" data-bay="4" title="Bay 4 (Bottom) — click to cycle color" onclick="cycleBay(4)"></div>
+            </div>
+          </div>
+          <div class="bottom-strip">
+            <div id="pwr-led" class="pwr-led green" title="Power LED — click to cycle" onclick="cyclePower()"></div>
+            <div class="blue-bar" id="blue-bar"></div>
+            <div id="act-led" class="act-led" title="Data Activity LED (⇌) — click to toggle" onclick="toggleActivity()"></div>
+          </div>
+        </div>
+        <div class="row" style="justify-content:center; margin-bottom:8px;">
+          <button class="primary" onclick="applyPaintedLeds()">Apply Painted LEDs</button>
+          <button class="danger" onclick="restoreStockLeds()">Restore Stock LEDs</button>
+        </div>
+        <div class="row" style="justify-content:center;">
+          <button onclick="quickAction('identify', 10)">Blink Identify (10s)</button>
+          <button onclick="quickAction('night_mode')">Toggle Night Mode</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Power, Battery &amp; Thermals</h2>
+        <div class="kv-grid" id="vitals-mini">
+          <div class="kv"><div class="k">AC Rail</div><div class="v" id="v-ac">—</div></div>
+          <div class="kv"><div class="k">Backup Battery</div><div class="v" id="v-batt">—</div></div>
+          <div class="kv"><div class="k">CPU Core</div><div class="v" id="v-cpu">—</div></div>
+          <div class="kv"><div class="k">PMU / Fan</div><div class="v" id="v-pmu">—</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT COLUMN: Tabs for Status, LED Show Studio, and VxWorks Console -->
+    <div class="stack">
+      <div class="card">
+        <div class="tabs">
+          <button class="tab active" onclick="switchTab('status', this)">System &amp; Drive Bays</button>
+          <button class="tab" onclick="switchTab('studio', this)">17-LED Light Show Studio</button>
+          <button class="tab" onclick="switchTab('console', this)">VxWorks Console (vxsh)</button>
+        </div>
+
+        <!-- TAB 1: SYSTEM STATUS -->
+        <div id="pane-status" class="pane active">
+          <div class="kv-grid" style="margin-bottom:14px;">
+            <div class="kv"><div class="k">Model / Name</div><div class="v" id="s-model">—</div></div>
+            <div class="kv"><div class="k">Serial / ESAID</div><div class="v" id="s-serial">—</div></div>
+            <div class="kv"><div class="k">Firmware</div><div class="v" id="s-fw">—</div></div>
+            <div class="kv"><div class="k">Health</div><div class="v" id="s-health">—</div></div>
+            <div class="kv"><div class="k">Uptime</div><div class="v" id="s-uptime">—</div></div>
+            <div class="kv"><div class="k">Network</div><div class="v" id="s-net">—</div></div>
+          </div>
+
+          <div style="margin-bottom:16px;">
+            <div class="row" style="justify-content:space-between; font-size:0.84rem;">
+              <strong>Protected Capacity</strong>
+              <span id="s-cap-text" style="color:var(--muted);">—</span>
+            </div>
+            <div class="cap-track"><div id="s-cap-fill" class="cap-fill"></div></div>
+          </div>
+
+          <h2 style="margin-top:8px;">Drive Bays (Slots 0–4)</h2>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Bay</th><th>Status</th><th>Drive Model</th><th>Capacity</th><th>Temp</th><th>Errors</th></tr>
+              </thead>
+              <tbody id="slots-tbody">
+                <tr><td colspan="6" style="color:var(--muted);">Click Connect or Demo Mode above to load status.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 2: 17-LED LIGHT SHOW STUDIO -->
+        <div id="pane-studio" class="pane">
+          <div class="row" style="margin-bottom:14px;">
+            <button class="apeshit" onclick="startShow('apeshit')">LAUNCH APESHIT SHOW</button>
+            <button class="danger" onclick="stopShow()">Stop &amp; Restore Normal LEDs</button>
+          </div>
+          <div class="row" style="margin-bottom:14px;">
+            <label for="preset-select">Preset:</label>
+            <select id="preset-select"></select>
+            <button class="primary" onclick="startShow(document.getElementById('preset-select').value)">Start Preset</button>
+          </div>
+          <div class="kv-grid" style="margin-bottom:14px;">
+            <div class="kv">
+              <div class="k">Show Speed (<span id="speed-val">1.0x</span>)</div>
+              <input id="speed-slider" type="range" min="0.25" max="5.0" step="0.25" value="1.0" style="width:100%; margin-top:6px;"
+                     oninput="document.getElementById('speed-val').textContent = Number(this.value).toFixed(2)+'x'" />
+            </div>
+            <div class="kv">
+              <div class="k">Master Brightness (<span id="bright-val">50</span>/64)</div>
+              <input id="bright-slider" type="range" min="1" max="64" step="1" value="50" style="width:100%; margin-top:6px;"
+                     oninput="document.getElementById('bright-val').textContent = this.value"
+                     onchange="quickAction('dim', this.value)" />
+            </div>
+          </div>
+          <p style="font-size:0.83rem; color:var(--muted); margin:0;">
+            Tip: Click any of the 5 vertical Drive Bay slits, 10 Blue LEDs, Power LED, or right-hand Activity LED (<code>⇌</code>) on the Drobo front panel to paint custom static colors, then click <strong>Apply Painted LEDs</strong>!
+          </p>
+        </div>
+
+        <!-- TAB 3: VXWORKS CONSOLE -->
+        <div id="pane-console" class="pane">
+          <div class="row" style="margin-bottom:10px;">
+            <button onclick="runVxCmd('showBattState')">showBattState</button>
+            <button onclick="runVxCmd('showPMUTemps')">showPMUTemps</button>
+            <button onclick="runVxCmd('batVoltHistory')">batVoltHistory</button>
+            <button onclick="runVxCmd('cpuTempHistory')">cpuTempHistory</button>
+            <button onclick="runVxCmd('listSlots')">listSlots</button>
+            <button onclick="runVxCmd('SmartStatus')">SmartStatus</button>
+            <button onclick="runVxCmd('ledman')">ledman</button>
+            <button onclick="runVxCmd('ledtest')">ledtest</button>
+            <button onclick="runVxCmd('version')">version</button>
+            <button onclick="runVxCmd('help')">help (276 cmds)</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="vxcmd-input" type="text" placeholder="Type any runesa.vxe command (e.g. showBattState, ledtest bays 3eaa)..." style="flex:1;"
+                   onkeydown="if(event.key==='Enter') runVxCmd()" />
+            <button class="primary" onclick="runVxCmd()">Run Command</button>
+          </div>
+          <div id="console-out" class="terminal">OpenDrobo VxWorks LAN Console (CmdID 51) ready. Connect to a v1/v2 Drobo 5N or Demo Mode and run a command.</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div class="notice">
+    OpenDroboProject (GNU GPL-3.0) — Provided AS-IS with NO WARRANTY or liability. Run strictly on a trusted private home/lab LAN.
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const BAY_CYCLE = ["off", "green", "amber", "red"];
+    let panelState = { bays: ["off","off","off","off","off"], blue_mask: 0, power: "green", activity: false, brightness: 25, label: "Idle" };
+    let pollTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = "none"; }, 3200);
+    }
+
+    function currentHost() {
+      return document.getElementById("host-input").value.trim() || "demo";
+    }
+
+    function switchTab(id, btn) {
+      document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+      document.getElementById("pane-" + id).classList.add("active");
+      btn.classList.add("active");
+    }
+
+    function initBlueBar() {
+      const bar = document.getElementById("blue-bar");
+      bar.innerHTML = "";
+      for (let i = 0; i < 10; i++) {
+        const d = document.createElement("div");
+        d.className = "blue-led";
+        d.dataset.idx = i;
+        d.title = `Blue LED ${i + 1}/10 — click to toggle`;
+        d.onclick = () => { panelState.blue_mask ^= (1 << i); renderPanel(); };
+        bar.appendChild(d);
+      }
+    }
+
+    function renderPanel() {
+      document.querySelectorAll(".bay-led").forEach(el => {
+        const idx = Number(el.dataset.bay);
+        el.className = "bay-led " + (panelState.bays[idx] || "off");
+      });
+      document.querySelectorAll(".blue-led").forEach(el => {
+        const idx = Number(el.dataset.idx);
+        el.className = "blue-led" + (((panelState.blue_mask >> idx) & 1) ? " on" : "");
+      });
+      document.getElementById("pwr-led").className = "pwr-led " + (panelState.power || "off");
+      document.getElementById("act-led").className = "act-led" + (panelState.activity ? " on" : "");
+      document.getElementById("panel-label").textContent = panelState.label || "Idle";
+    }
+
+    function cycleBay(i) {
+      const cur = panelState.bays[i] || "off";
+      panelState.bays[i] = BAY_CYCLE[(BAY_CYCLE.indexOf(cur) + 1) % BAY_CYCLE.length];
+      panelState.label = "Unsaved Paint";
+      renderPanel();
+    }
+    function cyclePower() {
+      panelState.power = BAY_CYCLE[(BAY_CYCLE.indexOf(panelState.power) + 1) % BAY_CYCLE.length];
+      panelState.label = "Unsaved Paint";
+      renderPanel();
+    }
+    function toggleActivity() {
+      panelState.activity = !panelState.activity;
+      panelState.label = "Unsaved Paint";
+      renderPanel();
+    }
+
+    function fmtGB(bytes) {
+      if (!bytes) return "—";
+      return bytes >= 1e12 ? (bytes / 1e12).toFixed(2) + " TB" : (bytes / 1e9).toFixed(1) + " GB";
+    }
+
+    function setPill(id, text, cls) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = "pill " + (cls || "");
+    }
+
+    async function apiPost(url, body) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || ("HTTP " + res.status));
+      return json;
+    }
+
+    async function connectDrobo(overrideHost) {
+      if (overrideHost) document.getElementById("host-input").value = overrideHost;
+      const host = currentHost();
+      setPill("badge-conn", "Connecting...", "warn");
+      try {
+        const s = await apiPost("/api/status", { host });
+        setPill("badge-conn", s.demo ? "Demo Mode" : ("Connected: " + host), "ok");
+        const c = s.capabilities || {};
+        setPill("badge-c51", c.cmd51 ? "CmdID 51: UNLOCKED" : "CmdID 51: Stock", c.cmd51 ? "ok" : "warn");
+        setPill("badge-v2", c.v2_bays ? (c.v2_activity ? "v2: ALL 17 LEDs" : "v2: 5-Bay LEDs") : "v2 LEDs: Off", c.v2_bays ? "ok" : "");
+        setPill("badge-ssh", c.ssh_open ? "SSH 22: OPEN" : "SSH 22: Closed", c.ssh_open ? "ok" : "");
+
+        document.getElementById("s-model").textContent = `${s.model} (${s.name})`;
+        document.getElementById("s-serial").textContent = s.serial || "—";
+        document.getElementById("s-fw").textContent = s.firmware || "—";
+        document.getElementById("s-health").textContent = s.health || "—";
+        document.getElementById("s-uptime").textContent = s.uptime || "—";
+        const net = s.network || {};
+        document.getElementById("s-net").textContent = `${net["IP Address"] || host} ${net["Port Speed"] ? "(" + net["Port Speed"] + ")" : ""}`;
+
+        document.getElementById("s-cap-text").textContent = s.cap_total
+          ? `${fmtGB(s.cap_used)} used / ${fmtGB(s.cap_total)} (${s.cap_pct}%) — ${fmtGB(s.cap_free)} free`
+          : "No disk pack mounted (diskless)";
+        document.getElementById("s-cap-fill").style.width = Math.min(100, s.cap_pct || 0) + "%";
+
+        // Battery & Temps
+        const b = s.battery || {};
+        document.getElementById("v-ac").textContent = b.ac_mv ? (b.ac_mv / 1000).toFixed(2) + " V" : "—";
+        const battEl = document.getElementById("v-batt");
+        if (b.battery_mv !== undefined) {
+          battEl.textContent = `${b.battery_mv} mV (${b.battery_status})`;
+          battEl.style.color = b.battery_mv < 500 ? "#f87171" : "#86efac";
+        } else {
+          battEl.textContent = "—";
+          battEl.style.color = "";
+        }
+        const t = s.temps || {};
+        document.getElementById("v-cpu").textContent = t.cpu_c !== undefined ? `${t.cpu_c} °C` : (s.temperature_c ? `${s.temperature_c} °C` : "—");
+        document.getElementById("v-pmu").textContent = t.pmu_c !== undefined ? `${t.pmu_c} °C / Fan ${t.fan_speed ?? "?"}` : "—";
+
+        // Slots Table
+        const tb = document.getElementById("slots-tbody");
+        if (!s.slots || !s.slots.length) {
+          tb.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No drives inserted (diskless mode).</td></tr>';
+        } else {
+          tb.innerHTML = s.slots.map(sl => {
+            const pmuT = (t.slots_c && t.slots_c[sl.slot] !== undefined) ? (t.slots_c[sl.slot] + " °C") : (sl.temp_c ? sl.temp_c + " °C" : "—");
+            return `<tr>
+              <td><strong>Bay ${Number(sl.slot) + 1}</strong></td>
+              <td>${sl.health}</td>
+              <td>${sl.make || "(empty)"}</td>
+              <td>${fmtGB(sl.capacity)}</td>
+              <td>${pmuT}</td>
+              <td>${sl.errors || "0"}</td>
+            </tr>`;
+          }).join("");
+        }
+
+        if (s.panel) { panelState = s.panel; renderPanel(); }
+        showToast(s.demo ? "Loaded offline Demo Mode!" : `Connected to ${s.model} @ ${host}`);
+      } catch (err) {
+        setPill("badge-conn", "Error", "err");
+        showToast("Connection failed: " + err.message);
+      }
+    }
+
+    async function startShow(preset) {
+      const speed = Number(document.getElementById("speed-slider").value);
+      try {
+        await apiPost("/api/show/start", { host: currentHost(), preset, speed, cycles: 0 });
+        showToast(`Started '${preset}' show at ${speed.toFixed(2)}x!`);
+        startPollingShow();
+      } catch (err) {
+        showToast("Failed to start show: " + err.message);
+      }
+    }
+
+    async function stopShow() {
+      stopPollingShow();
+      try {
+        await apiPost("/api/show/stop", { host: currentHost() });
+        showToast("Stopped light show & restored normal Drobo LEDs.");
+      } catch (err) {
+        showToast("Stop error: " + err.message);
+      }
+    }
+
+    async function applyPaintedLeds() {
+      stopPollingShow();
+      const bright = Math.round((Number(document.getElementById("bright-slider").value) / 64) * 31);
+      try {
+        await apiPost("/api/leds/set", {
+          host: currentHost(),
+          bays: panelState.bays,
+          blue_mask: panelState.blue_mask,
+          power: panelState.power,
+          activity: panelState.activity,
+          brightness: bright,
+        });
+        panelState.label = "Custom Static Applied";
+        renderPanel();
+        showToast("Applied custom painted LEDs!");
+      } catch (err) {
+        showToast("Apply error: " + err.message);
+      }
+    }
+
+    async function restoreStockLeds() {
+      await stopShow();
+      await connectDrobo();
+    }
+
+    async function quickAction(action, value) {
+      try {
+        const res = await apiPost("/api/action", { host: currentHost(), action, value });
+        showToast(res.message || "Done");
+      } catch (err) {
+        showToast("Action failed: " + err.message);
+      }
+    }
+
+    async function runVxCmd(presetCmd) {
+      const inp = document.getElementById("vxcmd-input");
+      const cmd = presetCmd || inp.value.trim();
+      if (!cmd) return;
+      if (presetCmd) inp.value = presetCmd;
+      const out = document.getElementById("console-out");
+      out.textContent = `> ${cmd}\nRunning...`;
+      try {
+        const res = await apiPost("/api/vxcmd", { host: currentHost(), command: cmd });
+        out.textContent = `> ${cmd}\n${res.output}`;
+      } catch (err) {
+        out.textContent = `> ${cmd}\nERROR: ${err.message}`;
+      }
+    }
+
+    function startPollingShow() {
+      stopPollingShow();
+      pollTimer = setInterval(async () => {
+        try {
+          const r = await fetch("/api/info");
+          const j = await r.json();
+          if (j.show && j.show.panel) {
+            panelState = j.show.panel;
+            renderPanel();
+          }
+          if (j.show && !j.show.active) stopPollingShow();
+        } catch (_) {}
+      }, 180);
+    }
+
+    function stopPollingShow() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    }
+
+    async function boot() {
+      initBlueBar();
+      renderPanel();
+      try {
+        const r = await fetch("/api/info");
+        const j = await r.json();
+        const sel = document.getElementById("preset-select");
+        (j.presets || []).forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = `${p.id} — ${p.description.slice(0, 60)}`;
+          sel.appendChild(opt);
+        });
+      } catch (_) {}
+    }
+    boot();
+  </script>
+</body>
+</html>

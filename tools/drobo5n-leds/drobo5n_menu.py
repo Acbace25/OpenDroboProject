@@ -256,14 +256,15 @@ def _menu_diagnostics(host: str, status: dict[str, object]) -> None:
         print("\n  Diagnostics over LAN require Custom Firmware v1 or v2 (CmdID 51).")
         return
     diag_items = [
-        ("showPMUState", "MSP430 PMU state, voltages & power status"),
-        ("showBattState", "Internal battery voltage, health & charge state"),
-        ("showPMUTemps", "Board, CPU & drive temperature sensors"),
+        ("showBattState", "AC rail & internal backup battery voltage (mV)"),
+        ("showPMUTemps", "Board, CPU, PMU & per-bay drive temperatures + fan speed"),
+        ("batVoltHistory", "Historical internal battery voltage log"),
+        ("cpuTempHistory", "Historical CPU core temperature log"),
         ("listSlots", "Physical drive bay slot status"),
         ("SmartStatus", "S.M.A.R.T. health summary across inserted drives"),
         ("ledman", "Current LEDMan state & slot color registers"),
         ("version", "Firmware & BeyondRAID build versions"),
-        ("help", "List all 276 built-in VxWorks commands"),
+        ("help", "List all 276 built-in VxWorks commands (note: showPMUState prints to UART0 serial only)"),
     ]
     while True:
         print("\nHardware Diagnostics (CPU 0 VxWorks over LAN TCP 5001):")

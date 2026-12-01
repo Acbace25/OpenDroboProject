@@ -1,0 +1,572 @@
+package org.opendrobo.dashboard
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    background = Color(0xFF0B0E14),
+                    surface = Color(0xFF141923),
+                    primary = Color(0xFF3B82F6),
+                )
+            ) {
+                OpenDroboApp()
+            }
+        }
+    }
+}
+
+private fun LedColor.toComposeColor(): Color = when (this) {
+    LedColor.GREEN -> Color(0xFF22C55E)
+    LedColor.AMBER -> Color(0xFFF59E0B)
+    LedColor.RED -> Color(0xFFEF4444)
+    LedColor.OFF -> Color(0xFF232833)
+}
+
+@Composable
+fun OpenDroboApp() {
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableIntStateOf(0) }
+    var host by remember { mutableStateOf("192.168.0.112") }
+    var status by remember { mutableStateOf(DroboSession.demoStatus()) }
+    var panel by remember { mutableStateOf(status.panel) }
+    var bannerMsg by remember { mutableStateOf("Demo Mode loaded — enter your Drobo 5N IP and tap Connect!") }
+    var speed by remember { mutableFloatStateOf(1.0f) }
+    var brightness by remember { mutableFloatStateOf(26f) }
+    var showJob by remember { mutableStateOf<Job?>(null) }
+    var consoleInput by remember { mutableStateOf("showBattState") }
+    var consoleOut by remember { mutableStateOf("OpenDrobo VxWorks LAN Console (CmdID 51) ready.") }
+
+    fun stopShow(restore: Boolean = true) {
+        showJob?.cancel()
+        showJob = null
+        if (restore && !status.isDemo && status.cmd51Unlocked) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    DroboSession(status.host).use { s ->
+                        s.connect()
+                        s.restoreStockLeds(status.v2BaysUnlocked)
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { showJob?.cancel() }
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = Color(0xFF141923)) {
+                listOf("Status", "17-LED Studio", "VxWorks").forEachIndexed { idx, label ->
+                    NavigationBarItem(
+                        selected = tab == idx,
+                        onClick = { tab = idx },
+                        icon = { Text(listOf("●", "✦", ">_")[idx], fontSize = 16.sp) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+    ) { pad ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0B0E14))
+                .padding(pad)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Header & Connect Row
+            Text("OpenDrobo Dashboard", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("Drobo 5N IP") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    stopShow(restore = false)
+                    bannerMsg = "Connecting to $host..."
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) { runCatching { DroboSession.fetchStatus(host) } }
+                        res.onSuccess { st ->
+                            status = st
+                            panel = st.panel
+                            bannerMsg = if (st.isDemo) "Demo Mode active" else "Connected to ${st.model} (${st.serial})"
+                        }.onFailure { err ->
+                            bannerMsg = "Error: ${err.message}"
+                        }
+                    }
+                }) { Text("Connect") }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    stopShow(restore = false)
+                    host = "demo"
+                    status = DroboSession.demoStatus()
+                    panel = status.panel
+                    bannerMsg = "Demo Mode loaded"
+                }) { Text("Demo") }
+                OutlinedButton(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        if (!status.isDemo) {
+                            runCatching {
+                                DroboSession(status.host).use { s ->
+                                    s.connect()
+                                    s.sendTmCmd(26, "<Params><IdentifyInterval>10</IdentifyInterval></Params>")
+                                }
+                            }
+                        }
+                    }
+                    bannerMsg = "Blinking Identify LEDs (10s)..."
+                }) { Text("Blink") }
+                OutlinedButton(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        if (!status.isDemo) {
+                            runCatching {
+                                DroboSession(status.host).use { s ->
+                                    s.connect()
+                                    s.sendTmCmd(76)
+                                }
+                            }
+                        }
+                    }
+                    bannerMsg = "Toggled Night Mode"
+                }) { Text("Night") }
+            }
+
+            Text(bannerMsg, color = Color(0xFF93C5FD), fontSize = 13.sp)
+
+            // Interactive Drobo 5N Front-Panel Visual
+            FrontPanelCard(
+                frame = panel,
+                onCycleBay = { idx ->
+                    val next = panel.bays.toMutableList()
+                    next[idx] = next[idx].next()
+                    panel = panel.copy(bays = next, label = "Custom Paint")
+                },
+                onToggleBlue = { idx ->
+                    panel = panel.copy(blueMask = panel.blueMask xor (1 shl idx), label = "Custom Paint")
+                },
+                onCyclePower = {
+                    panel = panel.copy(power = panel.power.next(), label = "Custom Paint")
+                },
+                onToggleActivity = {
+                    panel = panel.copy(activity = !panel.activity, label = "Custom Paint")
+                },
+            )
+
+            when (tab) {
+                0 -> StatusSection(status)
+                1 -> StudioSection(
+                    speed = speed,
+                    onSpeedChange = { speed = it },
+                    brightness = brightness,
+                    onBrightnessChange = { brightness = it },
+                    isRunning = showJob != null,
+                    onStartPreset = { preset ->
+                        stopShow(restore = false)
+                        val frames = LedShows.framesFor(preset)
+                        val spd = speed.toDouble().coerceIn(0.25, 5.0)
+                        val allowFast = spd > 2.0
+                        val minMs = if (allowFast) 20L else 80L
+                        val baseMs = maxOf(minMs, (160.0 / spd).toLong())
+                        bannerMsg = "Running '$preset' at ${"%.2f".format(spd)}x..."
+                        showJob = scope.launch(Dispatchers.IO) {
+                            var session: DroboSession? = null
+                            try {
+                                if (!status.isDemo) {
+                                    session = DroboSession(status.host).also { it.connect() }
+                                }
+                                var lastBay: Int? = null
+                                var lastBlue: Int? = null
+                                var lastPwr: LedColor? = null
+                                var lastLvl: Int? = null
+                                while (isActive) {
+                                    for (fr in frames) {
+                                        if (!isActive) break
+                                        val t0 = System.currentTimeMillis()
+                                        withContext(Dispatchers.Main) { panel = fr }
+                                        if (session != null) {
+                                            if (status.v2BaysUnlocked) {
+                                                val bm = DroboSession.encodeBayMask(fr.bays, fr.activity)
+                                                if (bm != lastBay) {
+                                                    session.sendEsaCommand("ledtest bays ${bm.toString(16)}")
+                                                    lastBay = bm
+                                                }
+                                            }
+                                            if (fr.blueMask != lastBlue) {
+                                                session.sendEsaCommand("ledseq capacity default ${fr.blueMask.toString(16)}")
+                                                lastBlue = fr.blueMask
+                                            }
+                                            if (fr.power != lastPwr) {
+                                                session.sendEsaCommand("ledtest power ${fr.power.cliName}")
+                                                lastPwr = fr.power
+                                            }
+                                            val lvl = DroboSession.pmuToEsaLevel(fr.brightness)
+                                            if (lvl != lastLvl) {
+                                                session.sendEsaCommand("ledLevel $lvl")
+                                                lastLvl = lvl
+                                            }
+                                        }
+                                        val waitMs = maxOf(minMs, (baseMs * fr.delayScale).toLong()) - (System.currentTimeMillis() - t0)
+                                        if (waitMs > 0) delay(waitMs)
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) { bannerMsg = "Show stopped: ${e.message}" }
+                            } finally {
+                                session?.let { s ->
+                                    runCatching { s.restoreStockLeds(status.v2BaysUnlocked) }
+                                    s.close()
+                                }
+                            }
+                        }
+                    },
+                    onApplyPaint = {
+                        stopShow(restore = false)
+                        val cur = panel
+                        val br = brightness.toInt()
+                        scope.launch(Dispatchers.IO) {
+                            if (!status.isDemo) {
+                                runCatching {
+                                    DroboSession(status.host).use { s ->
+                                        s.connect()
+                                        if (status.v2BaysUnlocked) {
+                                            val bm = DroboSession.encodeBayMask(cur.bays, cur.activity)
+                                            s.sendEsaCommand("ledtest bays ${bm.toString(16)}")
+                                        }
+                                        s.sendEsaCommand("ledseq capacity default ${cur.blueMask.toString(16)}")
+                                        s.sendEsaCommand("ledtest power ${cur.power.cliName}")
+                                        s.sendEsaCommand("ledLevel ${DroboSession.pmuToEsaLevel(br)}")
+                                    }
+                                }
+                            }
+                        }
+                        bannerMsg = "Applied custom painted LEDs!"
+                    },
+                    onStopRestore = {
+                        stopShow(restore = true)
+                        bannerMsg = "Stopped show & restored stock LEDs."
+                    },
+                )
+                2 -> ConsoleSection(
+                    input = consoleInput,
+                    onInputChange = { consoleInput = it },
+                    output = consoleOut,
+                    onRun = { cmd ->
+                        consoleInput = cmd
+                        consoleOut = "> $cmd\nRunning..."
+                        scope.launch {
+                            val reply = withContext(Dispatchers.IO) {
+                                if (status.isDemo) {
+                                    "[Demo] Simulated reply for `$cmd` — connect to a live v1/v2 Drobo 5N!"
+                                } else {
+                                    runCatching {
+                                        DroboSession(status.host).use { s ->
+                                            s.connect()
+                                            s.sendEsaCommand(cmd)
+                                        }
+                                    }.getOrElse { "ERROR: ${it.message}" }
+                                }
+                            }
+                            consoleOut = "> $cmd\n$reply"
+                        }
+                    },
+                )
+            }
+
+            Text(
+                "OpenDroboProject (GPL-3.0) — Provided AS-IS with NO WARRANTY or liability. Trusted private LAN only.",
+                color = Color(0xFF64748B),
+                fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FrontPanelCard(
+    frame: LedFrame,
+    onCycleBay: (Int) -> Unit,
+    onToggleBlue: (Int) -> Unit,
+    onCyclePower: () -> Unit,
+    onToggleActivity: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "drobo  •  ${frame.label.ifEmpty { "Tap LEDs to Paint" }}",
+                color = Color(0xFFCBD5E1),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0A0D12))
+                    .border(1.dp, Color(0xFF273144), RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 5 Vertical Drive Bays on right
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (i in 0..4) {
+                            Box(
+                                modifier = Modifier
+                                    .width(12.dp)
+                                    .height(22.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(frame.bays.getOrElse(i) { LedColor.OFF }.toComposeColor())
+                                    .clickable { onCycleBay(i) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    // Bottom strip: Power + 10 Blue LEDs + Activity (⇌)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(frame.power.toComposeColor())
+                                .clickable { onCyclePower() },
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (i in 0..9) {
+                                val lit = ((frame.blueMask shr i) and 1) == 1
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (lit) Color(0xFF38BDF8) else Color(0xFF1E293B))
+                                        .clickable { onToggleBlue(i) },
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(if (frame.activity) Color(0xFFA3E635) else Color(0xFF1E293B))
+                                .clickable { onToggleActivity() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusSection(status: DroboStatus) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("System Vitals", fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Model: ${status.model} (${status.name})", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+            Text("Serial: ${status.serial.ifEmpty { "—" }}  |  FW: ${status.firmware}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+            Text("Uptime: ${status.uptime}", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+            val battColor = if ((status.batteryMv ?: 4000) < 500) Color(0xFFF87171) else Color(0xFF86EFAC)
+            Text(
+                "Power: AC ${status.acMv?.let { "${it}mV" } ?: "—"}  |  Battery ${status.batteryMv?.let { "${it}mV" } ?: "—"}",
+                color = battColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Temps: CPU ${status.cpuTempC ?: "—"}°C  |  PMU ${status.pmuTempC ?: "—"}°C  |  Fan ${status.fanSpeed ?: "—"}",
+                color = Color(0xFFCBD5E1),
+                fontSize = 13.sp,
+            )
+            Text(
+                "Capabilities: CmdID51=${status.cmd51Unlocked} | v2Bays=${status.v2BaysUnlocked} | Act=${status.v2ActivityUnlocked} | SSH=${status.sshOpen}",
+                color = Color(0xFF93C5FD),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("Drive Bays", fontWeight = FontWeight.Bold, color = Color.White)
+            if (status.slots.isEmpty()) {
+                Text("No drives inserted (diskless).", color = Color(0xFF94A3B8), fontSize = 13.sp)
+            } else {
+                status.slots.forEach { sl ->
+                    val gb = if (sl.capacityBytes > 0) "${"%.1f".format(sl.capacityBytes / 1e9)} GB" else "—"
+                    Text(
+                        "Bay ${sl.slot + 1}: ${sl.health}  ${sl.make.ifEmpty { "(empty)" }}  $gb",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioSection(
+    speed: Float,
+    onSpeedChange: (Float) -> Unit,
+    brightness: Float,
+    onBrightnessChange: (Float) -> Unit,
+    isRunning: Boolean,
+    onStartPreset: (String) -> Unit,
+    onApplyPaint: () -> Unit,
+    onStopRestore: () -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("17-LED Light Show Studio", fontWeight = FontWeight.Bold, color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onStartPreset("apeshit") },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B), contentColor = Color.Black),
+                ) { Text("APESHIT SHOW", fontWeight = FontWeight.ExtraBold) }
+                Button(
+                    onClick = onStopRestore,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B)),
+                ) { Text(if (isRunning) "Stop & Restore" else "Restore LEDs") }
+            }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LedShows.presetNames.filter { it != "apeshit" }.forEach { preset ->
+                    OutlinedButton(onClick = { onStartPreset(preset) }) { Text(preset) }
+                }
+            }
+            Text("Speed: ${"%.2f".format(speed)}x (up to 5.0x Turbo)", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+            Slider(value = speed, onValueChange = onSpeedChange, valueRange = 0.25f..5.0f)
+            Text("Brightness: ${brightness.toInt()}/31", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+            Slider(value = brightness, onValueChange = onBrightnessChange, valueRange = 1f..31f)
+            Button(onClick = onApplyPaint, modifier = Modifier.fillMaxWidth()) {
+                Text("Apply Painted Front-Panel LEDs")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleSection(
+    input: String,
+    onInputChange: (String) -> Unit,
+    output: String,
+    onRun: (String) -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("VxWorks Console (CmdID 51)", fontWeight = FontWeight.Bold, color = Color.White)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf("showBattState", "showPMUTemps", "batVoltHistory", "listSlots", "SmartStatus", "ledman", "version", "help")
+                    .forEach { cmd -> OutlinedButton(onClick = { onRun(cmd) }) { Text(cmd) } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    label = { Text("Command") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { onRun(input.trim()) }) { Text("Run") }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF070A0F))
+                    .border(1.dp, Color(0xFF273144), RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+            ) {
+                Text(output, color = Color(0xFFA7F3D0), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+    }
+}

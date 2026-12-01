@@ -210,6 +210,12 @@ python beyondraid/tests/generate_test_suite.py --help
 
 ---
 
-## 10. Reference LAN Telemetry Script (`dashboard/reference/tsak/drobo_vitals.py`)
+## 10. OpenDrobo Web Dashboard, Android App & Reference CLI (`dashboard/`)
 
-Community reference capture (`github.com/tsak`) implementing the unauthenticated UDP `5002` + TCP `5000` + TCP `5001` Drobo 5N telemetry handshake — see [`dashboard/reference/tsak/README.md`](../dashboard/reference/tsak/README.md) and [`docs/protocols/network-protocol.md`](../docs/protocols/network-protocol.md).
+- **Self-Hosted Web Dashboard (`dashboard/web/opendrobo_web.py`):** Zero-dependency local web UI for Windows, macOS, Linux & phone browsers ([`dashboard/web/README.md`](../dashboard/web/README.md)). Double-click `dashboard/web/launch_windows.bat` or run:
+  ```powershell
+  python dashboard/web/opendrobo_web.py           # Local PC browser (http://127.0.0.1:8085)
+  python dashboard/web/opendrobo_web.py --lan     # Also reachable from Android/iOS on your private Wi-Fi!
+  ```
+- **Standalone Native Android App (`dashboard/android/`):** Kotlin + Jetpack Compose Material 3 app talking directly over Wi-Fi UDP `5002` + TCP `5000`/`5001` ([`dashboard/android/README.md`](../dashboard/android/README.md)).
+- **Reference LAN Telemetry Script (`dashboard/reference/tsak/drobo_vitals.py`):** Community reference capture (`github.com/tsak`) implementing the unauthenticated UDP `5002` + TCP `5000` + TCP `5001` Drobo 5N telemetry handshake — see [`dashboard/reference/tsak/README.md`](../dashboard/reference/tsak/README.md) and [`docs/protocols/network-protocol.md`](../docs/protocols/network-protocol.md).

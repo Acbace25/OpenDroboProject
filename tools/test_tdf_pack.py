@@ -356,6 +356,52 @@ class TestTdfPack(unittest.TestCase):
                     ok, _ = tdf_pack.verify_tdf_bytes(p.read_bytes())
                     self.assertTrue(ok)
 
+    def test_web_dashboard_api_and_parsers(self) -> None:
+        """Verify OpenDrobo Web Dashboard (`dashboard/web/opendrobo_web.py`) parsers, static assets & REST API."""
+        web_dir = REPO_ROOT / "dashboard" / "web"
+        if str(web_dir) not in sys.path:
+            sys.path.insert(0, str(web_dir))
+        import opendrobo_web as w
+
+        html_body = (w.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn("OpenDrobo Dashboard", html_body)
+        self.assertIn("LAUNCH APESHIT SHOW", html_body)
+
+        batt = w.parse_batt_state("AC rail = 12145mV, battery = 12mV (NOTE: batt voltage inaccurate when charging)")
+        self.assertEqual(batt["ac_mv"], 12145)
+        self.assertEqual(batt["battery_mv"], 12)
+        self.assertEqual(batt["battery_status"], "DEAD / FLAT")
+
+        temps = w.parse_pmu_temps(
+            "PMU Maximum temp = 32C, Average temp = 30C, Fan speed = 1\n"
+            "Slot 0: 30 C, Slot 4: 32 C\nCPU Core Temp = 55 C, PMU Core Temp = 43C"
+        )
+        self.assertEqual(temps["cpu_c"], 55)
+        self.assertEqual(temps["pmu_c"], 43)
+        self.assertEqual(temps["slots_c"]["4"], 32)
+
+        code, st = w._handle_api_post("/api/status", {"host": "demo"})
+        self.assertEqual(code, 200)
+        self.assertTrue(st["ok"] and st["capabilities"]["v2_activity"])
+
+        code, vx = w._handle_api_post("/api/vxcmd", {"host": "demo", "command": "showBattState"})
+        self.assertEqual(code, 200)
+        self.assertIn("12145mV", vx["output"])
+
+        code, ls = w._handle_api_post(
+            "/api/leds/set",
+            {"host": "demo", "bays": ["red", "amber", "amber", "green", "green"], "blue_mask": 0x3FF, "power": "green", "activity": True, "brightness": 28},
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(ls["panel"]["activity"])
+
+        code, sh = w._handle_api_post("/api/show/start", {"host": "demo", "preset": "cylon", "speed": 4.0, "cycles": 1})
+        self.assertEqual(code, 200)
+        self.assertTrue(sh["active"])
+        code, sp = w._handle_api_post("/api/show/stop", {"host": "demo"})
+        self.assertEqual(code, 200)
+        self.assertFalse(sp["active"])
+
 
 if __name__ == "__main__":
     unittest.main()
