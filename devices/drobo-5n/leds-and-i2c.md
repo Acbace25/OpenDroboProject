@@ -180,7 +180,7 @@ Disassembling `/sbin/nasd` (which is also symlinked to `/bin/esa` and `/sbin/esa
 | **`ledseq`** | `ledSeqTestCommandHandler` (`0x00492698`) | `ledseq <power\|capacity\|1000\|sysfault\|powerwait\|bladefault\|expfault\|fanfault> [stop \| default <color\|hex> \| loop <N> <val0> <ms0> ...]` — up to 4 timed steps per call; **`capacity` accepts arbitrary 10-bit hex masks (`0`..`3ff`)** directly via `bspSetCapLED`, and **`1000`** drives `bspSetDim`! |
 | **`ledLevel`** | `LEDLevelCommandHandler` (`0x000a2140`) | `ledLevel <1-64>` — master MSP430 PWM LED brightness dimming |
 | **`toggleNightMode`** | `toggleNightModeCommandHandler` (`0x001db854`) | Toggles Night Mode for slot & capacity LEDs (also `CmdID 76` over TCP `5001`!) |
-| **`showLED`** | `showLEDCommandHandler` (`0x00492f54`) | Dumps all live `LEDMan` states |
+| **`ledman`** | `showLEDCommandHandler` (`0x00492f54`) | Dumps all live `LEDMan` states |
 
 See the dedicated subfolder & full wiki **[`tools/drobo5n-leds/README.md`](../../tools/drobo5n-leds/README.md)** for **`drobo5n_leds.py`** — defaults to the 6-act **`apeshit`** light show (14 presets, live terminal `--preview`, smooth non-epileptic cadence), supports **Mainline Debian 13** (`--mode i2c` driving all 5 bays + 10 blue LEDs + Power/Activity GPIOs + MSP430 PWM), **Stock Dual-OS 5N** (`--mode esa` / `--mode net` over SSH or LAN TCP `5001` + UDP `4999` `wake-ssh`), and builds the verified **8-byte Lab-Mode `.tdf`** patch:
 

@@ -322,7 +322,7 @@ Set these once in your shell so you don't have to retype `--host`, `--ssh`, or `
 | `ledtest power <off\|red\|green\|amber>` | Immediate static Power LED override (`ledTestCommandHandler` `0x00492d54`) |
 | `ledLevel <1..64>` | Sets master MSP430 PWM front-panel brightness (`LEDLevelCommandHandler` `0x000a2140`; stock default ≈ `50`) |
 | `toggleNightMode` | Toggles Night Mode on/off (`toggleNightModeCommandHandler` `0x001db854`) |
-| `showLED` | Dumps live `LEDMan` internal LED bitmasks (`showLEDCommandHandler` `0x00492f54`) |
+| `ledman` | Dumps live `LEDMan` internal LED bitmasks (`showLEDCommandHandler` `0x00492f54`) |
 | `showPMUState` | Prints MSP430 PMU state word, uptime, and AC/battery status |
 | `showBattState` | Prints Li-ion backup battery voltage, health, and charge state |
 | `showPMUTemps` | Prints Disk, CPU, and PMU thermal sensor readings |

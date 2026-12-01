@@ -1199,6 +1199,13 @@ def cmd_show(args: argparse.Namespace) -> int:
             raise ValueError("--host <DROBO_5N_IP> (or DROBO_HOST env var) is required for --mode net")
         batches = build_esa_chunk_commands(frames, delay)
         with DroboNetClient(args.host, esaid=args.esaid, dry_run=args.dry_run) as client:
+            if not args.dry_run:
+                info = client.device_info
+                print(
+                    f"Connected to {info.get('model', 'Drobo 5N')} ({client.esaid or args.host}, "
+                    f"FW {info.get('firmware', '?')}) — streaming '{args.preset}' show over LAN TCP 5001 "
+                    "(Ctrl+C to stop & restore)..."
+                )
             if args.preset == "restore":
                 for c in ("ledseq capacity stop", "ledseq power stop", "ledLevel 50"):
                     client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
@@ -1209,7 +1216,9 @@ def cmd_show(args: argparse.Namespace) -> int:
                     cycle_idx += 1
                     for cmds, dur in batches:
                         for c in cmds:
-                            client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+                            resp = client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+                            if resp and "not found" in resp.lower():
+                                print(f"WARNING from 5N on `{c}`: {resp[:200]}", file=sys.stderr)
                         if not args.dry_run:
                             time.sleep(dur)
             except KeyboardInterrupt:
@@ -1376,11 +1385,20 @@ def cmd_test_net(args: argparse.Namespace) -> int:
         sys_resp = client.send_tmcmd(61)
         if sys_resp:
             print(f"  CmdID 61 (GetSysInfo) OK ({len(sys_resp)} B reply)")
-        esa_resp = client.send_tmcmd(51, "<Params><ESACommand>showLED</ESACommand></Params>")
+        esa_resp = client.send_tmcmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
         if args.dry_run:
             return 0
-        if "showLEDCommandHandler" in esa_resp or "<Result>0</Result>" in esa_resp:
+        if (
+            "showLEDCommandHandler" in esa_resp
+            or "LEDMan" in esa_resp
+            or "<Result>0</Result>" in esa_resp
+        ):
             print("  CmdID 51 (eCmdRunESACommand): UNLOCKED! Ready to run light shows with `--mode net`!")
+            m = re.search(r"<ResultDetails>(.*?)</ResultDetails>", esa_resp, re.DOTALL)
+            if m:
+                preview = m.group(1).strip().splitlines()[:6]
+                for ln in preview:
+                    print(f"    {ln}")
         else:
             print("  CmdID 51 (eCmdRunESACommand): Blocked by stock RunEsaCommand gate (or returned error).")
             print("  -> Flash your 1-byte patched `.tdf` (`build-tdf`) via Drobo Dashboard to unlock LAN light shows!")
