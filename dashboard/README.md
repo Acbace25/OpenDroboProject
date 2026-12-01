@@ -6,6 +6,9 @@ Open-source cross-platform companion & replacement for the discontinued Drobo Da
 > **100% Compatible with Official Drobo Dashboard:** Both the OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (`v1`/`v2`/`v3`) run cleanly **side-by-side** with the official Drobo Dashboard app without replacing, breaking, or interfering with it!
 
 <img width="1901" height="936" alt="image" src="https://github.com/user-attachments/assets/fdb36c84-aca6-4925-af02-ce3d904e61ef" />
+<img width="1882" height="945" alt="image" src="https://github.com/user-attachments/assets/0fbb7b10-e7d6-4685-83d5-791b332d5507" />
+<img width="1894" height="916" alt="image" src="https://github.com/user-attachments/assets/7a2ed5f0-2851-4942-b470-214657bdf166" />
+
 
 
 
