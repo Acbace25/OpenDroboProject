@@ -2,7 +2,7 @@
 
 **World-first open-source BeyondRAID reverse-engineering, hardware-free data recovery, and Drobo preservation project** — licensed under **GNU GPL-3.0**.
 
-> **Current Release (`v1.2` — Drobo 5N, Drobo 5D, 17-Model Matrix, MSP430 Death Analysis & LED Light-Show Suite):** Full 1–5 bay Drobo 5N (`ext4`) **AND** live mixed-size Drobo 5D (`500 GB + 1 TB + 2 TB`, `64 TiB` `NTFS` + `TI0Z-MA`) hardware-free recovery (CLI + built-in Desktop GUI), complete 17-model hardware/firmware matrix (`imageKey = 0x18812005`), MSP430 PMU battery-death proof, 104-`<CmdID>` Dashboard & 52-DroboApp catalog, dedicated [`tools/drobo5n-leds/`](tools/drobo5n-leds/README.md) light-show & Lab-Mode `.tdf` controller, and unified [`tools/CLI-REFERENCE.md`](tools/CLI-REFERENCE.md) wiki ([`CHANGELOG.md`](CHANGELOG.md)).
+> **Current Release (`v1.4` — Live Custom 5N FW `v1`/`v2`/`v3 Hardened`, OpenDrobo Web & Android Dashboards, Mixed-Size 5D DDR `Mirrored3` + `DRStripe4` & `LBA 8` mSATA Cache):** Full **Drobo 5N** (1–5 bays, `ext4`) **AND** mixed-size **Drobo 5D** (`500 GB + 500 GB + 1 TB + 2 TB` + `250 GB` mSATA `LBA 8` `DIS`, `64 TiB` `NTFS` + `TI0Z-MA`, SDR & DDR) hardware-free recovery (**75/75 live runs 100% SHA-256**), **live-confirmed Drobo 5N custom firmware `v1`/`v2`/`v3 Hardened`** (60s standalone Boot Speed-5 Cylon, zero phone-home hardening, UPS auto-shutdown, all 17 LEDs & Dropbear SSH — `4.3.0`/`4.3.1` permanently blocked!), self-hosted **5N (LAN) + 5D (USB 3.0/TB DAS)** Web Dashboard & native Android app, and new [`devices/testing-tracker.md`](devices/testing-tracker.md) & [`ROADMAP-COMPLETED.md`](ROADMAP-COMPLETED.md) ([`CHANGELOG.md`](CHANGELOG.md)).
 
 > [!WARNING]
 > **USE STRICTLY AT YOUR OWN RISK — NO WARRANTY / NO LIABILITY:**
