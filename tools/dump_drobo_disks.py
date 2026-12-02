@@ -165,8 +165,7 @@ def probe_physical_disks(max_index: int = 24) -> list[PhysicalDiskInfo]:
         drobo_name = ""
         try:
             with open(dev, "rb", buffering=0) as fh:
-                s0 = fh.read(SECTOR_BYTES)
-            dis = DisHeader.parse(s0)
+                dis, _dis_lba = DisHeader.parse_from_stream(fh)
             is_br = True
             pack_uuid = dis.pack_uuid.hex()
             unit_id = dis.pack_id

@@ -1,0 +1,104 @@
+# Current & Upcoming Devices — Hardware Testing & Dump Verification Tracker
+
+Living tracker for **`Acbace25/OpenDroboProject`** showing **every hardware device we own or target**, **every disk-pack dump we have captured**, **what each dump confirmed AND why it mattered**, and **what dumps, teardowns, and milestones are queued next**.
+
+- **Active Forward Roadmap:** [`ROADMAP.md`](../ROADMAP.md) · **Completed Archive:** [`ROADMAP-COMPLETED.md`](../ROADMAP-COMPLETED.md)
+- **Technical Compatibility Matrix:** [`docs/beyondraid/compatibility-matrix.md`](../docs/beyondraid/compatibility-matrix.md)
+
+---
+
+## High-Level Device Status Summary
+
+| Device Model | Role / Interface | Firmware | Live Recovery Runs Verified | Hardware / Custom FW Status | Next Milestone |
+|---|---|---|---|---|---|
+| **[Drobo 5N](#1-drobo-5n-shockwave--5-bay-nas)** | 5-bay GbE NAS (`ext4`, layout `2/18`) | `4.2.1` | ✅ **47+ runs** across **1–5 bays** (SDR & DDR, 1- & 2-disk failures) — **100% SHA-256** | ✅ DOM dumped, LEDs/PMU/I²C mapped, **Custom FW `v1`, `v2`, & `v3 Hardened` confirmed working on our 5N** | Teardown guide & high-res PCB photos (`photos/`) + Debian 13 daemons |
+| **[Drobo 5D](#2-drobo-5d-bumblebee--5-bay-das)** | 5-bay USB 3.0 / TB DAS (`NTFS`, layout `0/34`) | `4.2.3` | ✅ **22 runs** across **3–4 mixed-size bays + mSATA** (SDR & DDR `Mirrored3` + `DRStripe4`) — **100% SHA-256** | ✅ Web Dashboard SCSI (`0x3A`) live-verified, all 6 `.tdf`s archived; **DOM NOT dumped yet** | Optional 5-HDD / dirty-cache dump → **Full teardown, PCB photos & DOM backup** → Safe 5D custom `.tdf` |
+| **[DroboPro](#3-drobopro-drpr1-a--8-bay-iscsidas-queued-next)** | 8-bay iSCSI / FW800 / USB 2.0 (layout `1/xx`, `0/24`) | `1.2.3` | ⏳ **Queued** *(owned by Acbace25)* | `TDIH` `imageKey = 0x18812005` verified (`MV78200` dual-OS) | Unpack `1.2.3` + live 6–8 bay stripe dumps (`HStripe7/9`, `DRStripe6/8`, `PQStripe`) |
+| **[Other 14 Models](#4-community--upcoming-models-remaining-14-of-17)** | `5N2`, `5D3`, `5C`, `8D`, `B810n/i`, `Mini`, `FS`, `B800*`, `S`, `Gen2/3`, `B1200i` | Various | ⬜ **Community dumps welcome** | `17/17` `imageKey = 0x18812005` + `8/8` ARM32 `understandLayout()` decoded | Community metadata & disk-pack validation |
+
+---
+
+## 1. Drobo 5N ("Shockwave") — 5-Bay NAS
+
+- **Hardware Owned:** Primary unit (`DRB134201A01182`, `FW 4.2.1-8.123.114095`), Marvell Armada XP `MV78460`, Dual-OS (VxWorks 6.8 + Linux 3.2.96), TI MSP430 PMU, removable Apacer eUSB DOM, underside mSATA cache slot.
+- **Device Hub:** [`devices/drobo-5n/README.md`](drobo-5n/README.md)
+
+### Completed Disk-Pack Dumps & Why Each One Mattered
+
+| # | Dump Configuration | Zones / Structures Exercised | What It Confirmed (Result) | **Why We Ran This Test** |
+|---:|---|---|---|---|
+| **1** | **3 × 500 GB HDDs + 250 GB mSATA** (SDR, `ext4`) | `DIS v19`, `RMMD v8`, `ZoneTabl`, `Z0IT`, `CATLooku`, `Mirrored`, `HStripe3` | `27/27` files (`1.25 GiB`), **100% SHA-256** healthy + dropping each HDD (`4/4` runs, `181–323 MiB/s`) | Proved our clean-room core BeyondRAID metadata parser, 7-byte `CATEntry` lookup, horizontal XOR (`HStripe3`), and native `ext4` reader against known-truth files. |
+| **2** | **3 × 500 GB HDDs — Blind Media Pack** (SDR, `ext4`) | Live pack growth (`ZIS seq 152→274`, `zones 134→182`), unknown `.mp4`/`.mp3`/`.png` files | `11/11` blind files (`2.63 GiB`), **100% SHA-256** healthy + every 1-disk drop (`4/4` runs, `155–226 MiB/s`) | Proved zero overfitting: recovered real unknown large binary media files across grown zones without seeing the originals first. |
+| **3** | **3 × 500 GB HDDs — DDR Conversion** (DDR, `ext4`) | `191/191` active zones `Mirrored3` (`ZIS seq=1025`) | `38/38` files (`3.88 GiB`), **100% SHA-256** healthy + **ONLY 1 surviving disk** (`4/4` runs, `142–199 MiB/s`) | Proved 3-way mirroring (`Mirrored3`) survives simultaneous 2-disk failure on a 3-bay DDR pack. |
+| **4** | **1-HDD + 2-HDD Unlabeled Mystery Pack** (SDR, `ext4`) | `129 × SelfMirrored` (1-bay critical) + `134 × Mirrored` (2-bay), mixed in one folder | Auto-separated via `Pack UUID`; `38/38` files **100% SHA-256** healthy + either single survivor (`3/3` runs, `179–262 MiB/s`) | Proved `scan` safely separates packs even from the same Drobo unit after a reset (`Pack UUID` vs `Unit ID`), and proved live `SelfMirrored` (`RedundancyType=1`) & `Mirrored` (`2`). |
+| **5** | **4 × 500 GB HDDs** (SDR, `ext4`) | `128 × MStripe4` (RAID-10) + `7 × HStripe4` (`3 data + P`), `ZIS seq=152` | `38/38` files (`3.88 GiB`), **100% SHA-256** across all `5/5` runs (`130–318 MiB/s`) | Proved BeyondRAID switches Zone 0/CAT metadata to 4-drive `MStripe4` (slot `+24` mirror stride) and user data to 4-column `HStripe4` XOR parity. |
+| **6** | **4 × 500 GB HDDs — DDR** (DDR, `ext4`) | `128 × Mirrored3` + `10 × DRStripe4` (`2 data + P + RDP Q`, `p=3`, `16 KiB`), `ZIS seq=712` | `38/38` files (`3.88 GiB`), **100% SHA-256** across **ALL `11/11` runs** (incl. all 6 double-disk drops, `119–340 MiB/s`) | Proved our disassembled Row-Diagonal Parity (`Q`) peeling solver works mathematically and bit-for-bit on real 4-drive double-disk failures. |
+| **7a** | **5 × 500 GB HDDs — Full 5-Bay DDR** (DDR, `ext4`) | `128 × Mirrored3` + `12 × DRStripe5` (`3 data + P + RDP Q`, `p=5`, **`12 KiB`**, leading zero-pad col 0), `ZIS seq=756` | `38/38` files (`3.88 GiB`), **100% SHA-256** across **ALL `16/16` runs** (incl. all 10 double-disk drops, `45–328 MiB/s`) | Critical test! Proved `DRStripe5`'s non-obvious **`12 KiB` stripe block size** and **leading zero-padded virtual column 0** (`pad=1`, `p=5`) under all 10 double-disk failure pairs! |
+| **7b** | **5 × 500 GB HDDs — DDR → SDR Downgrade** (`ext4`) | Mixed-zone pack: `11 × HStripe5` + `5 × DRStripe5` + `1 × MStripe4` + `127 × Mirrored3`, `ZIS seq=793` | `38/38` files (`3.88 GiB`), **100% SHA-256** across all `6/6` runs (`89–202 MiB/s`) | Proved BeyondRAID performs **lazy relayouts** (leaving old `DRStripe5`/`Mirrored3` zones mixed with new `HStripe5` zones) and our engine handles heterogeneous zones in one pack seamlessly! |
+
+### Completed Hardware & Custom Firmware Milestones (Drobo 5N)
+- ✅ **Internal eUSB DOM Dumped & Reverse-Engineered** (`bootCount`, `hibHdr`, `amitLog`, `eventLog`, A/B OS headers).
+- ✅ **All 17 LEDs, I²C Expanders, GPIOs & TI MSP430 PMU Fully Mapped** + Dead-Battery `Failsafe_v3` Brick Proof.
+- ✅ **Custom Firmware `v1`, `v2`, and `v3 Hardened` Confirmed Working on Our Physical Drobo 5N (`4.2.1`):**
+  - `v1` (1-byte `CmdID 51` LAN console unlock), `v2` (all 17 LEDs + Dropbear Admin SSH + `vxsh`), and **`v3 Hardened`** (60s standalone boot Speed-5 Cylon @ full brightness, zero phone-home hardening, UDP `4999` removal, built-in UPS shutdown, `[v3]` LAN tag) have all been **flashed via standard Drobo Dashboard and confirmed working live on our physical Drobo 5N unit** *(individual units/configurations may differ — always back up your DOM and data first; provided AS-IS)*.
+- ✅ **OpenDrobo Web Dashboard & Native Android App** verified live against Stock, `v1`, `v2`, and `v3` firmware!
+
+### Still Planned for Drobo 5N
+- [ ] **Teardown Guide & High-Resolution PCB Photography (`devices/drobo-5n/photos/`):** Step-by-step disassembly, internal battery replacement, eUSB DOM removal, `JP3`/`J3` UART header, and MSP430 Spy-Bi-Wire pad close-ups (matching the planned Drobo 5D teardown standard).
+- [ ] **Mainline Debian 13 Live Hardware Daemons:** Live validation of userspace LED daemon, `GPIO 40` power button → MSP430 `S\n` power-off hook, and `sata_mv` Port 1 mSATA SSD.
+
+---
+
+## 2. Drobo 5D ("Bumblebee") — 5-Bay DAS
+
+- **Hardware Owned:** Physical unit (`FW 4.2.3`), USB 3.0 (`PLX USB3380`) + dual Thunderbolt + underside mSATA cache slot, monolithic VxWorks 6.8 + ROMFS `runesa.vxe`, layout `0/34` (DAS).
+- **Device Hub:** [`devices/drobo-5d/README.md`](drobo-5d/README.md)
+
+### Completed Disk-Pack Dumps & Why Each One Mattered
+
+| # | Dump Configuration | Zones / Structures Exercised | What It Confirmed (Result) | **Why We Ran This Test** |
+|---:|---|---|---|---|
+| **1** | **3 Mixed-Size HDDs (`500 GB + 1 TB + 2 TB`)** (SDR, `NTFS`, no cache) | Layout `0/34` DAS, `64 TiB` `NTFS` (`16 KiB` clusters), **`TI0Z-MA` (`AM-ODS` v2 `+6s`/`+8s`)**, `126 × Mirrored` (`1 TB + 2 TB` only!) + `6 × HStripe3` (`ZIS seq=147`) | `38/38` files (`3.88 GiB`), **100% SHA-256** across all `4/4` runs (`69–289 MiB/s`, `0` errors) | **Huge milestone!** Uncovered Drobo's undocumented **`TI0Z-MA` (+8-sector / `4 KiB`) LBA shift** on DAS volumes, proved our brand-new zero-dependency `NTFS` reader (`64 TiB` thin LUN + Windows MSR auto-skip), and proved mixed-drive-size tier placement live! |
+| **2** | **3 Mixed-Size HDDs (`500 GB + 1 TB + 2 TB`) — In-Place DDR** (`NTFS`, no cache) | `135/135` active zones converted to **`Mirrored3`** (`ZIS seq=693`) across all 3 unequal drives | `38/38` files (`3.88 GiB`), **100% SHA-256** across **ALL `7/7` runs** — healthy + 3 single drops + **all 3 double-disk failures (ONLY 1 surviving drive!)** (`145–343 MiB/s`) | Proved in-place SDR → DDR conversion on a mixed-size DAS `NTFS` array converts every metadata & data zone to `Mirrored3` so even the lone `500 GB` drive alone recovers 100% of data! |
+| **3** | **4 Mixed-Size HDDs (`500 GB + 500 GB + 1 TB + 2 TB`) + `250 GB` mSATA Cache SSD** (DDR, `NTFS`) | `128 × Mirrored3` + **`7 × DRStripe4`** (`2 data + P + RDP Q`, `16 KiB` across `LD #[0,1,2,4]`), `ZIS seq=725`, **`LD #3` mSATA Cache SSD (`DIS` at 4K-aligned `LBA 8` / `0x1000`, `pad=64`)** | `38/38` files (`3.88 GiB`), **100% SHA-256** across **ALL `11/11` runs** — healthy + 4 single drops + **all 6 double-disk failures** (incl. dropping BOTH `1 TB + 2 TB`, leaving only the two `500 GB` drives!) at `123–257 MiB/s`, `0` warnings! | **Two major proofs in one dump:** (1) Proved mixed-size Tier-1 **`DRStripe4` (`P+Q` RDP)** + `TI0Z-MA` + `NTFS` survives every possible 2-drive failure! (2) **Discovered a real live quirk:** Drobo 5D writes its mSATA cache SSD `DIS` at **4K-aligned `LBA 8`** (leaving prior MBR/GPT at LBAs `0..2` untouched!), which let us immediately fix `pack.py`, `cli.py`, `gui.py`, and `dump_drobo_disks.py` so whole-folder recovery handles 5D mSATA SSDs seamlessly! |
+
+### What We Still Want From the Drobo 5D **BEFORE Stripping It Down**
+
+| Priority | Test / Capture | What It Gives Us & **Why Do It Before Teardown** |
+|---|---|---|
+| ⭐ **High (Fast & Easy)** | **Live `4.2.3` Diagnostic Export + Web Dashboard JSON Bundle** | Export one official encrypted `.zip` diagnostic bundle from Drobo Dashboard (`Tools → Get Diagnostics`) + one JSON export from OpenDrobo Web Dashboard while the 5D is powered up with drives + mSATA installed. Gives us real live 5D `4.2.3` `EventLog`, `PerfLog`, thermal/battery telemetry, and `Mode Page 0x3A` baselines! |
+| ⭐ **High (Unlocks Phase 2.5!)** | **Controlled Unclean Power-Cut Dump (Disposable Test Data Only!)** | Copy a fresh ~`500 MB`–`1 GB` batch of known-truth test files to the 5D (with the **mSATA SSD installed**!) and pull AC power (or wait 2 seconds mid-flush — **ONLY with disposable test data!**), then immediately dump the **mSATA cache SSD + 4 HDDs**. This is the **#1 cleanest way** to capture a real **dirty `BFC-rmrh` mSATA write-cache + `J1`/`J2` journal** so we can reverse-engineer and prove **Phase 2.5 Unclean Shutdown Recovery**! *(Note: Because the 5D has an internal backup battery, pulling AC normally triggers a graceful battery-backed flush to HDDs — to capture a true dirty cache or verify battery flush behavior, note whether the battery is healthy or temporarily disconnected/mid-write!)* |
+| 🟡 **Nice-to-Have** | **5-HDD Mixed-Size DDR (`DRStripe5` `12 KiB`) Dump** | If you have a 5th spare drive handy before teardown, popping it in would give us `DRStripe5` (`12 KiB`, zero-pad col 0) on `NTFS` + mixed sizes (we already proved `DRStripe5` `16/16` on the 5N `ext4`, so this is optional confirmation, not a blocker). |
+| 🟡 **Nice-to-Have** | **macOS `HFS+` or 2nd-LUN Sample (Optional)** | Only if you ever format a quick test LUN as `HFS+` (or `exFAT` / second LUN on Windows) — helpful test sample when we build native `HFS+` / `exFAT` readers in Phase 3, though synthetic tests work too. |
+
+### Drobo 5D **Teardown & Post-Teardown Plan** (Once You Strip It Down!)
+
+| Priority | Hardware Task | Why It Matters |
+|---|---|---|
+| 🔥 **#1 Critical** | **Image the Internal eUSB Flash DOM** | **Mandatory safety net!** Just like on the 5N, having a verified raw backup of the 5D's internal eUSB DOM unlocks **safe Drobo 5D Custom `.tdf` Firmware development** (we already verified the 34-byte `GPIO 26` Activity LED patch statically in `5D 4.2.3` `vxWorks`, and want to explore SCSI console/LED unlocks + a read-only universal recovery `.tdf`). |
+| 🔥 **#2 Critical** | **High-Resolution PCB & Silicon Photos (`devices/drobo-5d/photos/`)** | Documents the exact board revision, Armada XP, `PLX USB3380`, Intel Thunderbolt controller, SPI flash, SEEPROM, backplane `PCA9555`s, and **most importantly the exact laser markings on the PMU microcontroller IC** (confirming physically whether 5D uses the exact same TI MSP430 chip & Spy-Bi-Wire pinout as the 5N!). |
+| ⭐ **#3 High** | **UART0 Serial Header Identification & Boot Capture** | Confirms console pinout (`JP3`/`J3` equivalent) and gives a full live U-Boot + VxWorks boot log for recovery/unbricking guides. |
+
+---
+
+## 3. DroboPro ("DRPR1-A") — 8-Bay iSCSI/DAS (Queued Next)
+
+- **Hardware Owned:** Owned by **Acbace25** (`FW 1.2.3`, `MV78200` dual-OS `Linux 2.6.22.18` + VxWorks, `imageKey = 0x18812005` already verified!).
+- **Device Hub:** [`devices/drobo-pro/README.md`](drobo-pro/README.md)
+- **Planned Work & Dumps Needed (Why Each Matters):**
+  1. **Unpack `FW 1.2.3` (`LXKI` + `LXFS` + `VXIM`)** — compare `DIS` / layout `1/xx` (iSCSI) & `0/24` (DAS) and `ZoneTableEntry` structures against modern Armada XP (`5N`/`5D`).
+  2. **6- to 8-Bay SDR & DDR Disk Dumps (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, and/or `PQStripe*`)** — proves our recovery engine across **6–8 drive bays** (currently only unit-tested on `DRStripe6/8/10`) and lets us capture real **`PQStripe` Reed-Solomon `Q`** zones if the DroboPro uses them!
+  3. **Teardown / Flash Backup & Photos** — preserve PCB/PMU/UART documentation for 8-bay rackmount units.
+
+---
+
+## 4. Community & Upcoming Models (Remaining 14 of 17)
+
+We have already verified **`imageKey = 0x18812005` across all 17/17 Drobo models** ([`devices/all-models-hardware-matrix.md`](all-models-hardware-matrix.md)) and decoded all **8 modern ARM32 `understandLayout()` whitelists** ([`cross-chassis-and-migration.md`](../docs/beyondraid/cross-chassis-and-migration.md)). Community contributions of **small sanitized metadata dumps** (or test-pack `.img` runs) are especially welcome for:
+
+| Model Family | Target Models | What Community Dumps / Reports Help Prove |
+|---|---|---|
+| **Modern ARM32 NAS** | `5N2`, `B810n` | Confirm `2/19` & `2/13..21` layouts, `60 MiB` JFFS2 (`5N2`), and safe porting of OpenDrobo Custom Firmware `v3` (`4.2.x` base ONLY — never `4.3.0`/`4.3.1`!). |
+| **Modern ARM32 DAS** | `5D3`, `5C`, `Gen3`, `8D`, `Mini` | Confirm `0/36`–`0/38` layouts, `TI0Z-MA` offsets, `8D` 8-bay stripes, and `Mini` 2.5" + mSATA cache `LBA 8` `DIS` behavior. |
+| **iSCSI / SAN** | `B800i`, `B810i`, `B1200i` | Confirm `1/0..6` iSCSI multi-LUN layouts, `B1200i` MIPS64 Big-Endian `DIS`/`RMMD` endianness, and 12-bay stripes (`DRStripe10`, `M3Stripe12`). |
+| **Legacy NAS & DAS** | `Drobo FS`, `B800fs`, `Drobo S`, `Gen2` | Confirm legacy `DIS` versions (`< v19`) and legacy `VStripe3/4/5/7` layouts for older dead chassis recovery! |

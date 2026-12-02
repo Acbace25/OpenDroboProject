@@ -1,0 +1,71 @@
+# OpenDroboProject — Completed Roadmap Archive
+
+Archive of every verified milestone already delivered in **`Acbace25/OpenDroboProject`**.
+
+- **Active & Upcoming To-Do:** See [**`ROADMAP.md`**](ROADMAP.md)
+- **Full Per-Device Dumps & Verification Tracker:** See [**`devices/testing-tracker.md`**](devices/testing-tracker.md)
+- **Release History:** See [**`CHANGELOG.md`**](CHANGELOG.md)
+
+---
+
+## Phase 1 — Repository Cleanup, Forensic Audit & Verified Docs ✅ COMPLETE
+
+- [x] Audited all source material, historical notes, firmware archives, and live Drobo disk dumps.
+- [x] Quarantined early untested exploratory notes out of public Git (`archive/`).
+- [x] Organized the repository cleanly into device-independent core (`beyondraid/`, `tools/`, `docs/`) vs. per-device/per-firmware hubs (`devices/drobo-5n/`, `devices/drobo-5d/`, `devices/drobo-pro/`).
+- [x] Built automated pre-release hygiene checks (GPL-3.0 license check, internal markdown link checker, GitHub MathJax regression tests, 100 MB file-size gate, and PII/local-path scanner).
+
+---
+
+## Phase 2 — BeyondRAID Reverse Engineering & Drobo 5N Data Recovery ✅ CORE COMPLETE
+
+### Step 2.1 — Firmware Unpacking & Symbol/Disassembly Tooling
+- [x] Built stdlib-only `.tdf` (`TDIH`) unpacker & CRC verifier ([`tools/tdf_unpack.py`](tools/tdf_unpack.py)) — unpacked and verified **20/20 segments IEEE CRC-32 OK** across Drobo 5N firmwares `3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, and `4.3.1` under `devices/drobo-5n/firmware/`.
+- [x] Built ARM32 ELF symbol dumper ([`tools/dump_elf_symbols.py`](tools/dump_elf_symbols.py)) and annotated ARM32 disassembler ([`tools/disasm_arm32.py`](tools/disasm_arm32.py)) — exported all **10,573 symbols** from 5N `4.2.1` `runesa.vxe` (and `4.3.1`), plus **27,921 symbols** from 5N `4.2.1` `vxWorks`.
+
+### Step 2.2 — On-Disk Format & Parity Math Reverse Engineering
+- [x] Proved and documented **LBA 0 / LBA 8 `DIS v19`** (all 4 CRCs), **LBA 1152 & Mid-Disk Backup `RMMD`** (CRC + per-disk `padding_sectors` at `+0x78`), **3-way `ZoneManager` `ZoneTabl` (`ZIS` + 456 B `ZoneTableEntry[]`)**, **Zone 0 `InfoTabl` (`Z0IT`) & `CATLooku` (`CLT`)**, **7-byte `CATEntry`** (18-bit ZoneNum + 18-bit Cluster), and exact striping/parity formulas across all 30 `RedundancyType` enums ([`docs/beyondraid/on-disk-format.md`](docs/beyondraid/on-disk-format.md), [`docs/beyondraid/algorithms-and-math.md`](docs/beyondraid/algorithms-and-math.md)).
+- [x] Disassembled `DataWindow::buildXOR2DWindows` (`0x0045AFAC`) and `ZoneManager::RecoverDRStripeBlockWithData` (`0x004F03B0`) to prove and implement the full generic **Row-Diagonal Parity (RDP) 2-disk `Q` solver** for all 5 widths (`DRStripe4/5/6/8/10`, including leading zero-padding on `DRStripe5`/`DRStripe10`).
+
+### Step 2.3 — Open-Source Recovery CLI, Desktop GUI & Drobo 5N Full 1–5 Bay Validation
+- [x] Built zero-dependency hardware-free read-only recovery CLI & library ([`beyondraid/recovery/`](beyondraid/recovery/)) with native cross-platform GPT + `ext4` browser/extractor, `scan` (`Pack UUID` auto-grouping), and Windows parallel raw disk dumper ([`tools/dump_drobo_disks.py`](tools/dump_drobo_disks.py)).
+- [x] **Drobo 5N (`FW 4.2.1`, `ext4`) — 100% Hardware-Verified Across ALL 1–5 Bay SDR & DDR Configurations** (see [**`devices/testing-tracker.md`**](devices/testing-tracker.md) for every individual dump & proof):
+  - **1-Bay Critical (`SelfMirrored`)** & **2-Bay SDR (`Mirrored`)** — auto-separated mixed mystery dump via `Pack UUID`; `38/38` files (`3.88 GiB`) 100% SHA-256 healthy + either single survivor.
+  - **3-Bay SDR (`Mirrored` + `HStripe3`)** — both Known-Truth (`27/27`, `1.25 GiB`) and Blind Real-World Media (`11/11`, `2.63 GiB`) 100% SHA-256 healthy + dropping every HDD.
+  - **3-Bay DDR (`Mirrored3`)** — `191/191` zones `Mirrored3`; `38/38` files 100% SHA-256 from **any single surviving disk** (2-disk failure!).
+  - **4-Bay SDR (`MStripe4` + `HStripe4`)** — `38/38` files 100% SHA-256 across all 5/5 runs.
+  - **4-Bay DDR (`DRStripe4` `P+Q` RDP + `Mirrored3`)** — `38/38` files 100% SHA-256 across **all 11/11 runs** (including all 6 double-disk failure pairs!).
+  - **5-Bay DDR (`DRStripe5` `12 KiB` `P+Q` RDP + `Mirrored3`)** — `38/38` files 100% SHA-256 across **all 16/16 runs** (including all 10 double-disk failure pairs!).
+  - **5-Bay SDR Mixed-Zone (`HStripe5` + `DRStripe5` + `MStripe4` + `Mirrored3`)** — `38/38` files 100% SHA-256 across all 6/6 runs.
+- [x] Shipped initial `v0.1`, `v1.1`, and `v1.2` GitHub releases (`Acbace25/OpenDroboProject`).
+
+---
+
+## Phase 3 — Drobo 5D Recovery, Desktop GUI & Cross-Model Baselines (Completed Milestones)
+
+- [x] **Drobo 5D Firmware & Architecture Baseline (`devices/drobo-5d/`):** Archived & verified all 6 official `.tdf` releases (`3.2.2`–`4.2.3` + 9 release-note PDFs), extracted `4.2.3` unstripped `vxWorks` (`29,564` symbols) & ROMFS `runesa.vxe` (`10,611` symbols), decoded all 8 modern ARM32 `DiskPackManager::understandLayout()` whitelists, and documented official cross-chassis migration charts ([`docs/beyondraid/cross-chassis-and-migration.md`](docs/beyondraid/cross-chassis-and-migration.md)).
+- [x] **Native Read-Only `NTFS`, `TI0Z-MA` Alignment & Desktop Recovery GUI:** Built zero-dependency `NTFS` parser ([`beyondraid/recovery/ntfs.py`](beyondraid/recovery/ntfs.py)) for `64 TiB` thin LUNs (`4–128 KiB` clusters, `$ATTRIBUTE_LIST`, auto-skipping Windows MSR), discovered & implemented Zone 0 **`TI0Z-MA` (`AlignmentManager`, `"AM-ODS"` v2 `+6s`/`+8s`)** LBA translation, and built the cross-platform `tkinter` **Desktop Recovery GUI** (`python -m beyondraid.recovery gui`).
+- [x] **Live Drobo 5D Mixed-Size (`500 GB + 500 GB + 1 TB + 2 TB` + 250 GB mSATA) SDR & DDR `NTFS` Validation:**
+  - **3-HDD SDR (`ZIS seq=147`):** `126 × Mirrored` (`1 TB + 2 TB`) + `6 × HStripe3` (`500 GB + 1 TB + 2 TB`) — `38/38` files (`3.88 GiB`), **100% SHA-256 across 4/4 runs** (`69–289 MiB/s`).
+  - **3-HDD DDR (`ZIS seq=693`):** `135/135 × Mirrored3` — `38/38` files (`3.88 GiB`), **100% SHA-256 across 7/7 runs**, including **all 3 double-disk failures** (single surviving drive!) at `145–343 MiB/s`.
+  - **4-HDD DDR + mSATA Cache (`ZIS seq=725`):** `128 × Mirrored3` + `7 × DRStripe4` (`P+Q` RDP `16 KiB` across `LD #[0, 1, 2, 4]`) + `LD #3` `250 GB` mSATA Cache SSD — `38/38` files (`3.88 GiB`), **100% SHA-256 across ALL 11/11 runs** (healthy + all 4 single drops + **all 6 double-disk failure pairs**, `123–257 MiB/s`, `0` warnings)!
+- [x] **Drobo 5D mSATA Cache SSD 4K-Aligned `DIS` Discovery (`LBA 8`):** Discovered live that Drobo 5D places the mSATA cache SSD's `DIS` (`flags=0x02000000`, `padding_sectors=64`) at **LBA 8 (`0x1000`)** while leaving any prior MBR/GPT at LBAs 0..2 untouched; upgraded `DisHeader.parse_from_stream()` across `pack.py`, `cli.py`, `gui.py`, and `tools/dump_drobo_disks.py` (+ offline unit test).
+- [x] **Complete 17-Model Firmware & Hardware Matrix:** Verified unsigned `TDIH` `imageKey = 0x18812005` across **17/17 Drobo models** (ARMv7, PowerPC, MIPS64 + DroboShare `.tds` `DSIH` v1) in [`devices/all-models-hardware-matrix.md`](devices/all-models-hardware-matrix.md).
+
+---
+
+## Phase 5 — Custom Firmware (`v1`/`v2`/`v3`), Hardware RE & OpenDrobo Dashboards (Completed Milestones)
+
+- [x] **Unsigned `.tdf` Repacker (`tools/tdf_pack.py`):** Proved `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA/ECDSA), achieved byte-for-byte SHA-256 round-trip across 5N (`3.1.1`–`4.3.1`) and 5D (`4.1.3`–`4.2.3`), and added permanent safety blocks against U-Boot overwrites and pulled/bad `4.3.0`/`4.3.1` firmware.
+- [x] **Drobo 5N Hardware, LEDs, I²C, DOM & MSP430 PMU Reverse Engineering:**
+  - Mapped all 17 front-panel LEDs (`TWSI1 0x20` active-LOW 5 bays, `TWSI0 0x21` active-HIGH 10 blue LEDs, `GPIO 26/28/35` Activity/Power), `TWSI0 0x50` 2-byte SEEPROM, `GPIO 40/56/65/66`, and full MSP430 UART2 protocol (`S\n` hardware power-off) ([`leds-and-i2c.md`](devices/drobo-5n/leds-and-i2c.md), [`pmu-msp430-protocol.md`](devices/drobo-5n/pmu-msp430-protocol.md)).
+  - Disassembled `PMU_Full_v307a.srec` + `4.2.1` `vxWorks` to prove the classic **dead-battery Drobo 5N brick root cause** (AC impedance masking + zero-`SVSCTL` brownout flash corruption → `Failsafe_v3` `P4.6` fast-blink lockup) ([`pmu-battery-and-death-analysis.md`](devices/drobo-5n/pmu-battery-and-death-analysis.md)).
+  - Reverse-engineered every internal eUSB DOM file ([`devices/drobo-5n/dom/README.md`](devices/drobo-5n/dom/README.md)) and decoded all 52 DroboApps, 104 LAN `<CmdID>` values, 21 SCSI Mode Page `0x3A` subpages, and 29 `ESA_SYSOPID` ops ([`droboapps-and-dashboard-catalog.md`](docs/protocols/droboapps-and-dashboard-catalog.md)).
+- [x] **LIVE-HARDWARE VERIFIED Custom Drobo 5N `.tdf` Firmware (`v1`, `v2`, and `v3 Hardened`):**
+  - **[`v1`](devices/drobo-5n/custom-firmware/v1/README.md):** World-first live flash via official Drobo Dashboard — 1-byte `CmdID 51` unlock exposing all 276 VxWorks commands over Ethernet.
+  - **[`v2`](devices/drobo-5n/custom-firmware/v2/README.md):** Live-verified all 17 front-panel LEDs over LAN (incl. 34-byte `VXI2` `GPIO 26` Activity LED patch), persistent Dropbear Admin SSH (JFFS2 `EB #239`), and `/usr/local/bin/vxsh`.
+  - **[`v3 Hardened`](devices/drobo-5n/custom-firmware/v3/README.md) ⭐:** **Live-verified on our physical Drobo 5N (`4.2.1`)** — standalone 60-second boot-time Speed-5 Cylon @ full brightness (`ledLevel 64`, monotonic `/proc/uptime`), zero dead-company phone-home hardening, stock UDP `4999` backdoor removal, built-in UPS auto-shutdown (`/usr/local/bin/drobo-poweroff` + Ping Watchdog), `[v3]` LAN identification tag, persistent `/var/opendrobo/rc.local`, and [`MODDING-GUIDE.md`](devices/drobo-5n/custom-firmware/MODDING-GUIDE.md).
+- [x] **OpenDrobo Web Dashboard & Native Android App (`dashboard/`):**
+  - Zero-dependency 6-tab self-hosted Web Dashboard verified live on **BOTH Drobo 5N (LAN)** and **Drobo 5D (USB 3.0 / Thunderbolt SCSI Mode Page `0x3A` + `0xEA` SysOps)**, with automatic Stock vs Custom `v1`/`v2`/`v3` feature gating, 17-LED Studio (`5x` turbo), BeyondRAID Array & Cross-Chassis Inspector, 17-Device Auto-Selecting `.tdf` Verifier & Offline `v1`/`v2`/`v3` Builder, and full side-by-side compatibility with official Drobo Dashboard.
+  - Standalone native Kotlin/Jetpack Compose **Android App** (`dashboard/android/`) talking directly over Wi-Fi to Drobo 5N with Stock/`v1`/`v2`/`v3` gating.
+- [x] **Dedicated LED Controller & Unified Tools CLI Wiki:** Shipped [`tools/drobo5n-leds/`](tools/drobo5n-leds/README.md) (`apeshit` 6-act show, 14 presets, interactive `drobo5n_menu.py`) and [`tools/CLI-REFERENCE.md`](tools/CLI-REFERENCE.md).

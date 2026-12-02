@@ -28,15 +28,17 @@ https://github.com/user-attachments/assets/859bdd73-e464-4caf-be24-c511639d9977
 
 | Status | What Works Today | Current Limitations / Next Up |
 |---|---|---|
-| ✅ **Working & Verified** | **Hardware-free read-only data recovery** (CLI **and** zero-dependency Windows/macOS/Linux **Desktop GUI**!) for **Drobo 5N (`ext4`)** (1–5 bays, SDR & DDR, single- and double-disk failures) and **Drobo 5D (`NTFS`)** (mixed drive sizes `500 GB + 1 TB + 2 TB`, `64 TiB` thin LUN, `TI0Z-MA` alignment, **both SDR 1-disk AND DDR 2-disk-failure** recovery). | **HFS+ / APFS / exFAT** partitions currently require `dump-lun` + an external reader (native HFS+ & read-only NBD/FUSE mounting planned in Phase 3). |
-| ✅ **Working & Verified** | **Firmware & Hardware RE Tools + LIVE Custom `.tdf` Flashing (`v1` / `v2` / `v3`) + Web & Android Dashboards:** Parallel Windows disk dumper (`dump_drobo_disks.py`), `.tdf` unpacker & verified repacker (`tdf_pack.py`, `imageKey = 0x18812005` proven on **17/17** Drobo models), **live-hardware verified custom Drobo 5N `.tdf` [`v1`](devices/drobo-5n/custom-firmware/v1/README.md), [`v2`](devices/drobo-5n/custom-firmware/v2/README.md) & [`v3 Hardened`](devices/drobo-5n/custom-firmware/v3/README.md)** (1-byte `CmdID 51` unlock, all 17 LEDs, **60s standalone Boot Speed-5 Cylon @ full brightness**, zero dead-company phone-home hardening, built-in UPS auto-shutdown + Dropbear Admin SSH & `vxsh`), **100% compatible side-by-side with official Drobo Dashboard**, plus self-hosted **5N (LAN) + 5D (USB 3.0/TB DAS)** Web Dashboard (`dashboard/web/`) and native Android app (`dashboard/android/`)! | **Unclean power-pull recovery** (`J1`/`J2` write-journal replay & dirty mSATA cache `BFC-rmrh` overlay) is not yet implemented (Phase 2.5). |
-| 🔄 **In Progress** | **Cross-Model Expansion:** All 8 modern ARM32 `understandLayout()` whitelists decoded, official migration charts documented, Drobo 5D DDR + DOM dump (to unlock custom 5D `.tdf` safely) & DroboPro (`8-bay`) queued next. | **Live 8-bay DroboPro (`HStripe7/9`, `DRStripe8`)** and **Drobo 5D custom `.tdf`** (waiting on safe physical 5D DOM dump!) are queued next! |
+| ✅ **Working & Verified** | **Hardware-free read-only data recovery** (CLI **and** zero-dependency Windows/macOS/Linux **Desktop GUI**!) for **Drobo 5N (`ext4`)** (1–5 bays, SDR & DDR, single- and double-disk failures) and **Drobo 5D (`NTFS`)** (mixed drive sizes `500 GB + 500 GB + 1 TB + 2 TB` + `250 GB` mSATA cache `LBA 8` `DIS`, `64 TiB` thin LUN, `TI0Z-MA` alignment, **SDR 1-disk AND DDR `Mirrored3`/`DRStripe4` 2-disk-failure** recovery). | **HFS+ / APFS / exFAT** partitions currently require `dump-lun` + an external reader (native HFS+ & read-only NBD/FUSE mounting planned in Phase 3). |
+| ✅ **Working & Verified** | **Firmware & Hardware RE Tools + LIVE Custom `.tdf` Flashing (`v1` / `v2` / `v3`) + Web & Android Dashboards:** Parallel Windows disk dumper (`dump_drobo_disks.py`), `.tdf` unpacker & verified repacker (`tdf_pack.py`, `imageKey = 0x18812005` proven on **17/17** Drobo models), **custom Drobo 5N `.tdf` [`v1`](devices/drobo-5n/custom-firmware/v1/README.md), [`v2`](devices/drobo-5n/custom-firmware/v2/README.md) & [`v3 Hardened`](devices/drobo-5n/custom-firmware/v3/README.md) all confirmed working live on our physical Drobo 5N (`4.2.1`)** *(results may vary on other units — always back up DOM/data first!)* — 1-byte `CmdID 51` unlock, all 17 LEDs, **60s standalone Boot Speed-5 Cylon @ full brightness**, zero dead-company phone-home hardening, built-in UPS auto-shutdown + Dropbear Admin SSH & `vxsh`, **100% compatible side-by-side with official Drobo Dashboard**, plus self-hosted **5N (LAN) + 5D (USB 3.0/TB DAS)** Web Dashboard (`dashboard/web/`) and native Android app (`dashboard/android/`)! | **Unclean power-pull recovery** (`J1`/`J2` write-journal replay & dirty mSATA cache `BFC-rmrh` overlay) is queued next in Phase 2.5. |
+| 🔄 **In Progress** | **Cross-Model Expansion & Teardowns:** All 8 modern ARM32 `understandLayout()` whitelists decoded, official migration charts documented, **Drobo 5D teardown + DOM dump** (to unlock custom 5D `.tdf` safely), **Drobo 5N teardown photo guide**, and **DroboPro (`8-bay`)** queued next — see [**`devices/testing-tracker.md`**](devices/testing-tracker.md) & [**`ROADMAP.md`**](ROADMAP.md). | **Live 8-bay DroboPro (`HStripe7/9`, `DRStripe8`)** and **Drobo 5D custom `.tdf`** (waiting on safe physical 5D DOM dump!) are queued next! |
 
 ---
 
 ## Documentation Starting Points (Project Wiki)
 
 - [**Master Documentation Index (`docs/INDEX.md`)**](docs/INDEX.md) — Complete wiki map of every technical spec, device hub, and recovery guide.
+- [**Current & Upcoming Devices & Dump Tracker (`devices/testing-tracker.md`)**](devices/testing-tracker.md) — Every disk-pack dump we have verified, **why** each test mattered, and exactly what dumps & teardowns are queued next across Drobo 5N, 5D, DroboPro, and community models.
+- [**Active Roadmap (`ROADMAP.md`)**](ROADMAP.md) & [**Completed Roadmap Archive (`ROADMAP-COMPLETED.md`)**](ROADMAP-COMPLETED.md) — What we are building next (Phase 2.5 dirty cache, 5D teardown/DOM, DroboPro, Phase 4 clean-room engine) vs. every finished milestone.
 - [**Data Recovery Guide**](docs/guides/data-recovery.md) & [**Complete Recovery CLI Reference**](docs/guides/recovery-cli-reference.md) — Step-by-step cloning workflow, Desktop GUI launch (`python -m beyondraid.recovery gui`), and copy-pasteable 2–8 bay commands.
 - [**OpenDrobo Web Dashboard & Android App (`dashboard/`)**](dashboard/README.md) — Zero-dependency self-hosted Windows/macOS/Linux [**Web Dashboard**](dashboard/web/README.md) (1-click launch + live clickable Drobo 5N front panel + Demo Mode) and standalone native Kotlin/Compose [**Android App**](dashboard/android/README.md)!
 - [**All Tools CLI & Passthrough Wiki (`tools/CLI-REFERENCE.md`)**](tools/CLI-REFERENCE.md) & [**Drobo 5N LED Light-Show & Lab-Mode `.tdf` Wiki**](tools/drobo5n-leds/README.md) — Every flag, variable, and passthrough command across every script in the repo, plus the default `apeshit` 6-act 5N front-panel light show.
@@ -59,23 +61,17 @@ https://github.com/user-attachments/assets/859bdd73-e464-4caf-be24-c511639d9977
 
 ---
 
-## Hardware-Verified Recovery Runs
+## Hardware-Verified Recovery Summary
 
-Our zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](beyondraid/recovery/)) recovers files directly from raw BeyondRAID disk dumps **without needing a working Drobo unit** — in any bay order, including **degraded 1-disk AND 2-disk-missing parity/mirror reconstruction** across both **`ext4`** and **`NTFS`**:
+Our zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](beyondraid/recovery/)) recovers files directly from raw BeyondRAID disk dumps **without needing a working Drobo unit** — in any bay order, across mixed drive sizes, including **degraded 1-disk AND 2-disk-missing parity/mirror reconstruction** on both **`ext4`** and **`NTFS`**:
 
-| Verification Run | Device & Firmware | Disk Pack Config | Files & Volume Verified | Result |
-|---|---|---|---|---|
-| **1. Known-Truth Pack (`Recovery_Test`)** | Drobo 5N (`4.2.1`) | 3 × 500 GB HDDs (+ 250 GB mSATA cache), SDR, `ext4` | `27 / 27` files (`1.25 GiB`), healthy + dropping each HDD (`LD 0/1/2`) | **100% SHA-256 Match** (`181–323 MiB/s`) |
-| **2. Blind Real-World Media Test (SDR)** | Drobo 5N (`4.2.1`) | 3 × 500 GB HDDs (unknown `.mp4`/`.mp3`/`.png`), SDR, `ext4` | `11 / 11` blind files (`2.63 GiB`), healthy + dropping each HDD (`LD 0/1/2`) | **100% SHA-256 Match** (`155–226 MiB/s`) |
-| **3. 3-HDD Dual Disk Redundancy (`Mirrored3`)** | Drobo 5N (`4.2.1`) | 3 × 500 GB HDDs (`191/191` zones `Mirrored3`), DDR, `ext4` | `38 / 38` files (`3.88 GiB`), healthy + **2-disk failure** (ONLY 1 surviving disk!) | **100% SHA-256 Match** (`142–199 MiB/s`) |
-| **4. 2-HDD (`Mirrored`) + 1-HDD (`SelfMirrored`)** | Drobo 5N (`4.2.1`) | 3 mixed unlabeled disks auto-grouped via `Pack UUID`, `ext4` | `38 / 38` files (`3.88 GiB`) healthy + either single survivor; `129` `SelfMirrored` zones | **100% SHA-256 Match** (`179–262 MiB/s`) |
-| **5. 4-HDD Array (`MStripe4` + `HStripe4`)** | Drobo 5N (`4.2.1`) | 4 × 500 GB HDDs (`128 × MStripe4` + `7 × HStripe4`), SDR, `ext4` | `38 / 38` files (`3.88 GiB`), healthy + dropping each HDD (`LD #1..4`) | **100% SHA-256 Match** (`130–318 MiB/s`) |
-| **6. 4-HDD DDR (`DRStripe4` + `Mirrored3`)** | Drobo 5N (`4.2.1`) | 4 × 500 GB HDDs (`10 × DRStripe4` `P+Q` RDP), DDR, `ext4` | `38 / 38` files (`3.88 GiB`), healthy + all 4 single drops + **ALL 6 double-disk failures** | **100% SHA-256 Match** across **11/11** runs (`119–340 MiB/s`) |
-| **7. 5-HDD DDR (`DRStripe5` `12 KiB` + `Mirrored3`)** | Drobo 5N (`4.2.1`) | 5 × 500 GB HDDs (`12 × DRStripe5` `12 KiB` zero-pad col 0), DDR, `ext4` | `38 / 38` files (`3.88 GiB`), healthy + all 5 single drops + **ALL 10 double-disk failures** | **100% SHA-256 Match** across **16/16** runs (`45–328 MiB/s`) |
-| **8. 5-HDD SDR (`HStripe5` + Mixed Zones)** | Drobo 5N (`4.2.1`) | 5 × 500 GB HDDs (`HStripe5`+`DRStripe5`+`MStripe4`+`Mirrored3`), `ext4` | `38 / 38` files (`3.88 GiB`), healthy + dropping every single HDD (`LD #1..5`) | **100% SHA-256 Match** across **6/6** runs (`89–202 MiB/s`) |
-| **9. Mixed-Size Drobo 5D SDR (`NTFS` + `TI0Z-MA`)** | **Drobo 5D (`4.2.3`)** | **`500 GB + 1 TB + 2 TB`** mixed drives (no cache), `0/34` DAS, `126 × Mirrored` (`LD 1+2`) + `6 × HStripe3` (`LD 0+1+2`), `64 TiB` **NTFS** (`16 KiB` clusters, `TI0Z-MA +8s`) | **`38 / 38` files (`3.88 GiB`)**, healthy + dropping `500 GB`, `1 TB`, and `2 TB` drives individually! | **100% SHA-256 Match** across **4/4** runs (`69–289 MiB/s`, `0` errors) |
-| **10. Mixed-Size Drobo 5D DDR (`Mirrored3`, `NTFS`)** | **Drobo 5D (`4.2.3`)** | **`500 GB + 1 TB + 2 TB`** mixed drives converted to **DDR** (`135/135` active zones `Mirrored3`, `ZIS seq=693`), `0/34` DAS, `64 TiB` **NTFS** (`TI0Z-MA +8s`) | **`38 / 38` files (`3.88 GiB`)**, healthy + all 3 single-disk drops + **ALL 3 DOUBLE-DISK FAILURES** (ONLY `500 GB`, ONLY `1 TB`, or ONLY `2 TB` surviving!) | **100% SHA-256 Match** across **7/7** runs (`145–343 MiB/s`, `0` errors) |
-| **11. Offline Unit Suites** | Device-independent | BeyondRAID (`104` RDP pairs), NTFS (4–128 KiB clusters, `$ATTRIBUTE_LIST`, `TI0Z-MA`), `tdf_pack` (`11` official 5N/5D sigs + round-trip + `v1`/`v2`/`v3 Hardened` custom firmware, Drepper SHA-512, JFFS2 CRC scan, 5D Activity patch & Web Dashboard 17-Device/DAS API) | `25 / 25` unit tests | **PASS** |
+| Hardware Platform | Disk-Pack Configs & Redundancy Modes Verified | Total Runs & Verification Result | Full Per-Dump Breakdown |
+|---|---|---|---|
+| **Drobo 5N (`4.2.1`, NAS `2/18`, `ext4`)** | **1 to 5 bays** (known-truth, blind real-world media, mixed unlabeled packs, SDR & DDR, lazy mixed-zone downgrades): `SelfMirrored`, `Mirrored`, `Mirrored3`, `MStripe4`, `HStripe3/4/5`, **`DRStripe4` (`16 KiB` RDP)** & **`DRStripe5` (`12 KiB` RDP)** | **53 / 53 runs** (`3.88 GiB` test corpus, healthy + every 1-disk & 2-disk failure) — **100% SHA-256 Match** (`45–340 MiB/s`, `0` errors) | [**Testing Tracker §1**](devices/testing-tracker.md#1-drobo-5n-shockwave--5-bay-nas) |
+| **Drobo 5D (`4.2.3`, DAS `0/34`, `64 TiB` `NTFS` + `TI0Z-MA`)** | **3 to 4 mixed-size bays + mSATA cache** (`500 GB + 500 GB + 1 TB + 2 TB` + `250 GB` mSATA `LBA 8` `DIS`), SDR & DDR: `Mirrored`, `HStripe3`, **`Mirrored3`** (single surviving drive!), and **`DRStripe4` (`P+Q` RDP)** | **22 / 22 runs** (`3.88 GiB` test corpus, healthy + every 1-disk & 2-disk failure across unequal drives) — **100% SHA-256 Match** (`69–343 MiB/s`, `0` errors) | [**Testing Tracker §2**](devices/testing-tracker.md#2-drobo-5d-bumblebee--5-bay-das) |
+| **Offline Automated Unit Suites** | BeyondRAID (`104` RDP pairs, `LBA 8` cache `DIS` fallback), `NTFS` (`4–128 KiB` clusters, `$ATTRIBUTE_LIST`, `TI0Z-MA`), `tdf_pack` (`11` official 5N/5D sigs, `v1`/`v2`/`v3 Hardened`, JFFS2 CRC, 5D Activity patch, Web Dashboard 17-Device/DAS API & GitHub MathJax linter) | **26 / 26 unit tests PASS** | [`compatibility-matrix.md`](docs/beyondraid/compatibility-matrix.md) |
+
+*(See [**Current & Upcoming Devices & Dump Tracker (`devices/testing-tracker.md`)**](devices/testing-tracker.md) for every individual dump, exact zone counts, and why each test was run!)*
 
 ---
 
@@ -107,7 +103,8 @@ open-drobo-project/
 ├── README.md                          # Project overview, intro, disclaimer & quickstart
 ├── CHANGELOG.md                       # Release history
 ├── LICENSE                            # GNU General Public License v3.0 (GPL-3.0)
-├── ROADMAP.md                         # Phased roadmap (5N/5D Recovery → Pro → Open BeyondRAID → Custom OS)
+├── ROADMAP.md                         # Active forward roadmap (Phase 2.5 → 5D/Pro → Clean-Room Engine → Dashboards)
+├── ROADMAP-COMPLETED.md               # Archive of all completed & verified milestones
 ├── CONTRIBUTING.md                    # How to contribute tests, firmware analyses & new device models
 │
 ├── beyondraid/                        # [DEVICE-INDEPENDENT] BeyondRAID core software
@@ -117,8 +114,9 @@ open-drobo-project/
 │
 ├── devices/                           # [BY DEVICE MODEL & FIRMWARE VERSION]
 │   ├── README.md                      # Device directory + 17/17-model unsigned TDIH firmware catalog
-│   ├── drobo-5n/                      # Drobo 5N ("Shockwave") — Active & Verified (FW 3.1.1–4.3.1, DOM, LEDs, PMU, Linux)
-│   ├── drobo-5d/                      # Drobo 5D ("Bumblebee") — Active & Verified (FW 3.2.2–4.2.3, 5N comparison, NTFS live-tested)
+│   ├── testing-tracker.md             # Current & upcoming devices, full dump ledger & pre-teardown checklists
+│   ├── drobo-5n/                      # Drobo 5N ("Shockwave") — Active & Verified (FW 3.1.1–4.3.1, v1/v2/v3, DOM, LEDs, PMU)
+│   ├── drobo-5d/                      # Drobo 5D ("Bumblebee") — Active & Verified (FW 3.2.2–4.2.3, 3–4 bay SDR/DDR NTFS + mSATA)
 │   └── drobo-pro/                     # DroboPro ("DRPR1-A", 8-Bay) — Hardware/FW baseline seeded, live tests queued
 │
 ├── tools/                             # [SHARED RE TOOLS] Disk dumper, drobo5n-leds/, .tdf unpacker/packer, CLI-REFERENCE.md, ARM32 disasm

@@ -13,6 +13,7 @@
 | Field | Value |
 |---|---|
 | **File** | [`custom_5n_421_v3_hardened.tdf`](./custom_5n_421_v3_hardened.tdf) |
+| **Verification Status** | ✅ **Confirmed working live on our physical Drobo 5N (`4.2.1-8.123.114095`)** via standard Drobo Dashboard manual update (60s boot Cylon, `[v3]` LAN tag, 17-LED Studio, SSH, hardening — *individual hardware/setups may vary; always back up your DOM & data first!*) |
 | **Base Official Firmware** | Drobo 5N `4.2.1` (`release.Drobo5N.4-2-1.tdf`, `build_tag 0x007BBDAF`) |
 | **File Size** | `53,589,509` bytes (exact byte-for-byte size match to stock `4.2.1`) |
 | **SHA-256** | `fb65df65460771e50cbd1090561b211d6c89b10bb778de3b65ed12b9d37da64b` |

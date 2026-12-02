@@ -587,6 +587,28 @@ class TestSyntheticPackRecovery(unittest.TestCase):
         with self.assertRaisesRegex(BeyondRaidError, "different disk pack"):
             BeyondRaidPack([self.disk_paths[0], other])
 
+    def test_dis_lba8_cache_ssd_fallback(self) -> None:
+        """Verify 4K-aligned LBA 8 DIS discovery (observed live on Drobo 5D mSATA cache SSD)."""
+        cache_path = self.root / "cache_lba8.img"
+        buf = bytearray(self.disk_bufs[0])
+        # Overwrite LBA 0..1 with a dummy Windows protective MBR + GPT header
+        buf[0:512] = b"\x33\xc0" + b"\x00" * 508 + b"\x55\xaa"
+        buf[512:520] = b"EFI PART"
+        # Place valid cache-SSD DIS (flags=0x02000000) at LBA 8 (0x1000)
+        buf[8 * SECTOR_BYTES : 9 * SECTOR_BYTES] = _make_dis(
+            pack_id=self.pack_id,
+            ld=4,
+            zm_replicas=[(0, 1), (1, 1), (2, 1)],
+            primary_rmmd_lba=10,
+            disk_flags=0x02000000,
+            model="Drobo 5D",
+        )
+        cache_path.write_bytes(buf)
+        with BeyondRaidPack(self.disk_paths + [cache_path]) as pack:
+            self.assertIn(4, pack.cache_disks)
+            self.assertTrue(pack.cache_disks[4].dis.is_cache_ssd)
+            self.assertEqual(pack.warnings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

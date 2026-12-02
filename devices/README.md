@@ -4,13 +4,15 @@ Drobo firmware, hardware architecture, internal boot OS, and host interfaces **d
 
 ---
 
+> **Live Dump & Teardown Tracker:** See [**`testing-tracker.md`**](testing-tracker.md) for every verified disk dump (what it proved & why), pre-teardown checklists, and upcoming device plans!
+
 ## 1. Active & Owned Test Hardware
 
 | Folder | Model | Bays & Interface | SoC / OS Architecture | Host Filesystem | Status |
 |---|---|---|---|---|---|
-| [`drobo-5n/`](drobo-5n/README.md) | **Drobo 5N** ("Shockwave") | 5 × 3.5" SATA + underside mSATA cache, 1 GbE NAS | Marvell Armada XP MV78460 (quad ARMv7), Dual-OS VxWorks 6.8 + Linux 3.2.96, MSP430F1611 PMU, ~981 MB internal eUSB DOM | GPT + ext4 (`64 TiB` thin LUN, layout `2/18`) | ✅ **Active / Verified** (`FW 3.1.1`–`4.3.1` archived & unpacked; 1–5 bay SDR & DDR recovery verified) |
-| [`drobo-5d/`](drobo-5d/README.md) | **Drobo 5D** ("Bumblebee") | 5 × 3.5" SATA + underside mSATA cache, USB 3.0 (`PLX USB3380`) + 2 × Thunderbolt DAS | Shared 5-slot Armada XP (`bspCheckPlatformIs5Slot`), **Single-OS monolithic VxWorks 6.8** + ROMFS `runesa.vxe`, MSP430F1611 PMU, internal eUSB DOM | Host-formatted raw SCSI LUN(s) (NTFS / HFS+ / exFAT, layout `0/34`) | ✅ **Active — Firmware & Architecture Verified** (`FW 3.2.2`–`4.2.3` + 9 PDFs archived; hardware teardown & disk-pack tests next) |
-| [`drobo-pro/`](drobo-pro/README.md) | **DroboPro** | 8 × 3.5" SATA, iSCSI / FireWire 800 / USB 2.0 | Distinct earlier generation (`FW 1.2.3` verified to use the same `TDIH` `imageKey = 0x18812005`, with flash-aligned `LXKI`/`LXFS`/`VXIM`) | Host-formatted iSCSI/DAS LUN(s) (layout family `1/xx`) | ⏳ **Owned by Acbace25 — Queued** |
+| [`drobo-5n/`](drobo-5n/README.md) | **Drobo 5N** ("Shockwave") | 5 × 3.5" SATA + underside mSATA cache, 1 GbE NAS | Marvell Armada XP MV78460 (quad ARMv7), Dual-OS VxWorks 6.8 + Linux 3.2.96, MSP430 PMU, ~981 MB internal eUSB DOM | GPT + ext4 (`64 TiB` thin LUN, layout `2/18`) | ✅ **Active / Verified** (`FW 3.1.1`–`4.3.1` unpacked; 1–5 bay SDR/DDR `53/53` runs verified; Custom FW `v1`/`v2`/`v3` confirmed working on our 5N; teardown photo guide planned) |
+| [`drobo-5d/`](drobo-5d/README.md) | **Drobo 5D** ("Bumblebee") | 5 × 3.5" SATA + underside mSATA cache, USB 3.0 (`PLX USB3380`) + 2 × Thunderbolt DAS | Shared 5-slot Armada XP (`bspCheckPlatformIs5Slot`), **Single-OS monolithic VxWorks 6.8** + ROMFS `runesa.vxe`, PMU (exact IC TBD on teardown), internal eUSB DOM | Host-formatted raw SCSI LUN(s) (NTFS / HFS+ / exFAT, layout `0/34`) | ✅ **Active / Live Recovery Verified** (`FW 3.2.2`–`4.2.3` archived; 3–4 bay mixed-size SDR/DDR + mSATA `22/22` runs verified; teardown & DOM backup next!) |
+| [`drobo-pro/`](drobo-pro/README.md) | **DroboPro** | 8 × 3.5" SATA, iSCSI / FireWire 800 / USB 2.0 | Distinct earlier generation (`FW 1.2.3` verified to use the same `TDIH` `imageKey = 0x18812005`, with flash-aligned `LXKI`/`LXFS`/`VXIM`) | Host-formatted iSCSI/DAS LUN(s) (layout family `1/xx`, `0/24`) | ⏳ **Owned by Acbace25 — Queued** |
 
 ---
 

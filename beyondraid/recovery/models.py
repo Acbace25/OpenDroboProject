@@ -10,6 +10,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import BinaryIO
 
 from .crc import crc32_ieee, crc32_zero
 
@@ -381,6 +382,27 @@ class DisHeader:
             expunge_crc_ok=expunge_crc_ok,
             expunge_status=expunge_status,
         )
+
+    @classmethod
+    def parse_from_stream(cls, fh: BinaryIO) -> tuple[DisHeader, int]:
+        """Parse BeyondRAID `DIS` from LBA 0, falling back to 4K-aligned LBA 8.
+
+        Live Drobo 5D mSATA Accelerator Cache SSDs (`flags=0x02000000`, `padding_sectors=64`)
+        store their primary `DIS` at LBA 8 (`0x1000`), leaving any prior MBR/GPT at LBAs 0..2
+        untouched. Checking LBA 8 also rescues disks whose LBA 0 was overwritten by an OS.
+        """
+        fh.seek(0)
+        head = fh.read(16 * SECTOR_BYTES)  # 8192 B: 4Kn-safe read covering LBA 0 and LBA 8
+        first_err: Exception | None = None
+        for lba in (0, 8):
+            off = lba * SECTOR_BYTES
+            if len(head) >= off + SECTOR_BYTES:
+                try:
+                    return (cls.parse(head[off : off + SECTOR_BYTES]), lba)
+                except ValueError as exc:
+                    if first_err is None:
+                        first_err = exc
+        raise first_err or ValueError(f"Disk image too short to contain DIS ({len(head)} bytes)")
 
 
 @dataclass(frozen=True)

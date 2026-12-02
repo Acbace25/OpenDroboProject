@@ -27,8 +27,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             with p.open("rb") as fh:
                 fh.seek(0, 2)
                 sz = fh.tell()
-                fh.seek(0)
-                dis = DisHeader.parse(fh.read(SECTOR_BYTES))
+                dis, _dis_lba = DisHeader.parse_from_stream(fh)
                 rmmd = None
                 for lba in (dis.primary_rmmd_lba, dis.backup_rmmd_lba, 1152):
                     if lba and lba * SECTOR_BYTES + SECTOR_BYTES <= sz:

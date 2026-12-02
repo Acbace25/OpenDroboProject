@@ -21,6 +21,8 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 
 ## 2. By Device Model & Firmware Version (`devices/`)
 
+- [**Current & Upcoming Devices & Dump Verification Tracker (`devices/testing-tracker.md`)**](../devices/testing-tracker.md) — Every disk-pack dump verified across Drobo 5N & 5D (what it confirmed & why), pre-teardown checklists, DroboPro plan, and community model targets.
+- [**Active Roadmap (`ROADMAP.md`)**](../ROADMAP.md) & [**Completed Roadmap Archive (`ROADMAP-COMPLETED.md`)**](../ROADMAP-COMPLETED.md) — Upcoming milestones vs. completed phases.
 - [**All Drobo Devices Overview**](../devices/README.md) — Model comparison across owned test hardware (**Drobo 5N**, **Drobo 5D**, **DroboPro**) & 17/17 `imageKey` summary.
 - [**Complete 17-Model Hardware, OS & Firmware Matrix**](../devices/all-models-hardware-matrix.md) — Board IDs (`01A`–`02D`), codenames, SoC/OS/DOM-vs-flash architecture, I²C/LED/thermal deltas (`5N`, `5D`, `Mini`, `Gen3/5C`, `5D3`, `8D`, `B810n/i`, `B1200i` MIPS64), 13-release 5N timeline, and DroboShare `.tds` (`DSIH` v1) spec.
 - [**Drobo 5N Hub (5-Bay NAS — Active & Verified)**](../devices/drobo-5n/README.md):
@@ -33,7 +35,7 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
   - [**MSP430 PMU UART2 Protocol**](../devices/drobo-5n/pmu-msp430-protocol.md) — Complete decoded 38400 8N1 ASCII commands (`V`, `Y`, `B`, `D`, `R`, `S`, `K`, `A`, `T`, `FD`/`FT`/`FA`, `LD`/`LT`/`LA`) and PMU variable tokens (`a`, `v`, `Cd/Cc/Cp`, `Sd/Sc/Sp`, `Td/Tc/Tp`, `w`, `X`, `s`, `L`).
   - [**Serial Console & U-Boot Guide**](../devices/drobo-5n/serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps.
   - [**PMU Failure & MSP430 Reflash Guide**](../devices/drobo-5n/pmu-recovery.md) — Diagnosing dead-PMU boot loops and reflashing safely with TI LaunchPad (preserving Info Segment A `0x10FC`–`0x10FF`).
-  - [**Custom Firmware Releases (`custom-firmware/`)**](../devices/drobo-5n/custom-firmware/README.md) — ✅ **LIVE-HARDWARE VERIFIED [`v1`](../devices/drobo-5n/custom-firmware/v1/README.md)** (1-byte `CmdID 51` unlock) **AND** ✅ **LIVE-HARDWARE VERIFIED [`v2` (`4.2.1`)](../devices/drobo-5n/custom-firmware/v2/README.md)** (+5-bay Drive LEDs over LAN + persistent Dropbear Admin SSH + `vxsh` + self-service menu `drobo5n_menu.py`)!
+  - [**Custom Firmware Releases (`custom-firmware/`)**](../devices/drobo-5n/custom-firmware/README.md) — ✅ **Confirmed working live on our physical Drobo 5N (`4.2.1`):** [`v1`](../devices/drobo-5n/custom-firmware/v1/README.md) (1-byte `CmdID 51` unlock), [`v2`](../devices/drobo-5n/custom-firmware/v2/README.md) (all 17 LEDs + Dropbear Admin SSH + `vxsh`), and **[`v3 Hardened`](../devices/drobo-5n/custom-firmware/v3/README.md) ⭐** (60s boot Speed-5 Cylon, zero phone-home hardening, built-in UPS shutdown & `[v3]` LAN tag)!
   - [**Custom Firmware Feasibility (`.tdf` Pipeline, Signing & Lab-Mode Study)**](../devices/drobo-5n/custom-firmware-feasibility.md) — Proof of `.tdf` `imageKey = 0x18812005` (no RSA), complete `nasd` → `fwDUpgrade` update trace, 1-byte `CmdID 51` custom `.tdf` patch ([`tools/drobo5n-leds/`](../tools/drobo5n-leds/README.md)), stock Dropbear SSH, and Samba hardening.
   - [**Custom Mainline Linux (Debian 13)**](../devices/drobo-5n/custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
 - [**Drobo 5D Hub (5-Bay DAS — Active: Firmware & Architecture Verified)**](../devices/drobo-5d/README.md):

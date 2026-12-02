@@ -172,12 +172,15 @@ class BeyondRaidPack:
             try:
                 fh.seek(0, 2)
                 size_bytes = fh.tell()
-                fh.seek(0)
-                s0 = fh.read(SECTOR_BYTES)
-                dis = DisHeader.parse(s0)
+                dis, dis_lba = DisHeader.parse_from_stream(fh)
             except Exception as exc:
                 fh.close()
-                raise BeyondRaidError(f"Failed to parse DIS LBA 0 on {p}: {exc}") from exc
+                raise BeyondRaidError(f"Failed to parse DIS (LBA 0/8) on {p}: {exc}") from exc
+
+            if dis_lba != 0 and not dis.is_cache_ssd:
+                self.warnings.append(
+                    f"LD #{dis.ld} ({p.name}): loaded backup DIS from LBA {dis_lba} (LBA 0 was non-DIS)"
+                )
 
             if dis.ld in self.dropped_lds:
                 fh.close()
