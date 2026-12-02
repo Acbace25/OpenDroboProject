@@ -50,6 +50,7 @@ class DiskHandle:
     dis: DisHeader
     rmmd: RmmdHeader
     rmmd_source: str  # "primary" or "backup"
+    is_raw_device: bool = False
 
     @property
     def ld(self) -> int:
@@ -63,8 +64,19 @@ class DiskHandle:
                 f"region={region_num}, off=0x{in_region_offset:x}, len={length} "
                 f"(phys=0x{phys_off:x}, disk_size=0x{self.size_bytes:x})"
             )
-        self.fh.seek(phys_off)
-        data = self.fh.read(length)
+        if self.is_raw_device:
+            # 4Kn-safe sector-aligned raw read for Windows \\.\PhysicalDriveN / Linux /dev/sd*
+            aligned_off = phys_off & ~4095
+            inner = phys_off - aligned_off
+            aligned_len = (inner + length + 4095) & ~4095
+            max_avail = self.size_bytes - aligned_off
+            read_len = min(aligned_len, max_avail)
+            self.fh.seek(aligned_off)
+            raw = self.fh.read(read_len)
+            data = raw[inner : inner + length]
+        else:
+            self.fh.seek(phys_off)
+            data = self.fh.read(length)
         if len(data) != length:
             raise BeyondRaidError(
                 f"Short read on LD #{self.ld} ({self.path.name}): got {len(data)}/{length} B"
@@ -168,10 +180,18 @@ class BeyondRaidPack:
             raise BeyondRaidError("No disk images provided")
 
         for p in paths:
-            fh = p.open("rb")
+            p_str = str(p)
+            is_win_raw = p_str.startswith("\\\\.\\") or p_str.startswith("//./")
+            is_raw_dev = is_win_raw or p_str.startswith("/dev/")
+            fh = open(p_str, "rb", buffering=0) if is_raw_dev else p.open("rb")
             try:
-                fh.seek(0, 2)
-                size_bytes = fh.tell()
+                if is_win_raw:
+                    from .live_disks import _win_disk_length
+
+                    size_bytes = _win_disk_length(p_str)
+                else:
+                    fh.seek(0, 2)
+                    size_bytes = fh.tell()
                 dis, dis_lba = DisHeader.parse_from_stream(fh)
             except Exception as exc:
                 fh.close()
@@ -211,7 +231,7 @@ class BeyondRaidPack:
                 fh.close()
                 raise BeyondRaidError(f"Duplicate Logical Disk LD #{dis.ld} ({p})")
 
-            rmmd, src = self._read_rmmd(fh, size_bytes, dis, p)
+            rmmd, src = self._read_rmmd(fh, size_bytes, dis, p, is_raw_device=is_raw_dev)
             if not rmmd.crc_ok:
                 self.warnings.append(f"LD #{dis.ld} ({p.name}): RMMD ({src}) CRC mismatch")
 
@@ -222,6 +242,7 @@ class BeyondRaidPack:
                 dis=dis,
                 rmmd=rmmd,
                 rmmd_source=src,
+                is_raw_device=is_raw_dev,
             )
             self.disks[dis.ld] = handle
             if dis.is_cache_ssd:
@@ -241,7 +262,12 @@ class BeyondRaidPack:
 
     @staticmethod
     def _read_rmmd(
-        fh: BinaryIO, size_bytes: int, dis: DisHeader, path: Path
+        fh: BinaryIO,
+        size_bytes: int,
+        dis: DisHeader,
+        path: Path,
+        *,
+        is_raw_device: bool = False,
     ) -> tuple[RmmdHeader, str]:
         candidates: list[tuple[str, int]] = []
         if dis.primary_rmmd_lba:
@@ -257,8 +283,15 @@ class BeyondRaidPack:
             off = lba * SECTOR_BYTES
             if off + SECTOR_BYTES > size_bytes:
                 continue
-            fh.seek(off)
-            sec = fh.read(SECTOR_BYTES)
+            if is_raw_device:
+                aligned_off = off & ~4095
+                inner = off - aligned_off
+                fh.seek(aligned_off)
+                chunk = fh.read(min(8192, size_bytes - aligned_off))
+                sec = chunk[inner : inner + SECTOR_BYTES]
+            else:
+                fh.seek(off)
+                sec = fh.read(SECTOR_BYTES)
             try:
                 hdr = RmmdHeader.parse(sec)
                 if hdr.crc_ok:

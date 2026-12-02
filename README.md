@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/859bdd73-e464-4caf-be24-c511639d9977
 
 | Status | What Works Today | Current Limitations / Next Up |
 |---|---|---|
-| ✅ **Working & Verified** | **Hardware-free read-only data recovery** (CLI **and** zero-dependency Windows/macOS/Linux **Desktop GUI**!) for **Drobo 5N (`ext4`)** (1–5 bays, SDR & DDR, single- and double-disk failures) and **Drobo 5D (`NTFS`)** (mixed drive sizes `500 GB + 500 GB + 1 TB + 2 TB` + `250 GB` mSATA cache `LBA 8` `DIS`, `64 TiB` thin LUN, `TI0Z-MA` alignment, **SDR 1-disk AND DDR `Mirrored3`/`DRStripe4` 2-disk-failure** recovery). | **HFS+ / APFS / exFAT** partitions currently require `dump-lun` + an external reader (native HFS+ & read-only NBD/FUSE mounting planned in Phase 3). |
+| ✅ **Working & Verified** | **Hardware-free read-only data recovery & Stage 4A Virtual Drive Mounting** (CLI, Desktop GUI, **plug-and-play Windows/Linux external caddy launchers**, zero-driver **Read-Only WebDAV Drive Letter `R:\`** for `ext4`/`NTFS`, AND pure-Python **Read-Only NBD Block Server** for Linux/Windows/macOS!) for **Drobo 5N (`ext4`)** (1–5 bays, SDR & DDR, single- and double-disk failures) and **Drobo 5D (`NTFS`)** (mixed drive sizes `500 GB + 500 GB + 1 TB + 2 TB` + `250 GB` mSATA `LBA 8` `DIS`, `64 TiB` thin LUN, `TI0Z-MA` alignment, SDR & DDR). | **Native HFS+ / exFAT browsing without NBD** is planned in Phase 3 (today, mount via Stage 4A **Read-Only NBD** on Linux to mount `HFS+`/`APFS`/`exFAT` directly!). |
 | ✅ **Working & Verified** | **Firmware & Hardware RE Tools + LIVE Custom `.tdf` Flashing (`v1` / `v2` / `v3`) + Web & Android Dashboards:** Parallel Windows disk dumper (`dump_drobo_disks.py`), `.tdf` unpacker & verified repacker (`tdf_pack.py`, `imageKey = 0x18812005` proven on **17/17** Drobo models), **custom Drobo 5N `.tdf` [`v1`](devices/drobo-5n/custom-firmware/v1/README.md), [`v2`](devices/drobo-5n/custom-firmware/v2/README.md) & [`v3 Hardened`](devices/drobo-5n/custom-firmware/v3/README.md) all confirmed working live on our physical Drobo 5N (`4.2.1`)** *(results may vary on other units — always back up DOM/data first!)* — 1-byte `CmdID 51` unlock, all 17 LEDs, **60s standalone Boot Speed-5 Cylon @ full brightness**, zero dead-company phone-home hardening, built-in UPS auto-shutdown + Dropbear Admin SSH & `vxsh`, **100% compatible side-by-side with official Drobo Dashboard**, plus self-hosted **5N (LAN) + 5D (USB 3.0/TB DAS)** Web Dashboard (`dashboard/web/`) and native Android app (`dashboard/android/`)! | **Unclean power-pull recovery** (`J1`/`J2` write-journal replay & dirty mSATA cache `BFC-rmrh` overlay) is queued next in Phase 2.5. |
 | 🔄 **In Progress** | **Cross-Model Expansion & Teardowns:** All 8 modern ARM32 `understandLayout()` whitelists decoded, official migration charts documented, **Drobo 5D teardown + DOM dump** (to unlock custom 5D `.tdf` safely), **Drobo 5N teardown photo guide**, and **DroboPro (`8-bay`)** queued next — see [**`devices/testing-tracker.md`**](devices/testing-tracker.md) & [**`ROADMAP.md`**](ROADMAP.md). | **Live 8-bay DroboPro (`HStripe7/9`, `DRStripe8`)** and **Drobo 5D custom `.tdf`** (waiting on safe physical 5D DOM dump!) are queued next! |
 
@@ -39,7 +39,7 @@ https://github.com/user-attachments/assets/859bdd73-e464-4caf-be24-c511639d9977
 - [**Master Documentation Index (`docs/INDEX.md`)**](docs/INDEX.md) — Complete wiki map of every technical spec, device hub, and recovery guide.
 - [**Current & Upcoming Devices & Dump Tracker (`devices/testing-tracker.md`)**](devices/testing-tracker.md) — Every disk-pack dump we have verified, **why** each test mattered, and exactly what dumps & teardowns are queued next across Drobo 5N, 5D, DroboPro, and community models.
 - [**Active Roadmap (`ROADMAP.md`)**](ROADMAP.md) & [**Completed Roadmap Archive (`ROADMAP-COMPLETED.md`)**](ROADMAP-COMPLETED.md) — What we are building next (Phase 2.5 dirty cache, 5D teardown/DOM, DroboPro, Phase 4 clean-room engine) vs. every finished milestone.
-- [**Data Recovery Guide**](docs/guides/data-recovery.md) & [**Complete Recovery CLI Reference**](docs/guides/recovery-cli-reference.md) — Step-by-step cloning workflow, Desktop GUI launch (`python -m beyondraid.recovery gui`), and copy-pasteable 2–8 bay commands.
+- [**Data Recovery Guide**](docs/guides/data-recovery.md), [**Plug-and-Play External Caddy Launchers (Windows & Linux — Stage 4A)**](beyondraid/recovery/launchers/README.md) & [**Complete Recovery CLI Reference**](docs/guides/recovery-cli-reference.md) — Plug dead-Drobo drives into any USB/SATA caddy, mount as a read-only Virtual Drive (`R:\` or `/dev/nbd0`), or browse visually in the Desktop GUI!
 - [**OpenDrobo Web Dashboard & Android App (`dashboard/`)**](dashboard/README.md) — Zero-dependency self-hosted Windows/macOS/Linux [**Web Dashboard**](dashboard/web/README.md) (1-click launch + live clickable Drobo 5N front panel + Demo Mode) and standalone native Kotlin/Compose [**Android App**](dashboard/android/README.md)!
 - [**All Tools CLI & Passthrough Wiki (`tools/CLI-REFERENCE.md`)**](tools/CLI-REFERENCE.md) & [**Drobo 5N LED Light-Show & Lab-Mode `.tdf` Wiki**](tools/drobo5n-leds/README.md) — Every flag, variable, and passthrough command across every script in the repo, plus the default `apeshit` 6-act 5N front-panel light show.
 - [**Complete 17-Model Hardware/OS Matrix**](devices/all-models-hardware-matrix.md) & [**MSP430 PMU Battery-Death Proof**](devices/drobo-5n/pmu-battery-and-death-analysis.md) — Every Drobo hardware model, DroboApps (52 apps) + Dashboard 104-`<CmdID>` catalog ([`droboapps-and-dashboard-catalog.md`](docs/protocols/droboapps-and-dashboard-catalog.md)), and the MSP430 Failsafe lockup root cause.
@@ -69,7 +69,7 @@ Our zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](beyondraid/
 |---|---|---|---|
 | **Drobo 5N (`4.2.1`, NAS `2/18`, `ext4`)** | **1 to 5 bays** (known-truth, blind real-world media, mixed unlabeled packs, SDR & DDR, lazy mixed-zone downgrades): `SelfMirrored`, `Mirrored`, `Mirrored3`, `MStripe4`, `HStripe3/4/5`, **`DRStripe4` (`16 KiB` RDP)** & **`DRStripe5` (`12 KiB` RDP)** | **53 / 53 runs** (`3.88 GiB` test corpus, healthy + every 1-disk & 2-disk failure) — **100% SHA-256 Match** (`45–340 MiB/s`, `0` errors) | [**Testing Tracker §1**](devices/testing-tracker.md#1-drobo-5n-shockwave--5-bay-nas) |
 | **Drobo 5D (`4.2.3`, DAS `0/34`, `64 TiB` `NTFS` + `TI0Z-MA`)** | **3 to 4 mixed-size bays + mSATA cache** (`500 GB + 500 GB + 1 TB + 2 TB` + `250 GB` mSATA `LBA 8` `DIS`), SDR & DDR: `Mirrored`, `HStripe3`, **`Mirrored3`** (single surviving drive!), and **`DRStripe4` (`P+Q` RDP)** | **22 / 22 runs** (`3.88 GiB` test corpus, healthy + every 1-disk & 2-disk failure across unequal drives) — **100% SHA-256 Match** (`69–343 MiB/s`, `0` errors) | [**Testing Tracker §2**](devices/testing-tracker.md#2-drobo-5d-bumblebee--5-bay-das) |
-| **Offline Automated Unit Suites** | BeyondRAID (`104` RDP pairs, `LBA 8` cache `DIS` fallback), `NTFS` (`4–128 KiB` clusters, `$ATTRIBUTE_LIST`, `TI0Z-MA`), `tdf_pack` (`11` official 5N/5D sigs, `v1`/`v2`/`v3 Hardened`, JFFS2 CRC, 5D Activity patch, Web Dashboard 17-Device/DAS API & GitHub MathJax linter) | **26 / 26 unit tests PASS** | [`compatibility-matrix.md`](docs/beyondraid/compatibility-matrix.md) |
+| **Offline Automated Unit Suites (GitHub Actions CI)** | BeyondRAID (`104` RDP pairs, `LBA 8` cache `DIS` fallback), **Stage 4A Read-Only NBD + WebDAV Virtual Drive + Live Caddy Scanner**, `NTFS` (`4–128 KiB` clusters, `$ATTRIBUTE_LIST`, `TI0Z-MA`), `tdf_pack` (`11` official 5N/5D sigs, `v1`/`v2`/`v3 Hardened`, JFFS2 CRC, 5D Activity patch, Web Dashboard 17-Device/DAS DDR API & GitHub MathJax linter) | **30 / 30 unit tests PASS** (Ubuntu & Windows CI) | [`compatibility-matrix.md`](docs/beyondraid/compatibility-matrix.md) |
 
 *(See [**Current & Upcoming Devices & Dump Tracker (`devices/testing-tracker.md`)**](devices/testing-tracker.md) for every individual dump, exact zone counts, and why each test was run!)*
 
@@ -80,17 +80,22 @@ Our zero-dependency Python 3 recovery tool ([`beyondraid/recovery/`](beyondraid/
 > **CRITICAL:** Never insert drives needing recovery back into a live Drobo (BeyondRAID's background `ClusterScavenger` can permanently unmap deleted blocks). **Always dump your physical drives to read-only `.img` clones first**, disconnect your original drives, and run recovery ONLY on the `.img` copies — see [Data Recovery Guide](docs/guides/data-recovery.md).
 
 ```powershell
-# Step 1 (Windows Admin): Dump all attached BeyondRAID drives read-only to .img copies (any bay count!)
+# Option A (Plug-and-Play External USB/SATA Caddy — Windows & Linux Stage 4A):
+#   Windows: Right-click beyondraid\recovery\launchers\recover_windows.bat -> Run as administrator
+#   Linux  : sudo beyondraid/recovery/launchers/recover_linux.sh
+python -m beyondraid.recovery live-scan
+python -m beyondraid.recovery mount --live-disks --drive R:   # Windows read-only R:\ + NBD :10809!
+
+# Option B (Safe Clone First — Recommended for Failing Drives):
 python tools/dump_drobo_disks.py --list
 python tools/dump_drobo_disks.py --auto --dest D:\DroboDump
 
-# Step 2A (Easy Desktop GUI): Browse & recover ext4 or NTFS files visually (Windows/macOS/Linux!)
+# Option C (Easy Desktop GUI — Browse, Verify, Recover & Mount Virtual Drive):
 python -m beyondraid.recovery gui
 
-# Step 2B (CLI): Inspect, browse, verify, or extract directly from your .img copies
+# Option D (CLI on .img Clones):
 python -m beyondraid.recovery scan disk1.img disk2.img disk3.img
-python -m beyondraid.recovery inspect disk1.img disk2.img disk3.img
-python -m beyondraid.recovery ls -r -p / disk1.img disk2.img disk3.img
+python -m beyondraid.recovery mount --drive R: disk1.img disk2.img disk3.img
 python -m beyondraid.recovery extract --remote-path /Recovery_Test -o D:\Recovered disk1.img disk2.img disk3.img
 ```
 
@@ -108,9 +113,9 @@ open-drobo-project/
 ├── CONTRIBUTING.md                    # How to contribute tests, firmware analyses & new device models
 │
 ├── beyondraid/                        # [DEVICE-INDEPENDENT] BeyondRAID core software
-│   ├── recovery/                      # Hardware-free read-only CLI, Desktop GUI (`gui.py`), ext4 & NTFS readers
-│   ├── engine/                        # Future clean-room open-source BeyondRAID engine (Phase 4)
-│   └── tests/                         # Offline BeyondRAID + NTFS + TI0Z-MA + GUI unit tests
+│   ├── recovery/                      # Read-only CLI, Desktop GUI, ext4/NTFS, Stage 4A NBD/WebDAV Mount & Caddy Launchers
+│   ├── engine/                        # Future clean-room open-source BeyondRAID engine (Stages 4B–4D)
+│   └── tests/                         # Offline BeyondRAID + NTFS + Stage 4A NBD/WebDAV/Live-Caddy unit tests
 │
 ├── devices/                           # [BY DEVICE MODEL & FIRMWARE VERSION]
 │   ├── README.md                      # Device directory + 17/17-model unsigned TDIH firmware catalog

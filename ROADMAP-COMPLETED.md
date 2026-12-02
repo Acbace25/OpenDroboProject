@@ -54,6 +54,19 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
+## Phase 4 (Stage 4A) & Automated CI/Release Engineering ✅ COMPLETE
+
+- [x] **Stage 4A — Read-Only Virtual Drive Mounting & Live External Caddy Recovery ([`beyondraid/recovery/launchers/`](beyondraid/recovery/launchers/README.md)):**
+  - Built cross-platform strictly read-only physical caddy scanner ([`live_disks.py`](beyondraid/recovery/live_disks.py)) supporting Windows (`\\.\PhysicalDriveN`, 4Kn-safe aligned raw reads in `pack.py`), Linux (`/dev/sd*`, `/dev/nvme*`), and macOS (`/dev/rdisk*`) with automatic `LBA 0`/`LBA 8` `DIS` detection and `Pack UUID` grouping.
+  - Built pure-Python RFC-compliant **Read-Only NBD Virtual Block Server** ([`nbd.py`](beyondraid/recovery/nbd.py), `NBD_OPT_GO`, `NBD_FLAG_READ_ONLY`, strictly rejecting writes/trims with `NBD_EPERM`) for native Linux `/dev/nbd0` (`ext4`/`NTFS`/`HFS+`/`exFAT`) and Windows `wnbd-client` mounting.
+  - Built pure-Python zero-driver **Read-Only WebDAV Virtual Drive Server** ([`webdav_mount.py`](beyondraid/recovery/webdav_mount.py), `PROPFIND`, `Range: 206`, strictly rejecting write verbs with `403`) so Windows File Explorer mounts both **Drobo 5N (`ext4`) AND Drobo 5D (`NTFS`)** packs as a native read-only drive letter (`R:\`) with zero third-party drivers!
+  - Integrated `live-scan` & `mount` into CLI (`cli.py`), added **Scan Plugged-In Caddy (Live)** + **Mount Virtual Drive (4A)** buttons to Desktop GUI (`gui.py`), shipped plug-and-play launchers (`recover_windows.bat`, `recover_linux.sh`), and verified with offline unit tests (`beyondraid/tests/test_virtual_mount.py`).
+- [x] **GitHub Actions CI & Standalone Release Binary Workflows (`.github/workflows/`):**
+  - Added `.github/workflows/ci.yml` running all BeyondRAID, Stage 4A, TDF/Dashboard, and GitHub MathJax unit tests + `tools/ci_audit.py` across **Ubuntu & Windows** (`Python 3.11` & `3.13`) on every push & PR.
+  - Added `.github/workflows/release.yml` to automatically build & attach standalone Windows `.exe` (`OpenDrobo-Recovery-GUI-win64.exe`, `OpenDrobo-Web-Dashboard-win64.exe`) and Linux (`opendrobo-recovery-linux-x64`) binaries on every version tag `v*`!
+
+---
+
 ## Phase 5 — Custom Firmware (`v1`/`v2`/`v3`), Hardware RE & OpenDrobo Dashboards (Completed Milestones)
 
 - [x] **Unsigned `.tdf` Repacker (`tools/tdf_pack.py`):** Proved `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA/ECDSA), achieved byte-for-byte SHA-256 round-trip across 5N (`3.1.1`–`4.3.1`) and 5D (`4.1.3`–`4.2.3`), and added permanent safety blocks against U-Boot overwrites and pulled/bad `4.3.0`/`4.3.1` firmware.

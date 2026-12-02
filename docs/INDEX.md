@@ -48,6 +48,7 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 ## 3. Shared Guides, Protocols, Tools & Legal
 
 - [**Hardware-Free Data Recovery & Safe Imaging Guide**](guides/data-recovery.md) — Mandatory cloning rules, CLI walkthrough for dead Drobos, and our verified testbed catalog.
+- [**Plug-and-Play External Caddy Launchers (Windows & Linux — Stage 4A)**](../beyondraid/recovery/launchers/README.md) — Plug dead-Drobo drives into a USB/SATA caddy to auto-scan and mount strictly read-only (`R:\` WebDAV virtual drive or `/dev/nbd0` block device).
 - [**Complete Recovery CLI & Dumper Command Reference**](guides/recovery-cli-reference.md) — Copy-pasteable 2-, 3-, 4-, 5-, and 8-bay commands plus every subcommand, option, and flag for `beyondraid.recovery` and `dump_drobo_disks.py`.
 - [**LAN Management Protocol**](protocols/network-protocol.md) — UDP 5002 discovery (`DRINETTM`), TCP 5000 notify (`DRINASD\0`), and TCP 5001 `<TMCmd>` XML framing.
 - [**DroboApps (52 Apps) & Dashboard Protocol Catalog (`DDService 3.5.0`)**](protocols/droboapps-and-dashboard-catalog.md) — Full 52-app `DroboApps.zip` catalog, UDP `4999` built-in SSH trigger, all 104 `<CmdID>` values (`0..103`), all 21 SCSI Mode Page `0x3A` subpages, all 29 `ESA_SYSOPID` ops, and `Ctrl+Alt+Shift+R` Read-Only wire proof.

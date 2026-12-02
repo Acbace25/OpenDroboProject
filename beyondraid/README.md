@@ -10,12 +10,17 @@ Source code for **Priority 1 (BeyondRAID Data Recovery)** and **Priority 2 (Clea
   - [`pack.py`](recovery/pack.py) — `BeyondRaidPack` (order-independent disk discovery, replica fallback, cached CAT lookup, automatic Zone 0 **`TI0Z-MA` (`AlignmentManager`)** LBA shift translation, `Mirrored`/`Mirrored3`/`HStripe*`/`MStripe*`/`M3Stripe*`/`DRStripe*`/`PQStripe*` reading + automatic degraded reconstruction, parity verification, EventLog decoding).
   - [`ext4.py`](recovery/ext4.py) — Built-in read-only GPT + `ext4` volume browser & streaming extractor (Drobo 5N / NAS).
   - [`ntfs.py`](recovery/ntfs.py) — Built-in read-only GPT/MBR + `NTFS` volume browser & streaming extractor (Drobo 5D / DAS; handles 4–128 KiB+ clusters, `$ATTRIBUTE_LIST`, sparse runs, `$INDEX_ALLOCATION` + `$BITMAP`, auto-skips Windows MSR Part 0).
-  - [`gui.py`](recovery/gui.py) — Zero-dependency desktop file-browser recovery GUI (`python -m beyondraid.recovery gui`, built with Python's stdlib `tkinter`/`ttk`).
-  - [`cli.py`](recovery/cli.py) / [`__main__.py`](recovery/__main__.py) — `python -m beyondraid.recovery` CLI.
-- **`engine/`** — Clean-room open-source heterogeneous zone-RAID storage engine (Phase 4).
+  - [`live_disks.py`](recovery/live_disks.py) — Cross-platform strictly read-only physical caddy scanner (`\\.\PhysicalDriveN` on Windows, `/dev/sd*`/`nvme*` on Linux, `/dev/rdisk*` on macOS) with `LBA 0`/`LBA 8` `DIS` detection & `Pack UUID` grouping.
+  - [`nbd.py`](recovery/nbd.py) — **Stage 4A** zero-dependency Read-Only NBD fixed-newstyle virtual block server (`NBD_OPT_GO`, `NBD_FLAG_READ_ONLY`, rejects all writes/trims with `NBD_EPERM`).
+  - [`webdav_mount.py`](recovery/webdav_mount.py) — **Stage 4A** zero-driver Read-Only WebDAV Virtual Drive server (`PROPFIND`, `GET`/`HEAD` + `Range: 206`, rejects all writes with `403`) for mounting `ext4` or `NTFS` directly as a Windows drive letter (`R:\`) or macOS Finder share.
+  - [`launchers/`](recovery/launchers/README.md) — Plug-and-play external USB/SATA caddy launchers for Windows ([`recover_windows.bat`](recovery/launchers/recover_windows.bat)) and Linux ([`recover_linux.sh`](recovery/launchers/recover_linux.sh)).
+  - [`gui.py`](recovery/gui.py) — Zero-dependency desktop file-browser recovery GUI (`python -m beyondraid.recovery gui`) with **Scan Plugged-In Caddy (Live)** and **Mount Virtual Drive (4A)** built in.
+  - [`cli.py`](recovery/cli.py) / [`__main__.py`](recovery/__main__.py) — `python -m beyondraid.recovery` CLI (`live-scan`, `mount`, `gui`, `scan`, `inspect`, `ls`, `extract`, `hash`, `dump-lun`, `verify-parity`).
+- **`engine/`** — Clean-room open-source heterogeneous zone-RAID storage engine (Phase 4 Stages 4B–4D).
 - **`tests/`**:
-  - [`test_beyondraid_recovery.py`](tests/test_beyondraid_recovery.py) — Offline synthetic multi-disk unit tests (healthy + 1-disk & 2-disk degraded modes across all 104 `DRStripe` pairs).
+  - [`test_beyondraid_recovery.py`](tests/test_beyondraid_recovery.py) — Offline synthetic multi-disk unit tests (healthy + 1-disk & 2-disk degraded modes across all 104 `DRStripe` pairs + `LBA 8` cache `DIS` fallback).
   - [`test_ntfs.py`](tests/test_ntfs.py) — Offline NTFS (4/64/128 KiB clusters, `$ATTRIBUTE_LIST`, `$BITMAP`), MBR fallback, `TI0Z-MA` alignment boundary, and GUI discovery tests.
+  - [`test_virtual_mount.py`](tests/test_virtual_mount.py) — Offline Stage 4A Read-Only NBD protocol, WebDAV virtual drive (`PROPFIND`/`Range`/read-only `403`), live-caddy grouping, and DAS DDR inference unit tests.
   - [`verify_live_pack.py`](tests/verify_live_pack.py) — End-to-end ground-truth SHA-256 verification suite for real Drobo disk dumps (healthy + 1-disk & 2-disk degraded drops).
   - [`generate_test_suite.py`](tests/generate_test_suite.py) — Controlled test-data generator for creating known-good Drobo validation packs.
 

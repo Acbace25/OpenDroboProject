@@ -45,11 +45,9 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 - [ ] **Live 8-Bay BeyondRAID Validation:**
   - Capture and verify 6- to 8-bay stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, `PQStripe*`) and verify `PQStripe` Reed-Solomon `Q` 2-disk parity reconstruction if observed on live hardware!
 
-### Additional Filesystems & Read-Only Virtual Mounting
-- [ ] **Read-Only NBD / FUSE / WinFsp Virtual LUN Mount (`beyondraid.recovery mount`):**
-  - Expose any BeyondRAID pack directly as a read-only virtual block device / drive letter on Windows, Linux, and macOS — letting native OS drivers (`NTFS`, `ext4`, `HFS+`, `APFS`, `exFAT`, `Disk Utility`, `TestDisk`) read a dead Drobo's array directly with **zero full-LUN disk copy**!
-- [ ] **Native Read-Only `HFS+` & `exFAT` Readers:**
-  - Add zero-dependency `HFS+` and `exFAT` filesystem browsers alongside `ext4` and `NTFS` (critical for Mac Drobo 5D / 5D3 / Mini / S owners).
+### Additional Filesystems & Community Expansion
+- [ ] **Native Read-Only `HFS+` & `exFAT` Browsers (Without NBD):**
+  - *(Note: Today, Linux users can already mount `HFS+`/`APFS`/`exFAT` packs read-only via **Stage 4A NBD** (`beyondraid/recovery/launchers/recover_linux.sh`)!)* Native zero-dependency `HFS+` & `exFAT` readers inside `beyondraid/recovery/` will bring Mac-formatted pack browsing directly to Windows without NBD/drivers.
 
 ### Community Device Expansion (All 17 Models)
 - [ ] Collect & validate community disk-pack metadata (`DIS` + `RMMD` + `ZoneTabl` headers) and hardware photos for **`5N2`, `5D3`, `5C`, `8D`, `B810n`, `B810i`, `Mini`, `Gen3`, `FS`, `B800fs`, `B800i`, `Drobo S`, `Gen2`, and `B1200i`**.
@@ -60,8 +58,7 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 
 > **Feasibility Reality Check:** Building a clean-room open-source storage engine inspired by BeyondRAID (mixed drive sizes + live single/dual redundancy switching + plug-and-play expansion) is **genuinely achievable in staged milestones**, NOT a pipe dream — because we have already built and hardware-verified the **entire read/degraded-parity/tiering math** (`beyondraid/recovery/`). The hard part of a real write-capable storage engine is **crash consistency, concurrent write locking, and safe live relayouts** (never losing data if power cuts mid-relayout!). That is why Phase 4 is broken into 4 incremental, testable stages:
 
-- [ ] **Stage 4A — Read-Only Virtual Block Device Driver (NBD / FUSE / Linux `ublk`):**
-  - Wrap our already-verified BeyondRAID read + degraded-parity engine behind a fast read-only block server (`NBD` / Linux `ublk` / `WinFsp`) to establish the block-device interface and benchmark throughput.
+- [x] **Stage 4A — Read-Only Virtual Drive & Live Caddy Auto-Recovery ✅ COMPLETE!** *(See [`ROADMAP-COMPLETED.md`](ROADMAP-COMPLETED.md) & [`beyondraid/recovery/launchers/`](beyondraid/recovery/launchers/README.md): pure-Python Read-Only NBD block server, zero-driver Read-Only WebDAV drive letter `R:\`, cross-platform live caddy scanner, Desktop GUI integration, and Windows/Linux plug-and-play launchers!)*
 - [ ] **Stage 4B — Clean-Room Open-Format Specification (`OpenBeyondRAID v1`):**
   - Design a modern, patent-clean open on-disk format that keeps BeyondRAID's best ideas (mixed-size tiered zones, automatic dynamic SDR/DDR, live drive-add/swap) while fixing Drobo's historical flaws:
     - **Copy-on-Write (CoW) versioned zone/extent trees** (eliminating in-place `CAT` corruption on power loss!).

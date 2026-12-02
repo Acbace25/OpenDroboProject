@@ -1,0 +1,39 @@
+name: OpenDroboProject CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-audit:
+    name: Tests & Audit (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+        python-version: [ "3.11", "3.13" ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run BeyondRAID Recovery & Stage 4A Virtual Mount unit tests
+        run: python -W error -m unittest discover -s beyondraid/tests -v
+
+      - name: Run TDF Packer, Custom Firmware v1/v2/v3, Dashboard & MathJax unit tests
+        run: python -W error -m unittest tools/test_tdf_pack.py -v
+
+      - name: Run repository hygiene & Markdown link audit
+        run: python tools/ci_audit.py
+
+      - name: Verify Linux launcher bash syntax
+        if: runner.os == 'Linux'
+        run: bash -n beyondraid/recovery/launchers/recover_linux.sh

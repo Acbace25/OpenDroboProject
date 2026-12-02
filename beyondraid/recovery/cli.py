@@ -341,6 +341,161 @@ def _cmd_verify_parity(args: argparse.Namespace) -> int:
         return 0 if total_bad == 0 else 2
 
 
+def _cmd_live_scan(args: argparse.Namespace) -> int:
+    from .live_disks import format_live_scan_report, scan_live_beyondraid_disks
+
+    report = scan_live_beyondraid_disks()
+    print(format_live_scan_report(report))
+    if report.packs:
+        p0 = report.packs[0]
+        quoted = " ".join(f'"{p}"' for p in p0.all_disk_paths)
+        print("\nNext steps (strictly read-only):")
+        print(f"  Browse in Desktop GUI : python -m beyondraid.recovery gui {quoted}")
+        print(f"  Mount Virtual Drive   : python -m beyondraid.recovery mount --live-disks")
+        print("  Clone Safely First    : python tools/dump_drobo_disks.py --auto --dest <OUTPUT_DIR>")
+    return 0
+
+
+def _cmd_mount(args: argparse.Namespace) -> int:
+    import platform
+    import subprocess
+    import time
+
+    from .live_disks import format_live_scan_report, scan_live_beyondraid_disks
+    from .nbd import ReadOnlyNbdServer
+    from .webdav_mount import ReadOnlyWebDavServer
+
+    disk_paths: list[str] = list(args.disks)
+    if args.live_disks:
+        report = scan_live_beyondraid_disks()
+        print(format_live_scan_report(report))
+        if not report.packs:
+            raise BeyondRaidError(
+                "No live BeyondRAID physical drives were detected. "
+                "Plug in your Drobo drives via USB/SATA caddy and run as Administrator (Windows) or sudo (Linux)."
+            )
+        pack_idx = max(0, int(args.pack_index) - 1)
+        if pack_idx >= len(report.packs):
+            raise BeyondRaidError(f"--pack-index {args.pack_index} out of range (detected {len(report.packs)} pack(s))")
+        disk_paths = report.packs[pack_idx].all_disk_paths
+        print(f"\nUsing live Pack #{args.pack_index}: {len(disk_paths)} drive(s) (STRICTLY READ-ONLY)")
+
+    if not disk_paths:
+        raise BeyondRaidError("Provide disk image paths OR pass --live-disks to auto-detect plugged-in drives.")
+
+    mode = args.mode
+    with BeyondRaidPack(disk_paths, drop_lds=args.drop_ld) as pack:
+        parts = parse_partitions(pack, lun_index=args.lun)
+        vol: Ext4Volume | NtfsVolume | None = None
+        fs_kind = ""
+        part_slice: tuple[int, int] | None = None
+        if args.partition is not None and 0 <= args.partition < len(parts):
+            p = parts[args.partition]
+            part_slice = (p.start_byte, p.size_bytes)
+        try:
+            vol = _open_volume(pack, args.lun, args.partition)
+            fs_kind = "NTFS" if isinstance(vol, NtfsVolume) else "ext4"
+        except BeyondRaidError:
+            vol = None
+
+        want_nbd = mode in ("auto", "nbd", "both")
+        want_webdav = mode in ("auto", "webdav", "both") and vol is not None
+        if mode == "webdav" and vol is None:
+            raise BeyondRaidError(
+                "WebDAV virtual drive requires a recognized ext4 or NTFS volume. "
+                "Use `--mode nbd` to expose HFS+/APFS/exFAT/raw LUNs as a read-only block device!"
+            )
+
+        nbd_srv: ReadOnlyNbdServer | None = None
+        dav_srv: ReadOnlyWebDavServer | None = None
+        mapped_drive = ""
+
+        try:
+            if want_nbd:
+                sl_off = part_slice[0] if (args.partition_only and part_slice) else 0
+                sl_sz = part_slice[1] if (args.partition_only and part_slice) else None
+                nbd_srv = ReadOnlyNbdServer(
+                    pack,
+                    host=args.host,
+                    port=args.nbd_port,
+                    lun_index=args.lun,
+                    export_name="drobo",
+                    slice_offset=sl_off,
+                    slice_size=sl_sz,
+                    log_cb=lambda m: print(f"[NBD] {m}", flush=True),
+                )
+                nbd_srv.start()
+
+            if want_webdav and vol is not None:
+                label = vol.volume_label or f"{pack.model}-{fs_kind}"
+                dav_srv = ReadOnlyWebDavServer(
+                    vol,
+                    host=args.host,
+                    port=args.webdav_port,
+                    volume_label=label,
+                    log_cb=lambda m: print(f"[WebDAV] {m}", flush=True),
+                )
+                dav_srv.start()
+
+            print("\n=================================================================")
+            print("  OpenDrobo Stage 4A — STRICTLY READ-ONLY VIRTUAL DRIVE ACTIVE")
+            print("=================================================================")
+            print(f"  Pack   : {pack.model} (UUID={pack.pack_uuid.hex()}, LUN #{args.lun})")
+            if vol is not None:
+                print(f"  Volume : {fs_kind} (label={vol.volume_label!r}, bs={vol.block_size})")
+            else:
+                print("  Volume : Raw LUN (HFS+/APFS/exFAT — use NBD block mount below)")
+            if args.drop_ld:
+                print(f"  Degraded simulation: dropped LD(s) {args.drop_ld}")
+
+            if dav_srv is not None:
+                print(f"\n  [Option 1 — Zero-Driver Virtual Drive (ext4 & NTFS on ANY OS!)]")
+                print(f"    Browser / WebDAV URL : {dav_srv.url}")
+                print(f"    Windows Explorer     : net use R: {dav_srv.url}")
+                print(f"    macOS Finder         : Cmd+K -> {dav_srv.url}")
+                print(f"    Linux                : gio mount dav://{args.host}:{dav_srv.bound_port}/")
+
+                if args.drive and platform.system() == "Windows":
+                    drv = args.drive.rstrip("\\")
+                    if len(drv) == 1:
+                        drv += ":"
+                    print(f"\n  Mapping Windows read-only drive {drv} -> {dav_srv.url} ...")
+                    res = subprocess.run(["net", "use", drv, dav_srv.url], capture_output=True, text=True)
+                    if res.returncode == 0:
+                        mapped_drive = drv
+                        print(f"  [OK] Mounted read-only drive {drv}\\ in Windows File Explorer!")
+                    else:
+                        print(
+                            f"  [NOTE] `net use {drv}` failed ({res.stderr.strip() or res.stdout.strip()}).\n"
+                            "         Ensure Windows 'WebClient' service is running (`sc start WebClient`),\n"
+                            f"         or open {dav_srv.url} directly in your browser / use NBD below."
+                        )
+
+            if nbd_srv is not None:
+                print(f"\n  [Option 2 — Raw Read-Only Block Device (NBD TCP {args.host}:{nbd_srv.bound_port})]")
+                print("    Linux (ext4/NTFS/HFS+/exFAT):")
+                print("      sudo modprobe nbd max_part=16")
+                print(f"      sudo nbd-client {args.host} {nbd_srv.bound_port} /dev/nbd0 -r -N drobo")
+                print("      sudo mkdir -p /mnt/drobo && sudo mount -o ro,noload /dev/nbd0p1 /mnt/drobo")
+                print("    Windows (with Cloudbase WNBD driver):")
+                print(f"      wnbd-client map OpenDrobo {args.host} --port {nbd_srv.bound_port} --read-only")
+
+            print("\n  Press Ctrl+C to unmount and stop cleanly...")
+            while True:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            print("\nStopping OpenDrobo Read-Only Virtual Drive...")
+        finally:
+            if mapped_drive:
+                subprocess.run(["net", "use", mapped_drive, "/delete", "/y"], capture_output=True)
+                print(f"Unmounted Windows drive {mapped_drive}")
+            if dav_srv is not None:
+                dav_srv.stop()
+            if nbd_srv is not None:
+                nbd_srv.stop()
+    return 0
+
+
 def _cmd_gui(args: argparse.Namespace) -> int:
     from .gui import launch_gui
 
@@ -376,6 +531,50 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sc.add_argument("disks", nargs="+", help="Raw disk image paths (may mix multiple packs)")
     p_sc.set_defaults(func=_cmd_scan)
+
+    p_lsc = sub.add_parser(
+        "live-scan",
+        help="Auto-detect live physical Drobo drives plugged into a Windows/Linux USB or SATA caddy (read-only)",
+    )
+    p_lsc.set_defaults(func=_cmd_live_scan)
+
+    p_mnt = sub.add_parser(
+        "mount",
+        parents=[common],
+        help="Stage 4A: Expose a BeyondRAID pack as a read-only Virtual Drive (WebDAV drive letter + NBD block device)",
+    )
+    p_mnt.add_argument(
+        "--live-disks",
+        action="store_true",
+        help="Auto-detect and open plugged-in physical BeyondRAID drives (Windows Admin / Linux sudo)",
+    )
+    p_mnt.add_argument(
+        "--pack-index",
+        type=int,
+        default=1,
+        help="1-based pack index when --live-disks detects multiple packs (default: 1)",
+    )
+    p_mnt.add_argument(
+        "--mode",
+        choices=("auto", "webdav", "nbd", "both"),
+        default="auto",
+        help="Virtual drive backend: auto (WebDAV+NBD), webdav (zero-driver drive letter), or nbd (raw block device)",
+    )
+    p_mnt.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    p_mnt.add_argument("--nbd-port", type=int, default=10809, help="NBD TCP port (default: 10809)")
+    p_mnt.add_argument("--webdav-port", type=int, default=8089, help="WebDAV HTTP port (default: 8089)")
+    p_mnt.add_argument(
+        "--drive",
+        default="",
+        help="Windows only: auto-map read-only drive letter via WebDAV (e.g. --drive R:)",
+    )
+    p_mnt.add_argument(
+        "--partition-only",
+        action="store_true",
+        help="For NBD: expose only the selected partition slice instead of the whole GPT LUN",
+    )
+    p_mnt.add_argument("disks", nargs="*", help="Raw disk image paths (omit when using --live-disks)")
+    p_mnt.set_defaults(func=_cmd_mount)
 
     p_ins = sub.add_parser("inspect", parents=[common], help="Inspect pack metadata, disks, LUNs, partitions, and ext4/NTFS")
     p_ins.add_argument("disks", nargs="+", help="Raw disk image paths (in any order)")

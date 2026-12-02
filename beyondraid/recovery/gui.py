@@ -23,8 +23,11 @@ from tkinter import filedialog, messagebox, ttk
 
 from .cli import _fmt_size, _layout_family_name, _open_volume, _try_open_fs
 from .ext4 import Ext4Volume
+from .live_disks import scan_live_beyondraid_disks
+from .nbd import ReadOnlyNbdServer
 from .ntfs import NtfsVolume, parse_partitions
 from .pack import BeyondRaidError, BeyondRaidPack
+from .webdav_mount import ReadOnlyWebDavServer
 
 _PLACEHOLDER_TAG = "__placeholder__"
 
@@ -51,6 +54,8 @@ class RecoveryGuiApp:
         self.fs_kind: str = ""
         self.drop_vars: dict[int, tk.BooleanVar] = {}
         self.tree_paths: dict[str, tuple[str, bool]] = {}  # item_id -> (remote_path, is_dir)
+        self._dav_srv: ReadOnlyWebDavServer | None = None
+        self._nbd_srv: ReadOnlyNbdServer | None = None
 
         self._worker_busy = False
         self._cancel_event = threading.Event()
@@ -95,6 +100,9 @@ class RecoveryGuiApp:
         btn_row.pack(fill=tk.X, pady=(0, 6))
         ttk.Button(btn_row, text="Add Disk Images...", command=self._on_add_files).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(btn_row, text="Add Dump Folder...", command=self._on_add_folder).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(
+            btn_row, text="Scan Plugged-In Caddy (Live)", command=self._on_scan_live_caddy
+        ).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(btn_row, text="Remove Selected", command=self._on_remove_selected).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(btn_row, text="Clear All", command=self._on_clear_disks).pack(side=tk.LEFT, padx=(0, 14))
 
@@ -164,6 +172,11 @@ class RecoveryGuiApp:
         )
         self.hash_btn.pack(side=tk.LEFT, padx=(0, 6))
 
+        self.mount_btn = ttk.Button(
+            action_frame, text="Mount Virtual Drive (4A)", command=self._on_toggle_mount, state=tk.DISABLED
+        )
+        self.mount_btn.pack(side=tk.LEFT, padx=(0, 6))
+
         self.cancel_btn = ttk.Button(action_frame, text="Cancel", command=self._on_cancel, state=tk.DISABLED)
         self.cancel_btn.pack(side=tk.LEFT, padx=(0, 12))
 
@@ -179,18 +192,52 @@ class RecoveryGuiApp:
     # Disk List Management
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _is_raw_device_path(p: Path) -> bool:
+        s = str(p)
+        return s.startswith("\\\\.\\") or s.startswith("//./") or s.startswith("/dev/")
+
     def _add_disk_paths(self, paths: list[Path]) -> None:
-        existing = {p.resolve() for p in self.disk_paths}
+        existing = {str(p) if self._is_raw_device_path(p) else str(p.resolve()) for p in self.disk_paths}
         added = 0
         for p in paths:
-            rp = p.resolve()
-            if rp not in existing and p.is_file():
+            is_raw = self._is_raw_device_path(p)
+            key = str(p) if is_raw else str(p.resolve())
+            if key not in existing and (is_raw or p.is_file()):
                 self.disk_paths.append(p)
                 self.disk_listbox.insert(tk.END, str(p))
-                existing.add(rp)
+                existing.add(key)
                 added += 1
         if added:
-            self.status_var.set(f"Added {added} disk image(s) ({len(self.disk_paths)} total).")
+            self.status_var.set(f"Added {added} disk source(s) ({len(self.disk_paths)} total).")
+
+    def _on_scan_live_caddy(self) -> None:
+        if self._worker_busy:
+            return
+        self.status_var.set("Scanning plugged-in USB/SATA caddy drives (read-only)...")
+        self.root.update_idletasks()
+        report = scan_live_beyondraid_disks()
+        if not report.packs:
+            msg = "No live BeyondRAID physical drives were detected."
+            if report.permission_errors:
+                msg += (
+                    "\n\nPermission denied on some drives — run OpenDrobo Recovery as Administrator "
+                    "(Windows) or with sudo (Linux) to scan live plugged-in caddies."
+                )
+            messagebox.showinfo("Live Caddy Scan", msg)
+            self.status_var.set("Live caddy scan: 0 BeyondRAID packs detected.")
+            return
+        pack0 = report.packs[0]
+        self._add_disk_paths([Path(p) for p in pack0.all_disk_paths])
+        miss_note = f"\nMissing LD(s): {pack0.missing_lds} (degraded reconstruction will activate!)" if pack0.missing_lds else ""
+        messagebox.showinfo(
+            "Live BeyondRAID Pack Detected (Read-Only)",
+            f"Detected {len(pack0.disks)} live drive(s) for {pack0.model!r}\n"
+            f"Pack UUID: {pack0.pack_uuid.hex()}{miss_note}\n\n"
+            "Click 'Open Disk Pack (Read-Only)' to browse or mount them safely.\n"
+            "(Tip: For failing drives, clone them to .img files first via tools/dump_drobo_disks.py.)",
+        )
+        self.status_var.set(f"Loaded {len(pack0.disks)} live drive(s) from {pack0.model!r}.")
 
     def _on_add_files(self) -> None:
         files = filedialog.askopenfilenames(
@@ -230,7 +277,57 @@ class RecoveryGuiApp:
     # Pack Opening & Tree Population
     # ------------------------------------------------------------------
 
+    def _stop_virtual_mount(self) -> None:
+        if self._dav_srv is not None:
+            try:
+                self._dav_srv.stop()
+            except Exception:
+                pass
+            self._dav_srv = None
+        if self._nbd_srv is not None:
+            try:
+                self._nbd_srv.stop()
+            except Exception:
+                pass
+            self._nbd_srv = None
+        if hasattr(self, "mount_btn"):
+            self.mount_btn.configure(text="Mount Virtual Drive (4A)")
+
+    def _on_toggle_mount(self) -> None:
+        if self._dav_srv is not None or self._nbd_srv is not None:
+            self._stop_virtual_mount()
+            self.status_var.set("Read-only Virtual Drive stopped.")
+            return
+        if self.pack is None or self.volume is None:
+            return
+        try:
+            label = self.volume.volume_label or f"{self.pack.model}-{self.fs_kind}"
+            self._dav_srv = ReadOnlyWebDavServer(self.volume, host="127.0.0.1", port=8089, volume_label=label)
+            dav_port = self._dav_srv.start()
+            self._nbd_srv = ReadOnlyNbdServer(self.pack, host="127.0.0.1", port=10809, lun_index=0, export_name="drobo")
+            nbd_port = self._nbd_srv.start()
+        except Exception as exc:
+            self._stop_virtual_mount()
+            messagebox.showerror("Virtual Mount Failed", str(exc))
+            return
+        self.mount_btn.configure(text="Stop Virtual Drive (4A)")
+        url = f"http://127.0.0.1:{dav_port}/"
+        self.status_var.set(f"Read-Only Virtual Drive LIVE: WebDAV {url} | NBD 127.0.0.1:{nbd_port}")
+        messagebox.showinfo(
+            "Stage 4A — Read-Only Virtual Drive Active",
+            f"Your BeyondRAID {self.fs_kind} pack is now served STRICTLY READ-ONLY!\n\n"
+            f"1) Zero-Driver Virtual Drive (Windows / macOS / Browser):\n"
+            f"   URL: {url}\n"
+            f"   Windows Drive Letter:  net use R: {url}\n"
+            f"   macOS Finder:  Cmd+K -> {url}\n\n"
+            f"2) Raw Read-Only NBD Block Device (127.0.0.1:{nbd_port}):\n"
+            f"   Linux:   sudo nbd-client 127.0.0.1 {nbd_port} /dev/nbd0 -r -N drobo\n"
+            f"   Windows: wnbd-client map OpenDrobo 127.0.0.1 --port {nbd_port} --read-only\n\n"
+            "Click 'Stop Virtual Drive (4A)' when finished.",
+        )
+
     def _close_pack(self) -> None:
+        self._stop_virtual_mount()
         if self.pack is not None:
             try:
                 self.pack.close()
@@ -247,6 +344,7 @@ class RecoveryGuiApp:
         self.recover_sel_btn.configure(state=st)
         self.recover_all_btn.configure(state=st)
         self.hash_btn.configure(state=st)
+        self.mount_btn.configure(state=st)
         self.open_btn.configure(state=tk.DISABLED if busy else tk.NORMAL)
         self.cancel_btn.configure(state=tk.NORMAL if busy else tk.DISABLED)
 

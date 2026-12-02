@@ -1,0 +1,79 @@
+name: Build Standalone Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Standalone .exe (GUI + Web Dashboard)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build OpenDrobo-Recovery-GUI-win64.exe
+        run: |
+          pyinstaller --onefile --windowed --name OpenDrobo-Recovery-GUI-win64 `
+            --paths . `
+            beyondraid/recovery/launchers/entry_gui.py
+      - name: Build OpenDrobo-Web-Dashboard-win64.exe
+        run: |
+          pyinstaller --onefile --name OpenDrobo-Web-Dashboard-win64 `
+            --paths . `
+            --paths dashboard/web `
+            --paths tools `
+            --paths tools/drobo5n-leds `
+            --paths dashboard/reference/tsak `
+            --add-data "dashboard/web/static;dashboard/web/static" `
+            dashboard/web/opendrobo_web.py
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: dist/*.exe
+
+  build-linux:
+    name: Build Linux Standalone Recovery CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build opendrobo-recovery-linux-x64
+        run: |
+          pyinstaller --onefile --name opendrobo-recovery-linux-x64 \
+            --paths . \
+            beyondraid/recovery/launchers/entry_cli.py
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-binaries
+          path: dist/opendrobo-recovery-linux-x64
+
+  publish-release:
+    name: Attach Binaries to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-windows, build-linux ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

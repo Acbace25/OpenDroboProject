@@ -62,8 +62,9 @@ import drobo_das  # noqa: E402
 import drobo_vitals as vitals  # noqa: E402
 import tdf_pack  # noqa: E402
 
-STATIC_DIR = _WEB_DIR / "static"
-BUILDS_DIR = _WEB_DIR / "builds"
+_MEIPASS = getattr(sys, "_MEIPASS", None)
+STATIC_DIR = (Path(_MEIPASS) / "dashboard" / "web" / "static") if _MEIPASS else (_WEB_DIR / "static")
+BUILDS_DIR = (Path.cwd() / "opendrobo_builds") if _MEIPASS else (_WEB_DIR / "builds")
 
 # Verified stock/common TCP 5001 <CmdID> reference for Raw <TMCmd> Explorer
 COMMON_TMCMDS: list[dict[str, Any]] = [

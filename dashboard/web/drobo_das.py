@@ -280,15 +280,32 @@ def parse_config_01(page: bytes) -> dict[str, int]:
 
 
 def parse_options_0b(page: bytes) -> dict[str, Any]:
-    """Parse Subpage 0x0B (`ESAOptions2` — `+4` option flags u32 BE; bit 2 = Dual Disk Redundancy, bit 1 = Spindown)."""
+    """Parse Subpage 0x0B (`ESAOptions2` — `+4` option flags u32 BE; bit 0/2 = Dual Disk Redundancy, bit 1 = Spindown)."""
     if len(page) < 8:
         return {"flags": 0, "ddr_enabled": False, "spindown_enabled": False}
     flags = struct.unpack_from(">I", page, 4)[0]
     return {
         "flags": flags,
-        "ddr_enabled": bool(flags & 0x00000004),
+        "ddr_enabled": bool(flags & 0x00000005),
         "spindown_enabled": bool(flags & 0x00000002),
     }
+
+
+def infer_ddr_from_capacity(slots: list[dict[str, Any]], cap_total: int, flag_ddr: bool) -> bool:
+    """Confirm DDR on DAS units even if Mode Page 0x0B option flags are omitted/zeroed."""
+    if flag_ddr:
+        return True
+    data_caps = sorted(
+        int(s.get("capacity") or 0)
+        for s in slots
+        if int(s.get("capacity") or 0) > 0 and str(s.get("slot")) != "5"
+    )
+    if len(data_caps) >= 3 and cap_total > 0:
+        sdr_gross = sum(data_caps[:-1])
+        ddr_gross = sum(data_caps[:-2])
+        if ddr_gross > 0 and cap_total <= ddr_gross * 1.02 and sdr_gross >= ddr_gross * 1.25:
+            return True
+    return False
 
 
 def parse_sys_status_33(page: bytes) -> dict[str, int | None]:
@@ -906,7 +923,7 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         "cap_free": cap_free,
         "cap_unallocated": cap.get("unallocated", 0),
         "cap_pct": cap_pct,
-        "ddr_enabled": bool(opt0b.get("ddr_enabled")),
+        "ddr_enabled": infer_ddr_from_capacity(slots, cap_total, bool(opt0b.get("ddr_enabled"))),
         "max_lun_bytes": cfg01.get("max_lun_bytes", 0),
         "relayout_count": st09["relayout_count"],
         "capabilities": {
