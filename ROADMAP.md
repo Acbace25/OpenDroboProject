@@ -23,16 +23,9 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 
 ## Phase 3 — Multi-Device Completion, Teardowns & Universal Mounting
 
-### Drobo 5D ("Bumblebee" — Active Hardware)
-- [ ] **Final Pre-Teardown Live Dumps & Captures** *(see exact checklist in [`devices/testing-tracker.md`](devices/testing-tracker.md))*:
-  - Optional: 5-HDD mixed-size DDR (`DRStripe5` `12 KiB`) + mSATA cache dump.
-  - Controlled **unclean power-cut dump** (with disposable test data) for Phase 2.5 dirty mSATA cache / `J1`/`J2` journal research.
-  - Live Drobo 5D `4.2.3` encrypted diagnostic bundle export (via Drobo Dashboard) + OpenDrobo Web Dashboard JSON bundle for archive reference.
-  - Optional: macOS `HFS+` or multi-LUN (`>64 TiB` / 2nd LUN) sample dump.
-- [ ] **Drobo 5D Physical Teardown & Internal eUSB DOM Backup:**
-  - Capture sharp, well-lit PCB & silicon photos (`devices/drobo-5d/photos/` — Armada XP, `PLX USB3380`, Intel Thunderbolt, SPI flash, SEEPROM, PMU IC laser markings, UART0 header, backplane).
-  - Image the **internal eUSB DOM** cleanly (mandatory prerequisite before building/testing custom Drobo 5D `.tdf` firmware!).
-  - Capture a live **UART0 serial boot log** and confirm whether the 5D physical PMU IC matches the 5N's TI MSP430F1611/F22xx pin-for-pin.
+### Drobo 5D ("Bumblebee" — Teardown & DOM Complete! Custom FW Next)
+- [x] **Physical Teardown, 34 PCB/Silicon Photos & `982 MiB` Apacer eUSB DOM Backup ✅ COMPLETE!** *(See [`teardown-guide.md`](devices/drobo-5d/teardown-guide.md) & [`dom/README.md`](devices/drobo-5d/dom/README.md): physically verified `TI MSP430F2252` PMU, `PLX USB3380`, `Intel DSL3510L`, `1 GB` SK Hynix DDR3, shared `Bumblebee & Shockwave BP V4.0` backplane, and live 46s `tHibernate` 18650 battery proof!)*
+- [ ] **Optional Pre-Finish Captures:** Live **UART0 serial boot log** + one **battery-removed unclean power-cut dump** (disposable test data) to capture a true dirty `J1` (`0x4A315201`) + `BFC-rmrh` cache state for Phase 2.5!
 
 ### Drobo 5N ("Shockwave" — Teardown Documentation)
 - [ ] **Drobo 5N Teardown Guide & High-Res PCB Photography (`devices/drobo-5n/photos/`):**
@@ -73,9 +66,9 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 
 ## Phase 5 — Custom Firmware, Mainline Linux & OpenDrobo Dashboard Expansion
 
-### Drobo 5D Custom `.tdf` Firmware *(Gated on Physical DOM Backup!)*
+### Drobo 5D Custom `.tdf` Firmware *(UNLOCKED — Verified DOM Backup Ready!)*
 - [ ] **Build & Safely Test Drobo 5D (`4.2.3`) Custom `.tdf`:**
-  - Only after capturing a verified physical 5D eUSB DOM backup!
+  - Verified physical `982 MiB` Apacer DOM backup is now in hand!
   - Apply the already-verified `5D 4.2.3` `vxWorks` Activity LED (`GPIO 26`) patch, explore safe SCSI diagnostic/LED passthrough unlocks (`0xEA` / `runesa.vxe` console), and investigate a **Read-Only Universal Cross-Chassis Recovery `.tdf`** (bypassing `understandLayout()` in strict read-only mode so a working 5D can safely read packs from dead sister models).
 
 ### Drobo 5N Custom Firmware `v4` & Mainline Debian 13
