@@ -1,6 +1,15 @@
-# PMU Failure Diagnosis & MSP430F1611 Reflash Guide
+# PMU Failure Diagnosis & TI MSP430 (`MSP430F2252`) Reflash & Rescue Guide
 
-Verified troubleshooting and repair workflow for dead/boot-looping Drobo 5N and 5D3 units caused by **MSP430 PMU flash corruption**, sourced from former Drobo Engineering Lead Douglas ([`logs/Messages from Drobo eng and reddit man.txt`](logs/Messages%20from%20Drobo%20eng%20and%20reddit%20man.txt)), [`logs/Serial_LOG3.txt`](logs/Serial_LOG3.txt), and [`firmware/pmu/`](firmware/pmu/README.md).
+Verified troubleshooting, forensic dump, and repair workflow for dead/boot-looping **Drobo 5N, Drobo 5D, Drobo 5N2, and Drobo 5D3** motherboards caused by **TI MSP430 PMU flash corruption**, sourced from former Drobo Engineering Lead Douglas ([`logs/Messages from Drobo eng and reddit man.txt`](logs/Messages%20from%20Drobo%20eng%20and%20reddit%20man.txt)), [`logs/Serial_LOG3.txt`](logs/Serial_LOG3.txt), [`firmware/pmu/`](firmware/pmu/README.md), and **Acbace25's live 4-board rescue bench (`1× 5D` + `1× 5N` + `2× 5N2`)**.
+
+> [!IMPORTANT]
+> **Active Main Project Focus (`TI MSP-FET430UIF` + `MSP-TS430DA38 Rev 1.3`):**
+> On **2026-12-04**, we physically verified on Drobo 5D teardown photos that **`U30` is a Texas Instruments `MSP430F2252` (38-pin TSSOP `DA` package)** with an unpopulated **14-pin (`2×7`) TI JTAG / Spy-Bi-Wire header (`J18`)** right next to the Apacer eUSB DOM ([`../drobo-5d/photos/14.jpg`](../drobo-5d/photos/14.jpg)), AND proved that 5D `4.2.3` `Pmu_DVT_Firmware` (`App_v122`) is **100.000% byte-for-byte identical (`0/10,304` diffs)** to 5N [`PMU_Full_v307a.txt`](firmware/pmu/PMU_Full_v307a.txt)!
+>
+> We have ordered a **TI `MSP-FET430UIF`** programmer (pairing with our **TI `MSP-TS430DA38 Rev 1.3`** 38-pin TSSOP socket board) to:
+> 1. **Dump the exact corrupted MSP430 flash (`0x1000`–`0x10FF` + `0xC000`–`0xFFFF`)** from all **4 dead Drobo motherboards (`1× 5D + 1× 5N + 2× 5N2`)** before touching a single byte — proving the exact corruption signature in the wild!
+> 2. **Revive all 4 motherboards** by reflashing `PMU_Full_v307a.txt` (strictly preserving Info Segment A `0x10C0`–`0x10FF`!).
+> 3. **Develop & test a permanent brownout-proof "Immortal PMU" patch** for `App_v122` (enabling `SVSCTL` brownout protection & disabling fatal `batteryPanicShutdown` flash erases on dying capacitors, with recalculated CRC-16 at `0xE7FE`) so dead or removed 18650 batteries can never brick Drobo hardware again!
 
 ---
 

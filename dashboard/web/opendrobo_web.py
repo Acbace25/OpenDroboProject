@@ -615,7 +615,19 @@ def _cache_caps(host: str, caps: dict[str, bool]) -> None:
 def _get_caps_for_host(host: str) -> dict[str, bool]:
     key = host.strip().lower()
     if drobo_das.is_das_target(host):
-        return {"cmd51": False, "v2_bays": False, "v2_activity": False, "ssh_open": False, "das_scsi": True}
+        norm = drobo_das.normalize_das_path(host)
+        if norm == "demo-5d-v3":
+            return drobo_das.make_demo_5d_status(custom_v3=True)["capabilities"]
+        if norm == "demo-5d":
+            return drobo_das.make_demo_5d_status(custom_v3=False)["capabilities"]
+        with _HOST_CAPS_LOCK:
+            if key in _HOST_CAPS:
+                return dict(_HOST_CAPS[key])
+            das_key = f"das://{norm.lower()}"
+            if das_key in _HOST_CAPS:
+                return dict(_HOST_CAPS[das_key])
+        st = fetch_full_status(host)
+        return st["capabilities"]
     if key.startswith("demo"):
         return make_demo_status(key)["capabilities"]
     with _HOST_CAPS_LOCK:
@@ -633,8 +645,24 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         raise ValueError("Please enter a Drobo 5N IP address, a DAS path (das://\\\\.\\PhysicalDriveN), or pick a Demo mode.")
     if drobo_das.is_das_target(host):
         st = drobo_das.fetch_das_status(host)
-        st["beyondraid"] = build_beyondraid_profile(st)
+        raw_tel = st.pop("_raw_das_telemetry", {}) or {}
+        if raw_tel.get("batt"):
+            st["battery"] = parse_batt_state(raw_tel["batt"])
+        if raw_tel.get("temps"):
+            st["temps"] = parse_pmu_temps(raw_tel["temps"])
+            if st["temperature_c"] is None and st["temps"].get("max_c") is not None:
+                st["temperature_c"] = st["temps"]["max_c"]
+        if raw_tel.get("batt_hist"):
+            st["history"]["battery_mv"] = parse_numeric_history(raw_tel["batt_hist"])
+        if raw_tel.get("cpu_hist"):
+            st["history"]["cpu_c"] = parse_numeric_history(raw_tel["cpu_hist"])
+        st["beyondraid"] = build_beyondraid_profile(
+            st,
+            live_capacity_raw=raw_tel.get("capacity", ""),
+            live_partitions_raw=raw_tel.get("partitions", ""),
+        )
         _cache_caps(host, st["capabilities"])
+        _cache_caps(st["host"], st["capabilities"])
         return st
     if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2", "demo-v3"):
         demo = make_demo_status(host)
@@ -959,7 +987,11 @@ def build_device_firmware_catalog() -> list[dict[str, Any]]:
                         "source": "repo",
                         "size": p.stat().st_size,
                         "pulled_bad": is_bad,
-                        "buildable": bool(spec["custom_build"] and ver == "4.2.1" and not is_bad),
+                        "buildable": bool(
+                            spec["custom_build"]
+                            and not is_bad
+                            and ((spec["id"] == "5n" and ver == "4.2.1") or (spec["id"] == "5d" and ver == "4.2.3"))
+                        ),
                         "verifiable": True,
                     }
 
@@ -1033,9 +1065,13 @@ def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
         p = fw_root / ver / f"release.Drobo5N.{ver.replace('.', '-')}.tdf"
         if p.is_file():
             stocks.append({"version": ver, "name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
-    cfw_root = _REPO_ROOT / "devices" / "drobo-5n" / "custom-firmware"
-    for p in sorted(cfw_root.rglob("*.tdf")):
-        customs.append({"name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
+    for cfw_root in (
+        _REPO_ROOT / "devices" / "drobo-5n" / "custom-firmware",
+        _REPO_ROOT / "devices" / "drobo-5d" / "custom-firmware",
+    ):
+        if cfw_root.is_dir():
+            for p in sorted(cfw_root.rglob("*.tdf")):
+                customs.append({"name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
     if BUILDS_DIR.is_dir():
         for p in sorted(BUILDS_DIR.glob("*.tdf")):
             customs.append({"name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
@@ -1077,11 +1113,18 @@ def build_custom_tdf_from_ui(
     device_id: str = "5n",
     boot_cylon: bool = True,
     boot_cylon_secs: int = 60,
+    boot_delay_secs: int = 40,
 ) -> dict[str, Any]:
     dev = (device_id or "5n").strip().lower()
+    if dev == "5d":
+        raise ValueError(
+            "PAUSED FOR SAFETY: Drobo 5D Custom FW v3 building is temporarily disabled while we revive the 5D PMU "
+            "via TI MSP-FET430UIF and fix the runesa.vxe RTP relocation bug (`0xCF101000`) with live UART0 testing. "
+            "Use 'Verify Selected Firmware CRC' for official 5D images; see devices/drobo-5d/custom-firmware/v3/README.md."
+        )
     if dev != "5n":
         raise ValueError(
-            f"Custom .tdf building for device '{dev}' is not yet enabled (waiting on safe DOM backup verification). "
+            f"Custom .tdf building for device '{dev}' is not yet enabled (waiting on safe DOM backup & live UART verification). "
             "Currently Drobo 5N (4.2.1) is live-hardware verified for v1, v2 & v3 custom builds; use 'Verify Selected Firmware' for other models!"
         )
     if base_version != "4.2.1":
@@ -1175,13 +1218,17 @@ class ShowController:
             self.active = False
             self.preset = ""
             self._thread = None
-        if target and not target.lower().startswith("demo"):
+        if target and not target.lower().startswith("demo") and drobo_das.normalize_das_path(target) not in ("demo-5d", "demo-5d-v3"):
             try:
                 caps = _HOST_CAPS.get(target.lower(), {})
                 if caps.get("cmd51", True):
-                    with leds.DroboNetClient(target, timeout=5.0) as client:
-                        use_v2 = leds.detect_v2_bays_net(client)
-                        leds.restore_stock_leds_net(client, restore_bays=use_v2)
+                    if drobo_das.is_das_target(target):
+                        with drobo_das.DroboDasClient(target) as das_cli:
+                            das_cli.restore_stock_leds_das(restore_bays=bool(caps.get("v2_bays", True)))
+                    else:
+                        with leds.DroboNetClient(target, timeout=5.0) as client:
+                            use_v2 = leds.detect_v2_bays_net(client)
+                            leds.restore_stock_leds_net(client, restore_bays=use_v2)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1189,8 +1236,8 @@ class ShowController:
         caps = _get_caps_for_host(host)
         if not caps.get("cmd51"):
             raise PermissionError(
-                "LED Light Show Studio is locked on Stock Official Firmware (requires OpenDrobo Custom FW v1 or v2). "
-                "Use Blink Identify, Night Mode, or build Custom FW v2 in the Firmware tab!"
+                "LED Light Show Studio is locked on Stock Official Firmware (requires OpenDrobo Custom FW v1/v2/v3 on 5N or Custom FW v3 on 5D). "
+                "Use Blink Identify, Night Mode, or build Custom FW v3 in the Firmware tab!"
             )
 
         frames = leds.build_preset_frames(preset)
@@ -1208,15 +1255,24 @@ class ShowController:
             self.last_error = ""
 
         def _worker() -> None:
-            is_demo = host.lower().startswith("demo")
+            is_das = drobo_das.is_das_target(host)
+            is_demo = host.lower().startswith("demo") or (is_das and drobo_das.normalize_das_path(host) in ("demo-5d", "demo-5d-v3"))
             client: leds.DroboNetClient | None = None
+            das_cli: drobo_das.DroboDasClient | None = None
             use_v2 = bool(caps.get("v2_bays"))
             use_act = bool(caps.get("v2_activity"))
             try:
                 if not is_demo:
-                    client = leds.DroboNetClient(host, timeout=6.0)
-                    client.connect()
-                    use_v2 = leds.detect_v2_bays_net(client)
+                    if is_das:
+                        das_cli = drobo_das.DroboDasClient(host)
+                        das_cli.open()
+                        lt = das_cli.run_esa_command("ledtest")
+                        use_v2 = ("[v2]" in lt) or ("[v3]" in lt)
+                        use_act = "hex14" in lt
+                    else:
+                        client = leds.DroboNetClient(host, timeout=6.0)
+                        client.connect()
+                        use_v2 = leds.detect_v2_bays_net(client)
 
                 last_bay: int | None = None
                 last_blue: int | None = None
@@ -1240,7 +1296,7 @@ class ShowController:
                                 "label": f"{preset} — {fr.label}",
                             }
                         )
-                        if client is not None:
+                        if client is not None or das_cli is not None:
                             cmds: list[str] = []
                             if use_v2:
                                 bm = leds.encode_bay_leds_vxworks(fr.bays, activity=fr.activity if use_act else None)
@@ -1259,7 +1315,10 @@ class ShowController:
                                     cmds.append(f"ledLevel {lvl}")
                                     last_lvl = lvl
                             for c in cmds:
-                                client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+                                if das_cli is not None:
+                                    das_cli.run_esa_command(c)
+                                elif client is not None:
+                                    client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
 
                         target_s = max(min_s, base_delay * fr.delay_scale)
                         rem = target_s - (time.monotonic() - t0)
@@ -1269,6 +1328,13 @@ class ShowController:
                 with self._lock:
                     self.last_error = str(exc)
             finally:
+                if das_cli is not None:
+                    try:
+                        if preset not in ("all-on", "all-off"):
+                            das_cli.restore_stock_leds_das(restore_bays=use_v2)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    das_cli.close()
                 if client is not None:
                     try:
                         if preset not in ("all-on", "all-off"):
@@ -1295,7 +1361,7 @@ SHOW_CTRL = ShowController()
 def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     host = str(data.get("host", "")).strip()
     is_das = drobo_das.is_das_target(host)
-    is_demo = host.lower().startswith("demo") or (is_das and drobo_das.normalize_das_path(host) == "demo-5d")
+    is_demo = host.lower().startswith("demo") or (is_das and drobo_das.normalize_das_path(host) in ("demo-5d", "demo-5d-v3"))
 
     if path == "/api/status":
         status = fetch_full_status(host)
@@ -1356,17 +1422,22 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         }
         SHOW_CTRL.set_panel(panel)
         if host and not is_demo:
-            with leds.DroboNetClient(host, timeout=6.0) as client:
-                cmds = [
-                    f"ledseq capacity default {blue_mask:x}",
-                    f"ledtest power {power}",
-                    f"ledLevel {leds.pmu_to_esa_ledlevel(brightness)}",
-                ]
-                if caps.get("v2_bays"):
-                    bm = leds.encode_bay_leds_vxworks(bays, activity=activity if caps.get("v2_activity") else None)
-                    cmds.insert(0, f"ledtest bays {bm:x}")
-                for c in cmds:
-                    client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
+            cmds = [
+                f"ledseq capacity default {blue_mask:x}",
+                f"ledtest power {power}",
+                f"ledLevel {leds.pmu_to_esa_ledlevel(brightness)}",
+            ]
+            if caps.get("v2_bays"):
+                bm = leds.encode_bay_leds_vxworks(bays, activity=activity if caps.get("v2_activity") else None)
+                cmds.insert(0, f"ledtest bays {bm:x}")
+            if is_das:
+                with drobo_das.DroboDasClient(host) as das_cli:
+                    for c in cmds:
+                        das_cli.run_esa_command(c)
+            else:
+                with leds.DroboNetClient(host, timeout=6.0) as client:
+                    for c in cmds:
+                        client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
         return 200, {"ok": True, "panel": panel}
 
     if path == "/api/action":
@@ -1375,12 +1446,28 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         caps = _get_caps_for_host(host or "demo")
 
         if is_das:
-            if action in ("readonly_on", "readonly_off", "wake_ssh"):
-                raise PermissionError(
-                    f"Action '{action}' is NAS-only (on Drobo 5D DAS, use Drobo Dashboard Ctrl+Alt+Shift+R for Read-Only mode)."
-                )
+            if action == "wake_ssh":
+                raise PermissionError("Action 'wake_ssh' is NAS-only (Drobo 5D has no Ethernet/Linux SSH).")
+            if action in ("readonly_on", "readonly_off"):
+                if not caps.get("cmd51"):
+                    raise PermissionError(
+                        f"Action '{action}' requires OpenDrobo 5D Custom FW v3 (on Stock 5D FW, use Drobo Dashboard Ctrl+Alt+Shift+R)."
+                    )
+                mode_arg = "on" if action == "readonly_on" else "off"
+                if is_demo:
+                    return 200, {"ok": True, "message": f"[Demo 5D v3] Executed `readonly {mode_arg}` over USB/TB SYSOP 0x0A."}
+                with drobo_das.DroboDasClient(host) as cli:
+                    out = cli.run_esa_command(f"readonly {mode_arg}")
+                    return 200, {"ok": True, "message": out or f"Sent `readonly {mode_arg}` to Drobo 5D (SYSOP 0x0A)."}
             if is_demo:
+                if action == "restore":
+                    SHOW_CTRL.stop()
                 return 200, {"ok": True, "message": f"[Demo 5D DAS] Executed SCSI 0xEA / ModeSelect action '{action}' (value={val})."}
+            if action == "restore":
+                SHOW_CTRL.stop(restore_host=host)
+                if caps.get("cmd51"):
+                    return 200, {"ok": True, "message": "Restored normal stock Drobo 5D BeyondRAID LEDs (SYSOP 0x0A)."}
+                return 200, {"ok": True, "message": "Drobo DAS LEDs are managed natively by BeyondRAID."}
             with drobo_das.DroboDasClient(host) as cli:
                 if action == "identify":
                     sec = max(1, min(120, int(val or 10)))
@@ -1390,6 +1477,10 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
                     cli.toggle_night_mode()
                     return 200, {"ok": True, "message": "Toggled Drobo 5D / DAS Night Mode (SCSI 0xEA SysOp 0x08)."}
                 if action in ("stock_dim", "dim"):
+                    if action == "dim" and caps.get("cmd51"):
+                        lvl = max(1, min(64, int(val or 50)))
+                        cli.run_esa_command(f"ledLevel {lvl}")
+                        return 200, {"ok": True, "message": f"Set Drobo 5D MSP430 LED brightness to {lvl}/64 (SYSOP 0x0A ledLevel)."}
                     pct = max(0, min(100, int(val or 100))) if action == "stock_dim" else max(0, min(100, round((int(val or 50) / 64.0) * 100)))
                     lvl = cli.set_dimming(pct)
                     return 200, {"ok": True, "message": f"Set Drobo 5D / DAS LED Dimming to {pct}% (level {lvl}/60, SCSI 0xEA SysOp 0x18)."}
@@ -1405,8 +1496,6 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
                 if action == "shutdown":
                     cli.shutdown()
                     return 200, {"ok": True, "message": "Sent Safe Shutdown to Drobo 5D / DAS (SCSI 0xEA SysOp 0x17)!"}
-                if action == "restore":
-                    return 200, {"ok": True, "message": "Drobo DAS LEDs are managed natively by BeyondRAID."}
             raise ValueError(f"Unsupported DAS action: {action!r}")
 
         if action == "wake_ssh":
@@ -1490,6 +1579,13 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             }.get(cmd_str.lower(), f"[Demo] Simulated output for `{cmd_str}` — connect to a real Drobo 5N to run live!")
             return 200, {"ok": True, "command": cmd_str, "output": demo_out}
 
+        if is_das:
+            with drobo_das.DroboDasClient(host) as cli:
+                out = cli.run_esa_command(cmd_str)
+                if cmd_str.lower() == "showpmustate" and "PMU state" not in out:
+                    out += "\n(Note: stock `showPMUState` calls printf() -> UART0 serial only; use `showBattState`, `showPMUTemps`, `batVoltHistory`, or `cpuTempHistory` over USB/TB!)"
+                return 200, {"ok": True, "command": cmd_str, "output": out or "(empty reply)"}
+
         with leds.DroboNetClient(host, timeout=8.0) as client:
             resp = client.send_tmcmd(51, f"<Params><ESACommand>{html.escape(cmd_str)}</ESACommand></Params>")
             out = leds.extract_result_details(resp)
@@ -1535,10 +1631,15 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         st = fetch_full_status(host or "demo")
         extras: dict[str, str] = {}
         if st["capabilities"].get("cmd51") and not is_demo:
-            with leds.DroboNetClient(host, timeout=8.0) as client:
-                for cmd in ("showBattState", "showPMUTemps", "listSlots", "SmartStatus", "ledman", "version"):
-                    r = client.send_tmcmd(51, f"<Params><ESACommand>{cmd}</ESACommand></Params>")
-                    extras[cmd] = leds.extract_result_details(r)
+            if is_das:
+                with drobo_das.DroboDasClient(host) as cli:
+                    for cmd in ("showBattState", "showPMUTemps", "listSlots", "SmartStatus", "ledman", "version"):
+                        extras[cmd] = cli.run_esa_command(cmd)
+            else:
+                with leds.DroboNetClient(host, timeout=8.0) as client:
+                    for cmd in ("showBattState", "showPMUTemps", "listSlots", "SmartStatus", "ledman", "version"):
+                        r = client.send_tmcmd(51, f"<Params><ESACommand>{cmd}</ESACommand></Params>")
+                        extras[cmd] = leds.extract_result_details(r)
         return 200, {"ok": True, "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "status": st, "vxworks_diags": extras}
 
     if path == "/api/firmware/verify":
@@ -1553,6 +1654,7 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             device_id=str(data.get("device_id", "5n")),
             boot_cylon=bool(data.get("boot_cylon", True)),
             boot_cylon_secs=int(data.get("boot_cylon_secs", 60)),
+            boot_delay_secs=int(data.get("boot_delay_secs", 40)),
         )
         return 200, res
 

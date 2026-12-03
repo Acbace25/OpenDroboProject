@@ -698,9 +698,12 @@ class TestTdfPack(unittest.TestCase):
         self.assertIn("5d", by_id)
         self.assertTrue(by_id["5n"]["custom_build"])
         self.assertFalse(by_id["5d"]["custom_build"])
+        self.assertFalse(by_id["5n2"]["custom_build"])
         fw5n = {f["version"]: f for f in by_id["5n"]["firmwares"]}
         self.assertTrue(fw5n["4.2.1"]["buildable"])
         self.assertFalse(fw5n["4.2.1"]["pulled_bad"])
+        fw5d = {f["version"]: f for f in by_id["5d"]["firmwares"]}
+        self.assertFalse(fw5d["4.2.3"]["buildable"])
         if "4.3.1" in fw5n:
             self.assertTrue(fw5n["4.3.1"]["pulled_bad"])
             self.assertFalse(fw5n["4.3.1"]["buildable"])
@@ -708,15 +711,111 @@ class TestTdfPack(unittest.TestCase):
             self.assertTrue(fw5n["4.3.0"]["pulled_bad"])
             self.assertFalse(fw5n["4.3.0"]["buildable"])
         with self.assertRaises(ValueError):
+            w._handle_api_post("/api/firmware/build", {"device_id": "5n2", "base_version": "4.2.2", "variant": "v3"})
+        with self.assertRaises(ValueError):
             w._handle_api_post("/api/firmware/build", {"device_id": "5d", "base_version": "4.2.3", "variant": "v3"})
         with self.assertRaises(ValueError):
             w._handle_api_post("/api/firmware/build", {"device_id": "5n", "base_version": "4.3.1", "variant": "v3"})
+
+        # Web API end-to-end with `das://demo-5d-v3` (unlocked 17-LED Studio + USB/TB VxWorks Console + Read-Only!)
+        c_5dv3, st_5dv3 = w._handle_api_post("/api/status", {"host": "das://demo-5d-v3"})
+        self.assertEqual(c_5dv3, 200)
+        self.assertEqual(st_5dv3["firmware_info"]["tier"], "das_v3")
+        self.assertTrue(st_5dv3["capabilities"]["v3"] and st_5dv3["capabilities"]["v2_activity"])
+        c_5dvx, r_5dvx = w._handle_api_post("/api/vxcmd", {"host": "das://demo-5d-v3", "command": "showBattState"})
+        self.assertEqual(c_5dvx, 200)
+        self.assertIn("mV", r_5dvx["output"])
+        c_5dro, r_5dro = w._handle_api_post("/api/action", {"host": "das://demo-5d-v3", "action": "readonly_on"})
+        self.assertEqual(c_5dro, 200)
+        self.assertTrue(r_5dro["ok"])
+        c_5dsh, r_5dsh = w._handle_api_post("/api/show/start", {"host": "das://demo-5d-v3", "preset": "cylon", "speed": 5.0, "cycles": 1})
+        self.assertEqual(c_5dsh, 200)
+        self.assertTrue(r_5dsh["active"])
+        w._handle_api_post("/api/show/stop", {"host": "das://demo-5d-v3"})
+
+        # Mocked DroboDasClient SCSI 0xEA SYSOP 0x0A (`run_esa_command`) CDB verification!
+        calls: list[tuple[bytes, bytes, int]] = []
+
+        class _FakeDas(das.DroboDasClient):
+            def scsi_command(self, cdb: bytes, *, data_out: bytes = b"", data_in_len: int = 0) -> bytes:
+                calls.append((cdb, data_out, data_in_len))
+                if data_in_len > 0:
+                    return b"ledtest [v3]: power <col> | bays <hex14>\n"
+                return b""
+
+        fake_das = _FakeDas("demo-mock")
+        reply = fake_das.run_esa_command("ledtest")
+        self.assertEqual(reply, "ledtest [v3]: power <col> | bays <hex14>")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][0][:4], bytes([0xEA, 0x10, 0x00, 0x0A]))
+        self.assertEqual(calls[0][1], b"ledtest")
+        self.assertEqual(calls[1][0][:4], bytes([0xEA, 0x10, 0x80, 0x0A]))
+        self.assertEqual(calls[1][2], 4096)
+
         # If local DroboApps_Full archive exists, verify straight from a zip read-only!
         arch_fw = next((f for d in cat for f in d["firmwares"] if f.get("source") == "archive_zip" and f.get("verifiable")), None)
         if arch_fw is not None:
             c_av, r_av = w._handle_api_post("/api/firmware/verify", {"rel_path": arch_fw["rel_path"]})
             self.assertEqual(c_av, 200)
             self.assertTrue(r_av["ok"])
+
+    def test_drobo5d_v3_custom_firmware_builder(self) -> None:
+        """Verify Drobo 5D 4.2.3 Custom Firmware v3 builder (SYSOP 0x0A + 17 LEDs + native ARM32 60s Boot Cylon)."""
+        leds_dir = REPO_ROOT / "tools" / "drobo5n-leds"
+        if str(leds_dir) not in sys.path:
+            sys.path.insert(0, str(leds_dir))
+        import drobo5n_leds
+
+        base_5d = REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "release.Drobo5D.4-2-3.tdf"
+        if not base_5d.exists():
+            self.skipTest("Official Drobo 5D 4.2.3 .tdf not present")
+
+        with tempfile.TemporaryDirectory() as td:
+            out_v3 = Path(td) / "custom_5d_423_v3.tdf"
+            # Must refuse by default while 5D v3 is paused after live RTP relocation crash!
+            with self.assertRaises(ValueError):
+                drobo5n_leds.build_5d_v3_tdf(base_5d, out_v3)
+            info = drobo5n_leds.build_5d_v3_tdf(
+                base_5d, out_v3, boot_cylon=True, boot_cylon_secs=60, start_delay_secs=40, allow_experimental_5d=True
+            )
+            self.assertEqual(info["output_size"], base_5d.stat().st_size)
+            self.assertEqual(info["romfs_runesa_offset"], 0x00303278)
+            self.assertEqual(info["romfs_runesa_size"], 11_898_048)
+            self.assertIsNotNone(info["cylon_meta"])
+
+            raw = out_v3.read_bytes()
+            ok, _ = tdf_pack.verify_tdf_bytes(raw)
+            self.assertTrue(ok)
+
+            # Inspect embedded ROMFS runesa.vxe inside rebuilt VXIM
+            vx = raw[tdf_pack.TDIH_HEADER_SIZE:]
+            vxe = vx[0x303278 : 0x303278 + 11_898_048]
+            self.assertEqual(vxe[:4], b"\x7fELF")
+            # 1-byte SYSOP 0x0A gate patch (0x1A -> 0xEA)
+            self.assertEqual(vxe[0x139A8C : 0x139A98], drobo5n_leds.RUNESA_5D_GATE_PATCHED)
+            # [v3] probe tag & bays string
+            self.assertIn(b" [v3]: power <col> | bays <hex14>\x00", vxe)
+            self.assertIn(b"tODShow\x00", vxe[0x3BEFB8 : 0x3BF300])
+            # Hook instructions installed cleanly
+            init_hook_w, = struct.unpack_from("<I", vxe, 0x4F1F90)
+            loop_hook_w, = struct.unpack_from("<I", vxe, 0x4F1A0C)
+            self.assertEqual(init_hook_w >> 24, 0xEB)  # BL od_maybe_spawn_boot_show
+            self.assertEqual(loop_hook_w >> 24, 0xEA)  # B  od_ledloop_guard
+
+            # Also verify --no-boot-cylon leaves LEDMan hooks untouched while keeping SYSOP 0x0A + 17 LEDs!
+            out_nocylon = Path(td) / "custom_5d_423_v3_nocylon.tdf"
+            info_nc = drobo5n_leds.build_5d_v3_tdf(base_5d, out_nocylon, boot_cylon=False, allow_experimental_5d=True)
+            self.assertIsNone(info_nc["cylon_meta"])
+            ok_nc, _ = tdf_pack.verify_tdf_bytes(out_nocylon.read_bytes())
+            self.assertTrue(ok_nc)
+            vxe_nc = out_nocylon.read_bytes()[tdf_pack.TDIH_HEADER_SIZE + 0x303278 : tdf_pack.TDIH_HEADER_SIZE + 0x303278 + 11_898_048]
+            self.assertEqual(vxe_nc[0x4F1F90 : 0x4F1F94], bytes.fromhex("0500a0e1"))  # untouched mov r0, r5
+
+        # Pre-built repo artifact must pass verification if present
+        prebuilt = REPO_ROOT / "devices" / "drobo-5d" / "custom-firmware" / "v3" / "custom_5d_423_v3.tdf"
+        if prebuilt.exists():
+            ok_pre, _ = tdf_pack.verify_tdf_bytes(prebuilt.read_bytes())
+            self.assertTrue(ok_pre)
 
 
 if __name__ == "__main__":

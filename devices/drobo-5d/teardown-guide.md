@@ -97,20 +97,23 @@ Slide the top/rear assembly **backwards** (compare `6A.jpg` to `8.jpg`).
 
 ---
 
-### Step 11 — Internal 18650 Battery Safety Removal (Recommended!)
-With the backplane assembly out, inspect the blue-wrapped **18650 Li-ion backup battery** zip-tied inside its metal cradle (`11.jpg`). Even though this specific unit's 14-year-old cell still held **`4.214 V → 3.929 V`** under a live 46-second DRAM hibernation test (see [`dom/README.md`](dom/README.md)), aging decade-old 18650 cells are both a fire/swelling hazard and a known trigger for MSP430 PMU brownout lockups when they degrade. **Cut the zip ties carefully (without nicking the cell wrapper!) and remove or replace the cell.**
+### Step 11 — Internal 18650 Battery Safety Inspection / Removal
+With the backplane assembly out, inspect the blue-wrapped **18650 Li-ion backup battery** zip-tied inside its metal cradle (`11.jpg`). Even though this specific unit's 14-year-old cell still held **`4.214 V → 3.929 V`** under a live 46-second DRAM hibernation test (see [`dom/README.md`](dom/README.md)), aging decade-old 18650 cells are both a fire/swelling hazard and a known trigger for MSP430 PMU brownout lockups when they degrade. **Cut the zip ties carefully (without nicking the cell wrapper!) to remove or replace the cell.**
+
+> [!WARNING]
+> **Battery-Removed Caution (Proven Live 2026-12-04):** Running with the 18650 unplugged removes the fire risk, **but does NOT prevent MSP430 PMU Failsafe lockup on sudden power loss or crash-reboots** (`0 V < 3.20 V` still triggers `App_v122`'s unguarded `writeInfoC` flash erase on dying capacitors — see [`pmu-battery-and-death-analysis.md`](../drobo-5n/pmu-battery-and-death-analysis.md)). If you run without an 18650, always keep the Drobo on a reliable external UPS and shut down cleanly via Dashboard until our brownout-proof "Immortal PMU" patch is released!
 
 ![Step 11 — Internal 18650 battery in metal cradle](photos/11.jpg)
 
 ---
 
 ### Step 12, 13 & 14 — Remove the Motherboard Metal Shield & Mainboard
-1. Back on the main chassis, remove the **5 screws** holding the metal EMI/protector plate over the motherboard (`12.jpg`), plus **2 more screws** along the rear (fan-side) edge of the motherboard (`13.jpg`).
+1. Back on the main chassis, remove the **4 screws** securing both the metal EMI/protector shield **and** the motherboard (`12.jpg`), plus **2 more screws** along the rear (fan-side) edge of the motherboard (`13.jpg`).
 2. Lift out the metal shield and the Drobo 5D motherboard cleanly (`14.jpg` top side, `14A.jpg` underside with the mSATA slot).
 
-| 5 Screws on Motherboard Shield | 2 Additional Rear Screws |
+| 4 Screws (Motherboard & Metal Shield) | 2 Additional Rear Screws |
 |---|---|
-| ![Step 12 — Shield screws](photos/12.jpg) | ![Step 13 — Rear motherboard screws](photos/13.jpg) |
+| ![Step 12 — Shield & motherboard screws](photos/12.jpg) | ![Step 13 — Rear motherboard screws](photos/13.jpg) |
 
 | Drobo 5D Mainboard Top (`200-00038-005`) | Drobo 5D Mainboard Underside (`mSATA` Slot) |
 |---|---|

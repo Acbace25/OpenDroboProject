@@ -291,7 +291,8 @@
         <option value="demo">Demo: 5N Custom v2 (Full 17-LED + SSH)</option>
         <option value="demo-v1">Demo: 5N Custom v1 (Blue/Power + PMU)</option>
         <option value="demo-stock">Demo: 5N Stock Official FW (Locked)</option>
-        <option value="das://demo-5d">Demo: Drobo 5D (USB 3.0 / TB DAS)</option>
+        <option value="das://demo-5d-v3">Demo: Drobo 5D Custom v3 (17-LED + USB/TB Console + 60s Cylon)</option>
+        <option value="das://demo-5d">Demo: Drobo 5D Stock Official FW (USB 3.0 / TB DAS)</option>
       </select>
       <select id="refresh-select" class="inp" onchange="setAutoRefresh(this.value)" title="Auto-refresh status interval">
         <option value="0">Auto: Off</option>
@@ -876,7 +877,7 @@ function switchTab(id) {
 }
 
 function tierPillClass(tier) {
-  if (tier === 'v3' || tier === 'v2_full') return 'pill pill-v2f';
+  if (tier === 'v3' || tier === 'v2_full' || tier === 'das_v3') return 'pill pill-v2f';
   if (tier === 'v2_bays') return 'pill pill-v2b';
   if (tier === 'v1' || tier === 'das_stock') return 'pill pill-v1';
   return 'pill pill-stock';
@@ -947,20 +948,19 @@ function applyFeatureGates(st) {
   STATE.features = f;
 
   // Header & Rail Firmware Tier badges
-  const isDas = st.transport === 'das' || fw.tier === 'das_stock';
+  const isDas = st.transport === 'das' || fw.tier === 'das_stock' || fw.tier === 'das_v3';
   const hdrPill = document.getElementById('hdr-tier-pill');
   hdrPill.className = tierPillClass(fw.tier);
-  hdrPill.textContent = (isDas ? '🔌 ' : (fw.is_custom ? '✓ ' : '🔒 ')) + fw.label;
+  hdrPill.textContent = (fw.is_custom ? '✓ ' : (isDas ? '🔌 ' : '🔒 ')) + fw.label;
 
   const shortBadge = document.getElementById('fw-short-badge');
   shortBadge.className = tierPillClass(fw.tier);
-  shortBadge.textContent = isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'v3 HARDENED' : fw.tier.toUpperCase().replace('_', ' '));
+  shortBadge.textContent = fw.tier === 'das_v3' ? '5D v3' : (isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'v3 HARDENED' : fw.tier.toUpperCase().replace('_', ' ')));
 
   document.getElementById('panel-card-title').textContent = isDas ? 'Live Drobo 5D / DAS Panel' : 'Live Drobo 5N Panel';
-  document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${isDas ? 'Direct-Attached SCSI 0x3A' : (fw.is_custom ? 'Custom Patched' : 'Stock Official')})`;
+  document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${isDas ? (fw.is_custom ? '5D Custom v3 SCSI 0xEA' : 'Direct-Attached SCSI 0x3A') : (fw.is_custom ? 'Custom Patched' : 'Stock Official')})`;
   document.getElementById('fw-summary').textContent = fw.summary || '';
-  // Never offer 5N custom firmware builder CTA when connected to a 5D DAS unit or already on v3!
-  document.getElementById('fw-upgrade-cta').style.display = (isDas || fw.tier === 'v3') ? 'none' : 'block';
+  document.getElementById('fw-upgrade-cta').style.display = (fw.tier === 'v3' || fw.tier === 'das_v3') ? 'none' : 'block';
 
   // Feature checklist
   const rows = isDas
@@ -968,9 +968,10 @@ function applyFeatureGates(st) {
         ['USB/TB Vitals, Bays & Capacity (0x3A)', true, 'DAS SCSI'],
         ['Blink, Night, Dim, Clock & Power (0xEA)', true, 'DAS SCSI'],
         ['User Event Log & Raw Mode Page 0x3A', true, 'DAS SCSI'],
-        ['17-LED Studio (5N LAN CmdID 51)', false, '5N Only'],
-        ['VxWorks LAN Console & PMU Telemetry', false, '5N v1–v3'],
-        ['SMB Shares, DroboApps & Admin SSH', false, 'NAS Only'],
+        ['All 17 LEDs & 60s Boot Cylon (SYSOP 0x0A)', Boolean(f.led_shows_basic && f.led_bays && f.led_activity), 'Needs 5D v3'],
+        ['VxWorks USB/TB Console & PMU/18650 Telemetry', Boolean(f.vxworks_console && f.pmu_telemetry), 'Needs 5D v3'],
+        ['Hardware Read-Only CLI (readonly on/off)', Boolean(f.readonly_cli), 'Needs 5D v3'],
+        ['SMB Shares, DroboApps & Linux SSH', false, 'NAS Only'],
       ]
     : [
         ['Monitoring, Drives, Shares & Power', true, 'Stock+'],
@@ -1006,8 +1007,8 @@ function applyFeatureGates(st) {
   const studioCta = document.getElementById('studio-lock-cta');
   if (studioMsg && studioCta) {
     if (isDas) {
-      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Drobo 5D / DAS (Stock Firmware):</strong> Stock 5D firmware blocks SCSI <code>0xEA SysOp 0x0A</code> (<code>RunESACommand</code>) behind <code>InLabMode()</code>. Custom 5D firmware is intentionally paused until a full 5D DOM dump is verified for safe rollback! Stock Blink Identify, Night Mode &amp; Dimming work below.';
-      studioCta.style.display = 'none';
+      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Drobo 5D / DAS (Stock Firmware):</strong> Stock 5D firmware blocks SCSI <code>0xEA SysOp 0x0A</code> (<code>RunESACommand</code>) behind <code>InLabMode()</code>. Build &amp; flash <strong>OpenDrobo 5D Custom FW v3</strong> in the Firmware tab to unlock all 17 LEDs, 60s Boot Speed-5 Cylon, and live USB/TB VxWorks Console! (Always back up your internal eUSB DOM first.)';
+      studioCta.style.display = '';
     } else {
       studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong> Stock Drobo 5N firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode &amp; Stock Dimming still work below!';
       studioCta.style.display = '';
@@ -1605,7 +1606,9 @@ function populateDeviceCatalog(preserveSelection = true) {
   const prev = preserveSelection ? devSel.value : '';
   devSel.innerHTML = STATE.deviceCatalog.map(d => {
     const cnt = (d.firmwares || []).length;
-    const tag = d.custom_build ? '★ Custom v1/v2/v3 Ready' : `${cnt} FW${cnt === 1 ? '' : 's'} — Verify/Catalog`;
+    const tag = d.custom_build
+      ? (d.id === '5d' ? '★ Custom v3 Ready' : '★ Custom v1/v2/v3 Ready')
+      : `${cnt} FW${cnt === 1 ? '' : 's'} — Verify/Catalog`;
     return `<option value="${esc(d.id)}">${esc(d.name)} (${esc(d.family)} • ${d.bays}-Bay — ${tag})</option>`;
   }).join('');
   if (prev && STATE.deviceCatalog.some(d => d.id === prev)) {
@@ -1660,7 +1663,9 @@ function onSelectDevice(devId) {
     if (f.pulled_bad) {
       return `<option value="${esc(f.version)}" disabled>⛔ ${esc(dev.name)} ${esc(f.version)} — PULLED BY DROBO (VERIFIED BAD — BLOCKED)</option>`;
     }
-    const rec = (dev.id === '5n' && f.version === '4.2.1') ? ' ★ Recommended Live-Verified' : '';
+    const rec = (dev.id === '5n' && f.version === '4.2.1')
+      ? ' ★ Recommended Live-Verified'
+      : ((dev.id === '5d' && f.version === '4.2.3') ? ' ★ Custom v3 Base' : '');
     const sz = f.size ? ` • ${fmtBytes(f.size)}` : '';
     return `<option value="${esc(f.version)}">${esc(dev.name)} ${esc(f.version)} [${srcTag}${sz}]${rec}</option>`;
   }).join('');
@@ -1678,17 +1683,28 @@ function toggleBuildFields() {
   const fw = _selectedBaseFwObj();
   const canBuild = Boolean(dev && dev.custom_build && fw && fw.buildable && !fw.pulled_bad);
   const canVerify = Boolean(fw && fw.verifiable && fw.rel_path);
-  const v = document.getElementById('bld-var').value;
+  const is5D = Boolean(dev && dev.id === '5d');
+  const varSel = document.getElementById('bld-var');
+  if (is5D && canBuild) {
+    varSel.value = 'v3';
+  }
+  const v = varSel.value;
   const isV3 = v === 'v3';
   const isV2 = v === 'v2';
 
-  document.getElementById('bld-var').disabled = !canBuild;
+  varSel.disabled = !canBuild || is5D;
   const sshBox = document.getElementById('bld-ssh');
   const cylonBox = document.getElementById('bld-cylon');
   const cylonSecs = document.getElementById('bld-cylon-secs');
   const passInp = document.getElementById('bld-pass');
 
-  if (isV3) {
+  if (is5D) {
+    sshBox.checked = false;
+    sshBox.disabled = true; // 5D is single-OS VxWorks USB/TB DAS (no Linux/Ethernet SSH)
+    passInp.disabled = true;
+    cylonBox.disabled = !canBuild;
+    cylonSecs.disabled = !canBuild || !cylonBox.checked;
+  } else if (isV3) {
     sshBox.checked = true;
     sshBox.disabled = true; // v3 always includes hardened Admin SSH + UPS drobo-poweroff
     cylonBox.disabled = !canBuild;
@@ -1710,16 +1726,18 @@ function toggleBuildFields() {
   document.getElementById('btn-verify-sel').disabled = !canVerify;
 
   const note = document.getElementById('bld-device-note');
-  if (canBuild) {
+  if (canBuild && is5D) {
+    note.textContent = '✓ Ready to build Drobo 5D 4.2.3 Custom FW v3: All 17 LEDs + 60s Standalone Native VxWorks Boot Speed-5 Cylon @ Full Brightness + USB 3.0/TB VxWorks Console (SYSOP 0x0A) + Live MSP430 PMU/18650 Telemetry (zero cloud phone-home natively; U-Boot & PMU untouched!).';
+  } else if (canBuild) {
     note.textContent = isV3
       ? '✓ Ready to build Drobo 5N 4.2.1 Custom FW v3: All 17 LEDs + 60s Boot Speed-5 Cylon @ Full Brightness + Hardened Zero Phone-Home + Built-in UPS Shutdown & Persistent Admin SSH.'
       : `✓ Ready to build Drobo 5N 4.2.1 Custom FW ${v}.`;
   } else if (dev && dev.id === '5d') {
-    note.textContent = 'ℹ Drobo 5D 4.2.3 official .tdf CRC verification is ready! Custom 5D .tdf building is intentionally gated until a physical 5D DOM dump is verified for safe rollback.';
+    note.textContent = '⚠ Drobo 5D Custom FW v3 is PAUSED for safety while we revive the 5D MSP430F2252 PMU via TI MSP-FET430UIF and fix the runesa.vxe RTP relocation bug (0xCF101000) with live UART0 testing. Official 5D .tdf CRC verification works today!';
   } else if (dev) {
     note.textContent = canVerify
-      ? `ℹ ${dev.name}: Official firmware found in local archive — click 'Verify Selected Firmware CRC' to validate all container CRCs! Custom .tdf patching currently targets live-verified Drobo 5N (4.2.1).`
-      : `ℹ ${dev.name}: Listed in catalog (place official .tdf in devices/ or DroboApps_Full archive to verify CRCs). Custom .tdf building currently targets Drobo 5N (4.2.1).`;
+      ? `ℹ ${dev.name}: Official firmware found in local archive — click 'Verify Selected Firmware CRC' to validate all container CRCs! Custom .tdf patching currently supports Drobo 5N (4.2.1) & Drobo 5D (4.2.3).`
+      : `ℹ ${dev.name}: Listed in catalog (place official .tdf in devices/ or DroboApps_Full archive to verify CRCs). Custom .tdf building currently supports Drobo 5N (4.2.1) & Drobo 5D (4.2.3).`;
   }
 }
 

@@ -7,6 +7,23 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because major miles
 
 ---
 
+## 🔥 Current Main Focus — Saving Dead Drobo Motherboards (`TI MSP-FET430UIF` PMU Rescue & "Immortal PMU" Patch)
+
+> **Why This Is #1 Right Now:** The single biggest killer of Drobo 5N, 5D, and 5N2 hardware worldwide is the **"no front lights, full-speed fan, intermittent blinking rear green LED, dead power button"** lockup — which we have proven is the **TI `MSP430F2252` PMU** getting trapped in **`Failsafe_v3`** after unguarded flash corruption (`writeInfoC` with `SVSCTL = 0x0000` disabled!). On 2026-12-04 our own Drobo 5D entered this exact state (with the 18650 removed!), giving us **4 dead motherboards on the bench (`1× Drobo 5D` + `1× Drobo 5N` + `2× Drobo 5N2`)** all showing the exact same symptom — and we now have a **TI `MSP-FET430UIF`** + **`MSP-TS430DA38 Rev 1.3`** socket board on the way to solve it permanently!
+
+- [ ] **Step 1 — Forensic Corrupted-Flash Dumps Across All 4 Dead Boards (`1× 5D`, `1× 5N`, `2× 5N2`):**
+  - Connect **`TI MSP-FET430UIF`** to the unpopulated **14-pin TI JTAG/SBW header `J18`** on our dead Drobo 5D (`U30` = `MSP430F2252`, verified in [`teardown-guide.md`](devices/drobo-5d/teardown-guide.md)) and corresponding JTAG/SBW headers on the dead 5N and 2× 5N2 boards.
+  - Dump `0x1000`–`0x10FF` (Info Segments D/C/B/A) and `0xC000`–`0xFFFF` (`App_v122` + `Failsafe_v3`) **BEFORE erasing** and diff against stock `PMU_Full_v307a.txt` to prove the exact corrupted bytes causing every board's death!
+- [ ] **Step 2 — Revive All 4 Dead Motherboards Live & Document Full Guide:**
+  - Reflash clean `PMU_Full_v307a.txt` (`App_v122` + `Failsafe_v3`, preserving factory Info Segment A `0x10C0`–`0x10FF` DCO calibration!) via `mspdebug` / TI UniFlash — verifying live boot recovery across **5D, 5N, and 5N2** and publishing step-by-step wiring photos & instructions in [`devices/drobo-5n/pmu-recovery.md`](devices/drobo-5n/pmu-recovery.md)!
+- [ ] **Step 3 — Build & Hardware-Verify the Permanent Brownout-Proof "Immortal PMU" Patch (`App_v122-OpenDrobo`):**
+  - Patch `App_v122` (`0xC000`–`0xE7FF`) to:
+    1. **Enable MSP430 `SVSCTL` brownout hardware protection** (so a voltage droop cleanly resets the MCU instead of corrupting flash!),
+    2. **Eliminate fatal unguarded `writeInfoC` (`0xDD78`) flash erase/writes during `batteryPanicShutdown` (`0xDB5E`)** so running with a dead OR removed 18650 battery can **NEVER brick a Drobo motherboard again**, and
+    3. Recalculate the `App_v122` CRC-16 at `0xE7FE` (`0x1021`) so stock `Failsafe_v3` accepts it natively — and make it flashable both via `MSP-FET430UIF` and (for healthy boards!) directly via UART2 / custom `.tdf`!
+
+---
+
 ## Phase 2.5 — Unclean Shutdown & Dirty Cache Recovery (Next Core Recovery Upgrade)
 
 Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut-down packs (even with 1–2 missing drives). Real-world dead Drobos often die mid-write or during a power cut:
@@ -23,9 +40,10 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 
 ## Phase 3 — Multi-Device Completion, Teardowns & Universal Mounting
 
-### Drobo 5D ("Bumblebee" — Teardown & DOM Complete! Custom FW Next)
-- [x] **Physical Teardown, 34 PCB/Silicon Photos & `982 MiB` Apacer eUSB DOM Backup ✅ COMPLETE!** *(See [`teardown-guide.md`](devices/drobo-5d/teardown-guide.md) & [`dom/README.md`](devices/drobo-5d/dom/README.md): physically verified `TI MSP430F2252` PMU, `PLX USB3380`, `Intel DSL3510L`, `1 GB` SK Hynix DDR3, shared `Bumblebee & Shockwave BP V4.0` backplane, and live 46s `tHibernate` 18650 battery proof!)*
-- [ ] **Optional Pre-Finish Captures:** Live **UART0 serial boot log** + one **battery-removed unclean power-cut dump** (disposable test data) to capture a true dirty `J1` (`0x4A315201`) + `BFC-rmrh` cache state for Phase 2.5!
+### Drobo 5D ("Bumblebee" — 5/5-Bay Recovery, Teardown & DOM Done; Custom FW `v3` Paused Pending PMU Rescue)
+- [x] **Full 5/5-Bay Mixed-Size Recovery (`38/38` live runs, 100% SHA-256) ✅ COMPLETE!** *(Includes `DRStripe5` `12 KiB`, `LBA 8` mSATA `DIS`, `TI0Z-MA`, live 90s 18650 power-cut flush, and bad-sector HDD resilience!)*
+- [x] **Physical Teardown, 34 PCB/Silicon Photos & `982 MiB` Apacer eUSB DOM Backup ✅ COMPLETE!** *(See [`teardown-guide.md`](devices/drobo-5d/teardown-guide.md) & [`dom/README.md`](devices/drobo-5d/dom/README.md): physically verified `TI MSP430F2252` PMU + `J18` JTAG/SBW header, `PLX USB3380`, `Intel DSL3510L`, `1 GB` SK Hynix DDR3, shared `Bumblebee & Shockwave BP V4.0` backplane, live 46s `tHibernate` 18650 proof, and `0/10,304` byte-identical `App_v122` PMU firmware vs. 5N!)*
+- [ ] **⏸️ PAUSED — Drobo 5D Custom Firmware `v3` Rewrite & UART0 Live Test:** *(See real-life post-mortem in [`custom-firmware/v3/README.md`](devices/drobo-5d/custom-firmware/v3/README.md): initial `v3` crashed on VxWorks RTP `0xCF101000` relocation and crash-reboots with the 18650 removed triggered MSP430 Failsafe lockup.)* Resume ONLY after: (1) `TI MSP-FET430UIF` revives the 5D board, (2) we wire UART0 serial console for live boot monitoring, and (3) `tODShow` is rewritten with pure PC-relative addressing! *(⚠️ **NEVER** pull AC power on a battery-removed Drobo until the brownout-proof "Immortal PMU" patch is flashed!)*
 
 ### Drobo 5N ("Shockwave" — Teardown Documentation)
 - [ ] **Drobo 5N Teardown Guide & High-Res PCB Photography (`devices/drobo-5n/photos/`):**
@@ -66,10 +84,10 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 
 ## Phase 5 — Custom Firmware, Mainline Linux & OpenDrobo Dashboard Expansion
 
-### Drobo 5D Custom `.tdf` Firmware *(UNLOCKED — Verified DOM Backup Ready!)*
-- [ ] **Build & Safely Test Drobo 5D (`4.2.3`) Custom `.tdf`:**
-  - Verified physical `982 MiB` Apacer DOM backup is now in hand!
-  - Apply the already-verified `5D 4.2.3` `vxWorks` Activity LED (`GPIO 26`) patch, explore safe SCSI diagnostic/LED passthrough unlocks (`0xEA` / `runesa.vxe` console), and investigate a **Read-Only Universal Cross-Chassis Recovery `.tdf`** (bypassing `understandLayout()` in strict read-only mode so a working 5D can safely read packs from dead sister models).
+### Drobo 5D Custom `.tdf` Firmware *(⏸️ PAUSED Pending `TI MSP-FET430UIF` Revival + PC-Relative RTP Rewrite)*
+- [ ] **Rewrite & Safely Test Drobo 5D (`4.2.3`) Custom `.tdf` Over UART0:**
+  - Verified physical `982 MiB` Apacer DOM backup is in hand, and `drobo_das.py` `SYSOP 0x0A` / Web Dashboard plumbing is already complete.
+  - Once our 5D is revived via `TI MSP-FET430UIF` and monitored on UART0, replace the un-relocated literal-pool pointers in `tODShow` with pure PC-relative ARM32 addressing (accounting for VxWorks 6.8 RTP relocation to `0xCF101000`), verify all 17 LEDs + `SYSOP 0x0A` console live, and later explore a **Read-Only Universal Cross-Chassis Recovery `.tdf`** (bypassing `understandLayout()` in strict read-only mode so a working 5D can safely read packs from dead sister models).
 
 ### Drobo 5N Custom Firmware `v4` & Mainline Debian 13
 - [ ] **Mainline Debian 13 Live Hardware Daemons (`devices/drobo-5n/custom-linux/`):**

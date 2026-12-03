@@ -74,7 +74,7 @@ def is_das_target(host_or_path: str) -> bool:
     low = s.lower()
     return (
         low.startswith("das://")
-        or low in ("demo-5d", "demo-das")
+        or low in ("demo-5d", "demo-5d-v3", "demo-das")
         or s.startswith("\\\\.\\")
         or s.startswith("/dev/sg")
         or s.startswith("/dev/sd")
@@ -82,10 +82,12 @@ def is_das_target(host_or_path: str) -> bool:
 
 
 def normalize_das_path(host_or_path: str) -> str:
-    """Strip optional `das://` scheme prefix and return raw device path or `'demo-5d'`."""
+    """Strip optional `das://` scheme prefix and return raw device path or `'demo-5d'` / `'demo-5d-v3'`."""
     s = host_or_path.strip()
     if s.lower().startswith("das://"):
         s = s[6:]
+    if s.lower() == "demo-5d-v3":
+        return "demo-5d-v3"
     if s.lower() in ("demo-5d", "demo-das"):
         return "demo-5d"
     return s
@@ -685,6 +687,42 @@ class DroboDasClient:
         raw = self.send_sysop(SYSOP_USER_EVENT_LOG, data_in_len=4096)
         return raw.decode("utf-8", "replace").strip("\x00 \r\n") or format_hex_dump(raw, max_bytes=512)
 
+    def run_esa_command(self, cmd: str, *, chunk_size: int = 4096, max_chunks: int = 16) -> str:
+        """Execute an ESA / VxWorks command over USB 3.0 / Thunderbolt SCSI `0xEA` (`SYSOP_RUN_ESA_COMMAND = 0x0A`).
+
+        Unlocked on Drobo 5D Custom Firmware v3 (1-byte `InLabMode` gate patch in `HAManager::systemOperation`):
+          1. Data-Out (`CDB[2]=0x00`): sends ASCII command bytes to `DebugProxy::sendRequest`.
+          2. Data-In  (`CDB[2]=0x80`): drains raw ASCII output from `DebugProxy::passData` until EOF (`< chunk_size`).
+        """
+        payload = cmd.strip().encode("ascii", "replace")
+        if not payload:
+            return ""
+        self.send_sysop(SYSOP_RUN_ESA_COMMAND, data_out=payload)
+        chunks: list[bytes] = []
+        for _ in range(max_chunks):
+            part = self.send_sysop(SYSOP_RUN_ESA_COMMAND, data_in_len=chunk_size)
+            if part:
+                chunks.append(part)
+            if len(part) < chunk_size:
+                break
+        return b"".join(chunks).rstrip(b"\x00").decode("utf-8", "replace").strip()
+
+    def restore_stock_leds_das(self, restore_bays: bool = True) -> None:
+        """Restore stock BeyondRAID LEDs & default brightness over USB/TB `SYSOP 0x0A` (5D Custom FW v3)."""
+        for c in ("ledseq capacity stop", "ledseq power stop", "ledLevel 50"):
+            try:
+                self.run_esa_command(c)
+            except Exception:  # noqa: BLE001
+                pass
+        if restore_bays:
+            try:
+                self.run_esa_command("ledtest bays 1fff")
+                self.run_esa_command("toggleNightMode")
+                time.sleep(0.15)
+                self.run_esa_command("toggleNightMode")
+            except Exception:  # noqa: BLE001
+                pass
+
 
 # ---------------------------------------------------------------------------
 # Local DAS Discovery & Unified Dashboard Status Builder
@@ -761,9 +799,46 @@ def scan_local_das_drobos() -> list[dict[str, Any]]:
     return found
 
 
-def classify_das_firmware(firmware_version: str = "") -> dict[str, Any]:
+def classify_das_firmware(
+    firmware_version: str = "",
+    caps: dict[str, bool] | None = None,
+) -> dict[str, Any]:
     """Build unified `firmware_info` feature-gate dict for Direct-Attached Storage (5D / 5D3 / Mini / etc.)."""
-    fw_clean = (firmware_version or "").strip()
+    c = caps or {}
+    has_sysop0a = bool(c.get("cmd51"))
+    has_v3 = bool(c.get("v3"))
+    has_bays = bool(c.get("v2_bays"))
+    has_act = bool(c.get("v2_activity"))
+
+    if has_sysop0a and (has_v3 or has_bays):
+        return {
+            "tier": "das_v3",
+            "label": "Drobo 5D Custom FW v3 (17-LED Studio + USB/TB VxWorks Console + 60s Boot Cylon)",
+            "is_custom": True,
+            "is_pulled_bad": False,
+            "pulled_warning": "",
+            "summary": (
+                "OpenDrobo 5D Custom FW v3 detected over USB 3.0 / Thunderbolt SCSI (`SYSOP 0x0A`)! "
+                "All 17 Front-Panel LEDs (5 Bays + 17th Activity LED + 10 Blue + Power + PWM Dimming), "
+                "60s Standalone Boot Speed-5 Cylon, Live VxWorks Console, MSP430 PMU & 18650 Battery Telemetry, "
+                "and Hardware Read-Only Mode (`readonly on/off`) are unlocked locally! "
+                "(Zero cloud phone-home natively; NAS-only SMB Shares & Linux SSH do not apply to DAS.)"
+            ),
+            "features": {
+                "stock_vitals": True,
+                "stock_controls": True,
+                "led_shows_basic": True,
+                "led_bays": has_bays,
+                "led_activity": has_act,
+                "vxworks_console": True,
+                "pmu_telemetry": True,
+                "readonly_cli": True,
+                "admin_ssh": False,
+                "firmware_tools": True,
+                "das_mode": True,
+            },
+        }
+
     return {
         "tier": "das_stock",
         "label": "Drobo DAS (USB 3.0 / Thunderbolt SCSI)",
@@ -774,7 +849,8 @@ def classify_das_firmware(firmware_version: str = "") -> dict[str, Any]:
             "Direct-Attached Drobo (SCSI Mode Page 0x3A) connected locally! "
             "Live vitals, Drive Bays, Protected Capacity, Uptime, Chassis Temp, Blink Identify, Night Mode, "
             "LED Dimming, Clock Sync, Power Controls, User Event Log, Raw Mode Page 0x3A Explorer & JSON Export are unlocked! "
-            "(NAS-only SMB Shares, DroboApps, Admin SSH & 5N LAN CmdID 51 Light Shows do not apply to DAS.)"
+            "(Flash OpenDrobo 5D Custom FW v3 in the Firmware tab to unlock 17-LED Studio, 60s Boot Cylon, "
+            "USB/TB VxWorks Console & Live MSP430 PMU/18650 Battery Telemetry!)"
         ),
         "features": {
             "stock_vitals": True,
@@ -792,18 +868,41 @@ def classify_das_firmware(firmware_version: str = "") -> dict[str, Any]:
     }
 
 
-def make_demo_5d_status() -> dict[str, Any]:
-    """Offline Demo snapshot for a USB 3.0 / Thunderbolt Drobo 5D (FW 4.2.3)."""
-    fw_info = classify_das_firmware("4.2.3 [8.124.115726]")
+def make_demo_5d_status(custom_v3: bool = False) -> dict[str, Any]:
+    """Offline Demo snapshot for a USB 3.0 / Thunderbolt Drobo 5D (Stock FW 4.2.3 or Custom FW v3)."""
+    caps = {
+        "cmd51": custom_v3,
+        "v2_bays": custom_v3,
+        "v2_activity": custom_v3,
+        "v3": custom_v3,
+        "ssh_open": False,
+        "das_scsi": True,
+    }
+    fw_info = classify_das_firmware("4.2.3 [8.128.114096]", caps=caps)
+    batt = (
+        {"ac_mv": 12080, "battery_mv": 4195, "battery_status": "HEALTHY", "raw": "AC rail = 12080mV, battery = 4195mV (Demo 5D 18650 Cell)"}
+        if custom_v3
+        else {}
+    )
+    temps = (
+        {"max_c": 34, "avg_c": 31, "fan_speed": 1, "cpu_c": 52, "pmu_c": 41, "slots_c": {"0": 31, "1": 30, "2": 32, "3": 34, "4": 33}}
+        if custom_v3
+        else {}
+    )
+    hist = (
+        {"battery_mv": [4214, 4210, 4205, 4200, 4198, 4195], "cpu_c": [48, 50, 51, 52, 52, 52]}
+        if custom_v3
+        else {"battery_mv": [], "cpu_c": []}
+    )
     return {
         "ok": True,
         "demo": True,
         "transport": "das",
-        "host": "das://demo-5d",
-        "model": "Drobo 5D (Demo — USB 3.0 / Thunderbolt DAS)",
-        "name": "Drobo-5D-DAS",
+        "host": "das://demo-5d-v3" if custom_v3 else "das://demo-5d",
+        "model": "Drobo 5D (Demo — Custom FW v3 USB/TB)" if custom_v3 else "Drobo 5D (Demo — USB 3.0 / Thunderbolt DAS)",
+        "name": "Drobo-5D-v3" if custom_v3 else "Drobo-5D-DAS",
         "serial": "DRB5D000000DEMO",
-        "firmware": "4.2.3 [8.124.115726]",
+        "firmware": "4.2.3 [8.128.114096]",
         "firmware_info": fw_info,
         "health": "Good",
         "uptime": "2d 06h 14m",
@@ -816,27 +915,21 @@ def make_demo_5d_status() -> dict[str, Any]:
         "ddr_enabled": False,
         "max_lun_bytes": 70_368_744_177_664,
         "relayout_count": 0,
-        "capabilities": {
-            "cmd51": False,
-            "v2_bays": False,
-            "v2_activity": False,
-            "ssh_open": False,
-            "das_scsi": True,
-        },
+        "capabilities": caps,
         "network": {
             "Transport": "Direct-Attached SCSI (USB 3.0 / Thunderbolt)",
             "Device Path": r"\\.\PhysicalDrive3 (Demo)",
-            "Protocol": "SCSI Mode Page 0x3A (0x7A) + 0xEA SysOps",
+            "Protocol": "SCSI Mode Page 0x3A (0x7A) + 0xEA SysOps (SYSOP 0x0A Unlocked)" if custom_v3 else "SCSI Mode Page 0x3A (0x7A) + 0xEA SysOps",
             "Disk Pack Layout": "0/34 (DAS — Host NTFS / HFS+ / exFAT)",
             "Architecture": "ArmMarvell (Monolithic VxWorks 6.8 + ROMFS)",
         },
-        "battery": {},
-        "temps": {},
-        "history": {"battery_mv": [], "cpu_c": []},
+        "battery": batt,
+        "temps": temps,
+        "history": hist,
         "slots": [
-            {"slot": "0", "health": "Good", "make": "Hitachi HDS721050CLA362", "serial": "", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "", "errors": "0"},
-            {"slot": "1", "health": "Good", "make": "WDC WD10EZRX-00D8PB0", "serial": "", "fw": "80.00A80", "capacity": 1_000_204_886_016, "temp_c": "", "errors": "0"},
-            {"slot": "2", "health": "Good", "make": "ST2000DM008-2FR102", "serial": "", "fw": "0001", "capacity": 2_000_398_934_016, "temp_c": "", "errors": "0"},
+            {"slot": "0", "health": "Good", "make": "Hitachi HDS721050CLA362", "serial": "", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "31" if custom_v3 else "", "errors": "0"},
+            {"slot": "1", "health": "Good", "make": "WDC WD10EZRX-00D8PB0", "serial": "", "fw": "80.00A80", "capacity": 1_000_204_886_016, "temp_c": "30" if custom_v3 else "", "errors": "0"},
+            {"slot": "2", "health": "Good", "make": "ST2000DM008-2FR102", "serial": "", "fw": "0001", "capacity": 2_000_398_934_016, "temp_c": "32" if custom_v3 else "", "errors": "0"},
             {"slot": "3", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
             {"slot": "4", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
         ],
@@ -846,9 +939,9 @@ def make_demo_5d_status() -> dict[str, Any]:
             "bays": ["green", "green", "green", "off", "off"],
             "blue_mask": 0b0000000111,
             "power": "green",
-            "activity": False,
+            "activity": custom_v3,
             "brightness": 26,
-            "label": "Drobo 5D (USB 3.0 / TB DAS Demo)",
+            "label": "Drobo 5D Custom FW v3 (Demo)" if custom_v3 else "Drobo 5D (USB 3.0 / TB DAS Demo)",
         },
     }
 
@@ -863,8 +956,20 @@ def _fmt_uptime(secs: int) -> str:
 def fetch_das_status(host_or_path: str) -> dict[str, Any]:
     """Query a local USB 3.0 / Thunderbolt Drobo DAS unit (`5D`, `5D3`, `Mini`, etc.) over SCSI Mode Page 0x3A."""
     dev_path = normalize_das_path(host_or_path)
+    if dev_path == "demo-5d-v3":
+        return make_demo_5d_status(custom_v3=True)
     if dev_path == "demo-5d":
-        return make_demo_5d_status()
+        return make_demo_5d_status(custom_v3=False)
+
+    caps: dict[str, bool] = {
+        "cmd51": False,
+        "v2_bays": False,
+        "v2_activity": False,
+        "v3": False,
+        "ssh_open": False,
+        "das_scsi": True,
+    }
+    raw_telemetry: dict[str, str] = {}
 
     with DroboDasClient(dev_path) as cli:
         inq = cli.inquiry()
@@ -895,7 +1000,34 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
 
-    fw_info = classify_das_firmware(fw["version"])
+        # Safe non-destructive probe for OpenDrobo 5D Custom FW v3 (SCSI 0xEA SYSOP 0x0A)
+        try:
+            lt = cli.run_esa_command("ledtest")
+            if lt and ("ledtest" in lt.lower() or "requires 2 arguments" in lt.lower() or "[v3]" in lt or "[v2]" in lt):
+                caps["cmd51"] = True
+                if "[v3]" in lt:
+                    caps["v3"] = True
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = "hex14" in lt
+                elif "[v2]" in lt:
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = "hex14" in lt
+                for key, cmd in (
+                    ("batt", "showBattState"),
+                    ("temps", "showPMUTemps"),
+                    ("batt_hist", "batVoltHistory"),
+                    ("cpu_hist", "cpuTempHistory"),
+                    ("capacity", "capacity"),
+                    ("partitions", "partitions"),
+                ):
+                    try:
+                        raw_telemetry[key] = cli.run_esa_command(cmd)
+                    except Exception:  # noqa: BLE001
+                        pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    fw_info = classify_das_firmware(fw["version"], caps=caps)
     cap_total = cap["total"]
     cap_used = cap["used"]
     cap_free = cap["free"]
@@ -926,13 +1058,7 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         "ddr_enabled": infer_ddr_from_capacity(slots, cap_total, bool(opt0b.get("ddr_enabled"))),
         "max_lun_bytes": cfg01.get("max_lun_bytes", 0),
         "relayout_count": st09["relayout_count"],
-        "capabilities": {
-            "cmd51": False,
-            "v2_bays": False,
-            "v2_activity": False,
-            "ssh_open": False,
-            "das_scsi": True,
-        },
+        "capabilities": caps,
         "network": {
             "Transport": "Direct-Attached SCSI (USB 3.0 / Thunderbolt)",
             "Device Path": dev_path,
@@ -943,6 +1069,7 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         "battery": {},
         "temps": {},
         "history": {"battery_mv": [], "cpu_c": []},
+        "_raw_das_telemetry": raw_telemetry,
         "slots": slots,
         "shares": [],
         "apps": [],
@@ -952,6 +1079,6 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
             "power": "green",
             "activity": False,
             "brightness": 25,
-            "label": f"{inq['product'] or 'Drobo DAS'} (SCSI 0x3A)",
+            "label": f"{inq['product'] or 'Drobo DAS'} ({'Custom FW v3' if caps['v3'] else 'SCSI 0x3A'})",
         },
     }

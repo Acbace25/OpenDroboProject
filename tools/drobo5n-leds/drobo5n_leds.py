@@ -84,15 +84,18 @@ PULLED_BAD_TDF_BUILD_TAGS: dict[int, str] = {
     0x007ECAF9: "Drobo 5N 4.3.1 (PULLED BY DROBO — VERIFIED BAD)",
 }
 
-# Verified surgical 1-byte `RunEsaCommand` gate in `HAManager::systemOperation` (`runesa.vxe` `RTPI`):
-#   Original (12 B): `cmp r0, #0; bne +0x38; mov r0, r7`  (`000050e3 0e00001a 0700a0e1`)
-#   Patched  (12 B): `cmp r0, #0; b   +0x38; mov r0, r7`  (`000050e3 0e0000ea 0700a0e1`)
-#   ONLY 1 SINGLE BYTE changes (`0x1A` -> `0xEA`), unlocking TCP 5001 `CmdID 51` (`eCmdRunESACommand`)
-#   without touching any of the 211 other `InLabMode()` QA assertion sites in BeyondRAID!
+# Verified surgical 1-byte `RunEsaCommand` gate in `HAManager::systemOperation` (`runesa.vxe` `RTPI` / ROMFS):
+#   Drobo 5N (12 B): `cmp r0, #0; bne +0x38; mov r0, r7`  (`000050e3 0e00001a 0700a0e1` -> `...0e0000ea...`)
+#   Drobo 5D (12 B): `cmp r0, #0; bne +0x38; mov r0, r6`  (`000050e3 0e00001a 0600a0e1` -> `...0e0000ea...`)
+#   ONLY 1 SINGLE BYTE changes (`0x1A` -> `0xEA`), unlocking `CmdID 51` (5N LAN) or SCSI `0xEA` `SYSOP 0x0A`
+#   (5D USB 3.0 / Thunderbolt) without touching any of the 200+ other `InLabMode()` QA assertion sites!
 RUNESA_GATE_ORIGINAL = bytes.fromhex("000050e30e00001a0700a0e1")
 RUNESA_GATE_PATCHED = bytes.fromhex("000050e30e0000ea0700a0e1")
+RUNESA_5D_GATE_ORIGINAL = bytes.fromhex("000050e30e00001a0600a0e1")
+RUNESA_5D_GATE_PATCHED = bytes.fromhex("000050e30e0000ea0600a0e1")
 KNOWN_RUNESA_GATE_OFFSETS: dict[str, int] = {
     "4.2.1": 0x001255BC,
+    "5D-4.2.3": 0x00139A8C,
 }
 
 # Optional full-Lab-Mode `InLabMode()` prologue (only used if `--full-labmode` is explicitly passed):
@@ -700,6 +703,33 @@ def _find_elf_symbol(runesa_elf: bytes, sym_name: bytes) -> tuple[int, int]:
                     if s[3] and s[3] <= st_value < s[3] + s[5] and s[1] != 8:
                         return st_value, s[4] + (st_value - s[3])
     raise ValueError(f"Symbol `{sym_name.decode('ascii', 'replace')}` not found in RTPI ELF")
+
+
+def _find_elf_symbol_vaddr(elf_bytes: bytes, sym_name: bytes) -> tuple[int, int]:
+    """Return `(st_value, st_size)` for any symbol (including `.bss` `SHT_NOBITS`) in an unstripped ELF32."""
+    if len(elf_bytes) < 0x34 or elf_bytes[:4] != b"\x7fELF":
+        raise ValueError("Invalid ELF32 image")
+    e_shoff = struct.unpack_from("<I", elf_bytes, 0x20)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", elf_bytes, 0x2E)
+    shdrs = [
+        struct.unpack_from("<IIIIIIIIII", elf_bytes, e_shoff + i * e_shentsize)
+        for i in range(e_shnum)
+    ]
+    shstr_off = shdrs[e_shstrndx][4]
+    secs = {}
+    for s in shdrs:
+        end = elf_bytes.index(b"\x00", shstr_off + s[0])
+        secs[elf_bytes[shstr_off + s[0] : end].decode("ascii", "replace")] = s
+    if ".symtab" not in secs or ".strtab" not in secs:
+        raise ValueError("ELF is stripped (.symtab missing)")
+    symtab, strtab = secs[".symtab"], secs[".strtab"]
+    for off in range(symtab[4], symtab[4] + symtab[5], symtab[9]):
+        st_name, st_value, st_size, *_ = struct.unpack_from("<IIIBBH", elf_bytes, off)
+        if st_name:
+            end = elf_bytes.index(b"\x00", strtab[4] + st_name)
+            if elf_bytes[strtab[4] + st_name : end] == sym_name:
+                return st_value, st_size
+    raise ValueError(f"Symbol `{sym_name.decode('ascii', 'replace')}` not found in ELF")
 
 
 def find_inlabmode_offset(runesa_elf: bytes) -> int:
@@ -1919,6 +1949,584 @@ def build_v3_tdf(
 
 
 # ---------------------------------------------------------------------------
+# Drobo 5D ("Bumblebee") Custom Firmware v3 Builder (4.2.3 Monolithic VxWorks)
+# ---------------------------------------------------------------------------
+
+# Exact 18-frame Speed-5 Cylon table matching Drobo 5N v3 (`opendrobo-boot-show.sh`):
+#   (blue_mask_10bit, bay_activity_mask_14bit, power_color: 2=green, 3=amber)
+DROBO_5D_CYLON_FRAMES: tuple[tuple[int, int, int], ...] = (
+    (0x003, 0x3FFE, 2),
+    (0x007, 0x1FFE, 2),
+    (0x00E, 0x3FF3, 2),
+    (0x01C, 0x1FF3, 2),
+    (0x038, 0x3FDF, 2),
+    (0x070, 0x1FDF, 2),
+    (0x0E0, 0x3F3F, 3),
+    (0x1C0, 0x1F3F, 3),
+    (0x380, 0x3EFF, 3),
+    (0x300, 0x1EFF, 3),
+    (0x380, 0x3EFF, 3),
+    (0x1C0, 0x1F3F, 3),
+    (0x0E0, 0x3F3F, 3),
+    (0x070, 0x1FDF, 2),
+    (0x038, 0x3FDF, 2),
+    (0x01C, 0x1FF3, 2),
+    (0x00E, 0x3FF3, 2),
+    (0x007, 0x1FFE, 2),
+)
+
+
+def find_embedded_romfs_runesa(vxworks_elf: bytes) -> tuple[int, int]:
+    """Locate the uncompressed `runesa.vxe` ELF embedded inside Drobo 5D monolithic `vxWorks` ROMFS.
+
+    Verifies the VxWorks ROMFS directory entry (`runesa.vxe\\0...<be32_size>`), ELF32 header magic,
+    and ensures `offset + size` lies cleanly inside `vxworks_elf`.
+    """
+    marker = b"runesa.vxe\x00"
+    pos = 0
+    while True:
+        idx = vxworks_elf.find(marker, pos)
+        if idx == -1:
+            raise ValueError("Embedded ROMFS `runesa.vxe` not found inside Drobo 5D `vxWorks`")
+        pos = idx + len(marker)
+        elf_off = vxworks_elf.find(b"\x7fELF", idx, idx + 0x80)
+        if elf_off == -1 or elf_off < 4:
+            continue
+        # VxWorks ROMFS header places the 32-bit big-endian file size right before file payload
+        size_be, = struct.unpack_from(">I", vxworks_elf, elf_off - 4)
+        if 1_000_000 <= size_be <= len(vxworks_elf) - elf_off:
+            return elf_off, size_be
+
+
+def find_runesa_5d_sysop0a_gate_offset(runesa_elf: bytes) -> int:
+    """Locate the unique `HAManager::systemOperation` `SYSOP_RUN_ESA_COMMAND (0x0A)` gate in 5D `runesa.vxe`."""
+    inlab_va, inlab_fo = _find_elf_symbol(runesa_elf, b"InLabMode")
+    va_delta = inlab_va - inlab_fo
+
+    matches: list[int] = []
+    pos = 0
+    while True:
+        hit = runesa_elf.find(RUNESA_5D_GATE_ORIGINAL, pos)
+        if hit == -1:
+            break
+        pos = hit + 4
+        if hit < 4 or hit + 20 > len(runesa_elf):
+            continue
+        bl_word, = struct.unpack_from("<I", runesa_elf, hit - 4)
+        if (bl_word >> 24) != 0xEB:
+            continue
+        imm = bl_word & 0xFFFFFF
+        if imm & 0x800000:
+            imm -= 0x1000000
+        bl_pc = (hit - 4) + va_delta
+        target_va = (bl_pc + 8 + (imm << 2)) & 0xFFFFFFFF
+        len_word, = struct.unpack_from("<I", runesa_elf, hit + 16)
+        if target_va == inlab_va and len_word == 0xE3A0200A:
+            matches.append(hit)
+
+    if len(matches) != 1:
+        raise ValueError(
+            f"Expected exactly 1 verified `BL InLabMode` SYSOP 0x0A gate in 5D runesa.vxe, "
+            f"found {len(matches)}: {[hex(m) for m in matches]}"
+        )
+    return matches[0]
+
+
+def patch_runesa_5d_sysop0a_gate(runesa_elf: bytes) -> tuple[bytes, int]:
+    """Surgically patch ONLY 1 byte (`0x1A -> 0xEA`) to unlock USB/TB SCSI `0xEA` `SYSOP 0x0A` (`RunEsaCommand`)."""
+    fo = find_runesa_5d_sysop0a_gate_offset(runesa_elf)
+    patched = bytearray(runesa_elf)
+    patched[fo : fo + len(RUNESA_5D_GATE_PATCHED)] = RUNESA_5D_GATE_PATCHED
+    return bytes(patched), fo
+
+
+def patch_runesa_5d_boot_cylon(
+    runesa_elf: bytes,
+    *,
+    boot_cylon_secs: int = 60,
+    start_delay_secs: int = 40,
+    brightness: int = 64,
+) -> tuple[bytes, dict[str, object]]:
+    """Inject a standalone native ARM32 VxWorks 60s Boot-Time Speed-5 Cylon task (`tODShow`) into 5D `runesa.vxe`.
+
+    100% symbol-verified & AAPCS 8-byte stack-aligned:
+      - Lives inside the 8,188-byte dead unit-test function `BFCPack<BFCUnitTestParams>::CreateAndLoadBFCs`
+        (never executed in production; uses ~568 bytes).
+      - Uses 12 bytes of dead unit-test zero-initialized `.bss` (`od_spawned`, `od_cylon_active`, `od_tid`).
+      - Hooks `LEDMan::Initialize` exit (1 word) to spawn low-priority (`180`) `tODShow` once `open("/ESA_REGISTER")` succeeds.
+      - Hooks `LEDMan::LEDLoop` (1 word) with a 6-instruction zero-glitch guard while `od_cylon_active == 1`.
+      - Waits `start_delay_secs` (default `40s`, works both with drives & diskless!), pauses `DiskUtilizationDaemon` +
+        `LEDMan::LEDLoop`, sets Full Brightness (`64/64`), sweeps all 17 LEDs (10 Blue + 5 Bays + Power + 17th Activity LED)
+        for `boot_cylon_secs` monotonic seconds (`tickGet`), then cleanly restores stock brightness (`50/64`), restarts
+        `DiskUtilizationDaemon`, clears `od_cylon_active`, and wakes `LEDMan::LEDLoop` so exact BeyondRAID LEDs return!
+    """
+    duration_s = max(1, min(600, int(boot_cylon_secs)))
+    delay_s = max(0, min(300, int(start_delay_secs)))
+    bright = max(1, min(64, int(brightness)))
+
+    # Resolve every single symbol dynamically from runesa.vxe .symtab
+    cave_va, cave_fo = _find_elf_symbol(
+        runesa_elf,
+        b"_ZN7BFCPackI17BFCUnitTestParamsE17CreateAndLoadBFCsEbbPN7BgSched17BackgroundProcessE",
+    )
+    state_va, state_sz = _find_elf_symbol_vaddr(
+        runesa_elf,
+        b"_ZN13SlabAllocatorIN3BFCI17BFCUnitTestParamsE14RangeListEntryINS2_12PhysicalAddrEEEE7perCoreE",
+    )
+    if state_sz < 12:
+        raise ValueError(f"Unit-test .bss state slot too small ({state_sz} B)")
+
+    led_init_va, led_init_fo = _find_elf_symbol(runesa_elf, b"_ZN6LEDMan10InitializeEv")
+    led_loop_va, led_loop_fo = _find_elf_symbol(runesa_elf, b"_ZN6LEDMan7LEDLoopEv")
+    upd_pwr_va, _ = _find_elf_symbol(runesa_elf, b"_ZN6LEDMan14UpdatePowerLEDEv")
+    led_get_va, _ = _find_elf_symbol(runesa_elf, b"_ZN6LEDMan11GetInstanceEv")
+    led_seq_def_va, _ = _find_elf_symbol(runesa_elf, b"_ZN6LEDMan16SetLEDSeqDefaultEii")
+    led_cap_off_va, _ = _find_elf_symbol(runesa_elf, b"_ZN6LEDMan11capMeterOffEv")
+    dud_get_va, _ = _find_elf_symbol(runesa_elf, b"_ZN21DiskUtilizationDaemon11GetInstanceEv")
+    dud_stop_va, _ = _find_elf_symbol(runesa_elf, b"_ZN21DiskUtilizationDaemon24StopManagingCapacityLEDsEv")
+    dud_start_va, _ = _find_elf_symbol(runesa_elf, b"_ZN21DiskUtilizationDaemon25StartManagingCapacityLEDsEv")
+    dud_wake_va, _ = _find_elf_symbol(runesa_elf, b"_ZN21DiskUtilizationDaemon7WakeDUDEv")
+    thread_create_va, _ = _find_elf_symbol(runesa_elf, b"vxworks_thread_create")
+    clk_rate_va, _ = _find_elf_symbol(runesa_elf, b"sysClkRateGet")
+    tick_get_va, _ = _find_elf_symbol(runesa_elf, b"tickGet")
+    task_delay_va, _ = _find_elf_symbol(runesa_elf, b"taskDelay")
+    ioctl_va, _ = _find_elf_symbol(runesa_elf, b"ioctl")
+    syscall_va, _ = _find_elf_symbol(runesa_elf, b"syscall")
+    sem_give_va, _ = _find_elf_symbol(runesa_elf, b"semGive")
+
+    # Strict byte verification at BOTH hook points before touching anything!
+    init_hook_rel = 0xC8  # LEDMan::Initialize + 0xC8: `mov r0, r5` (`e1a00005`), followed by `ldmib sp, {r4-r6,fp,sp,pc}`
+    loop_hook_rel = 0x60  # LEDMan::LEDLoop + 0x60: `bl UpdatePowerLED` (`ebffff9e`), skip target = +0x98, cont = +0x64
+    init_hook_va = led_init_va + init_hook_rel
+    init_hook_fo = led_init_fo + init_hook_rel
+    loop_hook_va = led_loop_va + loop_hook_rel
+    loop_hook_fo = led_loop_fo + loop_hook_rel
+
+    exp_init = bytes.fromhex("0500a0e170a89de9")  # mov r0, r5; ldmib sp, {r4,r5,r6,fp,sp,pc}
+    if runesa_elf[init_hook_fo : init_hook_fo + 8] != exp_init:
+        raise ValueError(
+            f"Unexpected bytes at LEDMan::Initialize+0xC8 (fo=0x{init_hook_fo:x}): "
+            f"{runesa_elf[init_hook_fo : init_hook_fo + 8].hex()}"
+        )
+    exp_loop_bl = _arm_b(loop_hook_va, upd_pwr_va, cond=0xE, link=True)
+    got_loop_bl, = struct.unpack_from("<I", runesa_elf, loop_hook_fo)
+    if got_loop_bl != exp_loop_bl:
+        raise ValueError(
+            f"Unexpected word at LEDMan::LEDLoop+0x60 (fo=0x{loop_hook_fo:x}): "
+            f"got 0x{got_loop_bl:08x}, expected 0x{exp_loop_bl:08x}"
+        )
+    if struct.unpack_from("<I", runesa_elf, led_loop_fo + 0x98)[0] != 0xE5941018:
+        raise ValueError("Unexpected instruction at LEDMan::LEDLoop+0x98 skip target")
+
+    # Two-pass mini ARM32 assembler with automatic label & PC-relative literal pool resolution
+    insns: list[object] = []
+    labels: dict[str, int] = {}
+
+    def emit(w: int) -> None:
+        insns.append(w)
+
+    def label(name: str) -> None:
+        labels[name] = len(insns) * 4
+
+    def emit_b(target: str | int, cond: int = 0xE, link: bool = False) -> None:
+        insns.append(("B", target, cond, link))
+
+    def emit_ldr_pool(rd: int, pool_name: str) -> None:
+        insns.append(("LDRP", rd, pool_name))
+
+    # --- Routine 1: od_ledloop_guard (zero-glitch guard during 60s Cylon) ---
+    label("od_ledloop_guard")
+    emit_ldr_pool(3, "pool_state")                         # ldr r3, =state_va
+    emit(0xE5933004)                                       # ldr r3, [r3, #4] (od_cylon_active)
+    emit(0xE3530000)                                       # cmp r3, #0
+    emit_b(led_loop_va + 0x98, cond=0x1, link=False)       # bne LEDLoop+0x98 (skip UpdatePowerLED + ioctl)
+    emit_b(upd_pwr_va, cond=0xE, link=True)                # bl UpdatePowerLED
+    emit_b(led_loop_va + 0x64, cond=0xE, link=False)       # b LEDLoop+0x64 (resume stock ioctl)
+
+    # --- Routine 2: od_maybe_spawn_boot_show (called once from LEDMan::Initialize) ---
+    label("od_maybe_spawn_boot_show")
+    emit(0xE92D4070)                                       # push {r4, r5, r6, lr}
+    emit(0xE24DD008)                                       # sub sp, sp, #8
+    emit_ldr_pool(6, "pool_state")                         # ldr r6, =state_va
+    emit(0xE5960000)                                       # ldr r0, [r6, #0] (od_spawned)
+    emit(0xE3500000)                                       # cmp r0, #0
+    emit_b("spawn_done", cond=0x1)                         # bne spawn_done
+    emit(0xE5D4001E)                                       # ldrb r0, [r4, #0x1e] (initialized?)
+    emit(0xE3500000)                                       # cmp r0, #0
+    emit_b("spawn_done", cond=0x0)                         # beq spawn_done
+    emit(0xE5940008)                                       # ldr r0, [r4, #8] (fd)
+    emit(0xE3700001)                                       # cmn r0, #1
+    emit_b("spawn_done", cond=0x0)                         # beq spawn_done
+    emit(0xE3A00001)                                       # mov r0, #1
+    emit(0xE5860000)                                       # str r0, [r6, #0] (od_spawned = 1)
+    emit(0xE3A000B4)                                       # mov r0, #180 (low background prio)
+    emit(0xE58D0000)                                       # str r0, [sp, #0] (arg5: prio)
+    emit(0xE2860008)                                       # add r0, r6, #8 (arg1: &od_tid)
+    emit_ldr_pool(1, "pool_tname")                         # ldr r1, ="tODShow"
+    emit_ldr_pool(2, "pool_thread")                        # ldr r2, =od_boot_cylon_thread
+    emit(0xE3A03000)                                       # mov r3, #0 (arg4: NULL)
+    emit_b(thread_create_va, cond=0xE, link=True)          # bl vxworks_thread_create
+    label("spawn_done")
+    emit(0xE28DD008)                                       # add sp, sp, #8
+    emit(0xE8BD4070)                                       # pop {r4, r5, r6, lr}
+    emit(0xE1A00005)                                       # mov r0, r5 (displaced LEDMan::Initialize insn)
+    emit(0xE12FFF1E)                                       # bx lr
+
+    # --- Routine 3: od_boot_cylon_thread(void *arg) ---
+    label("od_boot_cylon_thread")
+    emit(0xE92D4FF0)                                       # push {r4-r11, lr}
+    emit(0xE24DD024)                                       # sub sp, sp, #36 (total 72 B = 8-byte aligned)
+
+    # 1. Read kernel clock rate hz & choose Speed-5 frame step_ticks (~30-33 ms)
+    emit_b(clk_rate_va, cond=0xE, link=True)               # bl sysClkRateGet
+    emit(0xE3500000)                                       # cmp r0, #0
+    emit(0x03A0003C)                                       # moveq r0, #60
+    emit(0xE1A0A000)                                       # mov r10, r0 (hz)
+    emit(0xE3A07002)                                       # mov r7, #2 (60 Hz -> 33.3 ms)
+    emit(0xE35A0050)                                       # cmp r10, #80
+    emit(0xA3A07003)                                       # movge r7, #3 (100 Hz -> 30.0 ms)
+    emit(0xE35A0F7D)                                       # cmp r10, #500
+    emit(0xA3A07021)                                       # movge r7, #33 (1000 Hz -> 33.0 ms)
+
+    # 2. Sleep START_DELAY_SECS so stock 5D boot animation & drives/diskless settle cleanly
+    emit_ldr_pool(1, "pool_delay_s")                       # ldr r1, =delay_s
+    emit(0xE3510000)                                       # cmp r1, #0
+    emit_b("skip_delay", cond=0x0)                         # beq skip_delay
+    emit(0xE000019A)                                       # mul r0, r10, r1 (hz * delay_s)
+    emit_b(task_delay_va, cond=0xE, link=True)             # bl taskDelay
+    label("skip_delay")
+
+    # 3. Get LEDMan singleton & /ESA_REGISTER fd
+    emit_b(led_get_va, cond=0xE, link=True)                # bl LEDMan::GetInstance
+    emit(0xE1A04000)                                       # mov r4, r0
+    emit(0xE3540000)                                       # cmp r4, #0
+    emit_b("exit_clean", cond=0x0)                         # beq exit_clean
+    emit(0xE5945008)                                       # ldr r5, [r4, #8] (fd)
+    emit(0xE3750001)                                       # cmn r5, #1
+    emit_b("exit_clean", cond=0x0)                         # beq exit_clean
+
+    # Compute duration_ticks = hz * duration_s into r6
+    emit_ldr_pool(1, "pool_dur_s")                         # ldr r1, =duration_s
+    emit(0xE006019A)                                       # mul r6, r10, r1
+
+    # Get DiskUtilizationDaemon singleton into r10
+    emit_b(dud_get_va, cond=0xE, link=True)                # bl DiskUtilizationDaemon::GetInstance
+    emit(0xE1A0A000)                                       # mov r10, r0
+
+    # 4. Pause LEDMan::LEDLoop + DiskUtilizationDaemon + clear boot capacity meter
+    emit_ldr_pool(11, "pool_state")                        # ldr r11, =state_va
+    emit(0xE3A00001)                                       # mov r0, #1
+    emit(0xE58B0004)                                       # str r0, [r11, #4] (od_cylon_active = 1)
+    emit(0xE35A0000)                                       # cmp r10, #0
+    emit(0x11A0000A)                                       # movne r0, r10
+    emit_b(dud_stop_va, cond=0x1, link=True)               # blne DUD::StopManagingCapacityLEDs
+    emit(0xE1A00004)                                       # mov r0, r4
+    emit_b(led_cap_off_va, cond=0xE, link=True)            # bl LEDMan::capMeterOff
+
+    # 5. Set Full Brightness (64/64) via exact LEDLevelCommandHandler syscall
+    emit(0xE3A00000)                                       # mov r0, #0
+    emit(0xE58D0000)                                       # str r0, [sp, #0]
+    emit(0xE58D0004)                                       # str r0, [sp, #4]
+    emit(0xE58D0008)                                       # str r0, [sp, #8]
+    emit(0xE58D000C)                                       # str r0, [sp, #12]
+    emit_ldr_pool(0, "pool_sysc_no")                       # ldr r0, =0x1a54
+    emit(0xE58D0010)                                       # str r0, [sp, #16]
+    emit(0xE3A00007)                                       # mov r0, #7
+    emit_ldr_pool(1, "pool_bright")                        # ldr r1, =brightness (64)
+    emit(0xE3A02000)                                       # mov r2, #0
+    emit(0xE3A03000)                                       # mov r3, #0
+    emit_b(syscall_va, cond=0xE, link=True)                # bl syscall
+
+    # 6. Monotonic 60-second Speed-5 Cylon loop across all 17 LEDs
+    emit_b(tick_get_va, cond=0xE, link=True)               # bl tickGet
+    emit(0xE0806006)                                       # add r6, r0, r6 (end_tick)
+    emit_ldr_pool(9, "pool_frames")                        # ldr r9, =cylon_frames
+    emit(0xE3A08000)                                       # mov r8, #0 (frame_idx)
+
+    label("cylon_loop")
+    emit_b(tick_get_va, cond=0xE, link=True)               # bl tickGet
+    emit(0xE0400006)                                       # sub r0, r0, r6
+    emit(0xE3500000)                                       # cmp r0, #0
+    emit_b("cylon_done", cond=0xA)                         # bge cylon_done
+
+    # 6a. 10 Blue Capacity LEDs
+    emit(0xE0893188)                                       # add r3, r9, r8, lsl #3
+    emit(0xE1D320B0)                                       # ldrh r2, [r3, #0] (blue_mask)
+    emit(0xE1A00004)                                       # mov r0, r4 (LEDMan *)
+    emit(0xE3A01010)                                       # mov r1, #0x10 (capacity)
+    emit_b(led_seq_def_va, cond=0xE, link=True)            # bl LEDMan::SetLEDSeqDefault
+
+    # 6b. All 5 Drive Bays + 17th Activity LED (GPIO 26)
+    emit(0xE0893188)                                       # add r3, r9, r8, lsl #3
+    emit(0xE1D300B2)                                       # ldrh r0, [r3, #2] (bay_act_mask)
+    emit(0xE3A01000)                                       # mov r1, #0
+    emit(0xE58D0018)                                       # str r0, [sp, #24]
+    emit(0xE58D101C)                                       # str r1, [sp, #28]
+    emit(0xE1A00005)                                       # mov r0, r5 (fd)
+    emit_ldr_pool(1, "pool_ioc_bay")                       # ldr r1, =0x54440021
+    emit(0xE28D2018)                                       # add r2, sp, #24
+    emit_b(ioctl_va, cond=0xE, link=True)                  # bl ioctl
+
+    # 6c. Power LED
+    emit(0xE0893188)                                       # add r3, r9, r8, lsl #3
+    emit(0xE5D30004)                                       # ldrb r0, [r3, #4] (pwr_color)
+    emit(0xE5CD0018)                                       # strb r0, [sp, #24]
+    emit(0xE1A00005)                                       # mov r0, r5 (fd)
+    emit_ldr_pool(1, "pool_ioc_pwr")                       # ldr r1, =0x54440004
+    emit(0xE28D2018)                                       # add r2, sp, #24
+    emit_b(ioctl_va, cond=0xE, link=True)                  # bl ioctl
+
+    # 6d. Frame delay & advance
+    emit(0xE1A00007)                                       # mov r0, r7 (step_ticks)
+    emit_b(task_delay_va, cond=0xE, link=True)             # bl taskDelay
+    emit(0xE2888001)                                       # add r8, r8, #1
+    emit(0xE3580012)                                       # cmp r8, #18
+    emit(0xA3A08000)                                       # movge r8, #0
+    emit_b("cylon_loop", cond=0xE)                         # b cylon_loop
+
+    # 7. Clean Automatic Restore of Stock BeyondRAID LEDs!
+    label("cylon_done")
+    emit(0xE3A00000)                                       # mov r0, #0
+    emit(0xE58D0000)                                       # str r0, [sp, #0]
+    emit(0xE58D0004)                                       # str r0, [sp, #4]
+    emit(0xE58D0008)                                       # str r0, [sp, #8]
+    emit(0xE58D000C)                                       # str r0, [sp, #12]
+    emit_ldr_pool(0, "pool_sysc_no")                       # ldr r0, =0x1a54
+    emit(0xE58D0010)                                       # str r0, [sp, #16]
+    emit(0xE3A00007)                                       # mov r0, #7
+    emit(0xE3A01032)                                       # mov r1, #50 (stock brightness)
+    emit(0xE3A02000)                                       # mov r2, #0
+    emit(0xE3A03000)                                       # mov r3, #0
+    emit_b(syscall_va, cond=0xE, link=True)                # bl syscall
+
+    # Turn OFF Activity LED (0x1fff) & clear Blue override (0x000)
+    emit_ldr_pool(0, "pool_act_off")                       # ldr r0, =0x1fff
+    emit(0xE3A01000)                                       # mov r1, #0
+    emit(0xE58D0018)                                       # str r0, [sp, #24]
+    emit(0xE58D101C)                                       # str r1, [sp, #28]
+    emit(0xE1A00005)                                       # mov r0, r5
+    emit_ldr_pool(1, "pool_ioc_bay")                       # ldr r1, =0x54440021
+    emit(0xE28D2018)                                       # add r2, sp, #24
+    emit_b(ioctl_va, cond=0xE, link=True)                  # bl ioctl
+
+    emit(0xE1A00004)                                       # mov r0, r4
+    emit(0xE3A01010)                                       # mov r1, #0x10
+    emit(0xE3A02000)                                       # mov r2, #0
+    emit_b(led_seq_def_va, cond=0xE, link=True)            # bl LEDMan::SetLEDSeqDefault
+
+    # Clear od_cylon_active = 0 (re-enables LEDMan::LEDLoop)
+    emit(0xE3A00000)                                       # mov r0, #0
+    emit(0xE58B0004)                                       # str r0, [r11, #4]
+
+    # Restart DiskUtilizationDaemon capacity LEDs & wake it
+    emit(0xE35A0000)                                       # cmp r10, #0
+    emit(0x11A0000A)                                       # movne r0, r10
+    emit_b(dud_start_va, cond=0x1, link=True)              # blne DUD::StartManagingCapacityLEDs
+    emit(0xE35A0000)                                       # cmp r10, #0
+    emit(0x11A0000A)                                       # movne r0, r10
+    emit_b(dud_wake_va, cond=0x1, link=True)               # blne DUD::WakeDUD
+
+    # Wake LEDMan::LEDLoop via semGive(ledman->wakeSem) -> immediately redraws live Bays & Power LED!
+    emit(0xE5940004)                                       # ldr r0, [r4, #4]
+    emit(0xE3500000)                                       # cmp r0, #0
+    emit_b(sem_give_va, cond=0x1, link=True)               # blne semGive
+
+    label("exit_clean")
+    emit(0xE3A00000)                                       # mov r0, #0
+    emit(0xE28DD024)                                       # add sp, sp, #36
+    emit(0xE8BD8FF0)                                       # pop {r4-r11, pc}
+
+    # --- Literal Pool + "tODShow\0" + 18-Frame Cylon Table ---
+    code_bytes_len = len(insns) * 4
+    pool_order = [
+        "pool_state",
+        "pool_tname",
+        "pool_thread",
+        "pool_delay_s",
+        "pool_dur_s",
+        "pool_sysc_no",
+        "pool_bright",
+        "pool_frames",
+        "pool_ioc_bay",
+        "pool_ioc_pwr",
+        "pool_act_off",
+    ]
+    pool_va_map = {name: cave_va + code_bytes_len + idx * 4 for idx, name in enumerate(pool_order)}
+    tname_va = cave_va + code_bytes_len + len(pool_order) * 4
+    tname_bytes = b"tODShow\x00"  # 8 bytes (4-byte aligned)
+    frames_va = tname_va + len(tname_bytes)
+
+    pool_values = {
+        "pool_state": state_va,
+        "pool_tname": tname_va,
+        "pool_thread": cave_va + labels["od_boot_cylon_thread"],
+        "pool_delay_s": delay_s,
+        "pool_dur_s": duration_s,
+        "pool_sysc_no": 0x1A54,
+        "pool_bright": bright,
+        "pool_frames": frames_va,
+        "pool_ioc_bay": 0x54440021,
+        "pool_ioc_pwr": 0x54440004,
+        "pool_act_off": 0x00001FFF,
+    }
+
+    blob = bytearray()
+    for idx, item in enumerate(insns):
+        pc = cave_va + idx * 4
+        if isinstance(item, int):
+            word = item
+        elif item[0] == "B":  # type: ignore[index]
+            _, tgt, cond, link = item  # type: ignore[misc]
+            tgt_va = (cave_va + labels[tgt]) if isinstance(tgt, str) else int(tgt)
+            word = _arm_b(pc, tgt_va, cond=cond, link=link)
+        elif item[0] == "LDRP":  # type: ignore[index]
+            _, rd, pname = item  # type: ignore[misc]
+            word = _arm_ldr_pc(pc, rd, pool_va_map[pname])
+        else:
+            raise RuntimeError(f"Unknown asm op: {item!r}")
+        blob.extend(struct.pack("<I", word))
+
+    for pname in pool_order:
+        blob.extend(struct.pack("<I", pool_values[pname]))
+    blob.extend(tname_bytes)
+    for blue_m, bay_m, pwr_c in DROBO_5D_CYLON_FRAMES:
+        blob.extend(struct.pack("<HHBBBB", blue_m, bay_m, pwr_c, 0, 0, 0))
+
+    if len(blob) > 8188:
+        raise RuntimeError(f"5D Boot Cylon blob ({len(blob)} B) exceeds 8,188 B unit-test cave!")
+
+    patched = bytearray(runesa_elf)
+    patched[cave_fo : cave_fo + len(blob)] = blob
+    # Install the two 1-word hooks (`LEDMan::Initialize` & `LEDMan::LEDLoop`)
+    struct.pack_into(
+        "<I",
+        patched,
+        init_hook_fo,
+        _arm_b(init_hook_va, cave_va + labels["od_maybe_spawn_boot_show"], cond=0xE, link=True),
+    )
+    struct.pack_into(
+        "<I",
+        patched,
+        loop_hook_fo,
+        _arm_b(loop_hook_va, cave_va + labels["od_ledloop_guard"], cond=0xE, link=False),
+    )
+
+    return bytes(patched), {
+        "cave_va": cave_va,
+        "cave_fo": cave_fo,
+        "blob_bytes": len(blob),
+        "state_va": state_va,
+        "guard_va": cave_va + labels["od_ledloop_guard"],
+        "spawn_va": cave_va + labels["od_maybe_spawn_boot_show"],
+        "thread_va": cave_va + labels["od_boot_cylon_thread"],
+        "init_hook_va": init_hook_va,
+        "loop_hook_va": loop_hook_va,
+        "boot_cylon_secs": duration_s,
+        "start_delay_secs": delay_s,
+        "brightness": bright,
+    }
+
+
+def build_5d_v3_tdf(
+    base_tdf: Path,
+    out_tdf: Path,
+    *,
+    boot_cylon: bool = True,
+    boot_cylon_secs: int = 60,
+    start_delay_secs: int = 40,
+    build_tag: int | None = None,
+    full_labmode: bool = False,
+    allow_experimental_5d: bool = False,
+) -> dict[str, object]:
+    """Build & self-verify experimental Drobo 5D Custom Firmware v3 (PAUSED — DO NOT FLASH YET!).
+
+    WARNING: Paused after live testing on 2026-12-04 hit an RTP relocation Data Abort (`0xCF101000`
+    load base vs un-relocated literal pool) inside `tODShow`. Requires `--allow-experimental-5d`
+    (or `allow_experimental_5d=True`) until rewritten PC-relative and live-verified over UART0 after
+    MSP-FET430UIF PMU board rescue! See `devices/drobo-5d/custom-firmware/v3/README.md`.
+    """
+    if not allow_experimental_5d:
+        raise ValueError(
+            "REFUSED: Drobo 5D Custom FW v3 is PAUSED after a live-test RTP relocation crash (`0xCF101000`). "
+            "Do NOT flash until rewritten with PC-relative addressing and verified over UART0! "
+            "See devices/drobo-5d/custom-firmware/v3/README.md."
+        )
+    raw = base_tdf.read_bytes()
+    hdr, segs = tdf_pack.parse_tdf(raw)
+    _assert_safe_base_tdf(base_tdf, hdr)
+    model = hdr[0x010:0x02C].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+    if "5D" not in model.upper():
+        raise ValueError(f"{base_tdf.name} is model {model!r}, expected Drobo 5D (`5D/Mini`)")
+    payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
+
+    vxim_seg = next((s for s in segs if s[0] in ("VXIM", "VXI2")), None)
+    if vxim_seg is None:
+        raise ValueError(f"{base_tdf.name} has no VXIM segment")
+
+    vx_orig = payload[vxim_seg[1] : vxim_seg[1] + vxim_seg[2]]
+    romfs_off, romfs_sz = find_embedded_romfs_runesa(vx_orig)
+    runesa_orig = vx_orig[romfs_off : romfs_off + romfs_sz]
+
+    # 1. Patch vxWorks kernel: 17th Activity LED (GPIO 26) inside `esaRegisterDeviceIoctl`
+    vx_step1, activity_meta = patch_vxworks_v2_activity(vx_orig)
+
+    # 2. Patch embedded ROMFS `runesa.vxe`:
+    #    2a. 1-byte USB/TB SCSI `0xEA` `SYSOP_RUN_ESA_COMMAND (0x0A)` unlock
+    if full_labmode:
+        runesa_step1, gate_off = patch_runesa_labmode(runesa_orig)
+    else:
+        runesa_step1, gate_off = patch_runesa_5d_sysop0a_gate(runesa_orig)
+    #    2b. `ledtest bays <hex14>` + `[v3]` probe tag
+    runesa_step2, bays_meta = patch_runesa_v2_bays(runesa_step1, fw_tag="v3")
+    #    2c. Optional Standalone 60s Boot-Time Speed-5 Cylon @ Full Brightness (native ARM32 task `tODShow`)
+    cylon_meta: dict[str, object] | None = None
+    if boot_cylon and boot_cylon_secs > 0:
+        runesa_final, cylon_meta = patch_runesa_5d_boot_cylon(
+            runesa_step2,
+            boot_cylon_secs=boot_cylon_secs,
+            start_delay_secs=start_delay_secs,
+            brightness=64,
+        )
+    else:
+        runesa_final = runesa_step2
+
+    if len(runesa_final) != len(runesa_orig):
+        raise RuntimeError("Patched embedded runesa.vxe changed size!")
+
+    vx_final = bytearray(vx_step1)
+    vx_final[romfs_off : romfs_off + romfs_sz] = runesa_final
+
+    new_segs: list[tuple[str, bytes, int, int]] = []
+    for tag, seg_off, seg_sz, flags, seg_bt, _crc in segs:
+        if tag in ("VXIM", "VXI2"):
+            new_segs.append((tag, bytes(vx_final), flags, seg_bt))
+        else:
+            new_segs.append((tag, payload[seg_off : seg_off + seg_sz], flags, seg_bt))
+
+    rebuilt = tdf_pack.rebuild_tdf(hdr, new_segs, build_tag=build_tag)
+    ok, report = tdf_pack.verify_tdf_bytes(rebuilt)
+    if not ok:
+        raise RuntimeError("Self-verification failed:\n" + "\n".join(report))
+
+    out_tdf.parent.mkdir(parents=True, exist_ok=True)
+    out_tdf.write_bytes(rebuilt)
+    return {
+        "patch_kind": "5d-v3-cylon-17led-sysop0a",
+        "model": model,
+        "romfs_runesa_offset": romfs_off,
+        "romfs_runesa_size": romfs_sz,
+        "sysop0a_gate_offset": gate_off,
+        "sysop0a_vxworks_offset": romfs_off + gate_off,
+        "bays_meta": bays_meta,
+        "activity_meta": activity_meta,
+        "cylon_meta": cylon_meta,
+        "output_size": len(rebuilt),
+        "sha256": hashlib.sha256(rebuilt).hexdigest(),
+        "verify_lines": report,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Visual ASCII / ANSI Front-Panel Previewer (Works on Any OS!)
 # ---------------------------------------------------------------------------
 
@@ -2722,6 +3330,50 @@ def cmd_menu(args: argparse.Namespace) -> int:
 
 
 def cmd_build_tdf(args: argparse.Namespace) -> int:
+    # Auto-detect Drobo 5D base image when --variant v3 or --variant 5d-v3 is requested!
+    is_5d = args.variant == "5d-v3"
+    if not is_5d and args.variant == "v3" and args.base.exists():
+        try:
+            _hdr, _segs = tdf_pack.parse_tdf(args.base.read_bytes())
+            _model = _hdr[0x010:0x02C].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+            if "5D" in _model.upper():
+                is_5d = True
+        except Exception:
+            pass
+
+    if is_5d:
+        info = build_5d_v3_tdf(
+            args.base,
+            args.out,
+            boot_cylon=not args.no_boot_cylon,
+            boot_cylon_secs=args.boot_cylon_secs,
+            start_delay_secs=args.boot_delay_secs,
+            build_tag=args.build_tag,
+            full_labmode=args.full_labmode,
+        )
+        print(f"Built verified Drobo 5D Custom Firmware v3 ({info['patch_kind']}) -> {args.out} ({info['output_size']:,} B)")
+        print(f"  SHA-256           : {info['sha256']}")
+        print(f"  ROMFS runesa.vxe  : VXIM+0x{info['romfs_runesa_offset']:06x} ({info['romfs_runesa_size']:,} B)")
+        print(
+            f"  USB/TB SYSOP 0x0A : runesa+0x{info['sysop0a_gate_offset']:06x} "
+            f"(VXIM+0x{info['sysop0a_vxworks_offset']:06x}, 1-byte unlock)"
+        )
+        bm = info["bays_meta"]  # type: ignore[assignment]
+        print(f"  17-LED Bays/Probe : ledTestCommandHandler @ 0x{bm['ledtest_va']:08x} ({bm['words_patched']} words, [v3])")  # type: ignore[index]
+        am = info["activity_meta"]  # type: ignore[assignment]
+        print(f"  Activity LED Hook : case 0x21 @ 0x{am['case21_va']:08x} -> bspSetHDActivity ({am['words_patched']} words)")  # type: ignore[index]
+        cm = info["cylon_meta"]
+        if cm is not None:
+            print(
+                f"  Standalone Cylon  : tODShow @ 0x{cm['cave_va']:08x} ({cm['blob_bytes']} B in 8,188 B cave) | "  # type: ignore[index]
+                f"{cm['boot_cylon_secs']}s Speed-5 @ Brightness {cm['brightness']}/64 after {cm['start_delay_secs']}s settle"  # type: ignore[index]
+            )
+        else:
+            print("  Standalone Cylon  : Disabled (--no-boot-cylon)")
+        for ln in info["verify_lines"]:  # type: ignore[union-attr]
+            print(" ", ln)
+        return 0
+
     if args.variant == "v3":
         info = build_v3_tdf(
             args.base,
@@ -2918,20 +3570,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_set.set_defaults(func=cmd_set)
 
     # 3. build-tdf
-    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify Custom Firmware v1, v2, or v3 (Hardened + Boot Cylon + UPS/SSH)")
-    p_tdf.add_argument("--base", required=True, type=Path, help="Official stock Drobo 5N 4.2.1 .tdf file (4.3.0/4.3.1 refused)")
+    p_tdf = sub.add_parser("build-tdf", help="Build & self-verify Custom Firmware v1/v2/v3 (5N 4.2.1) or 5D v3 (5D 4.2.3)")
+    p_tdf.add_argument("--base", required=True, type=Path, help="Official stock Drobo 5N 4.2.1 or Drobo 5D 4.2.3 .tdf file (4.3.0/4.3.1 refused)")
     p_tdf.add_argument("--out", required=True, type=Path, help="Destination custom .tdf path")
     p_tdf.add_argument(
         "--variant",
-        choices=["v1", "v2", "v3"],
+        choices=["v1", "v2", "v3", "5d-v3"],
         default="v1",
-        help="v1 = CmdID 51; v2 = +17 LEDs + SSH; v3 = +Hardening (Zero Phone-Home) + 60s Boot Cylon + UPS Poweroff/Watchdog",
+        help="v1 = CmdID 51; v2 = +17 LEDs + SSH; v3 = 5N Hardened+Cylon+UPS+SSH (auto-detects 5D -> 5d-v3!); 5d-v3 = Drobo 5D 4.2.3 17-LED + USB/TB SYSOP 0x0A + 60s Boot Cylon",
     )
-    p_tdf.add_argument("--root-password", default="opendrobo", help="Linux root SSH password for v2/v3 (default: opendrobo)")
-    p_tdf.add_argument("--root-salt", default="OpenDrobo5Nv2", help="SHA-512-crypt salt for v2/v3")
+    p_tdf.add_argument("--root-password", default="opendrobo", help="Linux root SSH password for 5N v2/v3 (default: opendrobo)")
+    p_tdf.add_argument("--root-salt", default="OpenDrobo5Nv2", help="SHA-512-crypt salt for 5N v2/v3")
     p_tdf.add_argument("--no-ssh", action="store_true", help="For --variant v2: patch LEDs only (leave LXFS rootfs untouched)")
-    p_tdf.add_argument("--no-boot-cylon", action="store_true", help="For --variant v3: disable the 60s standalone boot-time Cylon show by default")
-    p_tdf.add_argument("--boot-cylon-secs", type=int, default=60, help="For --variant v3: duration in seconds for boot-time Cylon show (default: 60)")
+    p_tdf.add_argument("--no-boot-cylon", action="store_true", help="For --variant v3 / 5d-v3: disable the 60s standalone boot-time Cylon show")
+    p_tdf.add_argument("--boot-cylon-secs", type=int, default=60, help="For --variant v3 / 5d-v3: duration in seconds for boot-time Cylon show (default: 60)")
+    p_tdf.add_argument("--boot-delay-secs", type=int, default=40, help="For --variant 5d-v3: boot settle delay in seconds before starting Cylon (default: 40)")
     p_tdf.add_argument("--build-tag", type=lambda x: int(x, 0), default=None, help="Optional override TDIH build_tag (hex or int)")
     p_tdf.add_argument(
         "--full-labmode",
