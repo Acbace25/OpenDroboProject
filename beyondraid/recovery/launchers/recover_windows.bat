@@ -38,7 +38,7 @@ echo ===========================================================================
 echo   OpenDroboProject - Plug-and-Play External Caddy Recovery (Windows)
 echo ===========================================================================
 if "!IS_ADMIN!"=="1" (
-    echo   Privileges : [OK] Running as Administrator (live USB/SATA caddy ready!)
+    echo   Privileges : [OK] Running as Administrator ^(live USB/SATA caddy ready!^)
 ) else (
     echo   Privileges : [STANDARD USER] .img recovery works; for LIVE plugged-in
     echo                USB/SATA caddy drives, right-click this file and choose

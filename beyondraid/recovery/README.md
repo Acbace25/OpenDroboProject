@@ -112,12 +112,16 @@ with BeyondRaidPack(["disk1.img", "disk2.img", "disk3.img", "disk4.img"]) as pac
 
 ## 4. Windows Troubleshooting & Pro Tips
 
-- **Why `R:\` didn't appear in Explorer when running as Admin (SOLVED automatically!):** Windows UAC isolates mapped network drives between elevated Admin terminals and the non-elevated Desktop File Explorer. [`win_mount.py`](win_mount.py) automatically maps `R:\` in the desktop token via `runas /trustlevel:0x20000` so Explorer sees `R:\` immediately!
+- **Why `R:\` didn't appear in Explorer when running as Admin (SOLVED automatically!):** Windows UAC isolates mapped network drives between elevated Admin terminals and the non-elevated Desktop File Explorer. [`win_mount.py`](win_mount.py) automatically maps `R:\` synchronously in the interactive desktop user's session (`/IT` scheduled task with `runas /trustlevel:0x20000` fallback) and broadcasts `SHChangeNotify` so File Explorer refreshes and shows `R:\` immediately!
 - **Windows `WebClient` Service Stopped:** `win_mount.py` automatically starts the built-in `WebClient` service when elevated (`sc start WebClient`). If running non-admin and `net use R:` fails, run `sc start WebClient` once from an Admin prompt — or open `http://127.0.0.1:8089/` directly in any web browser!
-- **Copying Files Larger Than `50 MB` Through Windows Explorer `R:\`:** Windows' built-in WebClient service has a default `50 MB` per-file copy cap (`Error 0x800700DF`). You have two instant options:
-  1. **Zero-Registry-Edit Option (Recommended for huge files):** Click **`Recover Selected`** in the **Desktop Recovery GUI** (`python -m beyondraid.recovery gui`) or use CLI `extract` — **zero file-size limit** and full disk speed (`120–340 MiB/s`)!
-  2. **Raise Windows WebClient Limit to `4 GB` (Optional Admin command):**
+- **Why VLC / Windows Explorer Fails on Videos or Files Larger Than `50 MB` Over `R:\` (While `http://127.0.0.1:8089/` Streams Smoothly!):**
+  Windows' built-in `WebClient` (`mrxdav.sys`) enforces a default **`50 MB` (`50,000,000` byte)** per-file cache cap (`Error 0x800700DF`), so opening a `1.6 GiB` `.mp4` in VLC from `R:\` fails immediately (`Your input can't be opened`) — **this is a Windows `WebClient` limit only** (macOS WebDAV & Linux NBD do not have this limit!). Three instant ways around it:
+  1. **Play/Download Directly Over HTTP (`http://127.0.0.1:8089/`):** Open in Chrome/Edge **or** in VLC (`Media → Open Network Stream`) — streams any file size smoothly with HTTP `Range: 206` seeking!
+  2. **Copy Large Files via Desktop GUI (`Recover Selected`) or CLI (`extract`):** Zero file-size limit and full disk speed (`120–340 MiB/s`)!
+  3. **Raise Windows `WebClient` Limit to `4 GB` (Optional Admin command, max supported by Windows `REG_DWORD`):**
      ```cmd
      reg add HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters /v FileSizeLimitInBytes /t REG_DWORD /d 0xffffffff /f
      net stop WebClient && net start WebClient
      ```
+- **Why Browsing the Folder Tree Can Still Work Even When 4 of 5 Drives Are Dropped:**
+  In Dual Disk Redundancy (DDR), BeyondRAID stores Zone 0 metadata, the `CAT` map, and the NTFS `$MFT` / directory indexes inside **`Mirrored3`** (3-way mirror) zones, while large user files live in **`DRStripe5`** zones (needing ≥3 surviving drives). If your single surviving drive happens to hold a `Mirrored3` replica of Zone 0 + `$MFT`, OpenDrobo can **still list every filename & size on the array** (and even recover tiny `<700 B` files stored resident inside `$MFT`!), while trying to read or hash a large `DRStripe5` file payload will cleanly report `Cannot recover DRSTRIPE5 zone` once >2 drives are missing!
