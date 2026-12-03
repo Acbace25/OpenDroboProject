@@ -38,12 +38,12 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 - [ ] **Drobo 5N Teardown Guide & High-Res PCB Photography (`devices/drobo-5n/photos/`):**
   - Document a full step-by-step disassembly, internal battery replacement, and DOM-access photo guide matching the Drobo 5D teardown standard (highlighting `JP3`/`J3` UART, MSP430 Spy-Bi-Wire pads, `TWSI` expanders, and the removable Apacer eUSB DOM).
 
-### DroboPro ("DRPR1-A", 8-Bay — Owned by Acbace25, Queued Next)
-- [ ] **Firmware & Architecture Baseline (`devices/drobo-pro/`):**
-  - Unpack and analyze `FW 1.2.3` (`MV78200` dual-OS `Linux 2.6.22.18` + VxWorks; `imageKey = 0x18812005` already verified).
-  - Document `DIS` / layout `1/xx` (iSCSI) & `0/24` (DAS) deltas vs. Armada XP (`0/34`, `2/18`).
-- [ ] **Live 8-Bay BeyondRAID Validation:**
-  - Capture and verify 6- to 8-bay stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, `PQStripe*`) and verify `PQStripe` Reed-Solomon `Q` 2-disk parity reconstruction if observed on live hardware!
+### Drobo B800fs / ProFS ("Fugitoid", 8-Bay NAS — Owned by Acbace25, Queued Next After 5N & 5D)
+- [ ] **Firmware & Architecture Baseline (`devices/drobo-b800fs/`):**
+  - Unpack and analyze `FW 2.1.8` (`Fugitoid`, `MV78200` dual-OS `Linux 2.6.22.18` + VxWorks; `imageKey = 0x18812005` already verified).
+  - Document `DIS` / 8-bay NAS layout deltas vs. Armada XP (`5N` `2/18`, `5D` `0/34`), dual-bank flash recovery (`flashboot 1/2`), and UART headers.
+- [ ] **Live 8-Bay BeyondRAID Validation & Teardown:**
+  - Capture and verify 6- to 8-bay stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, and `PQStripe*` Reed-Solomon `Q` if emitted!), test Stage 4A plug-and-play caddy recovery, complete full teardown/PCB photos, and build custom hardened B800fs `.tdf` firmware!
 
 ### Additional Filesystems & Community Expansion
 - [ ] **Native Read-Only `HFS+` & `exFAT` Browsers (Without NBD):**

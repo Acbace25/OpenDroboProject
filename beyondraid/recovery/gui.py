@@ -13,13 +13,21 @@ Launch with:
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+# Support both `python -m beyondraid.recovery gui` and direct `python beyondraid/recovery/gui.py`
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[2])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    __package__ = "beyondraid.recovery"
+
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .cli import _fmt_size, _layout_family_name, _open_volume, _try_open_fs
 from .ext4 import Ext4Volume
@@ -28,6 +36,12 @@ from .nbd import ReadOnlyNbdServer
 from .ntfs import NtfsVolume, parse_partitions
 from .pack import BeyondRaidError, BeyondRaidPack
 from .webdav_mount import ReadOnlyWebDavServer
+from .win_mount import (
+    get_webclient_file_size_limit_bytes,
+    map_windows_drive,
+    normalize_drive_letter,
+    unmap_windows_drive,
+)
 
 _PLACEHOLDER_TAG = "__placeholder__"
 
@@ -42,10 +56,16 @@ def discover_image_files(folder: Path) -> list[Path]:
 class RecoveryGuiApp:
     """Read-only BeyondRAID file browser and extractor desktop GUI."""
 
-    def __init__(self, root: tk.Tk, initial_disks: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        initial_disks: list[str] | None = None,
+        *,
+        auto_scan_live: bool = False,
+    ) -> None:
         self.root = root
-        self.root.title("OpenDroboProject — BeyondRAID Read-Only Recovery")
-        self.root.geometry("1080x720")
+        self.root.title("OpenDroboProject — BeyondRAID Read-Only Recovery (Stage 4A)")
+        self.root.geometry("1120x740")
         self.root.minsize(860, 560)
 
         self.disk_paths: list[Path] = []
@@ -56,6 +76,7 @@ class RecoveryGuiApp:
         self.tree_paths: dict[str, tuple[str, bool]] = {}  # item_id -> (remote_path, is_dir)
         self._dav_srv: ReadOnlyWebDavServer | None = None
         self._nbd_srv: ReadOnlyNbdServer | None = None
+        self._mapped_drive: str = ""
 
         self._worker_busy = False
         self._cancel_event = threading.Event()
@@ -64,6 +85,8 @@ class RecoveryGuiApp:
         self._build_ui()
         if initial_disks:
             self._add_disk_paths([Path(p) for p in initial_disks])
+        elif auto_scan_live:
+            self.root.after(150, self._on_scan_live_caddy)
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(80, self._poll_queue)
@@ -278,6 +301,12 @@ class RecoveryGuiApp:
     # ------------------------------------------------------------------
 
     def _stop_virtual_mount(self) -> None:
+        if self._mapped_drive:
+            try:
+                unmap_windows_drive(self._mapped_drive)
+            except Exception:
+                pass
+            self._mapped_drive = ""
         if self._dav_srv is not None:
             try:
                 self._dav_srv.stop()
@@ -294,9 +323,11 @@ class RecoveryGuiApp:
             self.mount_btn.configure(text="Mount Virtual Drive (4A)")
 
     def _on_toggle_mount(self) -> None:
+        import platform
+
         if self._dav_srv is not None or self._nbd_srv is not None:
             self._stop_virtual_mount()
-            self.status_var.set("Read-only Virtual Drive stopped.")
+            self.status_var.set("Read-only Virtual Drive stopped and unmounted.")
             return
         if self.pack is None or self.volume is None:
             return
@@ -310,20 +341,48 @@ class RecoveryGuiApp:
             self._stop_virtual_mount()
             messagebox.showerror("Virtual Mount Failed", str(exc))
             return
-        self.mount_btn.configure(text="Stop Virtual Drive (4A)")
+
         url = f"http://127.0.0.1:{dav_port}/"
-        self.status_var.set(f"Read-Only Virtual Drive LIVE: WebDAV {url} | NBD 127.0.0.1:{nbd_port}")
+        win_note = ""
+        if platform.system() == "Windows":
+            drv_in = simpledialog.askstring(
+                "Mount Read-Only Drive Letter",
+                "Enter Windows drive letter to map in File Explorer (leave blank to skip drive letter):",
+                initialvalue="R:",
+                parent=self.root,
+            )
+            if drv_in:
+                try:
+                    drv = normalize_drive_letter(drv_in)
+                    ok, err = map_windows_drive(drv, url)
+                    if ok:
+                        self._mapped_drive = drv
+                        win_note = f"   [OK] Mounted {drv}\\ directly in Windows File Explorer!\n"
+                        lim = get_webclient_file_size_limit_bytes()
+                        if lim is not None and lim <= 100 * 1024 * 1024:
+                            win_note += (
+                                f"   (Note: Windows WebClient limit is {lim // (1024*1024)} MB — for larger files, "
+                                "use 'Recover Selected' in this GUI!)\n"
+                            )
+                    else:
+                        win_note = f"   [Note] Could not auto-map {drv} ({err}). Open {url} in browser instead.\n"
+                except ValueError as exc:
+                    win_note = f"   [Note] {exc}\n"
+
+        self.mount_btn.configure(text="Stop Virtual Drive (4A)")
+        drv_banner = f"{self._mapped_drive}\\ + " if self._mapped_drive else ""
+        self.status_var.set(f"Read-Only Virtual Drive LIVE: {drv_banner}WebDAV {url} | NBD 127.0.0.1:{nbd_port}")
         messagebox.showinfo(
             "Stage 4A — Read-Only Virtual Drive Active",
             f"Your BeyondRAID {self.fs_kind} pack is now served STRICTLY READ-ONLY!\n\n"
             f"1) Zero-Driver Virtual Drive (Windows / macOS / Browser):\n"
+            f"{win_note}"
             f"   URL: {url}\n"
-            f"   Windows Drive Letter:  net use R: {url}\n"
             f"   macOS Finder:  Cmd+K -> {url}\n\n"
             f"2) Raw Read-Only NBD Block Device (127.0.0.1:{nbd_port}):\n"
             f"   Linux:   sudo nbd-client 127.0.0.1 {nbd_port} /dev/nbd0 -r -N drobo\n"
             f"   Windows: wnbd-client map OpenDrobo 127.0.0.1 --port {nbd_port} --read-only\n\n"
-            "Click 'Stop Virtual Drive (4A)' when finished.",
+            "Click 'Stop Virtual Drive (4A)' (or close this window) to unmount cleanly.",
         )
 
     def _close_pack(self) -> None:
@@ -630,15 +689,16 @@ class RecoveryGuiApp:
         self.root.destroy()
 
 
-def launch_gui(initial_disks: list[str] | None = None) -> int:
+def launch_gui(initial_disks: list[str] | None = None, *, auto_scan_live: bool = False) -> int:
     """Launch the desktop Tkinter recovery GUI."""
     root = tk.Tk()
-    RecoveryGuiApp(root, initial_disks=initial_disks)
+    RecoveryGuiApp(root, initial_disks=initial_disks, auto_scan_live=auto_scan_live)
     root.mainloop()
     return 0
 
 
 if __name__ == "__main__":
-    import sys
-
-    raise SystemExit(launch_gui(sys.argv[1:]))
+    raw_args = sys.argv[1:]
+    scan_live = "--live-disks" in raw_args
+    disks = [a for a in raw_args if a != "--live-disks"]
+    raise SystemExit(launch_gui(disks, auto_scan_live=scan_live))

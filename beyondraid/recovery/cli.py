@@ -6,10 +6,23 @@ import argparse
 import sys
 from pathlib import Path
 
+# Support both `python -m beyondraid.recovery` and direct `python beyondraid/recovery/cli.py`
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[2])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    __package__ = "beyondraid.recovery"
+
 from .ext4 import Ext4Volume
 from .models import SECTOR_BYTES, DisHeader, RmmdHeader
 from .ntfs import NtfsVolume, parse_partitions
 from .pack import BeyondRaidError, BeyondRaidPack
+from .win_mount import (
+    get_webclient_file_size_limit_bytes,
+    map_windows_drive,
+    normalize_drive_letter,
+    unmap_windows_drive,
+)
 
 
 def _layout_family_name(major: int) -> str:
@@ -358,7 +371,6 @@ def _cmd_live_scan(args: argparse.Namespace) -> int:
 
 def _cmd_mount(args: argparse.Namespace) -> int:
     import platform
-    import subprocess
     import time
 
     from .live_disks import format_live_scan_report, scan_live_beyondraid_disks
@@ -366,6 +378,17 @@ def _cmd_mount(args: argparse.Namespace) -> int:
     from .webdav_mount import ReadOnlyWebDavServer
 
     disk_paths: list[str] = list(args.disks)
+    if getattr(args, "folder", ""):
+        folder = Path(args.folder)
+        if not folder.is_dir():
+            raise BeyondRaidError(f"Folder not found: {folder}")
+        exts = {".img", ".dd", ".raw", ".bin"}
+        found_imgs = [str(p) for p in sorted(folder.rglob("*")) if p.is_file() and p.suffix.lower() in exts]
+        if not found_imgs:
+            raise BeyondRaidError(f"No .img / .dd / .raw / .bin files found inside: {folder}")
+        print(f"Discovered {len(found_imgs)} disk image(s) inside {folder}")
+        disk_paths.extend(found_imgs)
+
     if args.live_disks:
         report = scan_live_beyondraid_disks()
         print(format_live_scan_report(report))
@@ -381,7 +404,9 @@ def _cmd_mount(args: argparse.Namespace) -> int:
         print(f"\nUsing live Pack #{args.pack_index}: {len(disk_paths)} drive(s) (STRICTLY READ-ONLY)")
 
     if not disk_paths:
-        raise BeyondRaidError("Provide disk image paths OR pass --live-disks to auto-detect plugged-in drives.")
+        raise BeyondRaidError(
+            "Provide disk image paths, --folder <DIR>, OR --live-disks to auto-detect plugged-in drives."
+        )
 
     mode = args.mode
     with BeyondRaidPack(disk_paths, drop_lds=args.drop_ld) as pack:
@@ -456,17 +481,22 @@ def _cmd_mount(args: argparse.Namespace) -> int:
                 print(f"    Linux                : gio mount dav://{args.host}:{dav_srv.bound_port}/")
 
                 if args.drive and platform.system() == "Windows":
-                    drv = args.drive.rstrip("\\")
-                    if len(drv) == 1:
-                        drv += ":"
+                    drv = normalize_drive_letter(args.drive)
                     print(f"\n  Mapping Windows read-only drive {drv} -> {dav_srv.url} ...")
-                    res = subprocess.run(["net", "use", drv, dav_srv.url], capture_output=True, text=True)
-                    if res.returncode == 0:
+                    ok, err_msg = map_windows_drive(drv, dav_srv.url)
+                    if ok:
                         mapped_drive = drv
                         print(f"  [OK] Mounted read-only drive {drv}\\ in Windows File Explorer!")
+                        limit_b = get_webclient_file_size_limit_bytes()
+                        if limit_b is not None and limit_b <= 100 * 1024 * 1024:
+                            print(
+                                f"  [TIP] Windows WebClient FileSizeLimitInBytes is currently {limit_b // (1024*1024)} MB.\n"
+                                "        For files larger than 50 MB, copy via OpenDrobo Desktop GUI (`gui`) / CLI (`extract`),\n"
+                                "        OR raise WebClient limit to 4 GB (Admin): reg add HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters /v FileSizeLimitInBytes /t REG_DWORD /d 0xffffffff /f"
+                            )
                     else:
                         print(
-                            f"  [NOTE] `net use {drv}` failed ({res.stderr.strip() or res.stdout.strip()}).\n"
+                            f"  [NOTE] `net use {drv}` failed ({err_msg}).\n"
                             "         Ensure Windows 'WebClient' service is running (`sc start WebClient`),\n"
                             f"         or open {dav_srv.url} directly in your browser / use NBD below."
                         )
@@ -487,7 +517,7 @@ def _cmd_mount(args: argparse.Namespace) -> int:
             print("\nStopping OpenDrobo Read-Only Virtual Drive...")
         finally:
             if mapped_drive:
-                subprocess.run(["net", "use", mapped_drive, "/delete", "/y"], capture_output=True)
+                unmap_windows_drive(mapped_drive)
                 print(f"Unmounted Windows drive {mapped_drive}")
             if dav_srv is not None:
                 dav_srv.stop()
@@ -499,7 +529,7 @@ def _cmd_mount(args: argparse.Namespace) -> int:
 def _cmd_gui(args: argparse.Namespace) -> int:
     from .gui import launch_gui
 
-    return launch_gui(args.disks)
+    return launch_gui(args.disks, auto_scan_live=bool(getattr(args, "live_disks", False)))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -547,6 +577,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--live-disks",
         action="store_true",
         help="Auto-detect and open plugged-in physical BeyondRAID drives (Windows Admin / Linux sudo)",
+    )
+    p_mnt.add_argument(
+        "--folder",
+        default="",
+        help="Recursively load all .img / .dd / .raw / .bin disk clones from a folder",
     )
     p_mnt.add_argument(
         "--pack-index",
@@ -621,6 +656,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_vp.set_defaults(func=_cmd_verify_parity)
 
     p_gui = sub.add_parser("gui", help="Launch the desktop file-browser recovery GUI (tkinter, zero dependencies)")
+    p_gui.add_argument(
+        "--live-disks",
+        action="store_true",
+        help="Automatically scan plugged-in USB/SATA caddy drives on startup",
+    )
     p_gui.add_argument("disks", nargs="*", help="Optional initial disk image paths to pre-load")
     p_gui.set_defaults(func=_cmd_gui)
 

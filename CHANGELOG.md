@@ -4,6 +4,24 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `v1.5` *(Staging Locally — Ready to Push When Approved)* — World-First Live Plug-and-Play External Caddy BeyondRAID Virtual Drive (`R:\` & `/dev/nbd0`), Full 5-Bay Mixed-Size Drobo 5D (`DRStripe5` `12 KiB` + Battery Flush) & GitHub Actions CI
+
+### 1. WORLD FIRST — Live Plug-and-Play Hardware-Free BeyondRAID Virtual Drive (`beyondraid/recovery/`, Stage 4A)
+- **LIVE-HARDWARE VERIFIED ON WINDOWS!** Plug all surviving drives from a dead Drobo (**Drobo 5N `ext4` OR Drobo 5D `NTFS`**, in any bay order, even with **1–2 missing drives!**) into any external USB/SATA caddy and mount the entire array **strictly read-only** directly as a **native Windows File Explorer drive letter (`R:\`)** or **Linux `/dev/nbd0` block device** — **free, open-source, zero third-party drivers, zero Drobo chassis required!**
+- **Windows UAC Split-Token & `WebClient` Fixes ([`win_mount.py`](beyondraid/recovery/win_mount.py), [`webdav_mount.py`](beyondraid/recovery/webdav_mount.py)):** Automatically bridges Windows UAC drive visibility (`runas /trustlevel:0x20000` so File Explorer sees `R:\` even when running elevated for raw physical disks!), auto-starts the built-in Windows `WebClient` service, emits full Win32 WebDAV attributes (`creationdate`, `isreadonly`, `Z:Win32FileAttributes`), and warns cleanly about Windows WebClient's 50 MB Explorer limit.
+- **Rebuilt & Hardened All Recovery Tools:** Rebuilt [`recover_windows.bat`](beyondraid/recovery/launchers/recover_windows.bat) (clean `goto :OPT_N` dispatch, Admin check, drag-and-drop quote stripping, `--folder` support) and [`recover_linux.sh`](beyondraid/recovery/launchers/recover_linux.sh), fixed direct script execution across `cli.py`, `gui.py`, `live_disks.py`, `nbd.py`, and `webdav_mount.py` (works both via `python -m beyondraid.recovery ...` AND direct `python beyondraid/recovery/gui.py`!), upgraded the Desktop GUI with **Scan Plugged-In Caddy (Live)** & 1-click **Mount Virtual Drive (4A)**, and added the comprehensive showcase guide [`beyondraid/recovery/README.md`](beyondraid/recovery/README.md).
+
+### 2. Full 5-Bay Mixed-Size Drobo 5D DDR (`DRStripe5` `12 KiB`) + 14-Year-Old 18650 Battery Flush + Bad-Sector Proof
+- **16/16 Runs 100% SHA-256 Match (`ZIS seq=760`, `500 GB × 3 + 1 TB + 2 TB` + `250 GB` mSATA):** Verified `128 × Mirrored3` + **`12 × DRStripe5` (`12 KiB`, zero-pad col 0)** on mixed-size Drobo 5D `64 TiB` `NTFS` + `TI0Z-MA` across healthy + all 5 single-disk drops + **all 10 double-disk failures** (`79–335 MiB/s`, `0` warnings) — bringing total live hardware-verified runs to **91/91 (`53` 5N + `38` 5D)**!
+- **Live AC Power-Cut & 90-Second Battery-Flush Proof:** Pulling AC mid-copy triggered the 5D's 14-year-old internal 18650 battery (all 10 blue LEDs ON + all 5 bay LEDs RED) for ~90s to flush DRAM/cache cleanly (`0` BeyondRAID metadata corruption, `38/38` `Recovery_Test` + `2/2` completed `Powercut_test` `.mp4`s `1.55 GiB` 100% SHA-256 intact, `J1R` magic `0x4A315201` observed in Zone 0 `EventLog`), alongside a real `104,432`-hour bad-sector HDD (`LD #5`, `1` pending/uncorrectable sector at unallocated `RN 2469`).
+
+### 3. GitHub Actions CI/Release Automation, Owned-Hardware Alignment (`5N`, `5D`, `B800fs`) & Live 5D DDR Bug Fix
+- Added `.github/workflows/ci.yml` (Ubuntu & Windows `Python 3.11`/`3.13` test & link-audit matrix), `.github/workflows/release.yml` (automated standalone Windows `.exe` & Linux binary builds on `v*` tags), and [`tools/ci_audit.py`](tools/ci_audit.py).
+- Fixed live Drobo 5D `ddr_enabled` detection in [`dashboard/web/drobo_das.py`](dashboard/web/drobo_das.py) (mode page `0x0B` bit `0`/`2` + capacity-ratio inference).
+- Added [`devices/drobo-b800fs/README.md`](devices/drobo-b800fs/README.md) and aligned all project documentation to accurately reflect Acbace25's 3 owned working hardware units: **Drobo 5N**, **Drobo 5D**, and **Drobo B800fs**.
+
+---
+
 ## `v1.4` — Live Drobo 5N Custom FW `v1`/`v2`/`v3 Hardened`, OpenDrobo Web & Android Dashboards (5N LAN + 5D USB/TB DAS), Mixed-Size 5D DDR (`Mirrored3` + `DRStripe4`) & `LBA 8` mSATA Cache Discovery
 
 Everything shipped since `v1.2` (`68c8b53`):

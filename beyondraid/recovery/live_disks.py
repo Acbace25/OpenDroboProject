@@ -15,9 +15,16 @@ import json
 import os
 import platform
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[2])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    __package__ = "beyondraid.recovery"
 
 from .models import SECTOR_BYTES, DisHeader, RmmdHeader
 
@@ -385,3 +392,7 @@ def format_live_scan_report(report: LiveScanReport) -> str:
     for note in report.notes:
         lines.append(f"\nTip: {note}")
     return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    print(format_live_scan_report(scan_live_beyondraid_disks()))

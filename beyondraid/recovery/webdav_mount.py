@@ -19,12 +19,20 @@ from __future__ import annotations
 import html
 import mimetypes
 import posixpath
+import sys
 import threading
 import urllib.parse
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Callable
 from xml.sax.saxutils import escape as xml_escape
+
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[2])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    __package__ = "beyondraid.recovery"
 
 from .ext4 import Ext4Volume
 from .ntfs import NtfsVolume
@@ -53,6 +61,7 @@ def _dav_response_xml(path: str, name: str, is_dir: bool, size: int, ino: int) -
     href = xml_escape(_href_for(path, is_dir))
     disp = xml_escape(name or "OpenDrobo")
     etag = xml_escape(f'"{ino}-{size}"')
+    win32_attr = "00000011" if is_dir else "00000001"
     if is_dir:
         res_type = "<D:resourcetype><D:collection/></D:resourcetype>"
         len_xml = ""
@@ -68,8 +77,12 @@ def _dav_response_xml(path: str, name: str, is_dir: bool, size: int, ino: int) -
         "<D:propstat><D:prop>"
         f"<D:displayname>{disp}</D:displayname>"
         f"{res_type}{len_xml}{ctype_xml}"
+        "<D:creationdate>1970-01-01T00:00:00Z</D:creationdate>"
         f"<D:getlastmodified>{_EPOCH_HTTP}</D:getlastmodified>"
         f"<D:getetag>{etag}</D:getetag>"
+        "<D:ishidden>0</D:ishidden>"
+        "<D:isreadonly>1</D:isreadonly>"
+        f'<Z:Win32FileAttributes xmlns:Z="urn:schemas-microsoft-com:">{win32_attr}</Z:Win32FileAttributes>'
         "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
         "</D:response>"
     )
@@ -136,8 +149,13 @@ class ReadOnlyWebDavServer:
         class _DavHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            def handle(self) -> None:
+                try:
+                    super().handle()
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                    pass
+
             def log_message(self, fmt: str, *args: Any) -> None:
-                # Keep terminal clean unless log_cb wants verbose diagnostics
                 pass
 
             def _send_readonly_denied(self) -> None:
@@ -179,7 +197,6 @@ class ReadOnlyWebDavServer:
                 self.end_headers()
 
             def do_PROPFIND(self) -> None:  # noqa: N802
-                # Drain any request body cleanly
                 clen = int(self.headers.get("Content-Length") or 0)
                 if clen > 0:
                     _ = self.rfile.read(min(clen, 1024 * 1024))
@@ -287,7 +304,6 @@ class ReadOnlyWebDavServer:
                     self.end_headers()
                     return
 
-                # Regular file download / Range streaming
                 size = inode.size
                 ctype, _ = mimetypes.guess_type(norm)
                 ctype = ctype or "application/octet-stream"

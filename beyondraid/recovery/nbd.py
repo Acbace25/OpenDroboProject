@@ -17,8 +17,16 @@ from __future__ import annotations
 
 import socket
 import struct
+import sys
 import threading
+from pathlib import Path
 from typing import Callable
+
+if __package__ in (None, ""):
+    _repo_root = str(Path(__file__).resolve().parents[2])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    __package__ = "beyondraid.recovery"
 
 from .pack import BeyondRaidError, BeyondRaidPack
 

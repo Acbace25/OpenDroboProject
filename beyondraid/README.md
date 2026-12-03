@@ -4,7 +4,7 @@ Source code for **Priority 1 (BeyondRAID Data Recovery)** and **Priority 2 (Clea
 
 ## Layout
 
-- **`recovery/`** — **Working** zero-dependency Python 3 read-only BeyondRAID parser, degraded RAID reconstructor, native **GPT/MBR + `ext4` & `NTFS`** browser/extractor, CLI, and **Desktop GUI**:
+- **`recovery/` ([Full Recovery Guide & Showcase Examples](recovery/README.md))** — **World-first** zero-dependency Python 3 read-only BeyondRAID parser, degraded RAID reconstructor, native **GPT/MBR + `ext4` & `NTFS`** browser/extractor, **Stage 4A Plug-and-Play External Caddy Virtual Drive (`R:\` WebDAV + `/dev/nbd0` NBD)**, CLI, and **Desktop GUI**:
   - [`crc.py`](recovery/crc.py) — Verified `GetCRC` (`crc32_zero`) and `GetGPTCRC` (`crc32_ieee`) implementations.
   - [`models.py`](recovery/models.py) — Exact binary decoders for `DIS v19`, `RMMD`, `ZoneTabl` (`ZIS` + 456 B `ZoneTableEntry`), `Z0IT` (`InfoTabl`), `CATLooku` (`CLT`), 7-byte `CATEntry`, and all 30 `RedundancyType` geometries.
   - [`pack.py`](recovery/pack.py) — `BeyondRaidPack` (order-independent disk discovery, replica fallback, cached CAT lookup, automatic Zone 0 **`TI0Z-MA` (`AlignmentManager`)** LBA shift translation, `Mirrored`/`Mirrored3`/`HStripe*`/`MStripe*`/`M3Stripe*`/`DRStripe*`/`PQStripe*` reading + automatic degraded reconstruction, parity verification, EventLog decoding).
@@ -12,7 +12,7 @@ Source code for **Priority 1 (BeyondRAID Data Recovery)** and **Priority 2 (Clea
   - [`ntfs.py`](recovery/ntfs.py) — Built-in read-only GPT/MBR + `NTFS` volume browser & streaming extractor (Drobo 5D / DAS; handles 4–128 KiB+ clusters, `$ATTRIBUTE_LIST`, sparse runs, `$INDEX_ALLOCATION` + `$BITMAP`, auto-skips Windows MSR Part 0).
   - [`live_disks.py`](recovery/live_disks.py) — Cross-platform strictly read-only physical caddy scanner (`\\.\PhysicalDriveN` on Windows, `/dev/sd*`/`nvme*` on Linux, `/dev/rdisk*` on macOS) with `LBA 0`/`LBA 8` `DIS` detection & `Pack UUID` grouping.
   - [`nbd.py`](recovery/nbd.py) — **Stage 4A** zero-dependency Read-Only NBD fixed-newstyle virtual block server (`NBD_OPT_GO`, `NBD_FLAG_READ_ONLY`, rejects all writes/trims with `NBD_EPERM`).
-  - [`webdav_mount.py`](recovery/webdav_mount.py) — **Stage 4A** zero-driver Read-Only WebDAV Virtual Drive server (`PROPFIND`, `GET`/`HEAD` + `Range: 206`, rejects all writes with `403`) for mounting `ext4` or `NTFS` directly as a Windows drive letter (`R:\`) or macOS Finder share.
+  - [`webdav_mount.py`](recovery/webdav_mount.py) & [`win_mount.py`](recovery/win_mount.py) — **Stage 4A** zero-driver Read-Only WebDAV Virtual Drive server (`PROPFIND`, `GET`/`HEAD` + `Range: 206`, Win32 attributes, rejects all writes with `403`) + Windows UAC split-token (`runas /trustlevel:0x20000`) & `WebClient` auto-start helpers so Windows File Explorer mounts `ext4` or `NTFS` directly as `R:\`!
   - [`launchers/`](recovery/launchers/README.md) — Plug-and-play external USB/SATA caddy launchers for Windows ([`recover_windows.bat`](recovery/launchers/recover_windows.bat)) and Linux ([`recover_linux.sh`](recovery/launchers/recover_linux.sh)).
   - [`gui.py`](recovery/gui.py) — Zero-dependency desktop file-browser recovery GUI (`python -m beyondraid.recovery gui`) with **Scan Plugged-In Caddy (Live)** and **Mount Virtual Drive (4A)** built in.
   - [`cli.py`](recovery/cli.py) / [`__main__.py`](recovery/__main__.py) — `python -m beyondraid.recovery` CLI (`live-scan`, `mount`, `gui`, `scan`, `inspect`, `ls`, `extract`, `hash`, `dump-lun`, `verify-parity`).

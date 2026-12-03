@@ -298,6 +298,23 @@ class Stage4AVirtualMountTests(unittest.TestCase):
         # SDR on the same 4 drives yields ~1.85 TB usable
         self.assertFalse(infer_ddr_from_capacity(slots, 1_850_000_000_000, flag_ddr=False))
 
+    def test_win_mount_drive_letter_normalization_and_cli_folder_arg(self) -> None:
+        from beyondraid.recovery.cli import build_parser
+        from beyondraid.recovery.win_mount import normalize_drive_letter
+
+        self.assertEqual(normalize_drive_letter("r"), "R:")
+        self.assertEqual(normalize_drive_letter('"R:\\"'), "R:")
+        self.assertEqual(normalize_drive_letter(""), "R:")
+        with self.assertRaises(ValueError):
+            normalize_drive_letter("BAD:")
+
+        p = build_parser()
+        args = p.parse_args(["mount", "--folder", "D:/DroboDump", "--drive", "R:"])
+        self.assertEqual(args.folder, "D:/DroboDump")
+        self.assertEqual(args.drive, "R:")
+        g_args = p.parse_args(["gui", "--live-disks"])
+        self.assertTrue(g_args.live_disks)
+
 
 if __name__ == "__main__":
     unittest.main()

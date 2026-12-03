@@ -1,6 +1,6 @@
-# DroboPro (`DRPR1-A`, 8-Bay) — Hardware & Firmware Baseline (Queued for Live Pack Testing)
+# DroboPro (`DRPR1-A`, 8-Bay) — Hardware & Firmware Baseline (Community / Future Target)
 
-8-Bay enterprise/prosumer Direct-Attached / single-initiator iSCSI unit (**iSCSI / FireWire 800 / USB 2.0**), owned by **Acbace25**.
+8-Bay enterprise/prosumer Direct-Attached / single-initiator iSCSI unit (**iSCSI / FireWire 800 / USB 2.0**) — shares the `MV78200` dual-OS motherboard family with **Drobo B800fs / ProFS** (community dumps & contributions welcome; Acbace25's owned 8-bay unit is a [**Drobo B800fs**](../drobo-b800fs/README.md)).
 
 ---
 

@@ -23,7 +23,7 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 
 - [**Current & Upcoming Devices & Dump Verification Tracker (`devices/testing-tracker.md`)**](../devices/testing-tracker.md) — Every disk-pack dump verified across Drobo 5N & 5D (what it confirmed & why), pre-teardown checklists, DroboPro plan, and community model targets.
 - [**Active Roadmap (`ROADMAP.md`)**](../ROADMAP.md) & [**Completed Roadmap Archive (`ROADMAP-COMPLETED.md`)**](../ROADMAP-COMPLETED.md) — Upcoming milestones vs. completed phases.
-- [**All Drobo Devices Overview**](../devices/README.md) — Model comparison across owned test hardware (**Drobo 5N**, **Drobo 5D**, **DroboPro**) & 17/17 `imageKey` summary.
+- [**All Drobo Devices Overview**](../devices/README.md) — Model comparison across Acbace25's 3 owned working test units (**Drobo 5N**, **Drobo 5D**, **Drobo B800fs**) & 17/17 `imageKey` summary.
 - [**Complete 17-Model Hardware, OS & Firmware Matrix**](../devices/all-models-hardware-matrix.md) — Board IDs (`01A`–`02D`), codenames, SoC/OS/DOM-vs-flash architecture, I²C/LED/thermal deltas (`5N`, `5D`, `Mini`, `Gen3/5C`, `5D3`, `8D`, `B810n/i`, `B1200i` MIPS64), 13-release 5N timeline, and DroboShare `.tds` (`DSIH` v1) spec.
 - [**Drobo 5N Hub (5-Bay NAS — Active & Verified)**](../devices/drobo-5n/README.md):
   - [**Hardware Map**](../devices/drobo-5n/hardware.md) — Marvell Armada XP MV78460 SoC, DDR3 `<16 MB` hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA bays, PCA9555 I²C expanders (`TWSI0 0x21`/`0x50`, `TWSI1 0x20`/`0x23`), GPIOs & UARTs.
@@ -41,12 +41,14 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
 - [**Drobo 5D Hub (5-Bay DAS — Active: Firmware & Architecture Verified)**](../devices/drobo-5d/README.md):
   - [**Firmware Archive (`3.2.2` – `4.2.3` + 9 Release-Note PDFs)**](../devices/drobo-5d/firmware/README.md) — All 6 `.tdf` packages (`imageKey = 0x18812005` verified), `UBBB`/`UBWH` U-Boot binaries, unpacked `4.1.3`/`4.2.3` `vxWorks`, and `29,564` exported symbols.
   - [**Hardware & 5N Comparison (Why 5N ↔ 5D Packs Reject Each Other)**](../devices/drobo-5d/hardware-and-5n-comparison.md) — Machine-code proof of `DiskPackManager::understandLayout()` (`2/18` NAS vs `0/34` DAS despite `99.65%` identical BeyondRAID C++ code) plus `PLX USB3380`, Thunderbolt, and shared I²C/PMU tables.
-- [**DroboPro Hub (8-Bay — Queued)**](../devices/drobo-pro/README.md)
+- [**Drobo B800fs / ProFS Hub (8-Bay NAS — Owned, Queued After 5N & 5D)**](../devices/drobo-b800fs/README.md)
+- [**DroboPro Hub (8-Bay — Community / Future Target)**](../devices/drobo-pro/README.md)
 
 ---
 
 ## 3. Shared Guides, Protocols, Tools & Legal
 
+- [**Recovery Engine, Methods & Showcase Guide (`beyondraid/recovery/`)**](../beyondraid/recovery/README.md) — **World-first** plug-and-play Windows/Linux caddy virtual drive (`R:\` WebDAV & `/dev/nbd0` NBD), Desktop GUI, CLI, and Python API examples.
 - [**Hardware-Free Data Recovery & Safe Imaging Guide**](guides/data-recovery.md) — Mandatory cloning rules, CLI walkthrough for dead Drobos, and our verified testbed catalog.
 - [**Plug-and-Play External Caddy Launchers (Windows & Linux — Stage 4A)**](../beyondraid/recovery/launchers/README.md) — Plug dead-Drobo drives into a USB/SATA caddy to auto-scan and mount strictly read-only (`R:\` WebDAV virtual drive or `/dev/nbd0` block device).
 - [**Complete Recovery CLI & Dumper Command Reference**](guides/recovery-cli-reference.md) — Copy-pasteable 2-, 3-, 4-, 5-, and 8-bay commands plus every subcommand, option, and flag for `beyondraid.recovery` and `dump_drobo_disks.py`.
