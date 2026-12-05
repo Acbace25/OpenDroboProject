@@ -27,10 +27,13 @@ Place the Drobo 5D upside down on a soft surface (`2.jpg`). Pop open the undersi
 
 ---
 
-### Step 3 — Remove the Black Outer Metal Surround & Rubber Gasket
-Set the Drobo onto its back (fan and power-switch side). Gently work the black outer metal shell off — **watch the mSATA SSD bay clip carefully** so you don't snap it! (Alternatively, you can firmly pull the metal surround straight off as shown in `3.jpg`.) Keep track of the **rubber gasket** that separates with the shell (`3A.jpg`).
+### Step 3 — Slide Off the Black Outer Metal Surround & Rubber Gasket
+Set the Drobo onto its back (fan and power-switch side). **The black outer metal shell is designed to slide straight off** — gently work and slide it out smoothly while **watching the mSATA SSD bay clip carefully** so you don't snap it!
 
-| Sliding Off the Outer Metal Surround | Rubber Gasket to Keep Safe |
+> [!NOTE]
+> Photo `3.jpg` below shows the author's **"brute-force" pull-off method** — **do not copy that!** Normally the black metal surround simply **slides cleanly off** the chassis without bending or forcing it. Keep track of the **rubber gasket** that separates with the shell (`3A.jpg`).
+
+| Outer Metal Surround *(Normally Slides Off — `3.jpg` Shows Brute-Force!)* | Rubber Gasket to Keep Safe |
 |---|---|
 | ![Step 3 — Removing metal surround](photos/3.jpg) | ![Step 3A — Rubber gasket](photos/3A.jpg) |
 
