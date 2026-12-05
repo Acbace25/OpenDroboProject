@@ -4,6 +4,15 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `v1.51` — Windows CI Fix, Read-Only Mount Hardening & Cleaner Front Page
+
+Minor maintenance & polish release on top of `v1.5`:
+- **Fixed Windows GitHub Actions CI & Windows `cmd.exe` Compatibility:** Added automatic ASCII box-drawing fallback in [`tools/drobo5n-leds/drobo5n_leds.py`](tools/drobo5n-leds/drobo5n_leds.py) so `--preview` never crashes on Windows `cp1252` terminals, and upgraded `.github/workflows/ci.yml` & `.github/workflows/release.yml` to `@v6` (Node.js 24 native, zero deprecation warnings).
+- **Stage 4A Read-Only Mount Hardening:** Added explicit `UNLOCK`/`POST` `403 Forbidden` guards in [`webdav_mount.py`](beyondraid/recovery/webdav_mount.py), a 15-second WebDAV loopback health check + automatic Windows `R:\` remount watchdog and clearer `http://127.0.0.1:8089/` >50 MB guidance in [`cli.py`](beyondraid/recovery/cli.py), and a new automated zero-write Explorer denial test (`desktop.ini` / `Thumbs.db` / `.DS_Store` + SHA-256 disk immutability proof) in [`test_virtual_mount.py`](beyondraid/tests/test_virtual_mount.py) (**`33/33` unit tests PASS**).
+- **Newcomer-Friendly Front Page & Roadmap Polish:** Rewrote [`README.md`](README.md) with a concise `v1.51` summary, 30-second Quick Start table, and clean User vs. Engineering doc split; clarified Phase 2.5 battery-flushed vs. dirty shutdowns and Safe-Mode (No-SSH) options in [`ROADMAP.md`](ROADMAP.md).
+
+---
+
 ## `v1.5` — World-First Plug-and-Play External Caddy Virtual Drive (`R:\` & `/dev/nbd0`), Full 5/5-Bay Drobo 5D (`DRStripe5` `12 KiB` + Battery Flush), 34-Photo 5D Teardown & Active `MSP430F2252` Dead-Board PMU Rescue
 
 ### 1. WORLD FIRST — Live Plug-and-Play Hardware-Free BeyondRAID Virtual Drive (`beyondraid/recovery/`, Stage 4A)

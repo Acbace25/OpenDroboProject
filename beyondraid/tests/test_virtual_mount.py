@@ -315,6 +315,44 @@ class Stage4AVirtualMountTests(unittest.TestCase):
         g_args = p.parse_args(["gui", "--live-disks"])
         self.assertTrue(g_args.live_disks)
 
+    def test_strict_readonly_explorer_write_denial_and_zero_disk_mutation(self) -> None:
+        """Prove BeyondRaidPack opens disk handles strictly 'rb' and Explorer/WebDAV write attempts cause 0 disk mutation."""
+        import hashlib
+
+        from beyondraid.recovery.pack import BeyondRaidPack
+        from beyondraid.tests.test_beyondraid_recovery import TestSyntheticPackRecovery
+
+        synth = TestSyntheticPackRecovery("runTest")
+        synth.setUp()
+        try:
+            paths = list(synth.disk_paths)
+            before_hashes = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+
+            with BeyondRaidPack(paths) as pack:
+                # Every underlying file descriptor MUST be strictly binary read-only ('rb')
+                self.assertGreater(len(pack.disks), 0)
+                for dh in pack.disks.values():
+                    self.assertEqual(getattr(dh.fh, "mode", None), "rb")
+                    self.assertFalse(dh.fh.writable())
+
+                # Simulate Windows Explorer / macOS Finder trying to create desktop.ini / Thumbs.db / .DS_Store
+                img, _files = _build_synthetic_ntfs(part_offset=0, raw_spc=32)
+                vol = NtfsVolume(_MemPack(img), 0)  # type: ignore[arg-type]
+                srv = ReadOnlyWebDavServer(vol, host="127.0.0.1", port=0, volume_label="DroboRO")
+                handler_cls = srv._make_handler()
+                for target in ("/desktop.ini", "/Thumbs.db", "/.DS_Store"):
+                    for verb in ("PUT", "PROPPATCH", "LOCK", "UNLOCK", "POST", "MKCOL", "DELETE"):
+                        st, _hdrs, _ = _run_webdav_request(handler_cls, verb, target, body=b"[.ShellClassInfo]\r\n")
+                        self.assertEqual(st, 403, f"Explorer write attempt {verb} {target} must be denied with 403")
+
+                # Perform normal LUN reads
+                _ = pack.read_lun(0, 4096)
+
+            after_hashes = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+            self.assertEqual(before_hashes, after_hashes)
+        finally:
+            synth.tearDown()
+
 
 if __name__ == "__main__":
     unittest.main()

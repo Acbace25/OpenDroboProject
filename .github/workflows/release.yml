@@ -14,8 +14,8 @@ jobs:
     name: Build Windows Standalone .exe (GUI + Web Dashboard)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install PyInstaller
@@ -36,7 +36,7 @@ jobs:
             --add-data "dashboard/web/static;dashboard/web/static" `
             dashboard/web/opendrobo_web.py
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-binaries
           path: dist/*.exe
@@ -45,8 +45,8 @@ jobs:
     name: Build Linux Standalone Recovery CLI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install PyInstaller
@@ -57,7 +57,7 @@ jobs:
             --paths . \
             beyondraid/recovery/launchers/entry_cli.py
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: linux-binaries
           path: dist/opendrobo-recovery-linux-x64
@@ -68,7 +68,7 @@ jobs:
     needs: [ build-windows, build-linux ]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v6
         with:
           path: release-assets
           merge-multiple: true

@@ -187,6 +187,12 @@ class ReadOnlyWebDavServer:
             def do_LOCK(self) -> None:  # noqa: N802
                 self._send_readonly_denied()
 
+            def do_UNLOCK(self) -> None:  # noqa: N802
+                self._send_readonly_denied()
+
+            def do_POST(self) -> None:  # noqa: N802
+                self._send_readonly_denied()
+
             def do_OPTIONS(self) -> None:  # noqa: N802
                 self.send_response(200, "OK")
                 self.send_header("DAV", "1")

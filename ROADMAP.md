@@ -26,15 +26,14 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because major miles
 
 ## Phase 2.5 — Unclean Shutdown & Dirty Cache Recovery (Next Core Recovery Upgrade)
 
-Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut-down packs (even with 1–2 missing drives). Real-world dead Drobos often die mid-write or during a power cut:
+Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut-down packs (even with 1–2 missing drives). Note that during our live Drobo 5D AC power-cut test, the 5D's **14-year-old 18650 battery worked** and stayed up ~90 seconds (`tHibernate` flushed DRAM/journals cleanly), so **BeyondRAID's shutdown was still clean** (only the Windows host copy of the 3rd `.mp4` was truncated mid-stream). Real-world dead Drobos with flat batteries can die **before** flushing — leaving dirty `J1`/`J2` journals or uncommitted `BFC-rmrh` mSATA cache blocks:
 
-- [ ] **mSATA Accelerator Cache (`BFC-rmrh`) Deep Analysis & Dirty-Cache Overlay:**
-  - Capture a controlled **dirty/unclean power-cut dump** (4 HDDs + mSATA SSD on disposable test data) to observe live dirty `BFC-rmrh` write-cache blocks and validate overlaying uncommitted cache data on top of the HDD array.
-  - Document the exact `BFC-rmrh` region layout, hash/index entries, and clean-vs-dirty flags across Drobo 5N and Drobo 5D.
+- [ ] **Partial/Damaged Metadata Resilience *(great first community PR target!)*:**
+  - Add `--force-zis-seq` / backup-`RMMD` / backup-`ZoneTabl` recovery switches and graceful bad-sector read-error handling (zero-fill + clear sector warning log) for packs with a corrupted primary `ZoneTabl` or unreadable sectors on dying HDDs.
 - [ ] **`J1` / `J2` Write-Journal Replay (`hibHdr` + On-Disk Journals):**
-  - Reverse-engineer BeyondRAID's `J1`/`J2` metadata/data journal commit records so packs interrupted mid-zone-update or mid-relayout can replay cleanly instead of falling back to an older `ZoneTabl`.
-- [ ] **Partial/Damaged Metadata Resilience:**
-  - Add `--force-zis-seq` / backup-`RMMD` / backup-`ZoneTabl` recovery switches for packs with a corrupted primary `ZoneTabl` or single-sector read errors (bad sectors on dying HDDs).
+  - Reverse-engineer BeyondRAID's `J1`/`J2` metadata/data journal commit records (starting safely from `runesa.vxe` disassembly, `hibHdr`, and our observed Zone 0 `J1R` magic `0x4A315201` — **never** intentionally power-cutting a battery-removed Drobo until our brownout-proof PMU patch is ready!) so packs interrupted mid-zone-update or mid-relayout can replay cleanly instead of falling back to an older `ZoneTabl`.
+- [ ] **mSATA Accelerator Cache (`BFC-rmrh`) Deep Analysis & Dirty-Cache Overlay:**
+  - Document the exact `BFC-rmrh` region layout, hash/index entries, and clean-vs-dirty flags across Drobo 5N and Drobo 5D, and implement dirty write-cache overlay once a safe dirty sample is captured (post-PMU patch or via firmware analysis).
 
 ---
 
@@ -92,8 +91,8 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 ### Drobo 5N Custom Firmware `v4` & Mainline Debian 13
 - [ ] **Mainline Debian 13 Live Hardware Daemons (`devices/drobo-5n/custom-linux/`):**
   - Validate the userspace LED controller (`i2c-0 0x21`, `i2c-1 0x20`, `GPIO 26/28/35`), `GPIO 40` front power button → `S\n` MSP430 graceful power-off daemon, and `sata_mv` Port 1 mSATA SSD on live Debian 13 hardware.
-- [ ] **Drobo 5N Custom Firmware `v4` Ideas:**
-  - Explore optional lightweight telemetry/metrics endpoint (Prometheus / JSON over LAN), user-selectable boot light-show presets in `/var/opendrobo/boot_show.conf`, and optional Samba / `smb.conf` tuning toggles from the Web Dashboard.
+- [ ] **Drobo 5N Custom Firmware `v4` & Safe-Mode (No-SSH) Variant:**
+  - Offer a minimal **"Safe-Mode / No-SSH" firmware option** (hardening + dead-company phone-home removal + future brownout-proof PMU update, with **zero SSH / network shell exposure** for cautious users!), plus optional lightweight telemetry/metrics, user-selectable boot light-show presets in `/var/opendrobo/boot_show.conf`, and optional Samba / `smb.conf` tuning toggles from the Web Dashboard.
 - [ ] **Drobo 5N2 / B810n Custom Firmware Porting:**
   - Port the verified `v2`/`v3` patches to Drobo 5N2 (`60 MiB` JFFS2, `Baymax`) and B810n (`Kryten`) once community DOM backups and test volunteers are available (always strictly avoiding pulled/bad `4.3.0`/`4.3.1`!).
 

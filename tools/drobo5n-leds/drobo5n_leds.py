@@ -2539,13 +2539,27 @@ _ANSI_COLOR = {
 _PLAIN_COLOR = {"green": "G", "amber": "A", "red": "R", "off": "."}
 
 
+def _stdout_supports_unicode() -> bool:
+    """Return True when sys.stdout can safely encode Unicode box-drawing glyphs."""
+    enc = getattr(sys.stdout, "encoding", None) or ""
+    if not enc:
+        return False
+    try:
+        "┌─┐│└┘—●○■·◆◇".encode(enc)
+        return True
+    except (LookupError, UnicodeEncodeError):
+        return False
+
+
 def render_front_panel(frame: LedFrame, use_ansi: bool = True) -> str:
     """Render an accurate visual front-panel diagram of the Drobo 5N for `--preview`."""
-    cmap = _ANSI_COLOR if use_ansi else _PLAIN_COLOR
-    blue_on = "\033[94m■\033[0m" if use_ansi else "#"
-    blue_off = "\033[90m·\033[0m" if use_ansi else "."
-    act_on = "\033[92m◆\033[0m" if use_ansi else "*"
-    act_off = "\033[90m◇\033[0m" if use_ansi else "."
+    unicode_ok = _stdout_supports_unicode()
+    use_rich = use_ansi and unicode_ok
+    cmap = _ANSI_COLOR if use_rich else _PLAIN_COLOR
+    blue_on = "\033[94m■\033[0m" if use_rich else "#"
+    blue_off = "\033[90m·\033[0m" if use_rich else "."
+    act_on = "\033[92m◆\033[0m" if use_rich else "*"
+    act_off = "\033[90m◇\033[0m" if use_rich else "."
 
     blue_bar = " ".join(
         blue_on if (frame.blue_mask >> i) & 1 else blue_off
@@ -2557,16 +2571,20 @@ def render_front_panel(frame: LedFrame, use_ansi: bool = True) -> str:
     br_pct = int(round((br_val / 31.0) * 100))
     bays_glyph = [cmap[c] for c in frame.bays]
 
+    top = "┌───────────────────────────┐" if unicode_ok else "+---------------------------+"
+    bar = "│" if unicode_ok else "|"
+    bot = "└───────────────────────────┘" if unicode_ok else "+---------------------------+"
+
     lines = [
-        f"  ┌───────────────────────────┐   {frame.label}",
-        f"  │          drobo            │   Blue Mask : 0x{frame.blue_mask:03X}  (PWM {br_val:2d}/31 = {br_pct:3d}%)",
-        f"  │                      [{bays_glyph[0]}]  │   Bay 0 (Top): {frame.bays[0]}",
-        f"  │                      [{bays_glyph[1]}]  │   Bay 1      : {frame.bays[1]}",
-        f"  │                      [{bays_glyph[2]}]  │   Bay 2      : {frame.bays[2]}",
-        f"  │                      [{bays_glyph[3]}]  │   Bay 3      : {frame.bays[3]}",
-        f"  │                      [{bays_glyph[4]}]  │   Bay 4 (Bot): {frame.bays[4]}",
-        f"  │  {pwr_glyph}  {blue_bar}  {act_glyph} │   Power: {frame.power:<5s} | Activity: {'ON' if frame.activity else 'OFF'}",
-        "  └───────────────────────────┘",
+        f"  {top}   {frame.label}",
+        f"  {bar}          drobo            {bar}   Blue Mask : 0x{frame.blue_mask:03X}  (PWM {br_val:2d}/31 = {br_pct:3d}%)",
+        f"  {bar}                      [{bays_glyph[0]}]  {bar}   Bay 0 (Top): {frame.bays[0]}",
+        f"  {bar}                      [{bays_glyph[1]}]  {bar}   Bay 1      : {frame.bays[1]}",
+        f"  {bar}                      [{bays_glyph[2]}]  {bar}   Bay 2      : {frame.bays[2]}",
+        f"  {bar}                      [{bays_glyph[3]}]  {bar}   Bay 3      : {frame.bays[3]}",
+        f"  {bar}                      [{bays_glyph[4]}]  {bar}   Bay 4 (Bot): {frame.bays[4]}",
+        f"  {bar}  {pwr_glyph}  {blue_bar}  {act_glyph} {bar}   Power: {frame.power:<5s} | Activity: {'ON' if frame.activity else 'OFF'}",
+        f"  {bot}",
     ]
     return "\n".join(lines)
 
@@ -2949,7 +2967,8 @@ def cmd_show(args: argparse.Namespace) -> int:
                 for idx, fr in enumerate(frames, 1):
                     if use_ansi and (cycle_idx > 1 or idx > 1):
                         sys.stdout.write("\033[2J\033[H")
-                    header = f"Drobo 5N LED Show Preview — preset='{args.preset}' | cycle {cycle_idx} | frame {idx}/{len(frames)}"
+                    dash = "—" if _stdout_supports_unicode() else "-"
+                    header = f"Drobo 5N LED Show Preview {dash} preset='{args.preset}' | cycle {cycle_idx} | frame {idx}/{len(frames)}"
                     print(header)
                     print(render_front_panel(fr, use_ansi=use_ansi))
                     sys.stdout.flush()

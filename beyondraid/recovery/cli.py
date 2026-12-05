@@ -491,7 +491,8 @@ def _cmd_mount(args: argparse.Namespace) -> int:
                         if limit_b is not None and limit_b <= 100 * 1024 * 1024:
                             print(
                                 f"  [TIP] Windows WebClient FileSizeLimitInBytes is currently {limit_b // (1024*1024)} MB.\n"
-                                "        For files larger than 50 MB, copy via OpenDrobo Desktop GUI (`gui`) / CLI (`extract`),\n"
+                                f"        For large files / videos (>50 MB, e.g. MP4 playback), open {dav_srv.url} in your browser\n"
+                                "        (zero size limit!) or extract with OpenDrobo Desktop GUI (`gui`) / CLI (`extract`),\n"
                                 "        OR raise WebClient limit to 4 GB (Admin): reg add HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters /v FileSizeLimitInBytes /t REG_DWORD /d 0xffffffff /f"
                             )
                     else:
@@ -511,8 +512,26 @@ def _cmd_mount(args: argparse.Namespace) -> int:
                 print(f"      wnbd-client map OpenDrobo {args.host} --port {nbd_srv.bound_port} --read-only")
 
             print("\n  Press Ctrl+C to unmount and stop cleanly...")
+            import urllib.request
+
+            last_health_check = time.monotonic()
             while True:
                 time.sleep(0.5)
+                if dav_srv is not None and (time.monotonic() - last_health_check) >= 15.0:
+                    last_health_check = time.monotonic()
+                    try:
+                        req = urllib.request.Request(dav_srv.url, method="OPTIONS")
+                        with urllib.request.urlopen(req, timeout=2.0):
+                            pass
+                    except Exception as exc:
+                        print(f"[WebDAV][WARN] Local health check failed ({exc}) — use {dav_srv.url} or restart mount.", flush=True)
+                    if mapped_drive and platform.system() == "Windows" and not Path(f"{mapped_drive}\\").exists():
+                        print(f"[WebDAV][WARN] Windows drive {mapped_drive}\\ went stale; attempting safe read-only remount...", flush=True)
+                        ok_re, err_re = map_windows_drive(mapped_drive, dav_srv.url)
+                        if ok_re:
+                            print(f"[WebDAV][OK] Re-mounted read-only drive {mapped_drive}\\", flush=True)
+                        else:
+                            print(f"[WebDAV][WARN] Auto-remount failed ({err_re}); browse directly at {dav_srv.url}", flush=True)
         except KeyboardInterrupt:
             print("\nStopping OpenDrobo Read-Only Virtual Drive...")
         finally:
