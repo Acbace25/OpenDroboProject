@@ -36,19 +36,26 @@ python -m beyondraid.recovery mount --folder "D:\DroboDump" --drive R:
 
 ## 2. Linux Quick Start (`recover_linux.sh`)
 
-1. Plug all surviving Drobo drives into your external USB/SATA caddy or internal SATA/HBA ports.
+1. Plug all surviving Drobo drives into your external USB/SATA caddy or internal SATA/HBA ports — **or** point directly at a folder of cloned `.img` files (recommended golden-rule workflow!).
 2. Run:
    ```bash
-   chmod +x beyondraid/recovery/launchers/recover_linux.sh
-   sudo beyondraid/recovery/launchers/recover_linux.sh
+   sudo bash beyondraid/recovery/launchers/recover_linux.sh
    ```
 3. Choose:
-   - **`[1]` Automatic Read-Only NBD Block Mount (`/dev/nbd0` → `/mnt/opendrobo`):** Loads kernel `nbd`, attaches the BeyondRAID virtual LUN strictly read-only (`nbd-client 127.0.0.1 10809 /dev/nbd0 -r -N drobo`), automatically skips Windows' 16 MiB MSR partition on 5D packs, and mounts the volume strictly `mount -o ro,noload` at `/mnt/opendrobo`! Supports **`ext4`, `NTFS`, `HFS+`, `exFAT`**, and standard forensic tools (`TestDisk`, `ddrescue`, `SleuthKit`)!
+   - **`[1]` Automatic Read-Only NBD Block Mount (Live Caddy → `/mnt/opendrobo`):** Loads kernel `nbd`, automatically selects the first free `/dev/nbd0..15` device (skipping busy devices via `/sys/block/nbd*/pid`), waits for the NBD TCP socket to come ready, attaches strictly read-only (`nbd-client 127.0.0.1 10809 /dev/nbdX -r -N drobo`), skips Windows' 16 MiB MSR partition on 5D packs, and mounts strictly `mount -o ro,noload` (with `mount -o ro` fallback for NTFS/HFS+/exFAT) at `/mnt/opendrobo`! Automatically unmounts, detaches, and terminates the NBD server cleanly on ENTER, error, or Ctrl+C (keeping the backing NBD device/server alive if `umount` reports busy).
    - **`[2]` Start Read-Only Virtual Drive Server (NBD + WebDAV):** Leaves both `127.0.0.1:10809` (NBD) and `http://127.0.0.1:8089/` (WebDAV/browser) running for manual mounting.
    - **`[3]` Launch Desktop Recovery GUI:** Visual Tkinter browser & extractor.
+   - **`[4]` Scan / Re-Scan Plugged-In Drives:** Runs read-only `live-scan` on attached physical drives.
+   - **`[5]` Mount `.img` Dump Folder via Read-Only NBD (Offline Safe Workflow):** Mounts cloned `.img`/`.dd`/`.raw`/`.bin` backups strictly read-only via `/dev/nbdX` without scanning physical drives.
 
-*Direct CLI equivalents on Linux:*
+*Direct launcher & CLI equivalents on Linux:*
 ```bash
+# Direct read-only NBD mount of an offline .img dump folder (no physical drives scanned!)
+sudo bash beyondraid/recovery/launchers/recover_linux.sh --folder /mnt/backups/drobo_imgs
+
+# Override port / mountpoint via environment variables
+sudo NBD_PORT=10810 MNT_DIR=/mnt/drobo_ro bash beyondraid/recovery/launchers/recover_linux.sh --folder /mnt/backups/drobo_imgs
+
 # Auto-detect plugged-in Drobo drives in your caddy (read-only)
 sudo python3 -m beyondraid.recovery live-scan
 
