@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ if __package__ in (None, ""):
     __package__ = "beyondraid.recovery"
 
 from .ext4 import Ext4Volume
+from .journal import HibHdr, J1TagsTable, J2Journal, discover_hib_dir, verify_hib_region_crc
 from .models import SECTOR_BYTES, DisHeader, RmmdHeader
 from .ntfs import NtfsVolume, parse_partitions
 from .pack import BeyondRaidError, BeyondRaidPack
@@ -158,7 +160,31 @@ def _parse_ddrescue_maps(specs: list[str]) -> dict[int, Path]:
     return maps
 
 
+def _parse_j2_disk_maps(specs: list[str]) -> dict[int, int]:
+    mapping: dict[int, int] = {}
+    used_lds: set[int] = set()
+    for spec in specs:
+        if "=" not in spec:
+            raise BeyondRaidError(
+                f"Invalid --j2-disk-map value {spec!r} (expected format: J2_DISK=LD, e.g. 0=1)"
+            )
+        j2_str, ld_str = spec.split("=", 1)
+        try:
+            j2_disk = int(j2_str, 0)
+            ld = int(ld_str, 0)
+        except ValueError as exc:
+            raise BeyondRaidError(f"Invalid integer in --j2-disk-map {spec!r}") from exc
+        if j2_disk in mapping:
+            raise BeyondRaidError(f"Duplicate --j2-disk-map specified for J2 disk #{j2_disk}")
+        if ld in used_lds:
+            raise BeyondRaidError(f"Duplicate --j2-disk-map target Logical Disk LD #{ld}")
+        mapping[j2_disk] = ld
+        used_lds.add(ld)
+    return mapping
+
+
 def _open_pack(disks: list[str] | list[Path], args: argparse.Namespace) -> BeyondRaidPack:
+    j2_disk_map = _parse_j2_disk_maps(getattr(args, "j2_disk_map", []))
     return BeyondRaidPack(
         disks,
         drop_lds=args.drop_ld,
@@ -167,6 +193,11 @@ def _open_pack(disks: list[str] | list[Path], args: argparse.Namespace) -> Beyon
         rmmd_source=getattr(args, "rmmd_source", "auto"),
         tolerate_read_errors=bool(getattr(args, "tolerate_read_errors", False)),
         bad_sector_maps=_parse_ddrescue_maps(getattr(args, "ddrescue_map", [])),
+        hib_dir=getattr(args, "hib_dir", None),
+        j1_tags=getattr(args, "j1_tags", None),
+        j1_data=getattr(args, "j1_data", None),
+        j2_journal=getattr(args, "j2", None),
+        j2_disk_map=j2_disk_map or None,
     )
 
 
@@ -286,6 +317,27 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             except BeyondRaidError as exc:
                 print(f"    Partitions: {exc}")
 
+        if pack.j2_overlay is not None or pack.j1_overlay is not None:
+            print("\n=== JOURNAL OVERLAYS (READ-ONLY) ===")
+            if pack.j2_overlay is not None:
+                j2 = pack.j2_overlay.journal
+                binds = ", ".join(
+                    f"LD #{ld}->J2[{j2_d}]" for ld, j2_d in sorted(pack.j2_disk_bindings.items())
+                ) or "none"
+                rep_note = f", repaired_sets={j2.repaired_set_count}" if j2.repaired_set_count else ""
+                print(
+                    f"  J2 (physical)  : magic=0x{j2.magic:08X}, sets={len(j2.atomic_sets)}{rep_note}, "
+                    f"tx_applied={pack.j2_overlay.applied_transactions}, "
+                    f"err_inj_skipped={pack.j2_overlay.skipped_error_injected}, bindings=[{binds}]"
+                )
+            if pack.j1_overlay is not None:
+                tbl = pack.j1_overlay.tags_table
+                print(
+                    f"  J1 (host-LUN)  : magic=0x{tbl.magic:08X}, "
+                    f"tags_applied={len(pack.j1_overlay.applied_tags)} "
+                    f"(writes={pack.j1_overlay.applied_write_tags}, unmaps={pack.j1_overlay.applied_unmap_tags})"
+                )
+
         if pack.warnings:
             print("\n=== WARNINGS ===")
             for w in pack.warnings:
@@ -387,10 +439,56 @@ def _cmd_hash(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_output_not_input_alias(
+    out_path: Path, args: argparse.Namespace, pack: BeyondRaidPack
+) -> None:
+    """Refuse to overwrite any disk image, bad-sector map, or journal/hibernation input file."""
+    protected: list[Path] = [Path(p) for p in getattr(args, "disks", ())]
+    for d in pack.disks.values():
+        protected.append(d.path)
+    for d in pack.cache_disks.values():
+        protected.append(d.path)
+    for attr in ("j2", "j1_tags", "j1_data"):
+        val = getattr(args, attr, None)
+        if val:
+            protected.append(Path(val))
+    if pack.hib_discovery is not None:
+        for hp in (
+            pack.hib_discovery.hib_hdr_path,
+            pack.hib_discovery.j1_tags_path,
+            pack.hib_discovery.j1_data_path,
+            pack.hib_discovery.j2_path,
+        ):
+            if hp is not None:
+                protected.append(hp)
+    raw_maps = getattr(args, "ddrescue_map", None) or []
+    if raw_maps:
+        protected.extend(_parse_ddrescue_maps(raw_maps).values())
+
+    out_resolved = out_path.resolve()
+    out_exists = out_path.exists()
+    for inp in protected:
+        try:
+            if out_exists and inp.exists() and os.path.samefile(out_path, inp):
+                raise BeyondRaidError(
+                    f"Refusing to overwrite input file with --output: {out_path} aliases {inp}"
+                )
+        except OSError:
+            pass
+        try:
+            if out_resolved == inp.resolve():
+                raise BeyondRaidError(
+                    f"Refusing to overwrite input file with --output: {out_path} aliases {inp}"
+                )
+        except OSError:
+            pass
+
+
 def _cmd_dump_lun(args: argparse.Namespace) -> int:
     out_path = Path(args.output)
     with _open_pack(args.disks, args) as pack:
         _report_pack_warnings(pack)
+        _check_output_not_input_alias(out_path, args, pack)
         lun = pack.luns.get(args.lun)
         if lun is None:
             raise BeyondRaidError(f"LUN {args.lun} not found")
@@ -663,6 +761,138 @@ def _cmd_gui(args: argparse.Namespace) -> int:
     return launch_gui(args.disks, auto_scan_live=bool(getattr(args, "live_disks", False)))
 
 
+def _cmd_inspect_journal(args: argparse.Namespace) -> int:
+    """Inspect `/bd0/hibHdr`, `/bd0/J1TAGS`, and/or `/bd0/J2` hibernation & journal dumps."""
+    hib_hdr_path: Path | None = Path(args.hib_hdr) if args.hib_hdr else None
+    j1_tags_path: Path | None = Path(args.j1_tags) if args.j1_tags else None
+    j1_data_path: Path | None = Path(args.j1_data) if args.j1_data else None
+    j2_path: Path | None = Path(args.j2) if args.j2 else None
+
+    if args.hib_dir:
+        disc = discover_hib_dir(args.hib_dir)
+        for w in disc.warnings:
+            print(f"WARNING: {w}", file=sys.stderr)
+        if hib_hdr_path is None:
+            hib_hdr_path = disc.hib_hdr_path
+        if j1_tags_path is None:
+            j1_tags_path = disc.j1_tags_path
+        if j1_data_path is None:
+            j1_data_path = disc.j1_data_path
+        if j2_path is None:
+            j2_path = disc.j2_path
+
+    if not (hib_hdr_path or j1_tags_path or j2_path):
+        raise BeyondRaidError("Provide --hib-dir or at least one of --hib-hdr, --j1-tags, or --j2")
+
+    if hib_hdr_path is not None:
+        hib: HibHdr | None
+        try:
+            hib = HibHdr.from_file(hib_hdr_path)
+        except (OSError, ValueError) as exc:
+            if args.hib_dir and not args.hib_hdr:
+                print(f"WARNING: Skipping unreadable hibHdr ({hib_hdr_path}): {exc}", file=sys.stderr)
+                hib = None
+            else:
+                raise
+        if hib is not None:
+            print(f"=== HIBERNATION HEADER ({hib_hdr_path.name}) ===")
+            print(
+                f"  Version={hib.version}  Flags={hib.flags} ({'VALID' if hib.is_valid else 'CLEARED/INVALID'})  "
+                f"Regions={hib.num_regions}"
+            )
+            explicit_files = {
+                "J1": j1_data_path,
+                "J1TAGS": j1_tags_path,
+                "J2": j2_path,
+            }
+            for r in hib.regions:
+                crc_note = ""
+                cand = explicit_files.get(r.name.upper())
+                if cand is None:
+                    sibling = hib_hdr_path.parent / Path(r.path).name
+                    if sibling.is_file():
+                        cand = sibling
+                if cand is not None and cand.is_file():
+                    ok, calc = verify_hib_region_crc(r, cand)
+                    crc_note = f" | file={cand.name} CRC={'OK' if ok else f'MISMATCH(calc=0x{calc:08X})'}"
+                print(
+                    f"  [{r.index}] {r.name:<8s} path={r.path:<12s} dram=0x{r.dram_addr:08X} "
+                    f"size={_fmt_size(r.size):<10s} dirty={r.dirty} complete={r.complete} "
+                    f"crc=0x{r.crc32:08X}{crc_note}"
+                )
+
+    if j1_tags_path is not None:
+        tbl: J1TagsTable | None
+        try:
+            tbl = J1TagsTable.from_file(j1_tags_path)
+        except (OSError, ValueError) as exc:
+            if args.hib_dir and not args.j1_tags:
+                print(f"WARNING: Skipping unreadable J1TAGS ({j1_tags_path}): {exc}", file=sys.stderr)
+                tbl = None
+            else:
+                raise
+        if tbl is not None:
+            replayable = tbl.replayable_tags()
+            n_unmap = sum(1 for t in replayable if t.is_unmap)
+            n_write = len(replayable) - n_unmap
+            print(f"\n=== J1 WRITE-BACK JOURNAL TAGS ({j1_tags_path.name}) ===")
+            print(
+                f"  Magic=0x{tbl.magic:08X} ({'VALID' if tbl.is_valid_magic else 'WIPED' if tbl.is_wiped else 'UNKNOWN'})  "
+                f"UnitID=0x{tbl.unit_id:08X}  PackUUID={tbl.pack_uuid.hex()}  "
+                f"TotalTags={tbl.num_tags}  Replayable={len(replayable)} (writes={n_write}, unmaps={n_unmap})"
+            )
+            for tag in replayable[: args.limit if args.limit > 0 else len(replayable)]:
+                op_desc = "[UNMAP]" if tag.is_unmap else f"j1_off=0x{tag.start_offset:08X} bufs={tag.num_j1_buffers}"
+                print(
+                    f"  order={tag.order:<8d} tag#{tag.index:<4d} [{tag.state_name:<9s}] "
+                    f"LUN={tag.lun} LBA=0x{tag.lba:012X} sectors={tag.len_sectors:<5d} {op_desc}"
+                )
+
+    if j2_path is not None:
+        j2: J2Journal | None
+        try:
+            j2 = J2Journal.from_file(j2_path, include_clean_buffers=args.include_clean)
+        except (OSError, ValueError) as exc:
+            if args.hib_dir and not args.j2:
+                print(f"WARNING: Skipping unreadable J2 ({j2_path}): {exc}", file=sys.stderr)
+                j2 = None
+            else:
+                raise
+        if j2 is not None:
+            for w in j2.parse_warnings:
+                print(f"WARNING: {w}", file=sys.stderr)
+            print(f"\n=== J2 PHYSICAL-DISK ATOMIC JOURNAL ({j2_path.name}) ===")
+            print(
+                f"  Magic=0x{j2.magic:08X} ({'VALID' if j2.is_valid_magic else 'WIPED' if j2.is_wiped else 'UNKNOWN'})  "
+                f"NumDisks={j2.num_disks}  ActiveBuffer={j2.active_buffer}  "
+                f"AtomicSets={len(j2.atomic_sets)}  RepairedSets={j2.repaired_set_count}"
+            )
+            for dh in j2.disk_headers:
+                ident = f"{dh.disk_id.model} / {dh.disk_id.serial}".strip(" /") or "(empty)"
+                print(
+                    f"  Disk[{dh.disk_num}] magic=0x{dh.magic:08X} valid={int(dh.valid)} "
+                    f"clean=({int(dh.clean[0])},{int(dh.clean[1])}) activeBuf={dh.active_buf} "
+                    f"j0=0x{dh.journalette_offsets[0]:X} j1=0x{dh.journalette_offsets[1]:X} id={ident}"
+                )
+            shown = 0
+            for aset in j2.atomic_sets:
+                if args.limit > 0 and shown >= args.limit:
+                    break
+                shown += 1
+                rep_tag = " [REPAIRED]" if aset.repaired else ""
+                print(
+                    f"  Set 0x{aset.atomic_set_id:016X} (disk={aset.disk_num}, buf={aset.buffer_index}, "
+                    f"tx={len(aset.transactions)}){rep_tag}:"
+                )
+                for tr in aset.transactions:
+                    err_tag = " [ERR-INJ]" if tr.is_error_injected else ""
+                    print(
+                        f"    tx#{tr.index}: phys_lba=0x{tr.phys_lba:012X} sectors={tr.num_sectors:<5d} "
+                        f"pay_sec={tr.payload_sector_offset:<5d} j2_off=0x{tr.payload_file_offset:08X}{err_tag}"
+                    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -709,6 +939,37 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="LD=MAPFILE",
         help="GNU ddrescue mapfile for Logical Disk LD (marks unreadable ranges for mirror/parity recovery; repeatable)",
+    )
+    common.add_argument(
+        "--hib-dir",
+        default=None,
+        metavar="DIR",
+        help="Optional extracted `/bd0` DOM hibernation directory (auto-loads hibHdr, J2, J1TAGS, and J1 read-only)",
+    )
+    common.add_argument(
+        "--j1-tags",
+        default=None,
+        metavar="FILE",
+        help="Optional hibernated `/bd0/J1TAGS` file for read-only in-memory J1 host-LUN write/UNMAP replay",
+    )
+    common.add_argument(
+        "--j1-data",
+        default=None,
+        metavar="FILE",
+        help="Optional hibernated `/bd0/J1` data buffer for read-only in-memory J1 replay (requires --j1-tags)",
+    )
+    common.add_argument(
+        "--j2",
+        default=None,
+        metavar="FILE",
+        help="Optional hibernated `/bd0/J2` buffer for read-only in-memory J2 physical-disk write replay",
+    )
+    common.add_argument(
+        "--j2-disk-map",
+        action="append",
+        default=[],
+        metavar="J2_DISK=LD",
+        help="Optional explicit mapping from J2diskHeader.diskNum to Logical Disk LD (overrides LBA 512 Ident Block; repeatable)",
     )
 
     parser = argparse.ArgumentParser(
@@ -816,6 +1077,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_vp.add_argument("--samples", type=int, default=32, help="Samples per zone (default: 32)")
     p_vp.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_vp.set_defaults(func=_cmd_verify_parity)
+
+    p_ij = sub.add_parser(
+        "inspect-journal",
+        help="Inspect hibernated `/bd0/hibHdr`, `/bd0/J1TAGS`, and/or `/bd0/J2` DOM files (read-only)",
+    )
+    p_ij.add_argument("--hib-dir", default=None, metavar="DIR", help="Directory containing extracted `/bd0` files (hibHdr, J1, J1TAGS, J2)")
+    p_ij.add_argument("--hib-hdr", default=None, metavar="FILE", help="Path to 512-byte `/bd0/hibHdr` file")
+    p_ij.add_argument("--j1-tags", default=None, metavar="FILE", help="Path to `/bd0/J1TAGS` file")
+    p_ij.add_argument("--j1-data", default=None, metavar="FILE", help="Path to `/bd0/J1` file (for hibHdr CRC verification)")
+    p_ij.add_argument("--j2", default=None, metavar="FILE", help="Path to `/bd0/J2` file")
+    p_ij.add_argument(
+        "--include-clean",
+        action="store_true",
+        help="Also scan J2 journalettes marked clean (useful for post-mortem forensics)",
+    )
+    p_ij.add_argument("--limit", type=int, default=50, help="Max J1 tags / J2 atomic sets to print (0 = all, default: 50)")
+    p_ij.set_defaults(func=_cmd_inspect_journal)
 
     p_gui = sub.add_parser("gui", help="Launch the desktop file-browser recovery GUI (tkinter, zero dependencies)")
     p_gui.add_argument(
