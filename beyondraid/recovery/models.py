@@ -389,19 +389,50 @@ class DisHeader:
 
         Live Drobo 5D mSATA Accelerator Cache SSDs (`flags=0x02000000`, `padding_sectors=64`)
         store their primary `DIS` at LBA 8 (`0x1000`), leaving any prior MBR/GPT at LBAs 0..2
-        untouched. Checking LBA 8 also rescues disks whose LBA 0 was overwritten by an OS.
+        untouched. Checking LBA 8 also rescues disks whose LBA 0 was overwritten by an OS
+        or suffered a single-sector read error (OSError).
         """
-        fh.seek(0)
-        head = fh.read(16 * SECTOR_BYTES)  # 8192 B: 4Kn-safe read covering LBA 0 and LBA 8
         first_err: Exception | None = None
+        checked_lbas: set[int] = set()
+        try:
+            fh.seek(0)
+            head = fh.read(16 * SECTOR_BYTES)  # 8192 B: 4Kn-safe bulk probe covering LBA 0 and LBA 8
+        except OSError as exc:
+            head = b""
+            first_err = exc
+
+        if head:
+            for lba in (0, 8):
+                off = lba * SECTOR_BYTES
+                if len(head) >= off + SECTOR_BYTES:
+                    checked_lbas.add(lba)
+                    try:
+                        return (cls.parse(head[off : off + SECTOR_BYTES]), lba)
+                    except ValueError as exc:
+                        if first_err is None:
+                            first_err = exc
+
+        # If the bulk read hit an I/O error (e.g. bad sector at LBA 1) or returned a short
+        # read that did not cover LBA 8, probe unexamined LBAs individually. Try a single
+        # 512 B sector first so a neighboring bad sector at LBA 1 does not hide LBA 0,
+        # falling back to a 4 KiB-aligned read for 4Kn raw block devices.
         for lba in (0, 8):
-            off = lba * SECTOR_BYTES
-            if len(head) >= off + SECTOR_BYTES:
+            if lba in checked_lbas:
+                continue
+            for read_len in (SECTOR_BYTES, 4096):
                 try:
-                    return (cls.parse(head[off : off + SECTOR_BYTES]), lba)
+                    fh.seek(lba * SECTOR_BYTES)
+                    sec = fh.read(read_len)
+                    if len(sec) >= SECTOR_BYTES:
+                        return (cls.parse(sec[:SECTOR_BYTES]), lba)
                 except ValueError as exc:
                     if first_err is None:
                         first_err = exc
+                    break  # Sector was readable, just not a valid DIS
+                except OSError as exc:
+                    if first_err is None:
+                        first_err = exc
+
         raise first_err or ValueError(f"Disk image too short to contain DIS ({len(head)} bytes)")
 
 
@@ -562,6 +593,20 @@ class ZoneTable:
     entries: dict[int, ZoneTableEntry]
     source_ld: int
     source_region: int
+
+
+@dataclass(frozen=True)
+class ZisReplicaInfo:
+    """Metadata summary for one discovered ZoneManager (`ZoneTabl` / ZIS) replica."""
+
+    ld: int
+    region: int
+    sequence: int | None
+    crc_ok: bool
+    num_zones: int
+    is_fallback_location: bool
+    status: str  # "ok", "crc_mismatch", "read_error", "parse_error", "missing_disk", "healed"
+    detail: str = ""
 
 
 @dataclass(frozen=True)

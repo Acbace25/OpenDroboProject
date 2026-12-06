@@ -49,7 +49,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                             rmmd = RmmdHeader.parse(fh.read(SECTOR_BYTES))
                             if rmmd.crc_ok:
                                 break
-                        except ValueError:
+                        except (OSError, ValueError):
                             pass
             groups.setdefault((dis.pack_id, dis.pack_uuid), []).append((p, sz, dis, rmmd))
         except Exception as exc:
@@ -140,8 +140,58 @@ def _open_volume(
     )
 
 
+def _parse_ddrescue_maps(specs: list[str]) -> dict[int, Path]:
+    maps: dict[int, Path] = {}
+    for spec in specs:
+        if "=" not in spec:
+            raise BeyondRaidError(
+                f"Invalid --ddrescue-map value {spec!r} (expected format: LD=PATH, e.g. 0=disk0.mapfile)"
+            )
+        ld_str, path_str = spec.split("=", 1)
+        try:
+            ld = int(ld_str, 0)
+        except ValueError as exc:
+            raise BeyondRaidError(f"Invalid Logical Disk ID in --ddrescue-map {spec!r}") from exc
+        if ld in maps:
+            raise BeyondRaidError(f"Duplicate --ddrescue-map specified for Logical Disk LD #{ld}")
+        maps[ld] = Path(path_str)
+    return maps
+
+
+def _open_pack(disks: list[str] | list[Path], args: argparse.Namespace) -> BeyondRaidPack:
+    return BeyondRaidPack(
+        disks,
+        drop_lds=args.drop_ld,
+        force_zis_seq=getattr(args, "force_zis_seq", None),
+        backup_zonetable=bool(getattr(args, "backup_zonetable", False)),
+        rmmd_source=getattr(args, "rmmd_source", "auto"),
+        tolerate_read_errors=bool(getattr(args, "tolerate_read_errors", False)),
+        bad_sector_maps=_parse_ddrescue_maps(getattr(args, "ddrescue_map", [])),
+    )
+
+
+def _report_pack_warnings(pack: BeyondRaidPack) -> None:
+    for w in pack.warnings:
+        print(f"WARNING: {w}", file=sys.stderr)
+
+
+def _report_read_errors(pack: BeyondRaidPack) -> None:
+    if pack.disk_read_errors == 0 and pack.unrecoverable_sectors == 0:
+        return
+    loc_part = (
+        f" across {len(pack.bad_sector_locations)} confirmed bad sector(s)"
+        if pack.bad_sector_locations
+        else ""
+    )
+    print(
+        f"WARNING: Encountered {pack.disk_read_errors} physical disk read error(s){loc_part} "
+        f"(unrecoverable zero-filled sectors: {pack.unrecoverable_sectors}).",
+        file=sys.stderr,
+    )
+
+
 def _cmd_inspect(args: argparse.Namespace) -> int:
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
         first_dis = next(iter(pack.disks.values())).dis
         layout_str = (
             f"{first_dis.global_meta_major}/{first_dis.global_meta_minor} "
@@ -172,13 +222,35 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             crcs = (
                 f"DIS_A={'OK' if d.dis.section_a_crc_ok else 'BAD'} "
                 f"DIS_D={'OK' if d.dis.per_disk_crc_ok else 'BAD'} "
-                f"RMMD={'OK' if d.rmmd.crc_ok else 'BAD'}"
+                f"RMMD({d.rmmd_source}:seq={d.rmmd.sequence})={'OK' if d.rmmd.crc_ok else 'BAD'}"
             )
+            bad_note = f" | bad_ranges={len(d.bad_sectors)}" if d.bad_sectors else ""
             print(
                 f"  LD #{ld} [{role:9s}] {d.path.name} ({_fmt_size(d.size_bytes)}) | "
                 f"stride={d.rmmd.region_stride_sectors} (pad={d.rmmd.padding_sectors}) | "
-                f"{crcs} | {d.dis.expunge_status}"
+                f"{crcs}{bad_note} | {d.dis.expunge_status}"
             )
+
+        if pack.zis_replicas:
+            print("\n=== ZONEMANAGER REPLICAS (ZIS) ===")
+            for rep in pack.zis_replicas:
+                active = (
+                    " [ACTIVE]"
+                    if (
+                        rep.ld == pack.zone_table.source_ld
+                        and rep.region == pack.zone_table.source_region
+                        and rep.sequence == pack.zone_table.header.sequence
+                    )
+                    else ""
+                )
+                loc_tag = "fallback" if rep.is_fallback_location else "primary "
+                seq_str = str(rep.sequence) if rep.sequence is not None else "-"
+                detail = f" ({rep.detail})" if rep.detail else ""
+                print(
+                    f"  LD #{rep.ld} RN {rep.region:<6d} [{loc_tag}] seq={seq_str:<6s} "
+                    f"zones={rep.num_zones:<4d} CRC={'OK ' if rep.crc_ok else 'BAD'} "
+                    f"status={rep.status}{active}{detail}"
+                )
 
         print("\n=== ZONE 0 INFO TABLE (Z0IT) ===")
         for tag, ent in sorted(pack.z0it_entries.items(), key=lambda kv: kv[1].offset):
@@ -218,11 +290,13 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
             print("\n=== WARNINGS ===")
             for w in pack.warnings:
                 print(f"  ! {w}")
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_zones(args: argparse.Namespace) -> int:
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         present = set(pack.disks.keys())
         print(f"{'Zone':>5s}  {'Redundancy':<13s}  {'Flags':>10s}  {'BlockSz':>7s}  {'Disks':<16s}  {'State'}")
         print("-" * 72)
@@ -241,20 +315,24 @@ def _cmd_zones(args: argparse.Namespace) -> int:
                 f"{znum:5d}  {z.redundancy.name:<13s}  0x{z.flags:08X}  "
                 f"{z.stripe_block_size:7d}  {str(used):<16s}  {state}"
             )
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_eventlog(args: argparse.Namespace) -> int:
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         lines = pack.read_event_log(limit=args.limit)
         for line in lines:
             print(line)
         print(f"\n({len(lines)} EventLog records shown)")
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_ls(args: argparse.Namespace) -> int:
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         vol = _open_volume(pack, args.lun, args.partition)
         if args.recursive:
             for path, ino in vol.walk(args.path):
@@ -269,12 +347,14 @@ def _cmd_ls(args: argparse.Namespace) -> int:
                     print(f"  [{kind}] {c.size:14,d}  {ent.name}")
             else:
                 print(f"  [FILE] {ino.size:14,d}  {args.path}")
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
     dest = Path(args.output)
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         vol = _open_volume(pack, args.lun, args.partition)
 
         def _prog(path: str, done: int, total: int) -> None:
@@ -284,11 +364,13 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
         files, total_bytes = vol.extract_path(args.remote_path, dest, progress_cb=_prog)
         print(f"Extracted {files} file(s), {total_bytes:,} bytes ({_fmt_size(total_bytes)}) -> {dest}")
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_hash(args: argparse.Namespace) -> int:
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         vol = _open_volume(pack, args.lun, args.partition)
         target = vol.resolve_path(args.remote_path)
         if target.is_file:
@@ -301,12 +383,14 @@ def _cmd_hash(args: argparse.Namespace) -> int:
                     print(f"{digest}  {ino.size:14,d}  {path}")
         else:
             raise BeyondRaidError(f"Unsupported inode type at {args.remote_path!r}")
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_dump_lun(args: argparse.Namespace) -> int:
     out_path = Path(args.output)
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         lun = pack.luns.get(args.lun)
         if lun is None:
             raise BeyondRaidError(f"LUN {args.lun} not found")
@@ -326,11 +410,13 @@ def _cmd_dump_lun(args: argparse.Namespace) -> int:
                 cur += take
                 rem -= take
         print(f"Dumped {length:,} bytes from LUN #{args.lun} offset 0x{args.offset:x} -> {out_path}")
+        _report_read_errors(pack)
     return 0
 
 
 def _cmd_verify_parity(args: argparse.Namespace) -> int:
-    with BeyondRaidPack(args.disks, drop_lds=args.drop_ld) as pack:
+    with _open_pack(args.disks, args) as pack:
+        _report_pack_warnings(pack)
         zones = (
             [args.zone]
             if args.zone is not None
@@ -338,20 +424,44 @@ def _cmd_verify_parity(args: argparse.Namespace) -> int:
         )
         total_chk = 0
         total_bad = 0
+        inconclusive = 0
+        zones_with_read_errs = 0
         for znum in zones:
+            errs_before = pack.disk_read_errors
             chk, bad, note = pack.verify_zone_parity(znum, samples=args.samples)
+            zone_read_errs = pack.disk_read_errors - errs_before
             total_chk += chk
             total_bad += bad
-            status = "PASS" if bad == 0 else "FAIL"
-            print(f"  Zone {znum:4d}: [{status}] {chk - bad}/{chk} samples OK  ({note})")
-        print(f"\nSummary: {total_chk - total_bad}/{total_chk} parity samples passed ({total_bad} mismatches)")
+            if chk == 0 and note != "empty" and "(no parity)" not in note:
+                status = "INCONCLUSIVE"
+                inconclusive += 1
+            elif bad > 0:
+                status = "FAIL"
+            elif zone_read_errs > 0:
+                status = "READ-ERR"
+                zones_with_read_errs += 1
+            else:
+                status = "PASS"
+            err_note = f", {zone_read_errs} read error(s)" if zone_read_errs else ""
+            print(f"  Zone {znum:4d}: [{status}] {chk - bad}/{chk} samples OK  ({note}{err_note})")
+        extra_notes: list[str] = []
+        if inconclusive:
+            extra_notes.append(f"{inconclusive} inconclusive zone(s)")
+        if zones_with_read_errs:
+            extra_notes.append(f"{zones_with_read_errs} zone(s) with disk read errors")
+        extra_str = f", {', '.join(extra_notes)}" if extra_notes else ""
+        print(
+            f"\nSummary: {total_chk - total_bad}/{total_chk} parity samples passed "
+            f"({total_bad} mismatches{extra_str})"
+        )
         if total_bad > 0:
             print(
                 "Note: BeyondRAID allocates zones lazily without zeroing unwritten regions, so\n"
                 "      partially filled or unused metadata/CAT zones normally report mismatches\n"
                 "      on unwritten regions. Full data zones should report 100% PASS."
             )
-        return 0 if total_bad == 0 else 2
+        _report_read_errors(pack)
+        return 0 if (total_bad == 0 and inconclusive == 0 and zones_with_read_errs == 0) else 2
 
 
 def _cmd_live_scan(args: argparse.Namespace) -> int:
@@ -409,7 +519,8 @@ def _cmd_mount(args: argparse.Namespace) -> int:
         )
 
     mode = args.mode
-    with BeyondRaidPack(disk_paths, drop_lds=args.drop_ld) as pack:
+    with _open_pack(disk_paths, args) as pack:
+        _report_pack_warnings(pack)
         parts = parse_partitions(pack, lun_index=args.lun)
         vol: Ext4Volume | NtfsVolume | None = None
         fs_kind = ""
@@ -542,6 +653,7 @@ def _cmd_mount(args: argparse.Namespace) -> int:
                 dav_srv.stop()
             if nbd_srv is not None:
                 nbd_srv.stop()
+            _report_read_errors(pack)
     return 0
 
 
@@ -566,6 +678,37 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="GPT/MBR partition index (default: auto-detect first ext4 or NTFS partition, skipping Windows MSR)",
+    )
+    zis_group = common.add_mutually_exclusive_group()
+    zis_group.add_argument(
+        "--force-zis-seq",
+        type=int,
+        default=None,
+        metavar="SEQ",
+        help="Force loading a CRC-valid ZoneTable (`ZoneTabl`/ZIS) replica with this exact sequence number",
+    )
+    zis_group.add_argument(
+        "--backup-zonetable",
+        action="store_true",
+        help="Skip the newest/primary ZoneTable replica and load an older/secondary backup replica",
+    )
+    common.add_argument(
+        "--rmmd-source",
+        choices=("auto", "primary", "backup"),
+        default="auto",
+        help="RMMD selection policy: auto (newest CRC-valid of primary/backup), primary, or backup",
+    )
+    common.add_argument(
+        "--tolerate-read-errors",
+        action="store_true",
+        help="Zero-fill unrecoverable 512 B sectors (after mirror/parity fallback) instead of aborting",
+    )
+    common.add_argument(
+        "--ddrescue-map",
+        action="append",
+        default=[],
+        metavar="LD=MAPFILE",
+        help="GNU ddrescue mapfile for Logical Disk LD (marks unreadable ranges for mirror/parity recovery; repeatable)",
     )
 
     parser = argparse.ArgumentParser(

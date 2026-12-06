@@ -31,6 +31,11 @@ This master reference documents **every single script, program, subcommand, flag
 | `--drop-ld <N>` | `int` (repeatable) | Simulate a failed Logical Disk ID without removing its `.img` path (pass twice for 2-disk DDR tests) |
 | `--lun <N>` | `int` (`0`) | Virtual LUN index to open (multi-LUN DAS/SAN packs can have LUN `0`, `1`, …) |
 | `--partition <N>` | `int` (`None` = auto) | GPT/MBR partition index (default automatically selects the first `ext4` or `NTFS` partition, skipping Windows MSR!) |
+| `--force-zis-seq <SEQ>` | `int` *(optional)* | Force loading a CRC-valid `ZoneTabl` (`ZIS`) replica with this exact sequence number (mutually exclusive with `--backup-zonetable`) |
+| `--backup-zonetable` | flag | Prefer an older/secondary `ZoneTabl` backup replica over the default first choice (mutually exclusive with `--force-zis-seq`) |
+| `--rmmd-source <MODE>` | `auto` \| `primary` \| `backup` (`auto`) | Select `RMMD` copy: `auto` picks highest-sequence CRC-valid primary/backup (`RegionManager::ReadRMMD` @ `0x001b51f8`, 5N `4.2.1`); `primary`/`backup` forces one copy |
+| `--ddrescue-map <LD=PATH>` | `LD=MAPFILE` (repeatable) | Attach a GNU `ddrescue` full-disk mapfile for Logical Disk `LD` so unreadable ranges reconstruct transparently via mirrors/parity |
+| `--tolerate-read-errors` | flag | Zero-fill only genuinely unrecoverable 512 B data sectors (or 4 KiB clusters with unreadable CAT metadata) while keeping Zone 0 metadata strict and logging a stderr summary |
 
 ### All 10 Subcommands
 | Subcommand | Specific Flags | Description |
@@ -44,7 +49,7 @@ This master reference documents **every single script, program, subcommand, flag
 | **`extract <disks...>`** | `--remote-path <PATH>` *(required)*<br>`-o / --output <DIR>` *(required)* | Strictly read-only streaming extraction of a file or full directory tree from `ext4` or `NTFS` onto local disk, preserving folder structure and sparse holes. |
 | **`hash <disks...>`** | `--remote-path <PATH>` *(required)* | Streams file(s) from `ext4` or `NTFS` and prints SHA-256 digests + byte lengths without writing to disk. |
 | **`dump-lun <disks...>`** | `--offset <BYTES>` *(default: `0`, hex ok)*<br>`--length <BYTES>` *(required, hex ok)*<br>`-o / --output <FILE>` *(required)* | Exports a raw virtual LUN byte range (unallocated thin clusters return zeros) for external tools (`HFS+`/`APFS`/`exFAT`/SleuthKit/7-Zip). |
-| **`verify-parity <disks...>`** | `--zone <N>` *(optional)*<br>`--samples <N>` *(default: `32`)* | Samples mirrors, horizontal `P` XOR, and full `P+Q` Row-Diagonal Parity across active zones (or one `--zone`). |
+| **`verify-parity <disks...>`** | `--zone <N>` *(optional)*<br>`--samples <N>` *(default: `32`)* | Samples mirrors, horizontal `P` XOR, and full `P+Q` Row-Diagonal Parity across active zones (or one `--zone`); reports `[INCONCLUSIVE]` / `[READ-ERR]` and exits `2` if degraded disks or read errors prevent clean verification. |
 
 ---
 

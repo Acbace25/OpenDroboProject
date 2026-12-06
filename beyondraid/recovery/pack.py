@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import bisect
+import errno
 import struct
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, Iterable
+from typing import BinaryIO, Iterable, Mapping
 
 from .crc import crc32_ieee, crc32_zero
 from .models import (
@@ -24,6 +26,7 @@ from .models import (
     RedundancyType,
     RmmdHeader,
     Z0itEntry,
+    ZisReplicaInfo,
     ZoneTable,
     ZoneTableEntry,
     ZoneTableHeader,
@@ -34,10 +37,100 @@ class BeyondRaidError(RuntimeError):
     """Raised when BeyondRAID metadata is missing, corrupt, or unrecoverable."""
 
 
+class DiskReadError(BeyondRaidError):
+    """Raised when a physical disk read fails (OSError, short read, or bad-sector map)."""
+
+
+class BadSectorMap:
+    """Sorted, merged byte ranges marked unreadable (e.g. from a GNU `ddrescue` mapfile)."""
+
+    def __init__(self, ranges: Iterable[tuple[int, int]] = ()) -> None:
+        cleaned = sorted((s, e) for s, e in ranges if e > s)
+        merged: list[tuple[int, int]] = []
+        for s, e in cleaned:
+            if merged and s <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            else:
+                merged.append((s, e))
+        self._ranges: list[tuple[int, int]] = merged
+        self._starts: list[int] = [s for s, _ in merged]
+
+    @property
+    def ranges(self) -> tuple[tuple[int, int], ...]:
+        return tuple(self._ranges)
+
+    def __len__(self) -> int:
+        return len(self._ranges)
+
+    def add_range(self, start: int, end: int) -> None:
+        """Merge a newly discovered bad byte range `[start, end)` in sorted order."""
+        if end <= start:
+            return
+        idx = bisect.bisect_left(self._starts, start)
+        if idx > 0 and self._ranges[idx - 1][1] >= start:
+            idx -= 1
+        new_s, new_e = start, end
+        hi = idx
+        while hi < len(self._ranges) and self._ranges[hi][0] <= new_e:
+            if self._ranges[hi][0] < new_s:
+                new_s = self._ranges[hi][0]
+            if self._ranges[hi][1] > new_e:
+                new_e = self._ranges[hi][1]
+            hi += 1
+        self._ranges[idx:hi] = [(new_s, new_e)]
+        self._starts[idx:hi] = [new_s]
+
+    def intersects(self, start: int, end: int) -> bool:
+        """Return True if `[start, end)` overlaps any bad byte range."""
+        if not self._starts or end <= start:
+            return False
+        idx = bisect.bisect_right(self._starts, start) - 1
+        if idx >= 0 and self._ranges[idx][1] > start:
+            return True
+        nxt = idx + 1
+        if nxt < len(self._ranges) and self._ranges[nxt][0] < end:
+            return True
+        return False
+
+    @classmethod
+    def from_ddrescue_mapfile(cls, path: str | Path) -> BadSectorMap:
+        """Parse a GNU `ddrescue` mapfile/logfile; any non-`+` range is treated as bad."""
+        ranges: list[tuple[int, int]] = []
+        p = Path(path)
+        saw_status_line = False
+        for raw_line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            if not saw_status_line:
+                # First non-comment line is `current_pos current_status [current_pass]`
+                if len(parts) >= 2 and len(parts[1]) == 1 and not parts[1].isdigit():
+                    saw_status_line = True
+                    continue
+                saw_status_line = True
+            if len(parts) < 3:
+                continue
+            try:
+                pos = int(parts[0], 0)
+                size = int(parts[1], 0)
+            except ValueError:
+                continue
+            status = parts[2]
+            if status != "+" and size > 0:
+                ranges.append((pos, pos + size))
+        return cls(ranges)
+
+
 def _xor_bytes(a: bytes, b: bytes) -> bytes:
     """Fast stdlib XOR of two equal-length byte strings using big-integer XOR."""
     n = len(a)
     return (int.from_bytes(a, "little") ^ int.from_bytes(b, "little")).to_bytes(n, "little")
+
+
+def _is_raw_alignment_error(exc: OSError) -> bool:
+    """Return True if an OSError indicates a 4Kn raw device rejected a 512 B-aligned read."""
+    return exc.errno == errno.EINVAL or getattr(exc, "winerror", None) == 87
 
 
 @dataclass
@@ -51,6 +144,9 @@ class DiskHandle:
     rmmd: RmmdHeader
     rmmd_source: str  # "primary" or "backup"
     is_raw_device: bool = False
+    bad_sectors: BadSectorMap | None = None
+    raw_sector_size: int = SECTOR_BYTES
+    _runtime_bad_map: BadSectorMap = field(default_factory=BadSectorMap, repr=False)
 
     @property
     def ld(self) -> int:
@@ -64,21 +160,61 @@ class DiskHandle:
                 f"region={region_num}, off=0x{in_region_offset:x}, len={length} "
                 f"(phys=0x{phys_off:x}, disk_size=0x{self.size_bytes:x})"
             )
-        if self.is_raw_device:
-            # 4Kn-safe sector-aligned raw read for Windows \\.\PhysicalDriveN / Linux /dev/sd*
-            aligned_off = phys_off & ~4095
-            inner = phys_off - aligned_off
-            aligned_len = (inner + length + 4095) & ~4095
-            max_avail = self.size_bytes - aligned_off
-            read_len = min(aligned_len, max_avail)
-            self.fh.seek(aligned_off)
-            raw = self.fh.read(read_len)
-            data = raw[inner : inner + length]
-        else:
-            self.fh.seek(phys_off)
-            data = self.fh.read(length)
+        if self.bad_sectors is not None and self.bad_sectors.intersects(phys_off, phys_off + length):
+            raise DiskReadError(
+                f"Bad-sector map hit on LD #{self.ld} ({self.path.name}): "
+                f"region={region_num}, off=0x{in_region_offset:x}, len={length} (phys=0x{phys_off:x})"
+            )
+        if self._runtime_bad_map.intersects(phys_off, phys_off + length):
+            raise DiskReadError(
+                f"Cached bad-sector hit on LD #{self.ld} ({self.path.name}): "
+                f"region={region_num}, off=0x{in_region_offset:x}, len={length} (phys=0x{phys_off:x})"
+            )
+        try:
+            if self.is_raw_device:
+                # Sector-aligned raw read for Windows \\.\PhysicalDriveN / Linux /dev/sd*.
+                # Starts at 512 B logical-sector alignment so single-sector retries never widen
+                # across adjacent healthy sectors; auto-escalates to 4096 B only if a 4Kn device
+                # rejects a 512 B-aligned read with EINVAL / ERROR_INVALID_PARAMETER.
+                while True:
+                    align = self.raw_sector_size
+                    aligned_off = phys_off & ~(align - 1)
+                    inner = phys_off - aligned_off
+                    aligned_len = (inner + length + align - 1) & ~(align - 1)
+                    max_avail = self.size_bytes - aligned_off
+                    read_len = min(aligned_len, max_avail)
+                    try:
+                        self.fh.seek(aligned_off)
+                        raw = self.fh.read(read_len)
+                        data = raw[inner : inner + length]
+                        break
+                    except OSError as raw_exc:
+                        if align < 4096 and _is_raw_alignment_error(raw_exc):
+                            self.raw_sector_size = 4096
+                            continue
+                        raise
+            else:
+                self.fh.seek(phys_off)
+                data = self.fh.read(length)
+        except OSError as exc:
+            # Cache confirmed single-logical-sector hardware/stream failures so subsequent retries
+            # fail fast instead of repeatedly hammering a dying physical disk.
+            if self.is_raw_device:
+                align = self.raw_sector_size
+                aligned_off = phys_off & ~(align - 1)
+                inner = phys_off - aligned_off
+                aligned_len = (inner + length + align - 1) & ~(align - 1)
+                if aligned_len == align:
+                    self._runtime_bad_map.add_range(aligned_off, min(self.size_bytes, aligned_off + align))
+            elif length > 0 and (phys_off // SECTOR_BYTES) == ((phys_off + length - 1) // SECTOR_BYTES):
+                sec_start = phys_off & ~(SECTOR_BYTES - 1)
+                self._runtime_bad_map.add_range(sec_start, sec_start + SECTOR_BYTES)
+            raise DiskReadError(
+                f"I/O read error on LD #{self.ld} ({self.path.name}): "
+                f"region={region_num}, off=0x{in_region_offset:x}, len={length}: {exc}"
+            ) from exc
         if len(data) != length:
-            raise BeyondRaidError(
+            raise DiskReadError(
                 f"Short read on LD #{self.ld} ({self.path.name}): got {len(data)}/{length} B"
             )
         return data
@@ -117,11 +253,40 @@ class BeyondRaidPack:
         *,
         drop_lds: Iterable[int] = (),
         cat_cache_pages: int = 256,
+        force_zis_seq: int | None = None,
+        backup_zonetable: bool = False,
+        rmmd_source: str = "auto",
+        tolerate_read_errors: bool = False,
+        bad_sector_maps: Mapping[int, str | Path | BadSectorMap] | None = None,
     ) -> None:
+        if rmmd_source not in ("auto", "primary", "backup"):
+            raise ValueError(f"Invalid rmmd_source {rmmd_source!r} (expected 'auto', 'primary', or 'backup')")
+        if force_zis_seq is not None and backup_zonetable:
+            raise ValueError("Cannot specify both force_zis_seq and backup_zonetable")
+
         self.dropped_lds: frozenset[int] = frozenset(drop_lds)
+        self.force_zis_seq: int | None = force_zis_seq
+        self.backup_zonetable: bool = backup_zonetable
+        self.rmmd_source_pref: str = rmmd_source
+        self.tolerate_read_errors: bool = tolerate_read_errors
+        self._bad_sector_maps: dict[int, BadSectorMap] = {}
+        if bad_sector_maps:
+            for ld_key, map_val in bad_sector_maps.items():
+                if isinstance(map_val, BadSectorMap):
+                    self._bad_sector_maps[int(ld_key)] = map_val
+                else:
+                    self._bad_sector_maps[int(ld_key)] = BadSectorMap.from_ddrescue_mapfile(map_val)
+
         self.disks: dict[int, DiskHandle] = {}
         self.cache_disks: dict[int, DiskHandle] = {}
         self.warnings: list[str] = []
+        self.zis_replicas: list[ZisReplicaInfo] = []
+        self.disk_read_errors: int = 0
+        self.bad_sector_locations: set[tuple[int, int]] = set()
+        self.unrecoverable_sectors: int = 0
+        self._read_error_warn_limit: int = 32
+        self._read_error_warns_emitted: int = 0
+        self._read_error_warn_suppressed: bool = False
         self.pack_id: int = 0
         self.pack_uuid: bytes = b""
         self.model: str = ""
@@ -139,6 +304,7 @@ class BeyondRaidPack:
         self._cat_page_sectors = 128
         self._cat_cache_limit = max(8, cat_cache_pages)
         self._cat_cache: OrderedDict[tuple[int, int], bytes] = OrderedDict()
+        self._degraded_cat_pages: set[tuple[int, int]] = set()
 
         # LRU cache of reconstructed DRStripe RDP super-stripes (zone_num, ss_idx) -> solved data blocks
         self._rdp_cache_limit = 16
@@ -146,10 +312,7 @@ class BeyondRaidPack:
 
         try:
             self._open_disks([Path(p) for p in disk_paths])
-            self.zone_table = self._load_zone_table()
-            self._load_z0it()
-            self._load_clt()
-            self._load_alignment_tables()
+            self._bootstrap_zone_metadata()
         except Exception:
             self.close()
             raise
@@ -169,6 +332,7 @@ class BeyondRaidPack:
         self.disks.clear()
         self.cache_disks.clear()
         self._cat_cache.clear()
+        self._degraded_cat_pages.clear()
         self._rdp_cache.clear()
 
     # ------------------------------------------------------------------
@@ -184,81 +348,103 @@ class BeyondRaidPack:
             is_win_raw = p_str.startswith("\\\\.\\") or p_str.startswith("//./")
             is_raw_dev = is_win_raw or p_str.startswith("/dev/")
             fh = open(p_str, "rb", buffering=0) if is_raw_dev else p.open("rb")
+            registered = False
             try:
-                if is_win_raw:
-                    from .live_disks import _win_disk_length
+                try:
+                    if is_win_raw:
+                        from .live_disks import _win_disk_length
 
-                    size_bytes = _win_disk_length(p_str)
-                else:
-                    fh.seek(0, 2)
-                    size_bytes = fh.tell()
-                dis, dis_lba = DisHeader.parse_from_stream(fh)
-            except Exception as exc:
-                fh.close()
-                raise BeyondRaidError(f"Failed to parse DIS (LBA 0/8) on {p}: {exc}") from exc
+                        size_bytes = _win_disk_length(p_str)
+                    else:
+                        fh.seek(0, 2)
+                        size_bytes = fh.tell()
+                    dis, dis_lba = DisHeader.parse_from_stream(fh)
+                except Exception as exc:
+                    raise BeyondRaidError(f"Failed to parse DIS (LBA 0/8) on {p}: {exc}") from exc
 
-            if dis_lba != 0 and not dis.is_cache_ssd:
-                self.warnings.append(
-                    f"LD #{dis.ld} ({p.name}): loaded backup DIS from LBA {dis_lba} (LBA 0 was non-DIS)"
+                if dis_lba != 0 and not dis.is_cache_ssd:
+                    self.warnings.append(
+                        f"LD #{dis.ld} ({p.name}): loaded backup DIS from LBA {dis_lba} (LBA 0 was non-DIS)"
+                    )
+
+                if dis.ld in self.dropped_lds:
+                    self.warnings.append(f"Simulating missing disk: dropped LD #{dis.ld} ({p.name})")
+                    continue
+
+                if not dis.section_a_crc_ok:
+                    self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS Section A CRC mismatch")
+                if not dis.per_disk_crc_ok:
+                    self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS per-disk CRC mismatch")
+                if dis.is_expunged:
+                    self.warnings.append(f"LD #{dis.ld} ({p.name}): disk marked {dis.expunge_status!r}")
+
+                if self.pack_id == 0:
+                    self.pack_id = dis.pack_id
+                    self.pack_uuid = dis.pack_uuid
+                    self.model = dis.model
+                elif dis.pack_uuid != self.pack_uuid or dis.pack_id != self.pack_id:
+                    raise BeyondRaidError(
+                        f"Disk {p.name} belongs to a different disk pack "
+                        f"(Pack UUID {dis.pack_uuid.hex()}, Unit ID 0x{dis.pack_id:08x}, "
+                        f"LD #{dis.ld}, name {dis.model!r}); expected Pack UUID {self.pack_uuid.hex()}. "
+                        f"Tip: run 'python -m beyondraid.recovery scan <disks...>' to group disks by pack."
+                    )
+
+                if dis.ld in self.disks:
+                    raise BeyondRaidError(f"Duplicate Logical Disk LD #{dis.ld} ({p})")
+
+                bad_map = self._bad_sector_maps.get(dis.ld)
+                rmmd, src, rmmd_warns, rmmd_err_lbas = self._read_rmmd(
+                    fh,
+                    size_bytes,
+                    dis,
+                    p,
+                    is_raw_device=is_raw_dev,
+                    rmmd_source=self.rmmd_source_pref,
+                    bad_sectors=bad_map,
                 )
+                for err_lba in rmmd_err_lbas:
+                    self.disk_read_errors += 1
+                    self.bad_sector_locations.add((dis.ld, err_lba))
+                self.warnings.extend(rmmd_warns)
+                if not rmmd.crc_ok:
+                    self.warnings.append(f"LD #{dis.ld} ({p.name}): RMMD ({src}) CRC mismatch")
 
-            if dis.ld in self.dropped_lds:
-                fh.close()
-                self.warnings.append(f"Simulating missing disk: dropped LD #{dis.ld} ({p.name})")
-                continue
-
-            if not dis.section_a_crc_ok:
-                self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS Section A CRC mismatch")
-            if not dis.per_disk_crc_ok:
-                self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS per-disk CRC mismatch")
-            if dis.is_expunged:
-                self.warnings.append(f"LD #{dis.ld} ({p.name}): disk marked {dis.expunge_status!r}")
-
-            if self.pack_id == 0:
-                self.pack_id = dis.pack_id
-                self.pack_uuid = dis.pack_uuid
-                self.model = dis.model
-            elif dis.pack_uuid != self.pack_uuid or dis.pack_id != self.pack_id:
-                fh.close()
-                raise BeyondRaidError(
-                    f"Disk {p.name} belongs to a different disk pack "
-                    f"(Pack UUID {dis.pack_uuid.hex()}, Unit ID 0x{dis.pack_id:08x}, "
-                    f"LD #{dis.ld}, name {dis.model!r}); expected Pack UUID {self.pack_uuid.hex()}. "
-                    f"Tip: run 'python -m beyondraid.recovery scan <disks...>' to group disks by pack."
+                handle = DiskHandle(
+                    path=p,
+                    fh=fh,
+                    size_bytes=size_bytes,
+                    dis=dis,
+                    rmmd=rmmd,
+                    rmmd_source=src,
+                    is_raw_device=is_raw_dev,
+                    bad_sectors=bad_map,
                 )
+                self.disks[dis.ld] = handle
+                registered = True
+                if dis.is_cache_ssd:
+                    self.cache_disks[dis.ld] = handle
 
-            if dis.ld in self.disks:
-                fh.close()
-                raise BeyondRaidError(f"Duplicate Logical Disk LD #{dis.ld} ({p})")
-
-            rmmd, src = self._read_rmmd(fh, size_bytes, dis, p, is_raw_device=is_raw_dev)
-            if not rmmd.crc_ok:
-                self.warnings.append(f"LD #{dis.ld} ({p.name}): RMMD ({src}) CRC mismatch")
-
-            handle = DiskHandle(
-                path=p,
-                fh=fh,
-                size_bytes=size_bytes,
-                dis=dis,
-                rmmd=rmmd,
-                rmmd_source=src,
-                is_raw_device=is_raw_dev,
-            )
-            self.disks[dis.ld] = handle
-            if dis.is_cache_ssd:
-                self.cache_disks[dis.ld] = handle
-
-            if self.sectors_per_region == 0:
-                self.sectors_per_region = rmmd.sectors_per_region
-                self.region_data_bytes = rmmd.region_data_bytes
-            elif rmmd.sectors_per_region != self.sectors_per_region:
-                self.warnings.append(
-                    f"LD #{dis.ld} sectors_per_region={rmmd.sectors_per_region} "
-                    f"differs from pack {self.sectors_per_region}"
-                )
+                if self.sectors_per_region == 0:
+                    self.sectors_per_region = rmmd.sectors_per_region
+                    self.region_data_bytes = rmmd.region_data_bytes
+                elif rmmd.sectors_per_region != self.sectors_per_region:
+                    self.warnings.append(
+                        f"LD #{dis.ld} sectors_per_region={rmmd.sectors_per_region} "
+                        f"differs from pack {self.sectors_per_region}"
+                    )
+            finally:
+                if not registered:
+                    fh.close()
 
         if not self.disks:
             raise BeyondRaidError("No usable disks remain after applying drop_lds filter")
+
+        for map_ld in sorted(self._bad_sector_maps):
+            if map_ld not in self.disks and map_ld not in self.dropped_lds:
+                self.warnings.append(
+                    f"--ddrescue-map specified for LD #{map_ld}, which is not present in the opened disk pack"
+                )
 
     @staticmethod
     def _read_rmmd(
@@ -268,7 +454,17 @@ class BeyondRaidPack:
         path: Path,
         *,
         is_raw_device: bool = False,
-    ) -> tuple[RmmdHeader, str]:
+        rmmd_source: str = "auto",
+        bad_sectors: BadSectorMap | None = None,
+    ) -> tuple[RmmdHeader, str, list[str], list[int]]:
+        """Read Primary and/or Backup RMMD with CRC + generation-number fallback.
+
+        Matches `RegionManager::ReadRMMD` (`0x001b51f8` in Drobo 5N `4.2.1` `runesa.vxe`,
+        which logs `"RM::ReadRMMD: Generation number for second metadata is newest -
+        making first metadata match"` at `0x001b5c58` and `0x001b5e74`): when
+        `rmmd_source == "auto"`, both Primary and Backup RMMD are probed and the
+        CRC-valid copy with the highest generation (`sequence`) wins.
+        """
         candidates: list[tuple[str, int]] = []
         if dis.primary_rmmd_lba:
             candidates.append(("primary", dis.primary_rmmd_lba))
@@ -276,37 +472,249 @@ class BeyondRaidPack:
             candidates.append(("backup", dis.backup_rmmd_lba))
         if not candidates:
             candidates.append(("primary", 1152))
+        if rmmd_source in ("primary", "backup"):
+            # Probe the explicitly requested RMMD copy first and short-circuit on success
+            # so `--rmmd-source primary` never touches a damaged backup RMMD sector.
+            candidates.sort(key=lambda item: 0 if item[0] == rmmd_source else 1)
 
-        last_err: Exception | None = None
-        fallback: tuple[RmmdHeader, str] | None = None
+        parsed: dict[str, RmmdHeader] = {}
+        errors: dict[str, str] = {}
+        read_err_lbas: list[int] = []
         for label, lba in candidates:
             off = lba * SECTOR_BYTES
             if off + SECTOR_BYTES > size_bytes:
+                errors[label] = f"LBA {lba} out of bounds"
                 continue
-            if is_raw_device:
-                aligned_off = off & ~4095
-                inner = off - aligned_off
-                fh.seek(aligned_off)
-                chunk = fh.read(min(8192, size_bytes - aligned_off))
-                sec = chunk[inner : inner + SECTOR_BYTES]
-            else:
-                fh.seek(off)
-                sec = fh.read(SECTOR_BYTES)
+            if bad_sectors is not None and bad_sectors.intersects(off, off + SECTOR_BYTES):
+                errors[label] = f"LBA {lba} marked bad in bad-sector map"
+                read_err_lbas.append(lba)
+                continue
             try:
-                hdr = RmmdHeader.parse(sec)
-                if hdr.crc_ok:
-                    return hdr, label
-                if fallback is None:
-                    fallback = (hdr, label)
-            except Exception as exc:
-                last_err = exc
+                # Read only the single 512 B RMMD sector first; on 4Kn raw devices that reject
+                # 512 B alignment with EINVAL / ERROR_INVALID_PARAMETER, fall back to reading
+                # only the single containing 4 KiB block (never an overlapping 8 KiB window).
+                try:
+                    fh.seek(off)
+                    sec = fh.read(SECTOR_BYTES)
+                except OSError as exc:
+                    if not (is_raw_device and _is_raw_alignment_error(exc)):
+                        raise
+                    aligned_off = off & ~4095
+                    inner = off - aligned_off
+                    fh.seek(aligned_off)
+                    chunk = fh.read(min(4096, size_bytes - aligned_off))
+                    sec = chunk[inner : inner + SECTOR_BYTES]
+                if len(sec) < SECTOR_BYTES:
+                    errors[label] = f"short read ({len(sec)}/{SECTOR_BYTES} B)"
+                    read_err_lbas.append(lba)
+                    continue
+                parsed[label] = RmmdHeader.parse(sec)
+                if label == rmmd_source:
+                    break
+            except OSError as exc:
+                errors[label] = str(exc)
+                read_err_lbas.append(lba)
+            except ValueError as exc:
+                errors[label] = str(exc)
 
-        if fallback is not None:
-            return fallback
-        raise BeyondRaidError(f"Failed to read RMMD on {path}: {last_err}")
+        if not parsed:
+            err_desc = "; ".join(f"{k}: {v}" for k, v in errors.items()) or "no RMMD candidates"
+            raise BeyondRaidError(f"Failed to read RMMD on {path}: {err_desc}")
 
-    def _load_zone_table(self) -> ZoneTable:
-        """Scan ZoneManager replicas across present disks and pick the newest valid ZIS."""
+        warns: list[str] = []
+        if rmmd_source in ("primary", "backup"):
+            other = "backup" if rmmd_source == "primary" else "primary"
+            if rmmd_source in parsed:
+                return parsed[rmmd_source], rmmd_source, warns, read_err_lbas
+            if other in parsed and parsed[other].crc_ok:
+                warns.append(
+                    f"LD #{dis.ld} ({path.name}): requested {rmmd_source} RMMD unavailable "
+                    f"({errors.get(rmmd_source, 'missing')}); falling back to CRC-valid {other} RMMD"
+                )
+                return parsed[other], other, warns, read_err_lbas
+            raise BeyondRaidError(
+                f"LD #{dis.ld} ({path.name}): requested {rmmd_source} RMMD unavailable "
+                f"({errors.get(rmmd_source, 'missing')}) and {other} RMMD has invalid CRC. "
+                f"Pass --rmmd-source {other} to force-use it or --drop-ld {dis.ld} to recover via parity."
+            )
+
+        # Auto mode: prefer CRC-valid copy with highest sequence (tie-break: primary).
+        valid = [(lbl, hdr) for lbl, hdr in parsed.items() if hdr.crc_ok]
+        if valid:
+            best_lbl, best_hdr = max(
+                valid,
+                key=lambda item: (item[1].sequence, 1 if item[0] == "primary" else 0),
+            )
+            if best_lbl == "backup":
+                pri = parsed.get("primary")
+                if pri is None:
+                    warns.append(
+                        f"LD #{dis.ld} ({path.name}): primary RMMD unreadable "
+                        f"({errors.get('primary', 'missing')}); using backup RMMD (seq={best_hdr.sequence})"
+                    )
+                elif not pri.crc_ok:
+                    warns.append(
+                        f"LD #{dis.ld} ({path.name}): primary RMMD CRC bad; "
+                        f"using backup RMMD (seq={best_hdr.sequence})"
+                    )
+                elif best_hdr.sequence > pri.sequence:
+                    warns.append(
+                        f"LD #{dis.ld} ({path.name}): backup RMMD has newer sequence "
+                        f"({best_hdr.sequence} > primary {pri.sequence}); using backup RMMD"
+                    )
+            return best_hdr, best_lbl, warns, read_err_lbas
+
+        # Never silently rank CRC-bad RMMD copies by an untrusted sequence field: a corrupted
+        # stride/padding field can misread every region on this disk.
+        parsed_desc = ", ".join(f"{lbl} (seq={hdr.sequence}, CRC BAD)" for lbl, hdr in parsed.items())
+        err_desc = "; ".join(f"{k}: {v}" for k, v in errors.items())
+        extra = f"; other errors: {err_desc}" if err_desc else ""
+        raise BeyondRaidError(
+            f"LD #{dis.ld} ({path.name}): no CRC-valid RMMD found ({parsed_desc}{extra}). "
+            f"Tip: omit this disk or pass --drop-ld {dis.ld} to recover via mirrors/parity, "
+            f"or pass --rmmd-source primary|backup to force-use a specific RMMD copy."
+        )
+
+    def _read_zis_table_with_healing(
+        self,
+        disk: DiskHandle,
+        rn: int,
+        hdr: ZoneTableHeader,
+        peers: list[tuple[int, int]],
+        *,
+        hdr_sig: bytes | None = None,
+        conflicting_hdr_sigs: set[bytes] | None = None,
+        count_read_errors: bool = True,
+    ) -> tuple[bytes, bool]:
+        """Read ZoneTable body, healing single-sector read errors from verified same-sequence peers."""
+        table_len = hdr.num_zones * ZONE_ENTRY_SIZE
+        try:
+            return disk.read_region(rn, hdr.table_offset, table_len), False
+        except DiskReadError:
+            if not peers:
+                if count_read_errors:
+                    self.disk_read_errors += 1
+                raise
+            if (
+                hdr_sig is not None
+                and conflicting_hdr_sigs is not None
+                and hdr_sig in conflicting_hdr_sigs
+            ):
+                raise DiskReadError(
+                    f"Refusing to heal ZoneTable seq={hdr.sequence} on LD #{disk.ld} RN {rn}: "
+                    f"peer replicas with this header have conflicting table contents"
+                )
+
+            # Read every sector-aligned slice from `disk` first so we can verify peer consistency
+            # against readable overlapping sectors before accepting any stitched bytes.
+            slices: list[tuple[int, int]] = []
+            off = 0
+            while off < table_len:
+                take = min(table_len - off, SECTOR_BYTES - ((hdr.table_offset + off) % SECTOR_BYTES))
+                slices.append((off, take))
+                off += take
+
+            healed = bytearray(table_len)
+            disk_readable: dict[int, bytes] = {}
+            missing_slices: list[tuple[int, int]] = []
+            for s_off, s_take in slices:
+                try:
+                    chunk = disk.read_region(rn, hdr.table_offset + s_off, s_take)
+                    healed[s_off : s_off + s_take] = chunk
+                    disk_readable[s_off] = chunk
+                except DiskReadError:
+                    if count_read_errors:
+                        self.disk_read_errors += 1
+                        phys_off = rn * disk.rmmd.region_stride_bytes + hdr.table_offset + s_off
+                        self.bad_sector_locations.add((disk.ld, phys_off // SECTOR_BYTES))
+                    missing_slices.append((s_off, s_take))
+
+            if not missing_slices:
+                if count_read_errors:
+                    self.disk_read_errors += 1
+                return bytes(healed), False
+            if not disk_readable:
+                raise DiskReadError(
+                    f"ZoneTable body on LD #{disk.ld} RN {rn} (seq={hdr.sequence}) has no readable sectors"
+                )
+
+            # Filter peers: require at least one readable overlapping table sector that agrees
+            # byte-for-byte with `disk`, and zero overlapping disagreements. Any disagreement
+            # taints the entire header group so no stitched replica from it can win over an intact backup.
+            verified_peers: list[tuple[int, int]] = []
+            for cand_ld, cand_rn in peers:
+                cand_disk = self.disks.get(cand_ld)
+                if cand_disk is None:
+                    continue
+                overlap_matches = 0
+                for r_off, r_bytes in disk_readable.items():
+                    try:
+                        p_bytes = cand_disk.read_region(cand_rn, hdr.table_offset + r_off, len(r_bytes))
+                    except BeyondRaidError:
+                        continue
+                    if p_bytes != r_bytes:
+                        if hdr_sig is not None and conflicting_hdr_sigs is not None:
+                            conflicting_hdr_sigs.add(hdr_sig)
+                        self.warnings.append(
+                            f"Refusing to heal ZM LD #{disk.ld} RN {rn} from LD #{cand_ld} RN {cand_rn} "
+                            f"(seq={hdr.sequence}): overlapping ZoneTable sector at +0x{r_off:x} differs"
+                        )
+                        raise DiskReadError(
+                            f"Conflicting ZoneTable bytes across peer replicas for seq={hdr.sequence} "
+                            f"at offset 0x{hdr.table_offset + r_off:x}"
+                        )
+                    overlap_matches += 1
+                if overlap_matches == 0:
+                    self.warnings.append(
+                        f"Refusing to heal ZM LD #{disk.ld} RN {rn} from LD #{cand_ld} RN {cand_rn} "
+                        f"(seq={hdr.sequence}): no readable overlapping ZoneTable sectors in common"
+                    )
+                    continue
+                verified_peers.append((cand_ld, cand_rn))
+
+            for m_off, m_take in missing_slices:
+                donor_chunks: list[bytes] = []
+                for cand_ld, cand_rn in verified_peers:
+                    cand_disk = self.disks.get(cand_ld)
+                    if cand_disk is None:
+                        continue
+                    try:
+                        donor_chunks.append(
+                            cand_disk.read_region(cand_rn, hdr.table_offset + m_off, m_take)
+                        )
+                    except DiskReadError:
+                        if count_read_errors:
+                            self.disk_read_errors += 1
+                            phys_off = cand_rn * cand_disk.rmmd.region_stride_bytes + hdr.table_offset + m_off
+                            self.bad_sector_locations.add((cand_ld, phys_off // SECTOR_BYTES))
+                        continue
+                    except BeyondRaidError:
+                        continue
+                if not donor_chunks:
+                    raise DiskReadError(
+                        f"Unrecoverable bad sector in ZoneTable seq={hdr.sequence} "
+                        f"at offset 0x{hdr.table_offset + m_off:x}"
+                    )
+                first_bytes = donor_chunks[0]
+                if any(c_bytes != first_bytes for c_bytes in donor_chunks[1:]):
+                    if hdr_sig is not None and conflicting_hdr_sigs is not None:
+                        conflicting_hdr_sigs.add(hdr_sig)
+                    self.warnings.append(
+                        f"Refusing to heal ZM LD #{disk.ld} RN {rn} (seq={hdr.sequence}): "
+                        f"verified peer replicas disagree at ZoneTable offset +0x{m_off:x}"
+                    )
+                    raise DiskReadError(
+                        f"Conflicting ZoneTable bytes across peer replicas for seq={hdr.sequence} "
+                        f"at offset 0x{hdr.table_offset + m_off:x}"
+                    )
+                healed[m_off : m_off + m_take] = first_bytes
+            return bytes(healed), True
+
+    def _scan_zone_table_candidates(self) -> list[tuple[ZoneTable, bool, bool, int]]:
+        """Discover and parse all readable ZoneManager (`ZoneTabl`) replicas.
+
+        Returns tuples of `(ZoneTable, is_fallback_location, was_healed, discovery_order)`.
+        """
         primary_locs: list[tuple[int, int]] = []
         fallback_locs: list[tuple[int, int]] = []
         seen: set[tuple[int, int]] = set()
@@ -325,42 +733,394 @@ class BeyondRaidPack:
                 seen.add((d.ld, d.rmmd.zm_region_num))
                 fallback_locs.append((d.ld, d.rmmd.zm_region_num))
 
-        def _scan(locs: list[tuple[int, int]], warn_on_bad: bool) -> ZoneTable | None:
-            best_zt: ZoneTable | None = None
-            for ld, rn in locs:
-                disk = self.disks.get(ld)
-                if disk is None:
-                    continue
-                try:
-                    hdr_bytes = disk.read_region(rn, 0, 512)
-                    hdr = ZoneTableHeader.parse(hdr_bytes)
-                    if not hdr.crc_ok:
-                        if warn_on_bad:
-                            self.warnings.append(f"ZM replica LD #{ld} RN {rn}: ZIS CRC mismatch")
-                        continue
-                    table_bytes_len = hdr.num_zones * ZONE_ENTRY_SIZE
-                    raw_table = disk.read_region(rn, hdr.table_offset, table_bytes_len)
-                    entries: dict[int, ZoneTableEntry] = {}
-                    for i in range(hdr.num_zones):
-                        ent = ZoneTableEntry.parse(raw_table, i * ZONE_ENTRY_SIZE)
-                        entries[ent.zone_num] = ent
-                    zt = ZoneTable(header=hdr, entries=entries, source_ld=ld, source_region=rn)
-                    if best_zt is None or hdr.sequence > best_zt.header.sequence:
-                        best_zt = zt
-                except Exception as exc:
-                    if warn_on_bad:
-                        self.warnings.append(f"Skipping ZM replica LD #{ld} RN {rn}: {exc}")
-            return best_zt
+        all_locs: list[tuple[int, int, bool]] = [
+            *((ld, rn, False) for ld, rn in primary_locs),
+            *((ld, rn, True) for ld, rn in fallback_locs),
+        ]
 
-        best = _scan(primary_locs, warn_on_bad=True)
-        if best is None:
-            best = _scan(fallback_locs, warn_on_bad=False)
-        if best is None:
+        # Pass 1: read ZIS headers from all locations so same-sequence peers are known for healing.
+        parsed_hdrs: list[tuple[int, int, bool, int, ZoneTableHeader, bytes]] = []
+        peers_by_hdr: dict[bytes, list[tuple[int, int]]] = {}
+        self.zis_replicas = []
+
+        for idx, (ld, rn, is_fb) in enumerate(all_locs):
+            disk = self.disks.get(ld)
+            if disk is None:
+                self.zis_replicas.append(
+                    ZisReplicaInfo(
+                        ld=ld,
+                        region=rn,
+                        sequence=None,
+                        crc_ok=False,
+                        num_zones=0,
+                        is_fallback_location=is_fb,
+                        status="missing_disk",
+                    )
+                )
+                continue
+            try:
+                hdr_bytes = disk.read_region(rn, 0, SECTOR_BYTES)
+                hdr = ZoneTableHeader.parse(hdr_bytes)
+            except DiskReadError as exc:
+                if not is_fb:
+                    self.disk_read_errors += 1
+                    self.bad_sector_locations.add((ld, (rn * disk.rmmd.region_stride_bytes) // SECTOR_BYTES))
+                    self.zis_replicas.append(
+                        ZisReplicaInfo(
+                            ld=ld,
+                            region=rn,
+                            sequence=None,
+                            crc_ok=False,
+                            num_zones=0,
+                            is_fallback_location=False,
+                            status="read_error",
+                            detail=str(exc),
+                        )
+                    )
+                    self.warnings.append(f"Skipping ZM replica LD #{ld} RN {rn}: {exc}")
+                continue
+            except Exception as exc:
+                if not is_fb:
+                    self.zis_replicas.append(
+                        ZisReplicaInfo(
+                            ld=ld,
+                            region=rn,
+                            sequence=None,
+                            crc_ok=False,
+                            num_zones=0,
+                            is_fallback_location=False,
+                            status="parse_error",
+                            detail=str(exc),
+                        )
+                    )
+                    self.warnings.append(f"Skipping ZM replica LD #{ld} RN {rn}: {exc}")
+                continue
+
+            if not hdr.crc_ok:
+                if not is_fb:
+                    self.zis_replicas.append(
+                        ZisReplicaInfo(
+                            ld=ld,
+                            region=rn,
+                            sequence=hdr.sequence,
+                            crc_ok=False,
+                            num_zones=hdr.num_zones,
+                            is_fallback_location=False,
+                            status="crc_mismatch",
+                        )
+                    )
+                    self.warnings.append(
+                        f"ZM replica LD #{ld} RN {rn} (seq={hdr.sequence}): ZIS CRC mismatch"
+                    )
+                continue
+
+            hdr_sig = hdr_bytes[: min(hdr.header_size, SECTOR_BYTES)]
+            parsed_hdrs.append((ld, rn, is_fb, idx, hdr, hdr_sig))
+            peers_by_hdr.setdefault(hdr_sig, []).append((ld, rn))
+
+        # Pass 2: read ZoneTable bodies (with sector-level peer healing across verified peers).
+        raw_candidates: list[tuple[ZoneTable, bool, bool, int, bytes, int]] = []
+        conflicting_hdr_sigs: set[bytes] = set()
+        for ld, rn, is_fb, idx, hdr, hdr_sig in parsed_hdrs:
+            disk = self.disks[ld]
+            table_len = hdr.num_zones * ZONE_ENTRY_SIZE
+            if hdr.num_zones <= 0 or hdr.table_offset + table_len > disk.rmmd.region_data_bytes:
+                detail = (
+                    f"invalid ZoneTable bounds (num_zones={hdr.num_zones}, "
+                    f"table_offset=0x{hdr.table_offset:x}, region_bytes=0x{disk.rmmd.region_data_bytes:x})"
+                )
+                if not is_fb:
+                    self.zis_replicas.append(
+                        ZisReplicaInfo(
+                            ld=ld,
+                            region=rn,
+                            sequence=hdr.sequence,
+                            crc_ok=True,
+                            num_zones=hdr.num_zones,
+                            is_fallback_location=False,
+                            status="parse_error",
+                            detail=detail,
+                        )
+                    )
+                    self.warnings.append(f"Skipping ZM replica LD #{ld} RN {rn}: {detail}")
+                continue
+            peers = [(p_ld, p_rn) for p_ld, p_rn in peers_by_hdr.get(hdr_sig, []) if (p_ld, p_rn) != (ld, rn)]
+            try:
+                raw_table, was_healed = self._read_zis_table_with_healing(
+                    disk,
+                    rn,
+                    hdr,
+                    peers,
+                    hdr_sig=hdr_sig,
+                    conflicting_hdr_sigs=conflicting_hdr_sigs,
+                    count_read_errors=not is_fb,
+                )
+                entries: dict[int, ZoneTableEntry] = {}
+                for i in range(hdr.num_zones):
+                    ent = ZoneTableEntry.parse(raw_table, i * ZONE_ENTRY_SIZE)
+                    entries[ent.zone_num] = ent
+                zt = ZoneTable(header=hdr, entries=entries, source_ld=ld, source_region=rn)
+                status = "healed" if was_healed else "ok"
+                rep_idx = len(self.zis_replicas)
+                self.zis_replicas.append(
+                    ZisReplicaInfo(
+                        ld=ld,
+                        region=rn,
+                        sequence=hdr.sequence,
+                        crc_ok=True,
+                        num_zones=hdr.num_zones,
+                        is_fallback_location=is_fb,
+                        status=status,
+                    )
+                )
+                raw_candidates.append((zt, is_fb, was_healed, idx, hdr_sig, rep_idx))
+            except Exception as exc:
+                status = "read_error" if isinstance(exc, DiskReadError) else "parse_error"
+                if not is_fb:
+                    self.zis_replicas.append(
+                        ZisReplicaInfo(
+                            ld=ld,
+                            region=rn,
+                            sequence=hdr.sequence,
+                            crc_ok=True,
+                            num_zones=hdr.num_zones,
+                            is_fallback_location=False,
+                            status=status,
+                            detail=str(exc),
+                        )
+                    )
+                    self.warnings.append(f"Skipping ZM replica LD #{ld} RN {rn}: {exc}")
+
+        # Exclude any healed/stitched candidate from a header group with an established peer conflict.
+        candidates: list[tuple[ZoneTable, bool, bool, int]] = []
+        for zt, is_fb, was_healed, idx, hdr_sig, rep_idx in raw_candidates:
+            if was_healed and hdr_sig in conflicting_hdr_sigs:
+                rep = self.zis_replicas[rep_idx]
+                detail = (
+                    f"excluded healed ZoneTable seq={zt.header.sequence}: "
+                    f"peer replicas with this header have conflicting table contents"
+                )
+                self.zis_replicas[rep_idx] = ZisReplicaInfo(
+                    ld=rep.ld,
+                    region=rep.region,
+                    sequence=rep.sequence,
+                    crc_ok=rep.crc_ok,
+                    num_zones=rep.num_zones,
+                    is_fallback_location=rep.is_fallback_location,
+                    status="read_error",
+                    detail=detail,
+                )
+                if not is_fb:
+                    self.warnings.append(f"Skipping ZM replica LD #{rep.ld} RN {rep.region}: {detail}")
+                continue
+            if was_healed:
+                self.warnings.append(
+                    f"ZM replica LD #{zt.source_ld} RN {zt.source_region} (seq={zt.header.sequence}): "
+                    f"healed bad sector(s) in ZoneTable from peer replica"
+                )
+            candidates.append((zt, is_fb, was_healed, idx))
+
+        return candidates
+
+    def _bootstrap_zone_metadata(self) -> None:
+        """Select a ZoneTable replica and load Zone 0 (`InfoTabl`, `CATLooku`, `TI0Z-MA`).
+
+        Supports:
+          - `force_zis_seq`: strictly select replica(s) with the requested ZIS sequence number.
+          - `backup_zonetable`: prefer an older ZIS sequence (or secondary replica if all share one sequence).
+          - Automatic backup fallback: if the newest ZIS fails Zone 0 / CATLooku validation or
+            downstream CRC checks, automatically prefer a candidate that passes downstream checks,
+            rolling back warnings/counters from rejected candidates.
+        """
+        candidates = self._scan_zone_table_candidates()
+        if not candidates:
             raise BeyondRaidError("Could not load a valid ZoneTable from any present disk")
-        return best
+
+        # Default ordering: primary ZM locations before RMMD fallback locations, highest sequence
+        # first, intact copies before peer-healed copies, then discovery order.
+        candidates.sort(
+            key=lambda item: (not item[1], item[0].header.sequence, not item[2], -item[3]),
+            reverse=True,
+        )
+
+        if self.force_zis_seq is not None:
+            matched = [c for c in candidates if c[0].header.sequence == self.force_zis_seq]
+            if not matched:
+                avail = ", ".join(
+                    f"LD #{r.ld}:RN {r.region} seq={r.sequence} ({r.status})"
+                    for r in self.zis_replicas
+                )
+                raise BeyondRaidError(
+                    f"No valid ZoneTable replica found with sequence {self.force_zis_seq} "
+                    f"(discovered replicas: {avail})"
+                )
+            ordered = matched
+        elif self.backup_zonetable:
+            first_zt, first_is_fb, _, _ = candidates[0]
+            first_tier = (first_is_fb, first_zt.header.sequence)
+            others = [c for c in candidates if (c[1], c[0].header.sequence) != first_tier]
+            same_tier = [c for c in candidates if (c[1], c[0].header.sequence) == first_tier]
+            if others:
+                ordered = others + same_tier
+                other_seqs = sorted({c[0].header.sequence for c in others}, reverse=True)
+                self.warnings.append(
+                    f"--backup-zonetable: skipping default ZIS seq={first_zt.header.sequence}; "
+                    f"trying backup sequence(s) {other_seqs} first"
+                )
+            elif len(candidates) >= 2:
+                ordered = candidates[1:] + candidates[:1]
+                self.warnings.append(
+                    f"--backup-zonetable: all replicas share seq={first_zt.header.sequence}; "
+                    f"skipping primary replica LD #{first_zt.source_ld} RN {first_zt.source_region}"
+                )
+            else:
+                ordered = candidates
+                self.warnings.append(
+                    "--backup-zonetable: only one valid ZoneTable replica is available; using it"
+                )
+        else:
+            ordered = candidates
+
+        failures: list[str] = []
+        degraded_best: tuple[
+            ZoneTable,
+            dict[str, Z0itEntry],
+            bool,
+            bool,
+            int,
+            dict[int, LunDescriptor],
+            dict[int, list[AlignmentRecord]],
+            list[str],
+            int,
+            set[tuple[int, int]],
+            int,
+            int,
+            bool,
+        ] | None = None
+
+        for zt, _is_fb, _was_healed, _orig_idx in ordered:
+            snap_warns = len(self.warnings)
+            snap_errs = self.disk_read_errors
+            snap_bad_locs = set(self.bad_sector_locations)
+            snap_unrec = self.unrecoverable_sectors
+            snap_warn_cnt = self._read_error_warns_emitted
+            snap_warn_supp = self._read_error_warn_suppressed
+
+            self.zone_table = zt
+            self.z0it_entries = {}
+            self.z0it_crc_ok = False
+            self.clt_crc_ok = False
+            self.clt_chunks_per_zone = 0
+            self.luns = {}
+            self.alignment_tables = {}
+            self._cat_cache.clear()
+            self._degraded_cat_pages.clear()
+            self._rdp_cache.clear()
+
+            try:
+                self._load_z0it()
+                self._load_clt()
+                self._load_alignment_tables()
+            except BeyondRaidError as exc:
+                del self.warnings[snap_warns:]
+                self.disk_read_errors = snap_errs
+                self.bad_sector_locations = snap_bad_locs
+                self.unrecoverable_sectors = snap_unrec
+                self._read_error_warns_emitted = snap_warn_cnt
+                self._read_error_warn_suppressed = snap_warn_supp
+                failures.append(
+                    f"LD #{zt.source_ld}:RN {zt.source_region} (seq={zt.header.sequence}): {exc}"
+                )
+                continue
+
+            if self.z0it_crc_ok and self.clt_crc_ok:
+                if failures:
+                    self.warnings.append(
+                        f"ZoneTable fallback succeeded on LD #{zt.source_ld} RN {zt.source_region} "
+                        f"(seq={zt.header.sequence}) after earlier candidate(s) failed: {'; '.join(failures)}"
+                    )
+                return
+
+            # Structurally valid, but Z0IT or CATLooku CRC failed: remember the best degraded
+            # candidate and keep probing remaining replicas for a CRC-clean one.
+            bad_parts = [
+                name
+                for name, ok in (("Z0IT", self.z0it_crc_ok), ("CATLooku", self.clt_crc_ok))
+                if not ok
+            ]
+            if degraded_best is None:
+                degraded_best = (
+                    zt,
+                    dict(self.z0it_entries),
+                    self.z0it_crc_ok,
+                    self.clt_crc_ok,
+                    self.clt_chunks_per_zone,
+                    dict(self.luns),
+                    dict(self.alignment_tables),
+                    list(self.warnings[snap_warns:]),
+                    self.disk_read_errors,
+                    set(self.bad_sector_locations),
+                    self.unrecoverable_sectors,
+                    self._read_error_warns_emitted,
+                    self._read_error_warn_suppressed,
+                )
+            del self.warnings[snap_warns:]
+            self.disk_read_errors = snap_errs
+            self.bad_sector_locations = snap_bad_locs
+            self.unrecoverable_sectors = snap_unrec
+            self._read_error_warns_emitted = snap_warn_cnt
+            self._read_error_warn_suppressed = snap_warn_supp
+            failures.append(
+                f"LD #{zt.source_ld}:RN {zt.source_region} (seq={zt.header.sequence}): "
+                f"{'/'.join(bad_parts)} CRC mismatch"
+            )
+
+        if degraded_best is not None:
+            (
+                zt,
+                z0it_entries,
+                z0it_crc_ok,
+                clt_crc_ok,
+                clt_chunks_per_zone,
+                luns,
+                alignment_tables,
+                extra_warns,
+                errs,
+                bad_locs,
+                unrec,
+                warn_cnt,
+                warn_supp,
+            ) = degraded_best
+            self.zone_table = zt
+            self.z0it_entries = z0it_entries
+            self.z0it_crc_ok = z0it_crc_ok
+            self.clt_crc_ok = clt_crc_ok
+            self.clt_chunks_per_zone = clt_chunks_per_zone
+            self.luns = luns
+            self.alignment_tables = alignment_tables
+            self._cat_cache.clear()
+            self._degraded_cat_pages.clear()
+            self._rdp_cache.clear()
+            self.warnings.extend(extra_warns)
+            self.disk_read_errors = errs
+            self.bad_sector_locations = bad_locs
+            self.unrecoverable_sectors = unrec
+            self._read_error_warns_emitted = warn_cnt
+            self._read_error_warn_suppressed = warn_supp
+            if len(ordered) > 1:
+                self.warnings.append(
+                    f"No ZoneTable candidate passed all Zone 0 / CATLooku CRCs; using best "
+                    f"structurally valid candidate LD #{zt.source_ld} RN {zt.source_region} "
+                    f"(seq={zt.header.sequence})"
+                )
+            return
+
+        raise BeyondRaidError(
+            f"All ZoneTable candidate(s) failed Zone 0 / CATLooku validation: {'; '.join(failures)}"
+        )
 
     def _load_z0it(self) -> None:
-        raw = self.read_zone(0, 0, 4096)
+        raw = self.read_zone(0, 0, 4096, allow_zero_fill=False)
         if raw[0:8] != Z0IT_MAGIC:
             raise BeyondRaidError(f"Zone 0 does not start with InfoTabl magic: {raw[0:8]!r}")
         size, crc_stored, _ver, max_entries = struct.unpack_from("<IIII", raw, 8)
@@ -395,7 +1155,7 @@ class BeyondRaidPack:
         if clt_entry is None:
             raise BeyondRaidError("Zone 0 InfoTabl has no 'CATLooku' entry")
 
-        hdr = self.read_zone(0, clt_entry.offset, SECTOR_BYTES)
+        hdr = self.read_zone(0, clt_entry.offset, SECTOR_BYTES, allow_zero_fill=False)
         if hdr[0:8] != CLT_MAGIC:
             raise BeyondRaidError(f"Bad CATLooku magic: {hdr[0:8]!r}")
 
@@ -436,7 +1196,7 @@ class BeyondRaidPack:
                 continue
             max_lba = (max_lba_hi << 32) | max_lba_lo
             table_off = clt_entry.offset + SECTOR_BYTES + lun_idx * per_lun_stride
-            raw_zones = self.read_zone(0, table_off, num_cat_zones * 4)
+            raw_zones = self.read_zone(0, table_off, num_cat_zones * 4, allow_zero_fill=False)
             cat_zones = struct.unpack(f"<{num_cat_zones}I", raw_zones)
             self.luns[lun_idx] = LunDescriptor(
                 lun_index=lun_idx,
@@ -454,6 +1214,16 @@ class BeyondRaidPack:
     # Intra-zone reading & parity reconstruction (all redundancy modes)
     # ------------------------------------------------------------------
 
+    def _warn_read_issue(self, msg: str) -> None:
+        if self._read_error_warns_emitted < self._read_error_warn_limit:
+            self._read_error_warns_emitted += 1
+            self.warnings.append(msg)
+        elif not self._read_error_warn_suppressed:
+            self._read_error_warn_suppressed = True
+            self.warnings.append(
+                "Further disk read-error warnings suppressed (check pack.disk_read_errors / pack.unrecoverable_sectors)"
+            )
+
     def _read_slot(
         self, z: ZoneTableEntry, slot: int, in_reg_off: int, length: int
     ) -> bytes | None:
@@ -464,29 +1234,91 @@ class BeyondRaidPack:
         disk = self.disks.get(ld)
         if disk is None:
             return None
-        return disk.read_region(rn, in_reg_off, length)
+        try:
+            return disk.read_region(rn, in_reg_off, length)
+        except DiskReadError as exc:
+            self.disk_read_errors += 1
+            phys_off = rn * disk.rmmd.region_stride_bytes + in_reg_off
+            if length > 0 and (phys_off // SECTOR_BYTES) == ((phys_off + length - 1) // SECTOR_BYTES):
+                self.bad_sector_locations.add((ld, phys_off // SECTOR_BYTES))
+            self._warn_read_issue(f"Zone {z.zone_num} slot {slot}: {exc} (trying mirror/parity fallback)")
+            return None
 
     def _read_mirrored_chunk(
-        self, z: ZoneTableEntry, zoff: int, length: int, copies: int
+        self,
+        z: ZoneTableEntry,
+        zoff: int,
+        length: int,
+        copies: int,
+        *,
+        allow_zero_fill: bool,
     ) -> bytes:
         """Read a contiguous span within a single region of a 1/2/3-way mirrored zone."""
         reg_bytes = self.region_data_bytes
         ri = zoff // reg_bytes
         ir = zoff % reg_bytes
+        errs_before = self.disk_read_errors
         for copy_idx in range(copies):
             data = self._read_slot(z, ri + copy_idx * REGIONS_PER_DATA_ZONE, ir, length)
             if data is not None:
                 return data
+
+        # Sector-level fallback: if mirror disks hit bad sectors at *different* 512 B offsets
+        # within a span crossing a sector boundary, splitting on 512 B boundaries recovers 100%.
+        if length > SECTOR_BYTES - (zoff % SECTOR_BYTES) and self.disk_read_errors > errs_before:
+            any_present = any(
+                z.regions[ri + c * REGIONS_PER_DATA_ZONE] != 0
+                and z.logical_disks[ri + c * REGIONS_PER_DATA_ZONE] in self.disks
+                for c in range(copies)
+            )
+            if any_present:
+                out = bytearray()
+                cur = zoff
+                rem = length
+                while rem > 0:
+                    take = min(rem, SECTOR_BYTES - (cur % SECTOR_BYTES))
+                    out.extend(
+                        self._read_mirrored_chunk(
+                            z, cur, take, copies, allow_zero_fill=allow_zero_fill
+                        )
+                    )
+                    cur += take
+                    rem -= take
+                return bytes(out)
+
+        if allow_zero_fill:
+            start_sec = zoff // SECTOR_BYTES
+            end_sec = (zoff + length - 1) // SECTOR_BYTES
+            self.unrecoverable_sectors += end_sec - start_sec + 1
+            self._warn_read_issue(
+                f"Zone {z.zone_num} ({z.redundancy.name}) off=0x{zoff:x} len={length}: "
+                f"unrecoverable on all copies; zero-filling (--tolerate-read-errors)"
+            )
+            return b"\x00" * length
+
         lds = [z.logical_disks[ri + c * REGIONS_PER_DATA_ZONE] for c in range(copies)]
         raise BeyondRaidError(
             f"Zone {z.zone_num} ({z.redundancy.name}) region {ri} unrecoverable: "
-            f"all mirror disks missing (LDs {lds})"
+            f"all mirror disks missing or unreadable (LDs {lds})"
         )
 
     def _recover_drstripe_superstripe(
-        self, z: ZoneTableEntry, ss_idx: int
+        self,
+        z: ZoneTableEntry,
+        ss_idx: int,
+        *,
+        sub_off: int = 0,
+        sub_len: int | None = None,
+        target_cell: tuple[int, int] | None = None,
     ) -> list[list[bytes]]:
-        """Reconstruct all data blocks in a DRStripe super-stripe via RDP (Row-Diagonal Parity).
+        """Reconstruct data blocks in a DRStripe super-stripe via RDP (Row-Diagonal Parity).
+
+        When `sub_len` is None (default), solves full `block_size` chunks and caches the
+        super-stripe in `_rdp_cache`. When `sub_len` is given (e.g. 512 B during bad-sector
+        splitting), solves only `[sub_off : sub_off + sub_len]` within each block — valid
+        because RDP XORs independently at identical byte offsets across rows. When
+        `target_cell=(row, data_col)` is given, returns as long as that specific cell was
+        solved even if an unrelated cell in the super-stripe remains unsolvable.
 
         Exact geometry verified from `DataWindow::buildXOR2DWindows` (0x0045afac) and
         `ZoneManager::RecoverDRStripeBlockWithData` (0x004f03b0) in Drobo 5N `runesa.vxe`:
@@ -500,11 +1332,13 @@ class BeyondRaidPack:
               Q[d] = XOR_{r=0..m-1} grid[r][(r + d) % p]
             (diagonal d = m = p - 1 is omitted, matching classic Corbett et al. RDP).
         """
+        use_cache = sub_len is None and sub_off == 0 and target_cell is None
         cache_key = (z.zone_num, ss_idx)
-        cached = self._rdp_cache.get(cache_key)
-        if cached is not None:
-            self._rdp_cache.move_to_end(cache_key)
-            return cached
+        if use_cache:
+            cached = self._rdp_cache.get(cache_key)
+            if cached is not None:
+                self._rdp_cache.move_to_end(cache_key)
+                return cached
 
         red = z.redundancy
         p = red.rdp_prime
@@ -513,6 +1347,7 @@ class BeyondRaidPack:
         data_cols = red.data_width
         regs_per_col = red.regs_per_col
         bs = z.stripe_block_size
+        slice_len = bs if sub_len is None else sub_len
         reg_bytes = self.region_data_bytes
 
         base_row = ss_idx * m
@@ -522,7 +1357,7 @@ class BeyondRaidPack:
         for r in range(m):
             row_off = (base_row + r) * bs
             ric = row_off // reg_bytes
-            in_reg = row_off % reg_bytes
+            in_reg = (row_off % reg_bytes) + sub_off
 
             # Leading virtual zero-padded columns
             for c in range(pad):
@@ -530,17 +1365,17 @@ class BeyondRaidPack:
 
             # Real data columns (0..data_cols-1) -> padded columns (pad..m-1)
             for k in range(data_cols):
-                chunk = self._read_slot(z, k * regs_per_col + ric, in_reg, bs)
+                chunk = self._read_slot(z, k * regs_per_col + ric, in_reg, slice_len)
                 if chunk is not None:
                     grid[r][pad + k] = int.from_bytes(chunk, "little")
 
             # Horizontal parity P (real column data_cols) -> padded column m
-            p_chunk = self._read_slot(z, data_cols * regs_per_col + ric, in_reg, bs)
+            p_chunk = self._read_slot(z, data_cols * regs_per_col + ric, in_reg, slice_len)
             if p_chunk is not None:
                 grid[r][m] = int.from_bytes(p_chunk, "little")
 
             # Diagonal parity Q (real column data_cols + 1) -> diagonal index d = r
-            q_chunk = self._read_slot(z, (data_cols + 1) * regs_per_col + ric, in_reg, bs)
+            q_chunk = self._read_slot(z, (data_cols + 1) * regs_per_col + ric, in_reg, slice_len)
             if q_chunk is not None:
                 q_vals[r] = int.from_bytes(q_chunk, "little")
 
@@ -592,6 +1427,18 @@ class BeyondRaidPack:
                     grid[miss_r][miss_c] = acc
                     progress = True
 
+        if target_cell is not None:
+            tr, tc = target_cell
+            val = grid[tr][pad + tc]
+            if val is None:
+                raise BeyondRaidError(
+                    f"Zone {z.zone_num} ({red.name}) super-stripe {ss_idx} unrecoverable: "
+                    f"more than 2 columns missing (cannot solve row {tr}, data col {tc})"
+                )
+            solved_partial: list[list[bytes]] = [[b""] * data_cols for _ in range(m)]
+            solved_partial[tr][tc] = val.to_bytes(slice_len, "little")
+            return solved_partial
+
         # Extract reconstructed real data blocks
         solved: list[list[bytes]] = []
         for r in range(m):
@@ -603,22 +1450,29 @@ class BeyondRaidPack:
                         f"Zone {z.zone_num} ({red.name}) super-stripe {ss_idx} unrecoverable: "
                         f"more than 2 columns missing (cannot solve row {r}, data col {k})"
                     )
-                row_bytes.append(val.to_bytes(bs, "little"))
+                row_bytes.append(val.to_bytes(slice_len, "little"))
             solved.append(row_bytes)
 
-        self._rdp_cache[cache_key] = solved
-        if len(self._rdp_cache) > self._rdp_cache_limit:
-            self._rdp_cache.popitem(last=False)
+        if use_cache:
+            self._rdp_cache[cache_key] = solved
+            if len(self._rdp_cache) > self._rdp_cache_limit:
+                self._rdp_cache.popitem(last=False)
         return solved
 
     def _read_striped_chunk(
-        self, z: ZoneTableEntry, zoff: int, length: int
+        self,
+        z: ZoneTableEntry,
+        zoff: int,
+        length: int,
+        *,
+        allow_zero_fill: bool,
     ) -> bytes:
         """Read a contiguous span inside ONE stripe block of a striped zone.
 
         Handles HStripe3/4/5/7/9, MStripe4/6/8/12, M3Stripe6/9/12,
         DRStripe4/5/6/8/10 (normal + 1-disk P XOR + 2-disk RDP Q recovery),
-        and PQStripe4/5/6/8/10 (normal + 1-disk P XOR).
+        and PQStripe4/5/6/8/10 (normal + 1-disk P XOR), with automatic 512 B
+        sector-level fallback when multiple disks suffer bad sectors at distinct offsets.
         """
         red = z.redundancy
         bs = z.stripe_block_size
@@ -635,38 +1489,41 @@ class BeyondRaidPack:
         in_reg = col_byte_off % reg_bytes
 
         data_slot = col * regs_per_col + reg_in_col
+        errs_before = self.disk_read_errors
 
         # Fast path: direct read from data column
         direct = self._read_slot(z, data_slot, in_reg, length)
         if direct is not None:
             return direct
 
+        err: BeyondRaidError | None = None
+
         # Degraded path 1: MStripe (2 copies: data_slot and data_slot + 24)
         if red.is_mstripe:
             alt = self._read_slot(z, data_slot + REGIONS_PER_DATA_ZONE, in_reg, length)
             if alt is not None:
                 return alt
-            raise BeyondRaidError(
+            err = BeyondRaidError(
                 f"Zone {z.zone_num} ({red.name}) slot {data_slot} unrecoverable: "
-                f"both mirror copies missing"
+                f"both mirror copies missing or unreadable"
             )
 
         # Degraded path 2: M3Stripe (3 copies: +0, +24, +48)
-        if red.is_m3stripe:
+        elif red.is_m3stripe:
             for copy_idx in (1, 2):
                 alt = self._read_slot(
                     z, data_slot + copy_idx * REGIONS_PER_DATA_ZONE, in_reg, length
                 )
                 if alt is not None:
                     return alt
-            raise BeyondRaidError(
+            err = BeyondRaidError(
                 f"Zone {z.zone_num} ({red.name}) slot {data_slot} unrecoverable: "
-                f"all 3 mirror copies missing"
+                f"all 3 mirror copies missing or unreadable"
             )
 
         # Degraded path 3: HStripe / DRStripe / PQStripe single-disk horizontal XOR via P parity
         # Primary parity P is ALWAYS in column `data_cols` (slots 24 .. 24 + regs_per_col - 1).
-        if red.is_hstripe or red.is_drstripe or red.is_pqstripe:
+        elif red.is_hstripe or red.is_drstripe or red.is_pqstripe:
             acc: bytes | None = None
             missing_cols: list[int] = [col]
             for c in range(data_cols + 1):  # data columns 0..data_cols-1 plus P column data_cols
@@ -687,24 +1544,74 @@ class BeyondRaidPack:
                 m = red.rdp_rows
                 ss_idx = stripe_idx // m
                 row_in_ss = stripe_idx % m
-                solved = self._recover_drstripe_superstripe(z, ss_idx)
-                return solved[row_in_ss][col][in_chunk : in_chunk + length]
-
-            if red.is_pqstripe:
-                raise BeyondRaidError(
+                try:
+                    if length <= SECTOR_BYTES - (zoff % SECTOR_BYTES):
+                        solved = self._recover_drstripe_superstripe(
+                            z,
+                            ss_idx,
+                            sub_off=in_chunk,
+                            sub_len=length,
+                            target_cell=(row_in_ss, col),
+                        )
+                        return solved[row_in_ss][col]
+                    solved = self._recover_drstripe_superstripe(z, ss_idx)
+                    return solved[row_in_ss][col][in_chunk : in_chunk + length]
+                except BeyondRaidError as rdp_exc:
+                    err = rdp_exc
+            elif red.is_pqstripe:
+                err = BeyondRaidError(
                     f"Zone {z.zone_num} ({red.name}) has {len(missing_cols)} missing columns "
                     f"({missing_cols}); PQStripe 2-disk Galois Q parity reconstruction is not yet implemented"
                 )
+            else:
+                err = BeyondRaidError(
+                    f"Zone {z.zone_num} ({red.name}) unrecoverable: "
+                    f"{len(missing_cols)} columns missing ({missing_cols}) on single-parity zone"
+                )
+        else:
             raise BeyondRaidError(
-                f"Zone {z.zone_num} ({red.name}) unrecoverable: "
-                f"{len(missing_cols)} columns missing ({missing_cols}) on single-parity zone"
+                f"Unsupported redundancy type {red.name} ({int(red)}) on Zone {z.zone_num}"
             )
 
-        raise BeyondRaidError(
-            f"Unsupported redundancy type {red.name} ({int(red)}) on Zone {z.zone_num}"
-        )
+        # Sector-level fallback: if a span crossing a 512 B boundary failed because at least one
+        # present disk hit a bad sector, retry sector-by-sector to recover every healthy sector.
+        if length > SECTOR_BYTES - (zoff % SECTOR_BYTES) and self.disk_read_errors > errs_before:
+            out = bytearray()
+            cur = zoff
+            rem = length
+            while rem > 0:
+                take = min(rem, SECTOR_BYTES - (cur % SECTOR_BYTES))
+                out.extend(
+                    self._read_striped_chunk(z, cur, take, allow_zero_fill=allow_zero_fill)
+                )
+                cur += take
+                rem -= take
+            return bytes(out)
 
-    def read_zone(self, zone_num: int, byte_offset: int, length: int) -> bytes:
+        if allow_zero_fill:
+            start_sec = zoff // SECTOR_BYTES
+            end_sec = (zoff + length - 1) // SECTOR_BYTES
+            self.unrecoverable_sectors += end_sec - start_sec + 1
+            self._warn_read_issue(
+                f"Zone {z.zone_num} ({red.name}) off=0x{zoff:x} len={length}: "
+                f"{err}; zero-filling (--tolerate-read-errors)"
+            )
+            return b"\x00" * length
+
+        if err is None:
+            raise BeyondRaidError(
+                f"Zone {z.zone_num} ({red.name}) off=0x{zoff:x} len={length} unrecoverable"
+            )
+        raise err
+
+    def read_zone(
+        self,
+        zone_num: int,
+        byte_offset: int,
+        length: int,
+        *,
+        allow_zero_fill: bool | None = None,
+    ) -> bytes:
         """Read an arbitrary logical byte range from a BeyondRAID zone."""
         if length == 0:
             return b""
@@ -718,6 +1625,7 @@ class BeyondRaidPack:
                 f"Zone {zone_num} read out of range: off=0x{byte_offset:x}, len={length}"
             )
 
+        zero_fill = self.tolerate_read_errors if allow_zero_fill is None else allow_zero_fill
         red = z.redundancy
         out = bytearray()
         cur = byte_offset
@@ -727,7 +1635,9 @@ class BeyondRaidPack:
         if red == RedundancyType.NONE:
             while rem > 0:
                 take = min(rem, reg_bytes - (cur % reg_bytes))
-                out.extend(self._read_mirrored_chunk(z, cur, take, copies=1))
+                out.extend(
+                    self._read_mirrored_chunk(z, cur, take, copies=1, allow_zero_fill=zero_fill)
+                )
                 cur += take
                 rem -= take
             return bytes(out)
@@ -735,7 +1645,9 @@ class BeyondRaidPack:
         if red in (RedundancyType.SELF_MIRRORED, RedundancyType.MIRRORED):
             while rem > 0:
                 take = min(rem, reg_bytes - (cur % reg_bytes))
-                out.extend(self._read_mirrored_chunk(z, cur, take, copies=2))
+                out.extend(
+                    self._read_mirrored_chunk(z, cur, take, copies=2, allow_zero_fill=zero_fill)
+                )
                 cur += take
                 rem -= take
             return bytes(out)
@@ -743,7 +1655,9 @@ class BeyondRaidPack:
         if red == RedundancyType.MIRRORED3:
             while rem > 0:
                 take = min(rem, reg_bytes - (cur % reg_bytes))
-                out.extend(self._read_mirrored_chunk(z, cur, take, copies=3))
+                out.extend(
+                    self._read_mirrored_chunk(z, cur, take, copies=3, allow_zero_fill=zero_fill)
+                )
                 cur += take
                 rem -= take
             return bytes(out)
@@ -753,7 +1667,9 @@ class BeyondRaidPack:
             while rem > 0:
                 # Stay within one stripe block (and therefore within one region too, since bs | reg_bytes)
                 take = min(rem, bs - (cur % bs))
-                out.extend(self._read_striped_chunk(z, cur, take))
+                out.extend(
+                    self._read_striped_chunk(z, cur, take, allow_zero_fill=zero_fill)
+                )
                 cur += take
                 rem -= take
             return bytes(out)
@@ -769,7 +1685,12 @@ class BeyondRaidPack:
         return REGIONS_PER_DATA_ZONE * self.sectors_per_region * CAT_ENTRIES_PER_SECTOR
 
     def lookup_cat(self, lun_cluster: int, lun_index: int = 0) -> CatEntry | None:
-        """Translate a 4 KiB LUN cluster index to its CatEntry (or None if unallocated)."""
+        """Translate a 4 KiB LUN cluster index to its CatEntry (or None if unallocated).
+
+        Metadata reads are strictly non-zero-filled so an unreadable CAT sector is never
+        cached or mistaken for genuinely unallocated sparse space. If a 64 KiB CAT page has
+        an unrecoverable sector elsewhere, falls back to reading only the target 512 B sector.
+        """
         lun = self.luns.get(lun_index)
         if lun is None:
             raise BeyondRaidError(f"LUN {lun_index} does not exist")
@@ -788,6 +1709,13 @@ class BeyondRaidPack:
 
         page_idx = sec // self._cat_page_sectors
         page_key = (cat_zone_num, page_idx)
+        if page_key in self._degraded_cat_pages:
+            sec_data = self.read_zone(
+                cat_zone_num, sec * SECTOR_BYTES, SECTOR_BYTES, allow_zero_fill=False
+            )
+            entry = CatEntry.parse(sec_data, ent_idx * CAT_ENTRY_BYTES)
+            return entry if entry.is_allocated else None
+
         page_data = self._cat_cache.get(page_key)
         if page_data is None:
             page_off = page_idx * self._cat_page_sectors * SECTOR_BYTES
@@ -795,7 +1723,17 @@ class BeyondRaidPack:
                 self._cat_page_sectors * SECTOR_BYTES,
                 self.zone_table.header.zone_bytes - page_off,
             )
-            page_data = self.read_zone(cat_zone_num, page_off, page_len)
+            try:
+                page_data = self.read_zone(cat_zone_num, page_off, page_len, allow_zero_fill=False)
+            except BeyondRaidError:
+                # Mark page degraded so future lookups in this 64 KiB page go directly to
+                # strict 512 B reads without re-probing the whole page on every cluster.
+                self._degraded_cat_pages.add(page_key)
+                sec_data = self.read_zone(
+                    cat_zone_num, sec * SECTOR_BYTES, SECTOR_BYTES, allow_zero_fill=False
+                )
+                entry = CatEntry.parse(sec_data, ent_idx * CAT_ENTRY_BYTES)
+                return entry if entry.is_allocated else None
             self._cat_cache[page_key] = page_data
             if len(self._cat_cache) > self._cat_cache_limit:
                 self._cat_cache.popitem(last=False)
@@ -820,7 +1758,7 @@ class BeyondRaidPack:
         am = self.z0it_entries.get("TI0Z-MA")
         if am is None or am.size < 0x200:
             return
-        hdr = self.read_zone(0, am.offset, 16)
+        hdr = self.read_zone(0, am.offset, 16, allow_zero_fill=False)
         sig, ver = struct.unpack_from("<8sI", hdr, 0)
         if sig != b"AM-ODS\x00\x00" or ver != 2:
             return
@@ -829,7 +1767,7 @@ class BeyondRaidPack:
             tbl_off = 0x200 + lun_idx * 2560
             if tbl_off + 2560 > am.size:
                 break
-            raw = self.read_zone(0, am.offset + tbl_off, 2560)
+            raw = self.read_zone(0, am.offset + tbl_off, 2560, allow_zero_fill=False)
             recs: list[AlignmentRecord] = []
             for i in range(128):
                 start_lba, num_blocks, adj = struct.unpack_from("<QQI", raw, i * 20)
@@ -842,6 +1780,8 @@ class BeyondRaidPack:
 
     def _read_lun_raw(self, byte_offset: int, length: int, lun_index: int = 0) -> bytes:
         """Read an already-alignment-adjusted byte range directly via CAT."""
+        if lun_index not in self.luns:
+            raise BeyondRaidError(f"LUN {lun_index} does not exist")
         out = bytearray()
         cur = byte_offset
         rem = length
@@ -849,7 +1789,23 @@ class BeyondRaidPack:
         while rem > 0:
             first_cluster = cur // CLUSTER_BYTES
             in_first = cur % CLUSTER_BYTES
-            entry = self.lookup_cat(first_cluster, lun_index=lun_index)
+            try:
+                entry = self.lookup_cat(first_cluster, lun_index=lun_index)
+            except BeyondRaidError as exc:
+                if not self.tolerate_read_errors:
+                    raise
+                run_bytes = min(rem, CLUSTER_BYTES - in_first)
+                start_sec = cur // SECTOR_BYTES
+                end_sec = (cur + run_bytes - 1) // SECTOR_BYTES
+                self.unrecoverable_sectors += end_sec - start_sec + 1
+                self._warn_read_issue(
+                    f"LUN #{lun_index} cluster {first_cluster} (off=0x{cur:x}, len={run_bytes}): "
+                    f"CAT metadata unreadable ({exc}); zero-filling (--tolerate-read-errors)"
+                )
+                out.extend(b"\x00" * run_bytes)
+                cur += run_bytes
+                rem -= run_bytes
+                continue
 
             if entry is None:
                 # Coalesce consecutive unallocated clusters
@@ -866,7 +1822,10 @@ class BeyondRaidPack:
             max_run = 1024 * 1024
 
             while run_bytes < rem and run_bytes + CLUSTER_BYTES <= max_run:
-                nxt = self.lookup_cat(next_cluster, lun_index=lun_index)
+                try:
+                    nxt = self.lookup_cat(next_cluster, lun_index=lun_index)
+                except BeyondRaidError:
+                    break
                 if (
                     nxt is not None
                     and nxt.zone_num == entry.zone_num
@@ -1056,13 +2015,12 @@ class BeyondRaidPack:
                         self._read_slot(z, c * regs_per_col + ric, off, CLUSTER_BYTES)
                         for c in range(data_cols + 1)
                     ]
-                    if any(c is None for c in cols):
+                    present_cols = [c for c in cols if c is not None]
+                    if len(present_cols) != data_cols + 1:
                         continue
                     checked += 1
-                    acc = cols[0]
-                    assert acc is not None
-                    for nxt in cols[1:]:
-                        assert nxt is not None
+                    acc = present_cols[0]
+                    for nxt in present_cols[1:]:
                         acc = _xor_bytes(acc, nxt)
                     if any(acc):
                         mismatched += 1
