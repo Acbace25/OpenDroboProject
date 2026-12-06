@@ -36,8 +36,13 @@ This master reference documents **every single script, program, subcommand, flag
 | `--rmmd-source <MODE>` | `auto` \| `primary` \| `backup` (`auto`) | Select `RMMD` copy: `auto` picks highest-sequence CRC-valid primary/backup (`RegionManager::ReadRMMD` @ `0x001b51f8`, 5N `4.2.1`); `primary`/`backup` forces one copy |
 | `--ddrescue-map <LD=PATH>` | `LD=MAPFILE` (repeatable) | Attach a GNU `ddrescue` full-disk mapfile for Logical Disk `LD` so unreadable ranges reconstruct transparently via mirrors/parity |
 | `--tolerate-read-errors` | flag | Zero-fill only genuinely unrecoverable 512 B data sectors (or 4 KiB clusters with unreadable CAT metadata) while keeping Zone 0 metadata strict and logging a stderr summary |
+| `--hib-dir <DIR>` | directory *(optional)* | Auto-load `/bd0/hibHdr`, `J2`, `J1TAGS`, and `J1` from an extracted DOM directory (read-only, verifying `hibHdr` IEEE CRC-32s) |
+| `--j2 <FILE>` | file *(optional)* | Attach hibernated `/bd0/J2` for read-only physical-disk sector overlay (applied before `RMMD`/`ZoneTabl`/Zone 0/CAT/data reads) |
+| `--j2-disk-map <J2=LD>` | `J2_DISK=LD` (repeatable) | Explicitly map `J2diskHeader.diskNum` to Logical Disk `LD` (overrides LBA `512` `B10C` Ident Block auto-matching) |
+| `--j1-tags <FILE>` | file *(optional)* | Attach hibernated `/bd0/J1TAGS` for read-only host-LUN write & UNMAP overlay (pre-`TI0Z-MA` host LBA space) |
+| `--j1-data <FILE>` | file *(optional)* | Attach hibernated `/bd0/J1` write-back payload buffer (requires `--j1-tags`) |
 
-### All 10 Subcommands
+### All 11 Subcommands
 | Subcommand | Specific Flags | Description |
 |---|---|---|
 | **`gui [disks...]`** | Optional `[disks...]` to pre-load | Launches the zero-dependency **`tkinter` Desktop Recovery GUI** (select `.img` files or a dump folder, inspect pack metadata, toggle simulated failed drives, browse `ext4` / `NTFS` trees, verify SHA-256, and extract files/volumes to local disk). |
@@ -50,6 +55,7 @@ This master reference documents **every single script, program, subcommand, flag
 | **`hash <disks...>`** | `--remote-path <PATH>` *(required)* | Streams file(s) from `ext4` or `NTFS` and prints SHA-256 digests + byte lengths without writing to disk. |
 | **`dump-lun <disks...>`** | `--offset <BYTES>` *(default: `0`, hex ok)*<br>`--length <BYTES>` *(required, hex ok)*<br>`-o / --output <FILE>` *(required)* | Exports a raw virtual LUN byte range (unallocated thin clusters return zeros) for external tools (`HFS+`/`APFS`/`exFAT`/SleuthKit/7-Zip). |
 | **`verify-parity <disks...>`** | `--zone <N>` *(optional)*<br>`--samples <N>` *(default: `32`)* | Samples mirrors, horizontal `P` XOR, and full `P+Q` Row-Diagonal Parity across active zones (or one `--zone`); reports `[INCONCLUSIVE]` / `[READ-ERR]` and exits `2` if degraded disks or read errors prevent clean verification. |
+| **`inspect-journal`** | `--hib-dir <DIR>`, `--hib-hdr <FILE>`, `--j1-tags <FILE>`, `--j1-data <FILE>`, `--j2 <FILE>`, `--include-clean`, `--limit <N>` | Read-only inspector for extracted `/bd0/hibHdr` (with IEEE CRC-32 check), `/bd0/J1TAGS` (writes & UNMAPs), and `/bd0/J2` (disk headers, 64-bit atomic sets, forward-repaired sets, transactions). |
 
 ---
 
