@@ -4,6 +4,16 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `Unreleased` — Phase 2.5B `J1`/`J2` Write-Journal Replay & Hardened Linux Stage 4A Launcher
+
+- **Community Contribution — [PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3) by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)) — Phase 2.5B `hibHdr` & `J1`/`J2` Write-Journal Inspection & Read-Only Replay Overlay:**
+  - Reverse-engineered `/bd0/hibHdr`, `J1`/`J1TAGS` host write journal (`J1Replay::writeTag` in pre-`TI0Z-MA` host-LBA space, UNMAP/UUID guards), and `J2` physical-sector journal (LBA `512` `B10C` Ident Block binding + 64-bit `atomicSetID` cross-disk forward repair) across **Drobo 5N (`4.2.1`) & Drobo 5D (`4.2.3`)** `runesa.vxe`, validated byte-for-byte against live 5N `hibHdr`!
+  - Added [`beyondraid/recovery/journal.py`](beyondraid/recovery/journal.py), new CLI subcommand **`inspect-journal`**, opt-in strictly read-only `--hib-dir` / `--j2` / `--j1-tags` / `--j1-data` / `--j2-disk-map` replay overlays across recovery commands, full spec [`docs/beyondraid/journals-and-hibernation.md`](docs/beyondraid/journals-and-hibernation.md), and **9 comprehensive offline unit tests** ([`test_journals.py`](beyondraid/tests/test_journals.py)).
+- **Community Contribution — [PR #4](https://github.com/Acbace25/OpenDroboProject/pull/4) by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)) — Hardened Linux Stage 4A NBD Launcher (`recover_linux.sh`):**
+  - Added free `/dev/nbdX` discovery, PID-verified TCP readiness probing, `setsid` + `trap '' INT` process-group isolation (so `Ctrl+C` never kills an active backing NBD server), ownership-safe fail-closed `findmnt` / `/proc/self/mountinfo` / sysfs `holders` cleanup, updated launcher docs, and **19 strictly offline unit tests** ([`test_linux_launcher.py`](beyondraid/tests/test_linux_launcher.py)) — bringing total automated CI coverage to **`83 / 83` unit tests PASS**!
+
+---
+
 ## `v1.52` — Phase 2.5A Partial/Damaged Metadata Resilience & Bad-Sector Recovery *(First Community PR!)*
 
 What's new since `v1.51`:
