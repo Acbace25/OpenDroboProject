@@ -3,13 +3,10 @@
 Verified troubleshooting, forensic dump, and repair workflow for dead/boot-looping **Drobo 5N, Drobo 5D, Drobo 5N2, and Drobo 5D3** motherboards caused by **TI MSP430 PMU flash corruption**, sourced from former Drobo Engineering Lead Douglas ([`logs/Messages from Drobo eng and reddit man.txt`](logs/Messages%20from%20Drobo%20eng%20and%20reddit%20man.txt)), [`logs/Serial_LOG3.txt`](logs/Serial_LOG3.txt), [`firmware/pmu/`](firmware/pmu/README.md), and **Acbace25's live 4-board rescue bench (`1× 5D` + `1× 5N` + `2× 5N2`)**.
 
 > [!IMPORTANT]
-> **Active Main Project Focus (`TI MSP-FET430UIF` + `MSP-TS430DA38 Rev 1.3`):**
-> On **2026-12-04**, we physically verified on Drobo 5D teardown photos that **`U30` is a Texas Instruments `MSP430F2252` (38-pin TSSOP `DA` package)** with an unpopulated **14-pin (`2×7`) TI JTAG / Spy-Bi-Wire header (`J18`)** right next to the Apacer eUSB DOM ([`../drobo-5d/photos/14.jpg`](../drobo-5d/photos/14.jpg)), AND proved that 5D `4.2.3` `Pmu_DVT_Firmware` (`App_v122`) is **100.000% byte-for-byte identical (`0/10,304` diffs)** to 5N [`PMU_Full_v307a.txt`](firmware/pmu/PMU_Full_v307a.txt)!
->
-> We have ordered a **TI `MSP-FET430UIF`** programmer (pairing with our **TI `MSP-TS430DA38 Rev 1.3`** 38-pin TSSOP socket board) to:
-> 1. **Dump the exact corrupted MSP430 flash (`0x1000`–`0x10FF` + `0xC000`–`0xFFFF`)** from all **4 dead Drobo motherboards (`1× 5D + 1× 5N + 2× 5N2`)** before touching a single byte — proving the exact corruption signature in the wild!
-> 2. **Revive all 4 motherboards** by reflashing `PMU_Full_v307a.txt` (strictly preserving Info Segment A `0x10C0`–`0x10FF`!).
-> 3. **Develop & test a permanent brownout-proof "Immortal PMU" patch** for `App_v122` (enabling `SVSCTL` brownout protection & disabling fatal `batteryPanicShutdown` flash erases on dying capacitors, with recalculated CRC-16 at `0xE7FE`) so dead or removed 18650 batteries can never brick Drobo hardware again!
+> **WORLD-FIRST BREAKTHROUGH (`2026-12-06`) — True 1×4 Spy-Bi-Wire Header, Blue Isolation Jumper & First Dead Drobo 5N2 PMU Revived!**
+> - **Silicon & Header Verified Across `5N`, `5N2`, and `5D`:** Direct multimeter continuity probing proved `U30` is a **Texas Instruments `MSP430F2252` (38-pin TSSOP)** wired to the **unpopulated 1×4 Spy-Bi-Wire (`SBW`) header** beside `J6` and an **adjacent 2-pin Blue Isolation Jumper** (*correction: the 14-pin `J18` header is Armada XP JTAG, NOT MSP430!*). **You MUST remove the Blue Isolation Jumper to talk over Spy-Bi-Wire** (otherwise `RST/SBWTDIO` is clamped to `0.01 V`!) and **put it back on to boot normally!**
+> - **100.000% Unified PMU Firmware Proven Across `5N`, `5D`, AND `5N2`:** `Pmu_DVT_Firmware` extracted from both Drobo 5D `4.2.3` (`0/10,304` diffs) and Drobo 5N2 `vxWorks` (`0/10,144` diffs) is **byte-for-byte identical** to [`PMU_Full_v307a.txt`](firmware/pmu/PMU_Full_v307a.txt)!
+> - **Full Photo-Illustrated Wiring, Dead-5N2 `0x1040`/`0xF32C` Forensic Proof & Live Revival Guide:** See [**`devices/drobo-5n2/hardware-recovery/README.md`**](../drobo-5n2/hardware-recovery/README.md) and our read-only dumper [**`tools/msp430-pmu/msp430_sbw_dump.py`**](../../tools/msp430-pmu/msp430_sbw_dump.py)!
 
 ---
 
@@ -39,12 +36,15 @@ Drobo 5N/5D3 units rely on a **TI MSP430F1611** Power Management Unit (PMU) micr
 
 ---
 
-## 2. Step-by-Step MSP430F1611 Reflash Procedure
+## 2. Step-by-Step `MSP430F2252` Spy-Bi-Wire Reflash Procedure
 
-### Step 1 — Dump Original MSP430 Flash Before Writing
-Using a **TI MSP430 LaunchPad** (Spy-Bi-Wire / JTAG) and **TI UniFlash GUI**:
-1. **Halt the main Armada XP CPU in U-Boot** (press Enter at UART0 `JP3`, see [`serial-and-uboot.md`](serial-and-uboot.md)) if the board powers up, so the main SoC isn't actively talking to the MSP430 over UART2 while flashing.
-2. **Take a full backup dump** of the MSP430's existing memory before erasing anything.
+> **Complete Pinout Photos, Blue Jumper Photo & `MSP-FET430UIF` Wiring Table:** See [**`devices/drobo-5n2/hardware-recovery/README.md`**](../drobo-5n2/hardware-recovery/README.md) (exact same 1×4 `SBW` header & Blue Jumper on `5N`, `5N2`, and `5D`!).
+
+### Step 1 — Remove Blue Jumper & Dump Original MSP430 Flash Before Writing
+Using a **TI `MSP-FET430UIF`** (or Spy-Bi-Wire LaunchPad) and **TI UniFlash `9.7.2`**:
+1. **Remove the 2-pin Blue Isolation Jumper** adjacent to the 1×4 `SBW` header (required so `RST/SBWTDIO` rises from `0.01 V` to `2.88 V`!). Keep wires short (`< 15 cm`) and use `VCC_TARGET` (Pin 4) with the Drobo's 12 V brick plugged in (**leave Pin 2 `VCC_TOOL` empty!**).
+2. **Halt the main Armada XP CPU in U-Boot** (press Enter at UART0 `JP3`, see [`serial-and-uboot.md`](serial-and-uboot.md)) if the board still boots, so the main SoC isn't actively talking to the MSP430 over UART2 while flashing.
+3. **Take a strictly read-only backup dump first** using [`tools/msp430-pmu/msp430_sbw_dump.py`](../../tools/msp430-pmu/msp430_sbw_dump.py) (`0x1000`–`0x10FF` Info Flash + `0xC000`–`0xFFFF` Main Flash) so you always have a copy of your chip's factory DCO calibration bytes (`0x10F8`–`0x10FF`)!
 
 ### Step 2 — Flash the Official Combined Image (`PMU_Full_v307a`)
 Official MSP430 firmware images are archived right in [`firmware/pmu/`](firmware/pmu/README.md):

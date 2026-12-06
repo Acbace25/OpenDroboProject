@@ -4,13 +4,27 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
-## `Unreleased` — Phase 2.5B `J1`/`J2` Write-Journal Replay & Hardened Linux Stage 4A Launcher
+## `v1.53` — Phase 2.5B `J1`/`J2` Write Journals, Hardened Linux NBD Launcher & World-First Dead Drobo 5N2 `MSP430F2252` Forensic Proof & PMU Revival
 
-- **Community Contribution — [PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3) by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)) — Phase 2.5B `hibHdr` & `J1`/`J2` Write-Journal Inspection & Read-Only Replay Overlay:**
+### 1. Community Contributions by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)) — PR #3 & PR #4
+- **[PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3) — Phase 2.5B `hibHdr` & `J1`/`J2` Write-Journal Inspection & Read-Only Replay Overlay:**
   - Reverse-engineered `/bd0/hibHdr`, `J1`/`J1TAGS` host write journal (`J1Replay::writeTag` in pre-`TI0Z-MA` host-LBA space, UNMAP/UUID guards), and `J2` physical-sector journal (LBA `512` `B10C` Ident Block binding + 64-bit `atomicSetID` cross-disk forward repair) across **Drobo 5N (`4.2.1`) & Drobo 5D (`4.2.3`)** `runesa.vxe`, validated byte-for-byte against live 5N `hibHdr`!
   - Added [`beyondraid/recovery/journal.py`](beyondraid/recovery/journal.py), new CLI subcommand **`inspect-journal`**, opt-in strictly read-only `--hib-dir` / `--j2` / `--j1-tags` / `--j1-data` / `--j2-disk-map` replay overlays across recovery commands, full spec [`docs/beyondraid/journals-and-hibernation.md`](docs/beyondraid/journals-and-hibernation.md), and **9 comprehensive offline unit tests** ([`test_journals.py`](beyondraid/tests/test_journals.py)).
-- **Community Contribution — [PR #4](https://github.com/Acbace25/OpenDroboProject/pull/4) by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)) — Hardened Linux Stage 4A NBD Launcher (`recover_linux.sh`):**
+- **[PR #4](https://github.com/Acbace25/OpenDroboProject/pull/4) — Hardened Linux Stage 4A NBD Launcher (`recover_linux.sh`):**
   - Added free `/dev/nbdX` discovery, PID-verified TCP readiness probing, `setsid` + `trap '' INT` process-group isolation (so `Ctrl+C` never kills an active backing NBD server), ownership-safe fail-closed `findmnt` / `/proc/self/mountinfo` / sysfs `holders` cleanup, updated launcher docs, and **19 strictly offline unit tests** ([`test_linux_launcher.py`](beyondraid/tests/test_linux_launcher.py)) — bringing total automated CI coverage to **`83 / 83` unit tests PASS**!
+
+### 2. World-First Hardware Breakthrough — Dead Drobo 5N2 `MSP430F2252` Forensic Proof, Blue Isolation Jumper Discovery & Live PMU Revival
+- **Discovered the True 1×4 Spy-Bi-Wire (`SBW`) Header & Mandatory 2-Pin Blue Isolation Jumper ([`devices/drobo-5n2/hardware-recovery/`](devices/drobo-5n2/hardware-recovery/README.md)):**
+  - Continuity-verified directly across physical **Drobo 5N2, Drobo 5N, and Drobo 5D** motherboards (`U30` = `TI MSP430F2252`, 38-pin TSSOP): corrected earlier `J18` notes (`J18` 14-pin is Armada XP JTAG, not MSP430!) and mapped the true **1×4 unpopulated `SBW` header** beside `J6` (`Pad 1` square = `VCC`, `Pad 2` = `SBWTCK` Pin 1, `Pad 3` = `SBWTDIO` Pin 7, `Pad 4` = `GND` Pins 4/15).
+  - **World-First Blue Jumper Discovery:** The adjacent populated **2-pin blue shunt jumper** clamps `RST/SBWTDIO` to `0.01 V` during normal operation — **removing it** raises `RST/SBWTDIO` cleanly to `2.88 V` for instant `TI MSP-FET430UIF` & TI UniFlash `9.7.2` detection (`MSP430F2252_G2544`), and **replacing it** restores normal boot!
+- **World-First Forensic Corrupted-Flash Proof Captured From a Dead Drobo 5N2 (`MSP430F2252`):**
+  - Dumped `0x1000`–`0x10FF` (Info Flash) and `0xC000`–`0xFFFF` (Main Flash) strictly read-only via our new zero-dependency TI `MSP430.dll` dumper & forensic analyzer ([`tools/msp430-pmu/msp430_sbw_dump.py`](tools/msp430-pmu/msp430_sbw_dump.py)), capturing **two smoking guns on the bricked chip**:
+    1. **`Info C` (`0x1040`–`0x107F`) aborted mid-brownout write:** erased to `0xFF` with only the first 2 bytes (`00 E0`) programmed before power collapsed (`0xD36C` magic missing!).
+    2. **`Failsafe_v3` `validateAppCRC` at `0xF32C` zeroed from `B2 90` to `00 00`:** permanently trapped the chip in Failsafe on every boot forever (unfixable by Drobo's in-band updater because `0xF32C` is inside Failsafe itself!), while `App_v120` (`CRC 0xB003`) and factory DCO calibration (`Info A` `0x10F8`–`0x10FF`) remained intact!
+  - Extracted all `636` S-Records of `Pmu_DVT_Firmware` from a genuine Drobo 5N2 (`Baymax_VIP`) DOM's `vxWorks` and proved **`0 / 10,144` byte differences (`100.000%` byte-identical!)** vs. Drobo 5N/5D [`PMU_Full_v307a.txt`](devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt).
+- **Live Dead-Board PMU Revival & Dedicated Per-Device `hardware-recovery/` Hubs:**
+  - Reflashed `PMU_Full_v307a.txt` onto the dead Drobo 5N2 via TI UniFlash `9.7.2` (keeping Info Segment A `0x10C0`–`0x10FF` strictly protected!) → **the dead board woke up**, enabling main VRM rails and illuminating all 5 backplane drive bay LEDs + the front power LED (next step: `JP3` UART0 boot trace to move past all-yellow pre-boot LEDs, plus dumping/reviving our remaining 3 dead boards: `5N2 #2`, `5N #1`, `5D #1`).
+  - Added dedicated **`hardware-recovery/`** documentation hubs inside [`devices/drobo-5n2/`](devices/drobo-5n2/hardware-recovery/README.md) (new 5N2 hub + 4 EXIF-stripped bench photos!), [`devices/drobo-5n/`](devices/drobo-5n/hardware-recovery/README.md), and [`devices/drobo-5d/`](devices/drobo-5d/hardware-recovery/README.md), plus [`tools/msp430-pmu/`](tools/msp430-pmu/README.md).
 
 ---
 
