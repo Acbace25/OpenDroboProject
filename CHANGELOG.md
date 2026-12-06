@@ -4,6 +4,17 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `v1.52` — Phase 2.5A Partial/Damaged Metadata Resilience & Bad-Sector Recovery *(First Community PR!)*
+
+What's new since `v1.51`:
+- **Community Contribution — [PR #2](https://github.com/Acbace25/OpenDroboProject/pull/2) by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)):** Implemented the first major slice of Phase 2.5 inside `beyondraid/recovery/` (100% stdlib, strictly read-only, **`+22` unit tests → `55/55` total PASS!**):
+  - **Primary & Backup `RMMD` Probing (`--rmmd-source auto|primary|backup`):** Probes both Primary and Backup `RMMD` copies and picks the highest-generation (`sequence`) CRC-valid copy, verified against Drobo 5N `4.2.1` `runesa.vxe` `RegionManager::ReadRMMD` (`0x001b51f8`, logs at `0x001b5c58`/`0x001b5e74`).
+  - **`ZoneTabl` (`ZIS`) Replica Fallback & Sector-Level Peer Healing (`--force-zis-seq`, `--backup-zonetable`):** Heals bad sectors across same-sequence `ZoneTabl` peers (with overlap consensus & conflict exclusion) and automatically falls back to the next valid replica if downstream Zone 0 or `CATLooku` CRC fails.
+  - **Dying-HDD & GNU `ddrescue` Bad-Sector Recovery (`--ddrescue-map LD=PATH`, `--tolerate-read-errors`):** Transparently reconstructs unreadable ranges via mirrors/XOR/sub-block `DRStripe` RDP, auto-escalates `512 B` raw reads to `4Kn` on `EINVAL`, caches bad sectors at runtime, keeps Zone 0/CAT metadata strict, and reports `[INCONCLUSIVE]` / `[READ-ERR]` (exit `2`) in `verify-parity`.
+  - Updated `docs/beyondraid/on-disk-format.md`, `beyondraid/recovery/README.md`, `docs/guides/recovery-cli-reference.md`, `tools/CLI-REFERENCE.md`, `ROADMAP.md`, `ROADMAP-COMPLETED.md`, and `README.md` with full documentation & contributor credit.
+
+---
+
 ## `v1.51` — Windows CI Fix, Read-Only Mount Hardening & Cleaner Front Page
 
 Minor maintenance & polish release on top of `v1.5`:

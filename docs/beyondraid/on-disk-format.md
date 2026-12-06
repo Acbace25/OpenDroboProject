@@ -125,12 +125,13 @@ B_{\text{phys}}(RN, B_{\text{inReg}}) = RN \times (S_{\text{reg}} + S_{\text{pad
 
 - **Why `87,360`?** $87{,}360 \times 512 = 44{,}728{,}320\text{ B} = 2^{15} \times 3 \times 5 \times 7 \times 13$, which divides evenly by `4,096` (cluster), `12,288` (`DRStripe5/6` block), `16,384` (`HStripe`/`MStripe` block), and `32,768` (`PQStripe` block), so no stripe chunk ever straddles a region boundary.
 - **Data Zone Capacity:** $24 \times 44{,}728{,}320 = 1{,}073{,}479{,}680\text{ B}$ (`0x3FFC0000`, `262,080` 4 KiB clusters ≈ 1 GiB).
+- **Primary vs. Backup `RMMD` Selection (Firmware-Verified — credit `@ricotrevisan`, PR #2):** Disassembly of `RegionManager::ReadRMMD` (`0x001b51f8` in Drobo 5N `4.2.1` `runesa.vxe`, logging `"RM::ReadRMMD: Generation number for second metadata is newest - making first metadata match"` at `0x001b5c58` and `0x001b5e74`) proves BeyondRAID probes **both** Primary and Backup `RMMD` copies and picks the **highest-generation (`sequence` @ `+0x10`) CRC-valid copy**. `beyondraid/recovery/pack.py` mirrors this automatically (`--rmmd-source auto`, with `primary` / `backup` manual overrides).
 
 ---
 
 ## 5. ZoneManager Region — Live `ZoneTabl` (`ZIS` + `ZoneTableEntry[]`, Little-Endian)
 
-Stored identically in up to 3 `ZoneManager` replica regions referenced by `DIS+0x0B0`. Pick the replica with the highest `sequence` whose CRC validates (`ZoneTable::ValidateZIS` @ `0x0053B338`).
+Stored identically in up to 3 `ZoneManager` replica regions referenced by `DIS+0x0B0`. Pick the replica with the highest `sequence` whose CRC validates (`ZoneTable::ValidateZIS` @ `0x0053B338`). In damaged/dying-drive packs, `beyondraid/recovery/pack.py` also supports same-sequence sector-level peer healing across replicas, automatic downstream Zone 0 / `CATLooku` CRC fallback, and manual `--force-zis-seq` / `--backup-zonetable` selection.
 
 ### `ZoneInfoStructureHeader` (`ZIS`, 56 bytes at offset `0x0000`)
 | Offset | Size | Type | Verified Field |

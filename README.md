@@ -4,10 +4,9 @@
 
 If your Drobo died, you don't need to buy an overpriced replacement chassis or pay steep commercial recovery fees. Plug your surviving drives into any regular PC or USB/SATA drive caddy and recover your files **strictly read-only** — in any bay order, across mixed drive sizes, even with 1 or 2 failed drives.
 
-> **Latest Release — `v1.51` (Minor Maintenance & Polish):**
-> - Fixed Windows GitHub Actions CI (`cp1252` terminal fallback for `drobo5n_leds.py --preview`) and upgraded CI/Release workflows to Node.js 24 (`@v6`).
-> - Hardened read-only virtual drive mounts with a 15-second WebDAV health check + auto-remount, large-file browser guidance (`http://127.0.0.1:8089/`), and an automated zero-write Explorer denial test (`33/33` unit tests PASS).
-> - Simplified this front page for newcomers — see [**`CHANGELOG.md`**](CHANGELOG.md) for full `v1.5` & `v1.51` notes and [**`ROADMAP.md`**](ROADMAP.md) for our active dead-motherboard PMU rescue.
+> **Latest Release — `v1.52` (Phase 2.5A Bad-Sector & Damaged Metadata Recovery — First Community PR!):**
+> - **Merged [PR #2](https://github.com/Acbace25/OpenDroboProject/pull/2) by [`@ricotrevisan`](https://github.com/ricotrevisan):** Added GNU `ddrescue` bad-sector recovery (`--ddrescue-map`), `--tolerate-read-errors`, Primary/Backup `RMMD` generation selection (`--rmmd-source`, verified against `RegionManager::ReadRMMD`), and `ZoneTabl` peer healing & fallback (`--force-zis-seq`, `--backup-zonetable`).
+> - Expanded automated CI coverage to **`55 / 55` unit tests PASS** (`+22` new resilience tests) — see [**`CHANGELOG.md`**](CHANGELOG.md) for everything new since `v1.51` and [**`ROADMAP.md`**](ROADMAP.md) for our active dead-motherboard PMU rescue.
 
 ### 30-Second Quick Start — What Do You Need To Do?
 
@@ -47,7 +46,7 @@ It started with one practical goal — **free, hardware-free data recovery** for
 
 | Status | What Works Today | What's Next / Limitations |
 |---|---|---|
-| ✅ **Ready to Use** | **Hardware-Free Read-Only Data Recovery & Virtual Drive Mounting:** Recover from `.img` clones or live USB/SATA drive caddies on Windows, Linux, and macOS — via Desktop GUI, CLI, zero-driver read-only **`R:\`** drive (plus `http://127.0.0.1:8089/` for files >50 MB), or Linux **`/dev/nbd0`**. Live-verified on **Drobo 5N (`ext4`, 1–5 bays)** and **Drobo 5D (`NTFS`, 3–5 mixed-size bays + mSATA)** across healthy, 1-disk, and 2-disk failure modes! | Native Windows/macOS `HFS+` / `exFAT` browsing without NBD is planned in Phase 3 *(today, Linux NBD mounts them read-only!)*. Phase 2.5 unclean-shutdown journal/dirty-cache replay is open for contributors. |
+| ✅ **Ready to Use** | **Hardware-Free Read-Only Data Recovery, Bad-Sector Resilience & Virtual Drive Mounting:** Recover from `.img` clones or live USB/SATA drive caddies on Windows, Linux, and macOS — via Desktop GUI, CLI, zero-driver read-only **`R:\`** drive (plus `http://127.0.0.1:8089/` for files >50 MB), or Linux **`/dev/nbd0`**. Supports GNU `ddrescue` mapfiles, backup `RMMD`/`ZoneTabl` healing & bad-sector parity reconstruction (Phase 2.5A by `@ricotrevisan`), and is live-verified on **Drobo 5N (`ext4`, 1–5 bays)** and **Drobo 5D (`NTFS`, 3–5 mixed-size bays + mSATA)** across healthy, 1-disk, and 2-disk failure modes! | Native Windows/macOS `HFS+` / `exFAT` browsing without NBD is planned in Phase 3 *(today, Linux NBD mounts them read-only!)*. Remaining Phase 2.5 `J1`/`J2` journal & dirty-cache replay is open for contributors. |
 | ✅ **Ready to Use** | **OpenDrobo Dashboards, `.tdf` Firmware Tooling & Live 5N Custom Firmware:** Self-hosted Web Dashboard (`5N` LAN + `5D` USB/Thunderbolt), native Android app, parallel Windows disk dumper, `.tdf` verify/pack tools (verified on 17/17 Drobo models), and **live-confirmed Drobo 5N custom firmware [`v1`](devices/drobo-5n/custom-firmware/v1/README.md) / [`v2`](devices/drobo-5n/custom-firmware/v2/README.md) / [`v3 Hardened`](devices/drobo-5n/custom-firmware/v3/README.md)** (`4.3.0`/`4.3.1` permanently blocked!). | **Drobo 5D Custom FW `v3` is safely paused** ([post-mortem](devices/drobo-5d/custom-firmware/v3/README.md)) after a live relocation crash + battery-removed PMU lockup — will resume over UART0 after PMU revival. |
 | 🔥 **Current #1 Focus** | **Reviving Dead Drobo Motherboards (PMU Rescue):** Full 34-photo Drobo 5D teardown + internal DOM backup completed, proving `5D` & `5N` share `100%` identical `MSP430F2252` PMU firmware (`0/10,304` diffs). Using a **TI `MSP-FET430UIF`** to dump and revive **4 dead boards (`1× 5D`, `1× 5N`, `2× 5N2`)** and build a permanent brownout-proof **"Immortal PMU"** patch! | Next after PMU rescue: **5N2** recovery validation (expanding beyond 5N & 5D), **5N photo teardown**, and live **8-bay Drobo B800fs** testing — see [**`ROADMAP.md`**](ROADMAP.md). |
 
@@ -85,7 +84,7 @@ All recovery results below were verified bit-for-bit (`100%` SHA-256 match) agai
 |---|---|---|---|
 | **Drobo 5N** (`4.2.1`, NAS, `ext4`) | **1–5 bays**, SDR & DDR, healthy + every 1-disk & 2-disk failure (`Mirrored`, `Mirrored3`, `HStripe3/4/5`, `MStripe4`, `DRStripe4/5`) | **53 / 53 runs — 100% SHA-256 Match** (`0` errors) | [Testing Tracker §1](devices/testing-tracker.md#1-drobo-5n-shockwave--5-bay-nas) |
 | **Drobo 5D** (`4.2.3`, DAS, `NTFS`) | **3–5 mixed-size bays + mSATA cache**, SDR & DDR, live 90s battery power-cut flush & bad-sector HDD, healthy + every 1-disk & 2-disk failure | **38 / 38 runs — 100% SHA-256 Match** (`0` errors) | [Testing Tracker §2](devices/testing-tracker.md#2-drobo-5d-bumblebee--5-bay-das) |
-| **Automated CI Suite** (Ubuntu & Windows) | BeyondRAID RDP parity, `NTFS` + `TI0Z-MA`, Stage 4A NBD/WebDAV (incl. zero-write Explorer denial audit), `.tdf` packer, Dashboard API & link audit | **33 / 33 unit tests PASS** | [Compatibility Matrix](docs/beyondraid/compatibility-matrix.md) |
+| **Automated CI Suite** (Ubuntu & Windows) | BeyondRAID RDP parity, **Phase 2.5 bad-sector & metadata resilience (`22` tests)**, `NTFS` + `TI0Z-MA`, Stage 4A NBD/WebDAV (incl. zero-write Explorer denial audit), `.tdf` packer, Dashboard API & link audit | **55 / 55 unit tests PASS** | [Compatibility Matrix](docs/beyondraid/compatibility-matrix.md) |
 
 ---
 
@@ -129,7 +128,9 @@ open-drobo-project/
 >
 > All code, firmware tools, and hardware guides are provided **"AS IS" without warranty** ([GNU GPL-3.0](LICENSE), Sections 15–16) — you assume 100% of the risk when running tools or modifying hardware. This project is developed with AI assistance; because Drobo hardware and BeyondRAID have little public documentation, some technical notes or edge cases may still contain errors until confirmed on more hardware. Corrections, issues, and PRs are always welcome!
 
-## License & Maintainer
+## License, Maintainer & Contributors
 
 - **License:** [GNU General Public License v3.0 (GPL-3.0)](LICENSE)
 - **Founder & Maintainer:** **Acbace25**
+- **Contributors:**
+  - **Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan))** — First community PR ([PR #2](https://github.com/Acbace25/OpenDroboProject/pull/2)): Phase 2.5 partial/damaged metadata resilience (`RMMD` backup/generation selection matching `RegionManager::ReadRMMD`, `ZoneTabl` peer healing & downstream fallback, GNU `ddrescue` mapfile bad-sector parity reconstruction, `--tolerate-read-errors`, and `22` unit tests)!

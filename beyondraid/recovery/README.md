@@ -108,6 +108,18 @@ with BeyondRaidPack(["disk1.img", "disk2.img", "disk3.img", "disk4.img"]) as pac
         print(f"{'DIR ' if inode.is_dir else 'FILE'} {path} ({inode.size:,} B)")
 ```
 
+### Showcase F: Recover From Failing / Bad-Sector Drives & Damaged Metadata *(Phase 2.5 — credit `@ricotrevisan`, PR #2)*
+If a dying HDD has unreadable sectors (captured via GNU `ddrescue`) or a damaged primary `RMMD` / `ZoneTabl`:
+```powershell
+# Reconstruct bad sectors automatically from mirrors/parity using GNU ddrescue mapfiles:
+python -m beyondraid.recovery extract --ddrescue-map 0=disk0.mapfile --ddrescue-map 2=disk2.mapfile --remote-path /Important -o D:\Recovered disk0.img disk1.img disk2.img disk3.img
+
+# Inspect all RMMD copies & ZoneTabl replicas, or force a backup ZoneTabl / specific ZIS sequence:
+python -m beyondraid.recovery inspect --rmmd-source backup disk0.img disk1.img disk2.img
+python -m beyondraid.recovery extract --backup-zonetable --remote-path /Important -o D:\Recovered disk0.img disk1.img disk2.img
+python -m beyondraid.recovery extract --force-zis-seq 712 --tolerate-read-errors --remote-path /Important -o D:\Recovered disk0.img disk1.img disk2.img
+```
+
 ---
 
 ## 4. Windows Troubleshooting & Pro Tips

@@ -39,6 +39,11 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
   - **5-Bay SDR Mixed-Zone (`HStripe5` + `DRStripe5` + `MStripe4` + `Mirrored3`)** — `38/38` files 100% SHA-256 across all 6/6 runs.
 - [x] Shipped initial `v0.1`, `v1.1`, and `v1.2` GitHub releases (`Acbace25/OpenDroboProject`).
 
+### Step 2.5A — Partial/Damaged Metadata Resilience & Bad-Sector Recovery *(Contributed by `@ricotrevisan`, [PR #2](https://github.com/Acbace25/OpenDroboProject/pull/2))* ✅ COMPLETE
+- [x] **Primary & Backup `RMMD` Generation Selection (`--rmmd-source auto|primary|backup`):** Probes both Primary and Backup `RMMD` copies and selects the highest-generation (`sequence`) CRC-valid copy, verified against Drobo 5N `4.2.1` `runesa.vxe` `RegionManager::ReadRMMD` (`0x001b51f8`, logs at `0x001b5c58`/`0x001b5e74`).
+- [x] **`ZoneTabl` (`ZIS`) Fallback, Peer Healing & Downstream Rollback (`--force-zis-seq`, `--backup-zonetable`):** Discovers all `ZoneTabl` replicas, heals damaged sectors across same-sequence peer replicas (with overlap consensus & conflict exclusion), and automatically rolls back to the next valid replica if Zone 0 or `CATLooku` CRC fails.
+- [x] **Dying-HDD & Bad-Sector Reconstruction (`--ddrescue-map LD=PATH`, `--tolerate-read-errors`):** Parses GNU `ddrescue` mapfiles, handles live `OSError` / `DiskReadError` with runtime bad-sector caching, performs sector-boundary splitting + sub-block partial-cell `DRStripe` RDP reconstruction, auto-escalates `512 B` raw reads to `4Kn` on `EINVAL`, keeps Zone 0/CAT metadata strict, reports `[INCONCLUSIVE]` / `[READ-ERR]` in `verify-parity`, and ships **22 offline unit tests** (`beyondraid/tests/test_metadata_resilience.py`)!
+
 ---
 
 ## Phase 3 — Drobo 5D Recovery, Desktop GUI & Cross-Model Baselines (Completed Milestones)
