@@ -12,22 +12,25 @@ from .models import (
     RedundancyType,
     RmmdHeader,
     Z0itEntry,
+    ZisReplicaInfo,
     ZoneTable,
     ZoneTableEntry,
     ZoneTableHeader,
 )
 from .nbd import ReadOnlyNbdServer
 from .ntfs import NtfsDirEntry, NtfsInode, NtfsVolume, PartitionInfo, parse_partitions
-from .pack import BeyondRaidError, BeyondRaidPack, DiskHandle
+from .pack import BadSectorMap, BeyondRaidError, BeyondRaidPack, DiskHandle, DiskReadError
 from .webdav_mount import ReadOnlyWebDavServer
 
 __all__ = [
+    "BadSectorMap",
     "BeyondRaidError",
     "BeyondRaidPack",
     "CLUSTER_BYTES",
     "CatEntry",
     "DisHeader",
     "DiskHandle",
+    "DiskReadError",
     "Ext4DirEntry",
     "Ext4Inode",
     "Ext4Volume",
@@ -46,6 +49,7 @@ __all__ = [
     "RmmdHeader",
     "SECTOR_BYTES",
     "Z0itEntry",
+    "ZisReplicaInfo",
     "ZoneTable",
     "ZoneTableEntry",
     "ZoneTableHeader",
