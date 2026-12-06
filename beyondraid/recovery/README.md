@@ -10,7 +10,7 @@
 
 | Method | Best For | OS Support | How to Launch |
 |---|---|---|---|
-| **1. Plug-and-Play External Caddy Launchers** *(Easiest!)* | Dead Drobo chassis — drives plugged directly into a USB/SATA dock or PC SATA ports | **Windows** & **Linux** | Windows: Right-click [`launchers/recover_windows.bat`](launchers/recover_windows.bat) → **Run as administrator**<br>Linux: `sudo beyondraid/recovery/launchers/recover_linux.sh` |
+| **1. Plug-and-Play External Caddy Launchers** *(Easiest!)* | Dead Drobo chassis — drives plugged directly into a USB/SATA dock or PC SATA ports | **Windows** & **Linux** | Windows: Right-click [`launchers/recover_windows.bat`](launchers/recover_windows.bat) → **Run as administrator**<br>Linux: `sudo bash beyondraid/recovery/launchers/recover_linux.sh` |
 | **2. Stage 4A Read-Only Virtual Drive (`mount`)** | Browsing & dragging files straight out of **Windows File Explorer (`R:\`)**, **macOS Finder**, or **Linux `/mnt/opendrobo`** (even reading a Linux `ext4` 5N pack on Windows!) | **Windows**, **Linux**, **macOS** | `python -m beyondraid.recovery mount --live-disks --drive R:` *(or `--folder D:\DroboDump`)* |
 | **3. Desktop Recovery GUI (`gui`)** | Visual folder browsing, copying **multi-gigabyte files** (bypasses Windows WebClient's 50 MB limit!), SHA-256 verification, and simulated failed-drive testing | **Windows**, **Linux**, **macOS** | `python -m beyondraid.recovery gui` *(or `python beyondraid/recovery/gui.py` directly!)* |
 | **4. Scriptable Recovery CLI** | Headless servers, forensic imaging, `Pack UUID` grouping (`scan`), parity checking, `EventLog` dumps, and raw `dump-lun` exports | **Windows**, **Linux**, **macOS** | `python -m beyondraid.recovery <command> ...` *(or `python beyondraid/recovery/cli.py` directly!)* |
@@ -52,7 +52,7 @@ beyondraid/recovery/
 └── launchers/
     ├── README.md             # Detailed Windows & Linux external caddy launcher guide
     ├── recover_windows.bat   # 1-click Windows Admin launcher (Scan -> Mount R:\ / GUI / Clone / .img Folder)
-    ├── recover_linux.sh      # 1-click Linux sudo launcher (Scan -> /dev/nbd0 -> mount -o ro,noload /mnt/opendrobo)
+    ├── recover_linux.sh      # 1-click Linux sudo launcher (auto /dev/nbd0..15 -> mount -o ro,noload /mnt/opendrobo)
     ├── entry_gui.py          # PyInstaller standalone GUI entry point (used by GitHub Release CI)
     └── entry_cli.py          # PyInstaller standalone CLI entry point (used by GitHub Release CI)
 ```
@@ -81,7 +81,7 @@ python -m beyondraid.recovery mount --folder "D:\DroboDump" --drive R:
 ### Showcase C: Dead Drobo 5D (`NTFS`) or Mac (`HFS+`) Pack on Linux via Read-Only NBD Block Device
 ```bash
 # Automatic 1-command launcher (loads nbd, skips Windows MSR, mounts /mnt/opendrobo strictly ro,noload):
-sudo beyondraid/recovery/launchers/recover_linux.sh
+sudo bash beyondraid/recovery/launchers/recover_linux.sh
 
 # Or manually in two terminals:
 sudo python3 -m beyondraid.recovery mount --live-disks --mode nbd

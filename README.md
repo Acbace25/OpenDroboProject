@@ -59,7 +59,7 @@ It started with one practical goal — **free, hardware-free data recovery** for
 ```powershell
 # 1. Easiest — Plug drives into a USB/SATA caddy & run the guided launcher:
 #    Windows: Right-click beyondraid\recovery\launchers\recover_windows.bat -> Run as administrator
-#    Linux  : sudo beyondraid/recovery/launchers/recover_linux.sh
+#    Linux  : sudo bash beyondraid/recovery/launchers/recover_linux.sh
 
 # 2. Or use the Desktop GUI (browse folders, test missing drives, extract or mount R:\):
 python -m beyondraid.recovery gui
