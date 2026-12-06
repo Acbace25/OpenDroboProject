@@ -11,6 +11,16 @@ from pathlib import Path
 from typing import BinaryIO, Iterable, Mapping
 
 from .crc import crc32_ieee, crc32_zero
+from .journal import (
+    J2_IDENT_BLOCK_LBA,
+    J2_IDENT_BLOCK_SIZE,
+    HibDirDiscovery,
+    J1ReplayOverlay,
+    J1TagsTable,
+    J2IdentBlock,
+    J2ReplayOverlay,
+    discover_hib_dir,
+)
 from .models import (
     CAT_ENTRIES_PER_SECTOR,
     CAT_ENTRY_BYTES,
@@ -146,6 +156,8 @@ class DiskHandle:
     is_raw_device: bool = False
     bad_sectors: BadSectorMap | None = None
     raw_sector_size: int = SECTOR_BYTES
+    j2_overlay: J2ReplayOverlay | None = None
+    j2_disk_num: int | None = None
     _runtime_bad_map: BadSectorMap = field(default_factory=BadSectorMap, repr=False)
 
     @property
@@ -160,6 +172,10 @@ class DiskHandle:
                 f"region={region_num}, off=0x{in_region_offset:x}, len={length} "
                 f"(phys=0x{phys_off:x}, disk_size=0x{self.size_bytes:x})"
             )
+        if self.j2_overlay is not None and self.j2_disk_num is not None:
+            full = self.j2_overlay.read_full_disk_range(self.j2_disk_num, phys_off, length)
+            if full is not None:
+                return full
         if self.bad_sectors is not None and self.bad_sectors.intersects(phys_off, phys_off + length):
             raise DiskReadError(
                 f"Bad-sector map hit on LD #{self.ld} ({self.path.name}): "
@@ -217,6 +233,8 @@ class DiskHandle:
             raise DiskReadError(
                 f"Short read on LD #{self.ld} ({self.path.name}): got {len(data)}/{length} B"
             )
+        if self.j2_overlay is not None and self.j2_disk_num is not None:
+            data = self.j2_overlay.apply_to_disk_read(self.j2_disk_num, phys_off, data)
         return data
 
     def close(self) -> None:
@@ -258,6 +276,11 @@ class BeyondRaidPack:
         rmmd_source: str = "auto",
         tolerate_read_errors: bool = False,
         bad_sector_maps: Mapping[int, str | Path | BadSectorMap] | None = None,
+        hib_dir: str | Path | None = None,
+        j1_tags: str | Path | bytes | J1TagsTable | None = None,
+        j1_data: str | Path | bytes | None = None,
+        j2_journal: str | Path | bytes | None = None,
+        j2_disk_map: Mapping[int, int] | None = None,
     ) -> None:
         if rmmd_source not in ("auto", "primary", "backup"):
             raise ValueError(f"Invalid rmmd_source {rmmd_source!r} (expected 'auto', 'primary', or 'backup')")
@@ -280,6 +303,11 @@ class BeyondRaidPack:
         self.disks: dict[int, DiskHandle] = {}
         self.cache_disks: dict[int, DiskHandle] = {}
         self.warnings: list[str] = []
+        self.hib_discovery: HibDirDiscovery | None = None
+        self.j1_overlay: J1ReplayOverlay | None = None
+        self.j2_overlay: J2ReplayOverlay | None = None
+        self.j2_disk_bindings: dict[int, int] = {}
+        self._owns_j1_overlay: bool = False
         self.zis_replicas: list[ZisReplicaInfo] = []
         self.disk_read_errors: int = 0
         self.bad_sector_locations: set[tuple[int, int]] = set()
@@ -310,9 +338,102 @@ class BeyondRaidPack:
         self._rdp_cache_limit = 16
         self._rdp_cache: OrderedDict[tuple[int, int], list[list[bytes]]] = OrderedDict()
 
+        explicit_j2 = j2_journal is not None
+        explicit_j1_tags = j1_tags is not None
+        explicit_j1_data = j1_data is not None
+        j2_max_bytes: int | None = None
+        j1_tags_max_bytes: int | None = None
+        j1_data_max_bytes: int | None = None
+
+        if hib_dir is not None:
+            self.hib_discovery = discover_hib_dir(hib_dir)
+            self.warnings.extend(self.hib_discovery.warnings)
+            if j2_journal is None and self.hib_discovery.replay_j2_path is not None:
+                j2_journal = self.hib_discovery.replay_j2_path
+                j2_max_bytes = self.hib_discovery.replay_j2_size
+            if j1_tags is None and self.hib_discovery.replay_j1_tags_path is not None:
+                j1_tags = self.hib_discovery.replay_j1_tags_path
+                j1_tags_max_bytes = self.hib_discovery.replay_j1_tags_size
+            if j1_data is None and self.hib_discovery.replay_j1_data_path is not None:
+                j1_data = self.hib_discovery.replay_j1_data_path
+                j1_data_max_bytes = self.hib_discovery.replay_j1_data_size
+
+        if j1_data is not None and j1_tags is None:
+            if not explicit_j1_data:
+                self.warnings.append(
+                    "hibHdr: J1 data region is eligible but J1TAGS is unavailable or ineligible; "
+                    "skipping automatic J1 replay"
+                )
+                j1_data = None
+            else:
+                raise BeyondRaidError("j1_data requires j1_tags (provide both /bd0/J1TAGS and /bd0/J1)")
+
+        if j2_journal is not None:
+            try:
+                self.j2_overlay = J2ReplayOverlay(
+                    j2_journal, disk_map=j2_disk_map, max_bytes=j2_max_bytes
+                )
+            except (OSError, ValueError) as exc:
+                if not explicit_j2:
+                    self.warnings.append(
+                        f"hibHdr: failed to load eligible J2 ({exc}); skipping automatic J2 replay"
+                    )
+                else:
+                    raise
+            else:
+                self.warnings.extend(self.j2_overlay.warnings)
+
         try:
             self._open_disks([Path(p) for p in disk_paths])
             self._bootstrap_zone_metadata()
+            if j1_tags is not None:
+                tbl: J1TagsTable | None
+                try:
+                    if isinstance(j1_tags, J1TagsTable):
+                        tbl = j1_tags
+                    elif isinstance(j1_tags, (bytes, bytearray, memoryview)):
+                        tbl = J1TagsTable.parse(bytes(j1_tags))
+                    else:
+                        tbl = J1TagsTable.from_file(j1_tags, max_bytes=j1_tags_max_bytes)
+                except (OSError, ValueError) as exc:
+                    if not explicit_j1_tags and not explicit_j1_data:
+                        self.warnings.append(
+                            f"hibHdr: failed to parse eligible J1TAGS ({exc}); "
+                            f"skipping automatic J1 replay"
+                        )
+                        tbl = None
+                    else:
+                        raise
+                if tbl is not None and j1_data is None and not explicit_j1_tags:
+                    if any(not t.is_unmap for t in tbl.replayable_tags()):
+                        self.warnings.append(
+                            "hibHdr: J1TAGS contains replayable data-write tag(s) but J1 data "
+                            "region is unavailable or ineligible; skipping automatic J1 replay"
+                        )
+                        tbl = None
+                if tbl is not None:
+                    align_map = {
+                        lun_idx: [(r.start_byte, r.end_byte, r.adjustment_bytes) for r in recs]
+                        for lun_idx, recs in self.alignment_tables.items()
+                    }
+                    try:
+                        self.j1_overlay = J1ReplayOverlay(
+                            tbl,
+                            j1_data,
+                            expected_pack_uuid=self.pack_uuid,
+                            alignment_by_lun=align_map,
+                            max_j1_bytes=j1_data_max_bytes,
+                        )
+                    except (OSError, ValueError) as exc:
+                        if not explicit_j1_tags and not explicit_j1_data:
+                            self.warnings.append(
+                                f"hibHdr: skipping automatic J1 replay ({exc})"
+                            )
+                        else:
+                            raise
+                    else:
+                        self._owns_j1_overlay = True
+                        self.warnings.extend(self.j1_overlay.warnings)
         except Exception:
             self.close()
             raise
@@ -331,6 +452,10 @@ class BeyondRaidPack:
                 pass
         self.disks.clear()
         self.cache_disks.clear()
+        if self.j1_overlay is not None and self._owns_j1_overlay:
+            self.j1_overlay.close()
+        self.j1_overlay = None
+        self._owns_j1_overlay = False
         self._cat_cache.clear()
         self._degraded_cat_pages.clear()
         self._rdp_cache.clear()
@@ -343,57 +468,93 @@ class BeyondRaidPack:
         if not paths:
             raise BeyondRaidError("No disk images provided")
 
-        for p in paths:
-            p_str = str(p)
-            is_win_raw = p_str.startswith("\\\\.\\") or p_str.startswith("//./")
-            is_raw_dev = is_win_raw or p_str.startswith("/dev/")
-            fh = open(p_str, "rb", buffering=0) if is_raw_dev else p.open("rb")
-            registered = False
-            try:
+        # Pass 1: open all member streams, validate DIS / pack UUID, and probe LBA 512 J2 Ident Block
+        # so global 1-to-1 J2 disk binding is strictly order-independent before reading RMMD.
+        staged: list[tuple[Path, BinaryIO, int, DisHeader, bool, BadSectorMap | None]] = []
+        ident_by_ld: dict[int, J2IdentBlock | None] = {}
+        seen_lds: set[int] = set()
+        try:
+            for p in paths:
+                p_str = str(p)
+                is_win_raw = p_str.startswith("\\\\.\\") or p_str.startswith("//./")
+                is_raw_dev = is_win_raw or p_str.startswith("/dev/")
+                fh = open(p_str, "rb", buffering=0) if is_raw_dev else p.open("rb")
+                kept = False
                 try:
-                    if is_win_raw:
-                        from .live_disks import _win_disk_length
+                    try:
+                        if is_win_raw:
+                            from .live_disks import _win_disk_length
 
-                        size_bytes = _win_disk_length(p_str)
-                    else:
-                        fh.seek(0, 2)
-                        size_bytes = fh.tell()
-                    dis, dis_lba = DisHeader.parse_from_stream(fh)
-                except Exception as exc:
-                    raise BeyondRaidError(f"Failed to parse DIS (LBA 0/8) on {p}: {exc}") from exc
+                            size_bytes = _win_disk_length(p_str)
+                        else:
+                            fh.seek(0, 2)
+                            size_bytes = fh.tell()
+                        dis, dis_lba = DisHeader.parse_from_stream(fh)
+                    except Exception as exc:
+                        raise BeyondRaidError(f"Failed to parse DIS (LBA 0/8) on {p}: {exc}") from exc
 
-                if dis_lba != 0 and not dis.is_cache_ssd:
-                    self.warnings.append(
-                        f"LD #{dis.ld} ({p.name}): loaded backup DIS from LBA {dis_lba} (LBA 0 was non-DIS)"
-                    )
+                    if dis_lba != 0 and not dis.is_cache_ssd:
+                        self.warnings.append(
+                            f"LD #{dis.ld} ({p.name}): loaded backup DIS from LBA {dis_lba} (LBA 0 was non-DIS)"
+                        )
 
-                if dis.ld in self.dropped_lds:
-                    self.warnings.append(f"Simulating missing disk: dropped LD #{dis.ld} ({p.name})")
-                    continue
+                    if dis.ld in self.dropped_lds:
+                        self.warnings.append(f"Simulating missing disk: dropped LD #{dis.ld} ({p.name})")
+                        continue
 
-                if not dis.section_a_crc_ok:
-                    self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS Section A CRC mismatch")
-                if not dis.per_disk_crc_ok:
-                    self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS per-disk CRC mismatch")
-                if dis.is_expunged:
-                    self.warnings.append(f"LD #{dis.ld} ({p.name}): disk marked {dis.expunge_status!r}")
+                    if not dis.section_a_crc_ok:
+                        self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS Section A CRC mismatch")
+                    if not dis.per_disk_crc_ok:
+                        self.warnings.append(f"LD #{dis.ld} ({p.name}): DIS per-disk CRC mismatch")
+                    if dis.is_expunged:
+                        self.warnings.append(f"LD #{dis.ld} ({p.name}): disk marked {dis.expunge_status!r}")
 
-                if self.pack_id == 0:
-                    self.pack_id = dis.pack_id
-                    self.pack_uuid = dis.pack_uuid
-                    self.model = dis.model
-                elif dis.pack_uuid != self.pack_uuid or dis.pack_id != self.pack_id:
-                    raise BeyondRaidError(
-                        f"Disk {p.name} belongs to a different disk pack "
-                        f"(Pack UUID {dis.pack_uuid.hex()}, Unit ID 0x{dis.pack_id:08x}, "
-                        f"LD #{dis.ld}, name {dis.model!r}); expected Pack UUID {self.pack_uuid.hex()}. "
-                        f"Tip: run 'python -m beyondraid.recovery scan <disks...>' to group disks by pack."
-                    )
+                    if self.pack_id == 0:
+                        self.pack_id = dis.pack_id
+                        self.pack_uuid = dis.pack_uuid
+                        self.model = dis.model
+                    elif dis.pack_uuid != self.pack_uuid or dis.pack_id != self.pack_id:
+                        raise BeyondRaidError(
+                            f"Disk {p.name} belongs to a different disk pack "
+                            f"(Pack UUID {dis.pack_uuid.hex()}, Unit ID 0x{dis.pack_id:08x}, "
+                            f"LD #{dis.ld}, name {dis.model!r}); expected Pack UUID {self.pack_uuid.hex()}. "
+                            f"Tip: run 'python -m beyondraid.recovery scan <disks...>' to group disks by pack."
+                        )
 
-                if dis.ld in self.disks:
-                    raise BeyondRaidError(f"Duplicate Logical Disk LD #{dis.ld} ({p})")
+                    if dis.ld in seen_lds:
+                        raise BeyondRaidError(f"Duplicate Logical Disk LD #{dis.ld} ({p})")
+                    seen_lds.add(dis.ld)
 
-                bad_map = self._bad_sector_maps.get(dis.ld)
+                    bad_map = self._bad_sector_maps.get(dis.ld)
+                    if self.j2_overlay is not None:
+                        ident_blk: J2IdentBlock | None = None
+                        ident_off = J2_IDENT_BLOCK_LBA * SECTOR_BYTES
+                        if ident_off + J2_IDENT_BLOCK_SIZE <= size_bytes and (
+                            bad_map is None or not bad_map.intersects(ident_off, ident_off + J2_IDENT_BLOCK_SIZE)
+                        ):
+                            try:
+                                fh.seek(ident_off)
+                                raw_ident = fh.read(J2_IDENT_BLOCK_SIZE)
+                                if len(raw_ident) == J2_IDENT_BLOCK_SIZE:
+                                    ident_blk = J2IdentBlock.parse(raw_ident)
+                            except (OSError, ValueError):
+                                ident_blk = None
+                        ident_by_ld[dis.ld] = ident_blk
+
+                    staged.append((p, fh, size_bytes, dis, is_raw_dev, bad_map))
+                    kept = True
+                finally:
+                    if not kept:
+                        fh.close()
+
+            if self.j2_overlay is not None:
+                warn_before = len(self.j2_overlay.warnings)
+                self.j2_disk_bindings = self.j2_overlay.bind_all_disks(ident_by_ld)
+                self.warnings.extend(self.j2_overlay.warnings[warn_before:])
+
+            # Pass 2: read RMMD (with J2 overlay applied) and register DiskHandles
+            for p, fh, size_bytes, dis, is_raw_dev, bad_map in staged:
+                j2_disk_num = self.j2_disk_bindings.get(dis.ld)
                 rmmd, src, rmmd_warns, rmmd_err_lbas = self._read_rmmd(
                     fh,
                     size_bytes,
@@ -402,6 +563,8 @@ class BeyondRaidPack:
                     is_raw_device=is_raw_dev,
                     rmmd_source=self.rmmd_source_pref,
                     bad_sectors=bad_map,
+                    j2_overlay=self.j2_overlay,
+                    j2_disk_num=j2_disk_num,
                 )
                 for err_lba in rmmd_err_lbas:
                     self.disk_read_errors += 1
@@ -419,9 +582,10 @@ class BeyondRaidPack:
                     rmmd_source=src,
                     is_raw_device=is_raw_dev,
                     bad_sectors=bad_map,
+                    j2_overlay=self.j2_overlay,
+                    j2_disk_num=j2_disk_num,
                 )
                 self.disks[dis.ld] = handle
-                registered = True
                 if dis.is_cache_ssd:
                     self.cache_disks[dis.ld] = handle
 
@@ -433,9 +597,14 @@ class BeyondRaidPack:
                         f"LD #{dis.ld} sectors_per_region={rmmd.sectors_per_region} "
                         f"differs from pack {self.sectors_per_region}"
                     )
-            finally:
-                if not registered:
-                    fh.close()
+        except Exception:
+            for _p, fh, _sz, dis, _raw, _bm in staged:
+                if dis.ld not in self.disks:
+                    try:
+                        fh.close()
+                    except Exception:
+                        pass
+            raise
 
         if not self.disks:
             raise BeyondRaidError("No usable disks remain after applying drop_lds filter")
@@ -456,6 +625,8 @@ class BeyondRaidPack:
         is_raw_device: bool = False,
         rmmd_source: str = "auto",
         bad_sectors: BadSectorMap | None = None,
+        j2_overlay: J2ReplayOverlay | None = None,
+        j2_disk_num: int | None = None,
     ) -> tuple[RmmdHeader, str, list[str], list[int]]:
         """Read Primary and/or Backup RMMD with CRC + generation-number fallback.
 
@@ -485,6 +656,16 @@ class BeyondRaidPack:
             if off + SECTOR_BYTES > size_bytes:
                 errors[label] = f"LBA {lba} out of bounds"
                 continue
+            if j2_overlay is not None and j2_disk_num is not None:
+                full_sec = j2_overlay.read_full_disk_range(j2_disk_num, off, SECTOR_BYTES)
+                if full_sec is not None:
+                    try:
+                        parsed[label] = RmmdHeader.parse(full_sec)
+                        if label == rmmd_source:
+                            break
+                    except ValueError as exc:
+                        errors[label] = str(exc)
+                    continue
             if bad_sectors is not None and bad_sectors.intersects(off, off + SECTOR_BYTES):
                 errors[label] = f"LBA {lba} marked bad in bad-sector map"
                 read_err_lbas.append(lba)
@@ -508,6 +689,8 @@ class BeyondRaidPack:
                     errors[label] = f"short read ({len(sec)}/{SECTOR_BYTES} B)"
                     read_err_lbas.append(lba)
                     continue
+                if j2_overlay is not None and j2_disk_num is not None:
+                    sec = j2_overlay.apply_to_disk_read(j2_disk_num, off, sec)
                 parsed[label] = RmmdHeader.parse(sec)
                 if label == rmmd_source:
                     break
@@ -1782,6 +1965,11 @@ class BeyondRaidPack:
         """Read an already-alignment-adjusted byte range directly via CAT."""
         if lun_index not in self.luns:
             raise BeyondRaidError(f"LUN {lun_index} does not exist")
+        j1 = getattr(self, "j1_overlay", None)
+        if j1 is not None:
+            full = j1.read_full_adjusted_range(lun_index, byte_offset, length)
+            if full is not None:
+                return full
         out = bytearray()
         cur = byte_offset
         rem = length
@@ -1843,7 +2031,10 @@ class BeyondRaidPack:
             cur += run_bytes
             rem -= run_bytes
 
-        return bytes(out)
+        result = bytes(out)
+        if j1 is not None:
+            result = j1.apply_to_adjusted_read(lun_index, byte_offset, result)
+        return result
 
     def read_lun(self, byte_offset: int, length: int, lun_index: int = 0) -> bytes:
         """Read an arbitrary host byte range from a virtual BeyondRAID LUN.
