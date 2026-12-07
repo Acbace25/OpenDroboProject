@@ -41,6 +41,7 @@ DEFAULT_STOCK_TXT = (
 
 # Verified machine-code patch sites in PMU_Full_v307a.txt (App_v122 + Failsafe_v3)
 ADDR_APP_VERSION = 0x1000         # uint16 LE in Info Segment D (stock = 0x007A = 122)
+ADDR_UART_V_VERSION = 0xC7C2      # Immediate operand of `BIS #0x007A, R13` in UART 'V' command!
 ADDR_WRITE_INFO_C = 0xDD78        # App_v122 writeInfoC() — ONLY flash-write caller in App!
 ADDR_INFO_C_DEF_BYTE0 = 0xDC98    # Immediate operand of `MOV.B #0x0080, 0x0000(R12)` in initInfoCDefaults
 ADDR_APP_CRC = 0xE7FE             # uint16 LE CRC-16/XMODEM(InfoD + 0xC000..0xE7FD)
@@ -49,6 +50,7 @@ ADDR_FS_SYSCALL10_WRITE = 0xF800  # Failsafe_v3 Flash Word Write
 ADDR_FS_CRC = 0xFFDE              # uint16 LE CRC-16/XMODEM(InfoB + 0xE800..0xFFDD + 0xFFE0..0xFFFF)
 
 # Expected stock bytes before patching (strict sanity guards!)
+EXPECTED_UART_V_OP = bytes.fromhex("3DD07A00")                   # BIS #0x007A, R13 at 0xC7C0..0xC7C3
 EXPECTED_WRITE_INFO_C = bytes.fromhex("0A120A4C0C930220")        # PUSH R10; MOV R12,R10; CMP #0,R12; JNZ +2
 EXPECTED_INFO_C_DEF_OP = bytes.fromhex("FC4080000000")           # MOV.B #0x0080, 0x0000(R12) at 0xDC96..0xDC9B
 EXPECTED_FS_ERASE = bytes.fromhex("32C2034392530C02")            # DINT; NOP; INC &0x020C
@@ -118,6 +120,8 @@ def build_immortal_memory(
     mem = dict(stock_mem)
 
     # Strict pre-patch sanity checks on stock PMU_Full_v307a.txt
+    if _get_bytes(mem, 0xC7C0, 4) != EXPECTED_UART_V_OP:
+        raise ValueError("Stock sanity check failed at UART 'V' command (0xC7C0)")
     if _get_bytes(mem, ADDR_WRITE_INFO_C, 8) != EXPECTED_WRITE_INFO_C:
         raise ValueError("Stock sanity check failed at writeInfoC (0xDD78)")
     if _get_bytes(mem, 0xDC96, 6) != EXPECTED_INFO_C_DEF_OP:
@@ -147,7 +151,9 @@ def build_immortal_memory(
     _put_bytes(mem, ADDR_INFO_C_DEF_BYTE0, struct.pack("<H", def_byte0))
 
     # Optional App version bump (122 = 0x007A for SBW, 123 = 0x007B for no-solder .tdf auto-upgrade)
+    # CRITICAL: Update BOTH Info D (0x1000) AND the hardcoded UART 'V' command immediate at 0xC7C2!
     _put_bytes(mem, ADDR_APP_VERSION, struct.pack("<H", version))
+    _put_bytes(mem, ADDR_UART_V_VERSION, struct.pack("<H", version))
 
     # Recalculate App CRC-16 at 0xE7FE
     new_app_crc = crc16_pmu(_get_bytes(mem, 0x1000, 0x40) + _get_bytes(mem, 0xC000, 0x27FE))

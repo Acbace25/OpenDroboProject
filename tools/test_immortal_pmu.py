@@ -56,8 +56,9 @@ class TestImmortalPmuBuilder(unittest.TestCase):
         self.assertEqual(bytes(mem[0xF800 + i] for i in range(6)), self.mod.PATCH_FS_VOID_NOP)
         # Layer 3 auto-boot sets 0xDC98 = 0x0000
         self.assertEqual(struct.unpack("<H", bytes(mem[0xDC98 + i] for i in range(2)))[0], 0x0000)
-        # Version bumped to 123 (0x007B)
+        # Version bumped to 123 (0x007B) in BOTH Info D (0x1000) AND UART 'V' cmd (0xC7C2)!
         self.assertEqual(struct.unpack("<H", bytes(mem[0x1000 + i] for i in range(2)))[0], 123)
+        self.assertEqual(struct.unpack("<H", bytes(mem[0xC7C2 + i] for i in range(2)))[0], 123)
         # Both CRCs strictly valid
         recalc_app = self.mod.crc16_pmu(
             bytes(mem[0x1000 + i] for i in range(0x40)) + bytes(mem.get(0xC000 + i, 0xFF) for i in range(0x27FE))
@@ -142,6 +143,8 @@ class TestImmortalPmuBuilder(unittest.TestCase):
                 self.assertEqual(res["out_size"], base.stat().st_size)
                 self.assertEqual(len(res["patched_movs"]), 3)
                 self.assertTrue(all(old_v == expected_old_ver for _, old_v in res["patched_movs"]))
+                # Verify UART 'V' command S-Record was ALSO patched to 7B00 (v123) so vxWorks never loops!
+                self.assertIn(b"S113C7C03DD07B007C400E002F4800123050B2F95F\x00", out.read_bytes())
 
 
 if __name__ == "__main__":

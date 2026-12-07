@@ -32,9 +32,10 @@ Every layer below is **selectable by the user** via [`tools/msp430-pmu/build_imm
 | Address | Function / Field | Stock Bytes | Patched Bytes | Purpose |
 |---|---|---|---|---|
 | `0x1000`–`0x1001` | Info D `App` Download Version | `7A 00` (`122`) | `7A 00` (`122`) or `7B 00` (`123`) | `122` = silent to stock `vxWorks` (SBW); `123` = triggers 1-time auto-upgrade in patched `.tdf` and blocks stock `4.2.x` from ever downgrading it! |
+| `0xC7C2`–`0xC7C3` | UART `'V'` Command Hardcoded Version (`BIS #imm, R13`) | `7A 00` (`122`) | `7A 00` (`122`) or `7B 00` (`123`) | **CRITICAL (live-caught on 5D!):** `App_v122` hardcodes `0x007A` in `V` replies instead of reading `0x1000` — MUST match `0x1000` so `vxWorks` sees `1.0.0x307B` and stops upgrading! |
 | `0xDC98`–`0xDC99` | `initInfoCDefaults` byte 0 (`&0x02D2`) | `80 00` (`stay-off`) | `80 00` (`stay-off`) or `00 00` (`auto`) | Controls `&0x0206` bit `0` auto-boot flag at `0xD9D8` (`CMP.B #0, R14 ; JL skip`). |
 | `0xDD78`–`0xDD7F` | `App_v122` `writeInfoC()` | `0A 12 0A 4C 0C 93 02 20` | **`0C 43 A1 52 00 00 30 41`** | `MOV #0, R12 ; ADD #4, 0(SP) ; RET` — **zero runtime flash writes!** |
-| `0xE7FE`–`0xE7FF` | App CRC-16/XMODEM (`poly=0x1021, init=0`) | `E9 76` (`0x76E9`) | Auto-recalculated (`0x0F1D` `v122` / `0x63C2` `v123`) | Validated by `Failsafe_v3` `validateAppCRC` (`0xF2E2`) on every boot. |
+| `0xE7FE`–`0xE7FF` | App CRC-16/XMODEM (`poly=0x1021, init=0`) | `E9 76` (`0x76E9`) | Auto-recalculated (`0x0F1D` `v122` / `0xAEBC` `v123`) | Validated by `Failsafe_v3` `validateAppCRC` (`0xF2E2`) on every boot. |
 | `0xF77C`–`0xF781` | `Failsafe_v3` `Syscall 9` (Flash Erase) | `32 C2 03 43 92 53` | **`A1 52 00 00 30 41`** *(Layer 2 only)* | `ADD #4, 0(SP) ; RET` — never unlocks `FCTL3`. |
 | `0xF800`–`0xF805` | `Failsafe_v3` `Syscall 10` (Flash Write) | `32 C2 03 43 92 53` | **`A1 52 00 00 30 41`** *(Layer 2 only)* | `ADD #4, 0(SP) ; RET` — never unlocks `FCTL3`. |
 | `0xFFDE`–`0xFFDF` | Failsafe CRC-16/XMODEM | `CB D5` (`0xD5CB`) | Auto-recalculated (`0x6D3D` for `full-lockdown`) | Preserves exact Failsafe integrity checksum. |

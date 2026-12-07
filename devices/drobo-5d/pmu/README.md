@@ -11,9 +11,9 @@
 | Field | Value |
 |---|---|
 | **Patched Firmware File** | [`stock_5D_423_immortal_pmu_v123.tdf`](stock_5D_423_immortal_pmu_v123.tdf) (`20,188,476 B`) |
-| **SHA-256** | `0561a06752ca89ea841f618f462a53345d4a2c5e0b03fc09da26bde698218028` |
+| **SHA-256** | `74b5a607c38c125ec223ac5221679151c0bae6ffe16729e17fb33cd28ae960b0` |
 | **Base Official Release** | Known-good stock **Drobo 5D `4.2.3`** (`release.Drobo5D.4-2-3.tdf`) — ROMFS `runesa.vxe`, BeyondRAID, USB 3.0 & Thunderbolt code are **100% stock untouched!** *(Zero RTP relocation changes — only 4 fixed-length ASCII S-Records + 3 `mov r3` immediates in kernel `vxWorks`!)* |
-| **What Was Patched (`VXIM` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0x63C2`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x7A` (`0xAFB84`, `0xAFBD0`, `0xAFC1C`) → **`#0x7B` (`123`)**. |
+| **What Was Patched (`VXIM` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`) in **BOTH** Info D (`0x1000`) AND UART `'V'` (`0xC7C2`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0xAEBC`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x7A` (`0xAFB84`, `0xAFBD0`, `0xAFC1C`) → **`#0x7B` (`123`)**. |
 | **PMU Family** | [**Armada XP `TI MSP430F2252`**](../../pmu/armada-xp-msp430f2252/README.md) (`5N` · `5N2` · `5D` · `5D3`) |
 
 ---
@@ -41,7 +41,7 @@
 2. Connect the Drobo 5D to your PC over **USB 3.0** (or Thunderbolt) with **reliable 12 V power** (diskless is ideal for first verification!).
 3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5D_423_immortal_pmu_v123.tdf`](stock_5D_423_immortal_pmu_v123.tdf).
 4. Let the 5D install and reboot completely — **do NOT unplug power during reboot!** On boot, `vxWorks` upgrades the MSP430 (`v122` → **`v123`**) and reboots once more cleanly into normal operation (green power LED + bay 1 red "Add a drive"!).
-5. **Verify:** Check a crashlog / UART0 (`PMU Version: 1.0.0x007b, Download Version 123`) or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0x63C2`, `Info C=BLANK`)!
+5. **Verify:** Check a crashlog / UART0 (`PMU Version: 1.0.0x007b, Download Version 123`) or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0xAEBC`, `Info C=BLANK`)!
 
 ---
 

@@ -11,9 +11,9 @@
 | Field | Value |
 |---|---|
 | **Patched Firmware File** | [`stock_5N2_422_immortal_pmu_v123.tdf`](stock_5N2_422_immortal_pmu_v123.tdf) (`85,046,701 B`) |
-| **SHA-256** | `ad46c40a5c2b791e779208ab9e9ce576898dedbfc8ad1a9f8f9e25c008092fa8` |
+| **SHA-256** | `edef9fbd374ba9351f7cc3b2d85d41c4407bd127250487644294dddd4060aa30` |
 | **Base Official Release** | Known-good stock **Drobo 5N2 `4.2.2`** (`release.Drobo5N2.4-2-2.tdf`) — `runesa.vxe`, `LxImage`, and `60 MiB` `rootfs.jffs2` are **100% stock untouched!** *(Also safely downgrades a bare `4.3.1` test DOM back to known-good `4.2.2`!)* |
-| **What Was Patched (`VXI2` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0x63C2`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x78` (`0xAFFC0`, `0xB000C`, `0xB0058`) → **`#0x7B` (`123`)**. |
+| **What Was Patched (`VXI2` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`) in **BOTH** Info D (`0x1000`) AND UART `'V'` (`0xC7C2`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0xAEBC`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x78` (`0xAFFC0`, `0xB000C`, `0xB0058`) → **`#0x7B` (`123`)**. |
 | **PMU Family** | [**Armada XP `TI MSP430F2252`**](../../pmu/armada-xp-msp430f2252/README.md) (`5N` · `5N2` · `5D` · `5D3`) |
 
 ---
@@ -36,7 +36,7 @@
 2. *(Note: If you ALREADY flashed **Layer 2 `full-lockdown`** onto this board via Spy-Bi-Wire, you do NOT need this `.tdf` — Layer 2 intentionally disables UART2 flashing and is already stronger than Layer 1!)*
 3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5N2_422_immortal_pmu_v123.tdf`](stock_5N2_422_immortal_pmu_v123.tdf).
 4. Let the 5N2 install and reboot completely — **do NOT unplug power during reboot!** On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
-5. **Verify:** Check UART0 (`JP3`), `showPMUState` (`1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0x63C2`, `Info C=BLANK`)!
+5. **Verify:** Check UART0 (`JP3`), `showPMUState` (`1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0xAEBC`, `Info C=BLANK`)!
 
 ---
 

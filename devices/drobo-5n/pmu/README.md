@@ -11,9 +11,9 @@
 | Field | Value |
 |---|---|
 | **Patched Firmware File** | [`stock_5N_421_immortal_pmu_v123.tdf`](stock_5N_421_immortal_pmu_v123.tdf) (`53,589,509 B`) |
-| **SHA-256** | `25852f330ed3e8d603c71f579ff7a88547a633a00967a1cf071dcabf3a4950fd` |
+| **SHA-256** | `b9298798e9028988f91a0b50eb88b6f3ca42e57e7ce7ce43bae146b17666a86b` |
 | **Base Official Release** | Known-good stock **Drobo 5N `4.2.1`** (`release.Drobo5N.4-2-1.tdf`) — `runesa.vxe`, `LxImage`, and `rootfs.jffs2` are **100% stock untouched!** |
-| **What Was Patched (`VXI2` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0x63C2`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x78` (`0xAFFE8`, `0xB0034`, `0xB0080`) → **`#0x7B` (`123`)**. |
+| **What Was Patched (`VXI2` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`) in **BOTH** Info D (`0x1000`) AND UART `'V'` (`0xC7C2`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0xAEBC`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x78` (`0xAFFE8`, `0xB0034`, `0xB0080`) → **`#0x7B` (`123`)**. |
 | **PMU Family** | [**Armada XP `TI MSP430F2252`**](../../pmu/armada-xp-msp430f2252/README.md) (`5N` · `5N2` · `5D` · `5D3`) |
 
 ---
@@ -39,7 +39,7 @@
 2. *(Note: If you ALREADY flashed **Layer 2 `full-lockdown`** onto this board via Spy-Bi-Wire, you do NOT need this `.tdf` — Layer 2 intentionally disables UART2 flashing and is already stronger than Layer 1!)*
 3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5N_421_immortal_pmu_v123.tdf`](stock_5N_421_immortal_pmu_v123.tdf).
 4. Let the 5N install and reboot completely — **do NOT unplug power during reboot!** On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
-5. **Verify:** Check UART0 (`JP3`), `runesa.vxe` console (`showPMUState` → `1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0x63C2`, `Info C=BLANK`)!
+5. **Verify:** Check UART0 (`JP3`), `runesa.vxe` console (`showPMUState` → `1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0xAEBC`, `Info C=BLANK`)!
 
 ---
 
