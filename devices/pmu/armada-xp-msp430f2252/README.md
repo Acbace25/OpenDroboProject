@@ -34,7 +34,7 @@ Dumping **three completely independent bricked motherboards** strictly read-only
 |---|---|---|---|---|---|
 | **Drobo 5N2 #1** (`DRA171802300677`) | `App_v120` (intact) | **2 / 64 B** (`00 E0 FF...`) | **`00 00`** (was `B2 90`) | `0xFFFC` (`B8→28`) | ✅ **100% Online in Drobo Dashboard!** ([photos](../../drobo-5n2/hardware-recovery/README.md)) |
 | **Drobo 5N #1** (`DRA165101A00178`) | `App_v120` (intact) | **14 / 64 B** (`02 51 ... 00 00 FF...`) | **`00 00`** (was `B2 90`) | None (restores exact `0xEB52`!) | ✅ **100% Online in Drobo Dashboard!** ([photos](../../drobo-5n/hardware-recovery/README.md)) |
-| **Drobo 5D #1** (`Bumblebee`) | `App_v122` (`0` diffs!) | **4 / 64 B** (`02 01 14 C4 FF...`) | **`00 00`** (was `B2 90`) | `0xF39E` (`82 4F→00 00`), `0xED10` (`1D→0D`) | 🔥 **Dumped directly off `U30` — Ready to Reflash!** ([details](../../drobo-5d/hardware-recovery/README.md)) |
+| **Drobo 5D #1** (`Bumblebee`) | `App_v122` (`0` diffs!) | **4 / 64 B** (`02 01 14 C4 FF...`) | **`00 00`** (was `B2 90`) | `0xF39E` (`82 4F→00 00`), `0xED10` (`1D→0D`) | ✅ **100% REVIVED (Hands-Free Countdown Flash → Green Power + Bay 1 Red!)** ([photo](../../drobo-5d/hardware-recovery/README.md)) |
 
 Plus **live observed self-re-corruption** on `5N2 #1`: power-cycling without a charged 18650 battery caused stock `App_v122` to abort `writeInfoC` at byte `52/64` and spray `7` fresh `1→0` corruptions into `Failsafe_v3` (`0xF12C`, `0xF58A`, `0xF788`, `0xFB02` CRC table)!
 

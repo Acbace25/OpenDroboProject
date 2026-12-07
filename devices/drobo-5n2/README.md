@@ -23,6 +23,7 @@
 
 ## Documentation Map
 
+- [**Stock `4.2.2` + Immortal PMU `.tdf` Update (`pmu/`)**](pmu/README.md) 🛡️ — Pre-built `stock_5N2_422_immortal_pmu_v123.tdf` (known-good `4.2.2` base + Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
 - [**Hardware Recovery, Spy-Bi-Wire Pinout, Blue Jumper & Dead-5N2 Forensic Revival (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — Complete photo-illustrated guide, `MSP-FET430UIF` wiring, `0xF32C`/`0x1040` forensic proof, and live revival walkthrough.
 - [**MSP430F2252 PMU Battery & Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) — Disassembly of `App_v122` + `Failsafe_v3` (`100.000%` shared across 5N, 5N2 & 5D!).
 - [**Unified PMU Reflash Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) — Cross-model `5N` / `5N2` / `5D` MSP430F2252 recovery reference.

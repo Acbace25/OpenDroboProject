@@ -34,7 +34,8 @@
 
 ## Documentation Map
 
-- [**Drobo 5D Hardware Recovery Hub (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — Continuity-verified **1×4 `MSP430F2252` Spy-Bi-Wire header + Blue Isolation Jumper**, Pad 2 test-via note, and dead-board revival links!
+- [**Stock `4.2.3` + Immortal PMU `.tdf` Update (`pmu/README.md`)**](pmu/README.md) 🛡️ — Pre-built `stock_5D_423_immortal_pmu_v123.tdf` (Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
+- [**Drobo 5D Hardware Recovery Hub (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — **REVIVED LIVE (`2026-12-07`)!** 3-for-3 `0xF32C = 00 00` forensic proof, hands-free countdown probe flash, and victory photo!
 - [**Drobo 5D Custom Firmware `v3` — ⏸️ PAUSED Post-Mortem (`custom-firmware/v3/README.md`)**](custom-firmware/v3/README.md) — Transparent forensic crashlog report (`0xCF4BFFDC` RTP relocation bug), battery-removed MSP430 Failsafe proof, safety gate, and recovery plan.
 - [**MSP430F2252 PMU Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) & [**TI `MSP-FET430UIF` PMU Rescue Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) 🔥 — `0/10,304` byte-identical 5D/5N PMU proof, why removing the 18650 still bricks the PMU, and our active 4-board rescue bench!
 - [**Photo-Illustrated Teardown, Battery Removal & Silicon Guide (`teardown-guide.md`)**](teardown-guide.md) — Step-by-step 15-stage disassembly, safe 18650 battery removal, eUSB DOM extraction, full verified IC table (`MSP430F2252`, `PLX USB3380`, `Intel DSL3510L`, `1 GB` SK Hynix DDR3, `BP V4.0`), and 34 curated photos (`photos/`).

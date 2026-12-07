@@ -1,8 +1,13 @@
 # No-Solder Stock `.tdf` Immortal PMU Software Updater (`Drobo 5N` · `Drobo 5N2` · `Drobo 5D`)
 
 > [!WARNING]
-> **STATUS: MACHINE-CODE PROVEN & UNIT-TESTED ACROSS ALL 3 MODELS (`5N 4.2.1`, `5N2 4.2.2`, `5D 4.2.3`) — LIVE HARDWARE BENCH TEST PENDING!**
-> We intentionally ship the **reproducible builder** ([`tools/msp430-pmu/patch_tdf_immortal_pmu.py`](../../../tools/msp430-pmu/patch_tdf_immortal_pmu.py)) rather than pre-built `.tdf` binaries until we finish live bench testing on our own hardware! Always back up your internal eUSB DOM and data first, and **NEVER** patch pulled/unsafe `4.3.0` / `4.3.1` firmware (permanently blocked by the script!).
+> **STATUS: BENCH-TEST READY ACROSS ALL 3 MODELS (`5N 4.2.1`, `5N2 4.2.2`, `5D 4.2.3`) — LIVE `.tdf` FLASH TEST STARTING ON REVIVED 5D #1!**
+> Ready-to-test stock-patched `.tdf` files (with per-device plain-English guides & SHA-256 hashes) are archived inside each model's `pmu/` folder:
+> - **Drobo 5N (`4.2.1`):** [`devices/drobo-5n/pmu/README.md`](../../drobo-5n/pmu/README.md) (`stock_5N_421_immortal_pmu_v123.tdf`)
+> - **Drobo 5N2 (`4.2.2`):** [`devices/drobo-5n2/pmu/README.md`](../../drobo-5n2/pmu/README.md) (`stock_5N2_422_immortal_pmu_v123.tdf`)
+> - **Drobo 5D (`4.2.3`):** [`devices/drobo-5d/pmu/README.md`](../../drobo-5d/pmu/README.md) (`stock_5D_423_immortal_pmu_v123.tdf`)
+>
+> Always back up your internal eUSB DOM and data first, and **NEVER** patch pulled/unsafe `4.3.0` / `4.3.1` firmware (permanently blocked by [`patch_tdf_immortal_pmu.py`](../../../tools/msp430-pmu/patch_tdf_immortal_pmu.py)!).
 
 ---
 

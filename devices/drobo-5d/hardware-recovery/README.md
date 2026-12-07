@@ -1,8 +1,8 @@
 # Drobo 5D ("Bumblebee") — Hardware Recovery Hub
 
 > [!IMPORTANT]
-> **3-FOR-3 FORENSIC SMOKING GUN CONFIRMED ON DEAD DROBO 5D #1 (`2026-12-07`):**
-> Dumped our bricked **Drobo 5D #1** (`MSP430F2252`, `U30`) strictly read-only via **`TI MSP-FET430UIF`** (by manually holding the Spy-Bi-Wire probes directly onto `U30`!) — proving **3-for-3 across ALL THREE Drobo Armada XP models (`5N2`, `5N`, and `5D`)** that the **EXACT SAME 2 bytes at `0xF32C..0xF32D` inside `Failsafe_v3` `validateAppCRC`** were zeroed from `B2 90` → `00 00` during an aborted `Info C` brownout write!
+> **3-FOR-3 FORENSIC PROOF & FULL HANDS-FREE REVIVAL VERIFIED LIVE (`2026-12-07`):**
+> Dumped our bricked **Drobo 5D #1** (`MSP430F2252`, `U30`) strictly read-only AND **revived it back to full boot** using our hands-free countdown flasher ([`tools/msp430-pmu/msp430_sbw_flash.py`](../../../tools/msp430-pmu/README.md)) while holding the Spy-Bi-Wire probes directly onto `U30` with both hands! Proved **3-for-3 across ALL THREE Drobo Armada XP models (`5N2`, `5N`, and `5D`)** that the **EXACT SAME 2 bytes at `0xF32C..0xF32D` inside `Failsafe_v3` `validateAppCRC`** were zeroed from `B2 90` → `00 00` during an aborted `Info C` brownout write!
 
 ---
 
@@ -40,13 +40,20 @@ Restoring ONLY those corrupted `1 → 0` bytes (`0xF32C`, `0xF39E`, `0xED10`) tu
 |---|---|---|---|---|---|
 | **Drobo 5N2 #1** (`DRA171802300677`) | `App_v120` (intact) | **2 / 64 B** (`00 E0 FF...`) | **`00 00`** (was `B2 90`) | `0xFFFC` (`B8→28`) | ✅ **100% REVIVED (Online in Dashboard!)** |
 | **Drobo 5N #1** (`DRA165101A00178`) | `App_v120` (intact) | **14 / 64 B** (`02 51 ... 00 00 FF...`) | **`00 00`** (was `B2 90`) | None (exact `0xEB52`!) | ✅ **100% REVIVED (Online in Dashboard!)** |
-| **Drobo 5D #1** *(this board)* | **`App_v122`** (intact!) | **4 / 64 B** (`02 01 14 C4 FF...`) | **`00 00`** (was `B2 90`) | `0xF39E` (`82 4F→00 00`), `0xED10` (`1D→0D`) | 🔥 **Dumped & Ready to Reflash!** |
+| **Drobo 5D #1** *(this board)* | **`App_v122`** (intact!) | **4 / 64 B** (`02 01 14 C4 FF...`) | **`00 00`** (was `B2 90`) | `0xF39E` (`82 4F→00 00`), `0xED10` (`1D→0D`) | ✅ **100% REVIVED (Hands-Free Probe Flash → Green Power + Bay 1 Red!)** |
+
+### Live Revival Result (`2026-12-07`) — Revived Hands-Free With `msp430_sbw_flash.py`!
+
+Using our 10-second countdown flasher (`msp430_sbw_flash.py`) while manually holding probes onto `U30` (bypassing the lifted Pad 2 through-hole!), the dead **Drobo 5D #1** flashed cleanly with `Info A` (`73 8F 7C 8E 6F 8D B7 86`) 100% preserved and **booted cleanly straight back to Green Power LED + Top Drive Bay Red ("Add a drive")!**
+
+![Revived Drobo 5D motherboard booted cleanly with bright green power LED and bay 1 red](photos/revived_5d_ready_red_bay.jpg)
 
 ---
 
 ## 3. Related Guides & Tools
 
-- [**OpenDrobo "Immortal PMU" Firmware & Builder (`immortal-pmu.md`)**](../../drobo-5n/firmware/pmu/immortal-pmu.md) 🛡️ — 4-layer customizable zero-flash-write firmware + no-solder `.tdf` proof!
+- [**Stock `4.2.3` + Immortal PMU `.tdf` Software Updater (`../pmu/README.md`)**](../pmu/README.md) 🛡️ — Pre-built `stock_5D_423_immortal_pmu_v123.tdf` + plain-English tradeoffs & walkthrough!
+- [**Shared Armada XP `MSP430F2252` PMU Hub (`devices/pmu/armada-xp-msp430f2252/`)**](../../pmu/armada-xp-msp430f2252/README.md) · [**4-Layer Immortal PMU Options**](../../pmu/armada-xp-msp430f2252/immortal-pmu.md)
 - [**Photo-Illustrated `SBW` Pinout, Blue Jumper & `MSP-FET430UIF` Wiring (`devices/drobo-5n2/hardware-recovery/`)**](../../drobo-5n2/hardware-recovery/README.md) 🔥
 - [**Unified PMU Reflash Guide (`../../drobo-5n/pmu-recovery.md`)**](../../drobo-5n/pmu-recovery.md) · [**MSP430 Death Analysis (`../../drobo-5n/pmu-battery-and-death-analysis.md`)**](../../drobo-5n/pmu-battery-and-death-analysis.md)
 - [**Zero-Dependency Read-Only Dumper & Immortal Builder (`tools/msp430-pmu/`)**](../../../tools/msp430-pmu/README.md)
