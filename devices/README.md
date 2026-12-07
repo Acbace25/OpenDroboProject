@@ -5,6 +5,7 @@ Drobo firmware, hardware architecture, internal boot OS, and host interfaces **d
 ---
 
 > **Live Dump & Teardown Tracker:** See [**`testing-tracker.md`**](testing-tracker.md) for every verified disk dump (what it proved & why), pre-teardown checklists, and upcoming device plans!
+> **Shared PMU Hardware & Immortal Firmware Families:** See [**`pmu/`**](pmu/README.md) ([**Armada XP `MSP430F2252` Family (`5N` · `5N2` · `5D` · `5D3`)**](pmu/armada-xp-msp430f2252/README.md))!
 
 ## 1. Active & Owned Test Hardware
 

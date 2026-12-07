@@ -100,6 +100,49 @@ class TestImmortalPmuBuilder(unittest.TestCase):
             self.assertEqual(srec_lines[-1], "S903C00438")
             self.assertEqual(len(srec_lines), 636)
 
+    def test_flasher_dry_run_and_info_a_c_safety_guards(self) -> None:
+        flash_path = REPO_ROOT / "tools" / "msp430-pmu" / "msp430_sbw_flash.py"
+        spec = importlib.util.spec_from_file_location("msp430_sbw_flash", flash_path)
+        assert spec and spec.loader
+        fmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fmod)
+
+        # Dry-run on stock PMU_Full_v307a.txt succeeds cleanly
+        self.assertEqual(fmod.main(["--image", str(STOCK_TXT), "--dry-run"]), 0)
+        # Rejects any image containing Info A (0x10C0..0x10FF) or Info C (0x1040..0x107F)
+        with self.assertRaises(ValueError):
+            fmod.validate_image_safety({0x10FC: 0x5E})
+        with self.assertRaises(ValueError):
+            fmod.validate_image_safety({0x1040: 0x00})
+
+    def test_tdf_patcher_5n_421_and_5d_423_and_blocks_43x(self) -> None:
+        patch_path = REPO_ROOT / "tools" / "msp430-pmu" / "patch_tdf_immortal_pmu.py"
+        spec = importlib.util.spec_from_file_location("patch_tdf_immortal_pmu", patch_path)
+        assert spec and spec.loader
+        pmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pmod)
+
+        # Permanently blocks 4.3.0 / 4.3.1!
+        tdf_431 = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.3.1" / "release.Drobo5N.4-3-1.tdf"
+        with tempfile.TemporaryDirectory() as tmp:
+            if tdf_431.is_file():
+                with self.assertRaises(ValueError):
+                    pmod.patch_tdf_file(tdf_431, Path(tmp) / "blocked.tdf")
+
+            # Verify real round-trip patching on archived stock 5N 4.2.1 AND 5D 4.2.3 .tdf!
+            for rel, expected_model, expected_old_ver in [
+                ("devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf", "5N", 0x78),
+                ("devices/drobo-5d/firmware/4.2.3/release.Drobo5D.4-2-3.tdf", "5D/Mini", 0x7A),
+            ]:
+                base = REPO_ROOT / rel
+                self.assertTrue(base.is_file(), f"Missing archived test TDF: {base}")
+                out = Path(tmp) / f"immortal_{base.name}"
+                res = pmod.patch_tdf_file(base, out, power_on="stay-off", version=123)
+                self.assertEqual(res["model"], expected_model)
+                self.assertEqual(res["out_size"], base.stat().st_size)
+                self.assertEqual(len(res["patched_movs"]), 3)
+                self.assertTrue(all(old_v == expected_old_ver for _, old_v in res["patched_movs"]))
+
 
 if __name__ == "__main__":
     unittest.main()
