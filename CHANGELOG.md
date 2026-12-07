@@ -4,11 +4,15 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
-## `Unreleased` — 2-for-2 Dead Motherboard Resurrections (`Drobo 5N` & `Drobo 5N2` Online in Drobo Dashboard!) & Live Self-Re-Corruption Proof
+## `Unreleased` — 2-for-2 Dead Motherboard Resurrections (`5N` & `5N2`), 3-for-3 `5D` `0xF32C` Forensic Proof & Customizable "Immortal PMU" Builder
 
-- **2-for-2 Dead-to-Dashboard Resurrections (`2026-12-07`):**
+- **2-for-2 Dead-to-Dashboard Resurrections & 3-for-3 Cross-Model `0xF32C = 0x0000` Proof (`2026-12-07`):**
   - **Dead Drobo 5N #1 (`DRA165101A00178`, `FW 4.2.1`):** Dumped strictly read-only via `MSP-FET430UIF` ([`devices/drobo-5n/hardware-recovery/`](devices/drobo-5n/hardware-recovery/README.md)) — proving **2-for-2 identical `0xF32C = 0x0000` corruption** (restoring ONLY those 2 bytes changes Failsafe CRC-16 from `0x6C37` to the exact stored `0xEB52`, 1-in-65,536 proof!) + `Info C` aborted at `14/64` bytes. Reflashed `PMU_Full_v307a.txt` via TI UniFlash `9.7.2` (protecting Info A) → **booted cleanly on the very first try all the way into official Drobo Dashboard over Ethernet!** (3 new EXIF-stripped victory photos added.)
   - **Dead Drobo 5N2 #1 (`DRA171802300677`, `4.3.1` test DOM):** Caught stock `App_v122` **re-corrupting its own flash live** (`Info C` aborted at `52/64` bytes + `7` fresh `1→0` bit flips at `0xF12C` DCO init, `0xF58A`, `0xF788` Flash Erase, and `0xFB02` CRC-16 lookup table) after power-cycling without a charged 18650 battery! Verified clean reflash (`5N2_verify`: `App CRC 0x76E9 OK`, `Failsafe CRC 0xD5CB OK`) → **booted cleanly all the way into official Drobo Dashboard over Ethernet** (even confirming boot with the Blue Jumper left off — 2 new EXIF-stripped victory photos added to [`devices/drobo-5n2/hardware-recovery/`](devices/drobo-5n2/hardware-recovery/README.md)!).
+  - **Dead Drobo 5D #1 — 3-FOR-3 ACROSS ALL THREE MODELS ([`devices/drobo-5d/hardware-recovery/`](devices/drobo-5d/hardware-recovery/README.md)):** Dumped strictly read-only by probing `U30` directly — confirming intact `App_v122` (`0/10,240` diffs, `0x76E9 OK`), intact `Info A` (`73 8F 7C 8E 6F 8D B7 86`), **`Info C` aborted at `4/64` bytes** (`02 01 14 C4`), and the **EXACT SAME `0xF32C = 0x0000` corruption** (+ `0xF39E = 00 00`, `0xED10 = 0D`; restoring those exact bytes recovers factory Failsafe CRC `0xEB52`!).
+- **Customizable 4-Layer "Immortal PMU" Firmware Builder & No-Solder Drobo Dashboard `.tdf` Proof:**
+  - Published [**`devices/drobo-5n/firmware/pmu/immortal-pmu.md`**](devices/drobo-5n/firmware/pmu/immortal-pmu.md), built [**`tools/msp430-pmu/build_immortal_pmu.py`**](tools/msp430-pmu/build_immortal_pmu.py) (`--layer app-only|full-lockdown`, `--power-on stay-off|auto`, `--version 122|123`, TI-TXT + 636-line S-Record, Info A/C protection guards), and added offline unit tests [**`tools/test_immortal_pmu.py`**](tools/test_immortal_pmu.py) (`3/3` PASS → **`86 / 86` total CI tests PASS**!).
+  - Disassembled `sendPmuVerCmd` (`0x020AEAC4`) & `pmuVerNeedsUpgrade` (`0x020AE8F8`) in `vxWorks`, proving **already-working Drobo 5N/5N2/5D units can flash Layer 1 (`App_Immortal_v123`) via a standard Drobo Dashboard `.tdf` software update** without opening the case or soldering (and stock `4.2.x` `cmp 123, 122 -> bge` will never downgrade it!).
 
 ---
 

@@ -1,38 +1,40 @@
-# TI `MSP430F2252` Spy-Bi-Wire Read-Only Dumper & Forensic Checker (`tools/msp430-pmu/`)
+# TI `MSP430F2252` Spy-Bi-Wire Dumper & OpenDrobo "Immortal PMU" Builder (`tools/msp430-pmu/`)
 
-Zero-dependency Python 3 utility for safely dumping and analyzing the **TI `MSP430F2252`** PMU flash on dead **Drobo 5N2, Drobo 5N, and Drobo 5D** motherboards **before** erasing or reflashing with TI UniFlash.
+Zero-dependency Python 3 utilities for safely dumping, forensically analyzing, and building brownout-proof **"Immortal PMU"** firmware for the **TI `MSP430F2252`** PMU on **Drobo 5N, Drobo 5N2, and Drobo 5D** motherboards.
 
-> **Full Hardware Wiring, Blue Isolation Jumper Discovery & Dead-5N2 Forensic Proof:**
-> See [**`devices/drobo-5n2/hardware-recovery/README.md`**](../../devices/drobo-5n2/hardware-recovery/README.md) and [**`devices/drobo-5n/pmu-recovery.md`**](../../devices/drobo-5n/pmu-recovery.md).
-
----
-
-## Why This Tool Exists
-
-1. **Strictly Read-Only Backup Before Flashing:** Never erase a dead Drobo's `MSP430F2252` without first dumping Info Flash (`0x1000`–`0x10FF`, including factory DCO calibration at `0x10F8`–`0x10FF`) and Main Flash (`0xC000`–`0xFFFF`).
-2. **Bypasses `MSP430Flasher.exe` Silent-Exit Quirks:** Calls TI's official `MSP430.dll` v3 (bundled with TI UniFlash) directly via `ctypes` using verified `SPYBIWIRE_IF` (`1`) + `SLOW` (`2`) speed and auto-sensed external target voltage (`VCC_TARGET` ~`2.97 V`).
-3. **Instant Forensic Health Check:** Immediately decodes Info Segment D (App version), Info Segment B (Failsafe header), Info Segment C (`0x1040`–`0x107F` brownout abort check), Info Segment A (`0x10F8`–`0x10FF` factory DCO calibration), App CRC-16 (`0xE7FE`), Failsafe CRC-16 (`0xFFDE`), and `validateAppCRC` (`0xF32C`).
+> **Related Hardware & Firmware Docs:**
+> - [**OpenDrobo "Immortal PMU" 4-Layer Options & No-Solder `.tdf` Proof**](../../devices/drobo-5n/firmware/pmu/immortal-pmu.md) 🛡️
+> - [**5N2 Hardware Recovery (`SBW` Pinout, Blue Jumper & Photos)**](../../devices/drobo-5n2/hardware-recovery/README.md) · [**5N Hardware Recovery**](../../devices/drobo-5n/hardware-recovery/README.md) · [**5D Hardware Recovery**](../../devices/drobo-5d/hardware-recovery/README.md)
 
 ---
 
-## Usage
+## 1. `msp430_sbw_dump.py` — Strictly Read-Only Flash Dumper & Forensic Analyzer
 
-### 1. Live Strictly Read-Only Dump (Windows + TI UniFlash + `MSP-FET430UIF`)
-
-1. Install **TI UniFlash** (tested with `9.7.2`).
-2. **Windows 11 `MSP-FET430UIF` Driver Tip:** If Device Manager shows a generic USB serial device or UniFlash reports `No USB FET was found`, manually update the COM port driver from:
-   ```text
-   C:\ti\uniflash_9.7.2\deskdb\content\TICloudAgent\win\ccs_base\emulation\drivers\msp430\USB_CDC\msp430tools.inf
-   ```
-   so it switches to **`MSP-FET430UIF - CDC`**.
-3. **REMOVE the adjacent 2-pin BLUE ISOLATION JUMPER** on the Drobo board, plug in the 12 V brick, wire the 4 Spy-Bi-Wire pins (see [`devices/drobo-5n2/hardware-recovery/README.md`](../../devices/drobo-5n2/hardware-recovery/README.md)), and run:
+1. **Strictly Read-Only Backup Before Flashing:** Dumps Info Flash (`0x1000`–`0x10FF`, including factory DCO calibration at `0x10F8`–`0x10FF`) and Main Flash (`0xC000`–`0xFFFF`) via TI UniFlash's `MSP430.dll` (`ctypes`).
+2. **Instant Forensic Health Check:** Verifies Info D (App version), Info B (Failsafe header), Info C (`0x1040`–`0x107F` brownout abort check), Info A (`0x10F8`–`0x10FF` factory DCO calibration), App CRC-16 (`0xE7FE`), Failsafe CRC-16 (`0xFFDE`), and `validateAppCRC` (`0xF32C`).
+3. **Windows 11 `MSP-FET430UIF` Driver Tip:** If UniFlash reports `No USB FET was found`, manually update the COM port driver from:
+   `C:\ti\uniflash_9.7.2\deskdb\content\TICloudAgent\win\ccs_base\emulation\drivers\msp430\USB_CDC\msp430tools.inf` (`MSP-FET430UIF - CDC`).
 
 ```powershell
-python tools\msp430-pmu\msp430_sbw_dump.py --prefix 5N2_board1 --out-dir dumps
+# Live strictly read-only dump (Blue Isolation Jumper REMOVED, 12 V brick plugged in):
+python tools/msp430-pmu/msp430_sbw_dump.py --prefix 5D_board1 --out-dir dumps
+
+# Offline forensic analysis of saved .bin files:
+python tools/msp430-pmu/msp430_sbw_dump.py --analyze-only dumps/5D_board1_info.bin dumps/5D_board1_main.bin
 ```
 
-### 2. Offline Forensic Analysis of Existing `.bin` Dumps
+---
+
+## 2. `build_immortal_pmu.py` — Customizable Brownout-Proof "Immortal PMU" Builder
+
+Generates user-configurable TI-TXT (for TI UniFlash) and 636-line Motorola S-Record (for `Pmu_DVT_Firmware`) images from stock `PMU_Full_v307a.txt` with recalculated App & Failsafe CRC-16s (and **never** emits Info A or Info C!):
 
 ```powershell
-python tools\msp430-pmu\msp430_sbw_dump.py --analyze-only dumps\5N2_board1_info.bin dumps\5N2_board1_main.bin
+# Full Lockdown (Layer 1 + Layer 2: ZERO FCTL3 unlock anywhere in 16 KiB!) + Layer 3 Stay Off:
+python tools/msp430-pmu/build_immortal_pmu.py --layer full-lockdown --power-on stay-off --version 122 --out-txt PMU_Immortal_Full_v122_StayOff.txt
+
+# App-Only v123 (Layer 1 + Stay Off + S-Record compatible with stock Failsafe / future .tdf updater):
+python tools/msp430-pmu/build_immortal_pmu.py --layer app-only --power-on stay-off --version 123 --out-txt PMU_Immortal_App_v123.txt --out-srec App_Immortal_v123.srec
 ```
+
+Automated offline unit tests: `python -m unittest tools/test_immortal_pmu.py` (`3/3` PASS).
