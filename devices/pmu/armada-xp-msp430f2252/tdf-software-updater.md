@@ -1,13 +1,15 @@
 # No-Solder Stock `.tdf` Immortal PMU Software Updater (`Drobo 5N` · `Drobo 5N2` · `Drobo 5D`)
 
-> [!WARNING]
-> **STATUS: BENCH-TEST READY ACROSS ALL 3 MODELS (`5N 4.2.1`, `5N2 4.2.2`, `5D 4.2.3`) — LIVE `.tdf` FLASH TEST STARTING ON REVIVED 5D #1!**
-> Ready-to-test stock-patched `.tdf` files (with per-device plain-English guides & SHA-256 hashes) are archived inside each model's `pmu/` folder:
-> - **Drobo 5N (`4.2.1`):** [`devices/drobo-5n/pmu/README.md`](../../drobo-5n/pmu/README.md) (`stock_5N_421_immortal_pmu_v123.tdf`)
-> - **Drobo 5N2 (`4.2.2`):** [`devices/drobo-5n2/pmu/README.md`](../../drobo-5n2/pmu/README.md) (`stock_5N2_422_immortal_pmu_v123.tdf`)
-> - **Drobo 5D (`4.2.3`):** [`devices/drobo-5d/pmu/README.md`](../../drobo-5d/pmu/README.md) (`stock_5D_423_immortal_pmu_v123.tdf`)
+> [!IMPORTANT]
+> **✅ WORLD-FIRST LIVE-VERIFIED 3-FOR-3 ACROSS PHYSICAL DROBO `5N`, `5N2`, AND `5D` (`2026-12-07`)!**
+> All three stock-patched Immortal PMU `.tdf` software updaters have now been **flashed and live-verified on physical hardware into official Drobo Dashboard** (~5 minutes total from update reboot to ready, zero soldering required for already-working Drobos!):
+> - **Drobo 5N (`4.2.1`, `DRA165101A00178`):** ✅ **LIVE-VERIFIED!** [`devices/drobo-5n/pmu/README.md`](../../drobo-5n/pmu/README.md) (`stock_5N_421_immortal_pmu_v123.tdf`)
+> - **Drobo 5N2 (`4.2.2`, `DRA171802300677`):** ✅ **LIVE-VERIFIED!** [`devices/drobo-5n2/pmu/README.md`](../../drobo-5n2/pmu/README.md) (`stock_5N2_422_immortal_pmu_v123.tdf` — also cleanly downgraded `4.3.1 → 4.2.2`!)
+> - **Drobo 5D (`4.2.3`, `DRB163401701003`):** ✅ **LIVE-VERIFIED!** [`devices/drobo-5d/pmu/README.md`](../../drobo-5d/pmu/README.md) (`stock_5D_423_immortal_pmu_v123.tdf`)
 >
-> Always back up your internal eUSB DOM and data first, and **NEVER** patch pulled/unsafe `4.3.0` / `4.3.1` firmware (permanently blocked by [`patch_tdf_immortal_pmu.py`](../../../tools/msp430-pmu/patch_tdf_immortal_pmu.py)!).
+> *Live Bench Engineering Note:* During the very first 5D bench run, we discovered that `App_v122`'s UART `'V'` command at `0xC7C0` (`BIS #0x007A, R13`) hardcodes `0x007A` instead of reading `0x1000` (which caused an immediate clean reboot loop while accidentally proving `App_Immortal` survived 5 straight minutes of battery-less reboots without bricking!). Patching `0xC7C2` (`0x7A → 0x7B`) fixed it on the first try across all 3 models!
+>
+> *Always back up your internal eUSB DOM and data first, and **NEVER** patch pulled/unsafe `4.3.0` / `4.3.1` firmware (permanently blocked by [`patch_tdf_immortal_pmu.py`](../../../tools/msp430-pmu/patch_tdf_immortal_pmu.py)!).*
 
 ---
 

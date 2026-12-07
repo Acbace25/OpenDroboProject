@@ -1,8 +1,8 @@
 # OpenDrobo "Immortal PMU" Firmware — Armada XP `TI MSP430F2252` (`5N` · `5N2` · `5D` · `5D3`)
 
-> [!WARNING]
-> **STATUS: DESIGNED, BYTE-VERIFIED & UNIT-TESTED (`5/5` PASS) — LIVE HARDWARE BENCH TORTURE-TEST NEXT!**
-> Every patch address, instruction, and CRC-16 below has been verified by full disassembly of [`PMU_Full_v307a.txt`](../../drobo-5n/firmware/pmu/PMU_Full_v307a.txt) and automated offline unit tests ([`tools/test_immortal_pmu.py`](../../../tools/test_immortal_pmu.py)). Always dump your original MSP430 flash first and **NEVER erase Info Segment A (`0x10C0`–`0x10FF`)**! Provided **AS-IS** under GNU GPL-3.0.
+> [!IMPORTANT]
+> **✅ WORLD-FIRST LIVE-VERIFIED ON PHYSICAL DROBO `5N`, `5N2`, AND `5D` (`2026-12-07`)!**
+> Layer 1 (`App_Immortal_v123`, zero runtime flash writes + `stay-off`) has been **live-verified via standard Drobo Dashboard `.tdf` updates across ALL THREE physical models (`5N 4.2.1`, `5N2 4.2.2`, and `5D 4.2.3`)** — booting cleanly into official Drobo Dashboard on every unit! Every patch address, instruction, and CRC-16 is backed by automated offline unit tests ([`tools/test_immortal_pmu.py`](../../../tools/test_immortal_pmu.py)). Always back up your original MSP430 flash/DOM first and **NEVER erase Info Segment A (`0x10C0`–`0x10FF`)**! Provided **AS-IS** under GNU GPL-3.0.
 
 ---
 

@@ -8,6 +8,19 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
+## Hardware Rescue & "Immortal PMU" Breakthrough (`v1.53`–`v1.54`) ✅ WORLD-FIRST LIVE-VERIFIED
+
+- [x] **3-for-3 Dead Motherboard Forensic Proof & Full Dashboard Resurrections (`5N #1`, `5N2 #1`, `5D #1`):**
+  - Discovered the true **1×4 `MSP430F2252` Spy-Bi-Wire (`SBW`) header + mandatory 2-pin Blue Isolation Jumper** across `5N`, `5N2`, and `5D` (correcting `J18` = Armada XP JTAG) and proved **`0/10,144` byte-identical `App_v122` PMU firmware** across all 3 models.
+  - Dumped all 3 dead boards strictly read-only via [`msp430_sbw_dump.py`](tools/msp430-pmu/msp430_sbw_dump.py), proving **3-for-3 identical `0xF32C = 0x0000` (`validateAppCRC`) + mid-write aborted `Info C` (`0x1040`)** AND catching stock `App_v122` self-re-corrupting `7` fresh bytes live on `5N2 #1` without an 18650!
+  - Built hands-free countdown flasher [`msp430_sbw_flash.py`](tools/msp430-pmu/msp430_sbw_flash.py) (`--delay 10`, audible beeps, speed cycling, strict Info A protection) and revived **`Drobo 5N #1`**, **`Drobo 5N2 #1`**, and **`Drobo 5D #1`** back into official Drobo Dashboard!
+- [x] **WORLD FIRST — Live-Verified No-Solder OpenDrobo "Immortal PMU" (`App_Immortal_v123`) `.tdf` Software Updates Across ALL 3 Models (`5N 4.2.1`, `5N2 4.2.2`, `5D 4.2.3`):**
+  - Created family-scoped PMU hub [`devices/pmu/armada-xp-msp430f2252/`](devices/pmu/armada-xp-msp430f2252/README.md), customizable 4-layer [`build_immortal_pmu.py`](tools/msp430-pmu/build_immortal_pmu.py) + [`patch_tdf_immortal_pmu.py`](tools/msp430-pmu/patch_tdf_immortal_pmu.py) (`5/5` unit tests PASS, permanently blocking `4.3.0`/`4.3.1`), fixed the live-caught `0xC7C2` UART `'V'` immediate (`0x7A→0x7B`), and **live-verified no-solder Dashboard `.tdf` installation across physical `5N`, `5N2`, and `5D` units** (`devices/drobo-{5n,5n2,5d}/pmu/`)!
+- [x] **Phase 4 Stage 4B Spec + Stage 4C Reference Prototype (`OpenBeyondRAID v1` / `OBR1`) & Emulation Feasibility Study:**
+  - Published [`docs/beyondraid/open-beyondraid-v1-spec.md`](docs/beyondraid/open-beyondraid-v1-spec.md), implemented zero-dependency clean-room [`beyondraid/open_beyondraid/`](beyondraid/open_beyondraid/README.md) (`CRC32C` + `GF(2^8)` Reed-Solomon `P+Q` + A/B CoW superblocks + silent bit-rot self-healing + `TRIM` + online `add_disk()`, `5/5` unit tests PASS), and published [`docs/research/emulation-feasibility.md`](docs/research/emulation-feasibility.md).
+
+---
+
 ## Phase 1 — Repository Cleanup, Forensic Audit & Verified Docs ✅ COMPLETE
 
 - [x] Audited all source material, historical notes, firmware archives, and live Drobo disk dumps.

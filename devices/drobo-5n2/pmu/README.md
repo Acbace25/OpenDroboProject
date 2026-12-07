@@ -1,8 +1,12 @@
 # Drobo 5N2 — Stock `4.2.2` + OpenDrobo Immortal PMU (`v123`) `.tdf` Update
 
-> [!WARNING]
-> **STATUS: BENCH-TEST READY (VERIFIED BY `tdf_pack.py` & DISASSEMBLY — LIVE `.tdf` FLASH TEST IN PROGRESS!)**
-> Built strictly from known-good **Drobo 5N2 `4.2.2`** (**NEVER** `4.3.0` / `4.3.1`!). Always back up your data and internal eUSB DOM before flashing. Provided **AS-IS** under GNU GPL-3.0. **Never** interrupt 12 V wall power during the first reboot while the PMU updates (~5 seconds over UART2)!
+> [!IMPORTANT]
+> **✅ WORLD-FIRST LIVE-VERIFIED ON PHYSICAL DROBO 5N2 (`DRA171802300677`, `FW 4.2.2-13.45.114559`, `2026-12-07`)!**
+> Flashed through official **Drobo Dashboard** with zero soldering — cleanly downgraded from `4.3.1` → known-good **`4.2.2`**, upgraded `MSP430F2252` in-band to **`App_Immortal_v123` (`writeInfoC` = `RET 0`)**, and booted cleanly back into Drobo Dashboard (~5 minutes total from update reboot to ready!).
+>
+> *Built strictly from known-good **Drobo 5N2 `4.2.2`** (**NEVER** `4.3.0` / `4.3.1`!). Always back up your data and internal eUSB DOM before flashing. Provided **AS-IS** under GNU GPL-3.0. **Never** interrupt 12 V wall power during the first reboot while the PMU updates!*
+
+![Drobo 5N2 live in official Drobo Dashboard on 4.2.2 after flashing stock_5N2_422_immortal_pmu_v123.tdf](immortal_5n2_422_dashboard.jpg)
 
 ---
 
@@ -35,7 +39,7 @@
 1. **Verify your 5N2 is currently working & plugged into reliable 12 V power** (and ideally remove drives or back up data first while bench-testing!).
 2. *(Note: If you ALREADY flashed **Layer 2 `full-lockdown`** onto this board via Spy-Bi-Wire, you do NOT need this `.tdf` — Layer 2 intentionally disables UART2 flashing and is already stronger than Layer 1!)*
 3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5N2_422_immortal_pmu_v123.tdf`](stock_5N2_422_immortal_pmu_v123.tdf).
-4. Let the 5N2 install and reboot completely — **do NOT unplug power during reboot!** On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
+4. Let the 5N2 install and reboot completely (**allow ~5 minutes total** from update reboot to normal Dashboard online — **do NOT unplug power during reboot!**). On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
 5. **Verify:** Check UART0 (`JP3`), `showPMUState` (`1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0xAEBC`, `Info C=BLANK`)!
 
 ---

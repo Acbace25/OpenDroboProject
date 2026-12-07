@@ -1,8 +1,12 @@
 # Drobo 5N — Stock `4.2.1` + OpenDrobo Immortal PMU (`v123`) `.tdf` Update
 
-> [!WARNING]
-> **STATUS: BENCH-TEST READY (VERIFIED BY `tdf_pack.py` & DISASSEMBLY — LIVE `.tdf` FLASH TEST IN PROGRESS!)**
-> Always back up your data and internal eUSB DOM before flashing any firmware. Provided **AS-IS** under GNU GPL-3.0. **Never** interrupt 12 V wall power during the first reboot while the PMU updates (~5 seconds over UART2)!
+> [!IMPORTANT]
+> **✅ WORLD-FIRST LIVE-VERIFIED ON PHYSICAL DROBO 5N (`DRA165101A00178`, `FW 4.2.1-8.123.114095`, `2026-12-07`)!**
+> Flashed through official **Drobo Dashboard** with zero soldering — updated `MSP430F2252` in-band to **`App_Immortal_v123` (`writeInfoC` = `RET 0`, zero runtime flash writes!)** and booted cleanly back into Drobo Dashboard (~5 minutes total from update reboot to ready!).
+>
+> *Always back up your data and internal eUSB DOM before flashing any firmware. Provided **AS-IS** under GNU GPL-3.0. **Never** interrupt 12 V wall power during the first reboot while the PMU updates (~5 seconds over UART2)!*
+
+![Drobo 5N live in official Drobo Dashboard after flashing stock_5N_421_immortal_pmu_v123.tdf](immortal_5n_421_dashboard.jpg)
 
 ---
 
@@ -38,7 +42,7 @@
 1. **Verify your 5N is currently working & plugged into reliable 12 V power** (and ideally remove drives or back up data first while bench-testing!).
 2. *(Note: If you ALREADY flashed **Layer 2 `full-lockdown`** onto this board via Spy-Bi-Wire, you do NOT need this `.tdf` — Layer 2 intentionally disables UART2 flashing and is already stronger than Layer 1!)*
 3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5N_421_immortal_pmu_v123.tdf`](stock_5N_421_immortal_pmu_v123.tdf).
-4. Let the 5N install and reboot completely — **do NOT unplug power during reboot!** On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
+4. Let the 5N install and reboot completely (**allow ~5 minutes total** from update reboot to normal Dashboard online — **do NOT unplug power during reboot!**). On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
 5. **Verify:** Check UART0 (`JP3`), `runesa.vxe` console (`showPMUState` → `1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0xAEBC`, `Info C=BLANK`)!
 
 ---

@@ -22,6 +22,8 @@ Unified hardware, forensic, and recovery hub for the **Texas Instruments `MSP430
 | **Pad 4** | Round pad (toward `J6`) | **`GND`** | `U30` **Pins 4 & 15** (`DVSS`/`AVSS`) | **Pin 9** (`GND`) |
 
 - **Adjacent 2-Pin Blue Isolation Jumper:** **MUST BE REMOVED** for Spy-Bi-Wire communication (otherwise `RST/SBWTDIO` is clamped to `0.01 V` and returns `err=5`). Removing it raises `RST/SBWTDIO` cleanly to `+2.88 V`!
+- **Drobo 5N (`4.2.1`) · Drobo 5N2 (`4.2.2`) · Drobo 5D (`4.2.3`):** ✅ **ALL 3 MODELS LIVE-VERIFIED** with **OpenDrobo Immortal PMU (`App_Immortal_v123`)** via standard Drobo Dashboard `.tdf` updates (`2026-12-07` — ~5 minutes reboot to Dashboard, ZERO soldering for already-working Drobos!):
+  - [5N `.tdf` Guide](../../drobo-5n/pmu/README.md) · [5N2 `.tdf` Guide](../../drobo-5n2/pmu/README.md) · [5D `.tdf` Guide](../../drobo-5d/pmu/README.md)
 - **Full Wiring Photos & Windows 11 `msp430tools.inf` Driver Guide:** See [`devices/drobo-5n2/hardware-recovery/README.md`](../../drobo-5n2/hardware-recovery/README.md).
 
 ---
