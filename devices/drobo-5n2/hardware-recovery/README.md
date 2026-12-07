@@ -1,8 +1,8 @@
 # Drobo 5N2 Hardware Recovery — `MSP430F2252` Spy-Bi-Wire Pinout, Blue Isolation Jumper & World-First Forensic Revival
 
 > [!IMPORTANT]
-> **WORLD-FIRST LIVE BREAKTHROUGH (`2026-12-06`):**
-> On **Acbace25's hardware bench**, we physically discovered the **true 1×4 Spy-Bi-Wire (`SBW`) header + adjacent 2-pin Blue Isolation Jumper** on Drobo Armada XP motherboards (`5N2`, `5N`, and `5D`), dumped the corrupted **`TI MSP430F2252`** flash from a completely dead **Drobo 5N2** strictly read-only, captured **irrefutable forensic proof** of brownout flash corruption (`Info C` aborted mid-write + `Failsafe_v3` `validateAppCRC` at `0xF32C` zeroed to `0x0000`), verified **`0 / 10,144` byte differences** vs. [`PMU_Full_v307a.txt`](../../drobo-5n/firmware/pmu/PMU_Full_v307a.txt), and **reflashed the dead Drobo 5N2 back to life with TI UniFlash `9.7.2`!**
+> **WORLD-FIRST FULL DEAD-TO-DASHBOARD REVIVAL & LIVE SELF-RE-CORRUPTION PROOF (`2026-12-06`–`2026-12-07`):**
+> On **Acbace25's hardware bench**, we physically discovered the **true 1×4 Spy-Bi-Wire (`SBW`) header + adjacent 2-pin Blue Isolation Jumper** on Drobo Armada XP motherboards (`5N2`, `5N`, and `5D`), dumped the corrupted **`TI MSP430F2252`** flash from a completely dead **Drobo 5N2 (`DRA171802300677`)** strictly read-only, captured **irrefutable forensic proof** of brownout flash corruption (`Info C` aborted mid-write + `Failsafe_v3` `validateAppCRC` at `0xF32C` zeroed to `0x0000` — later proven **2-for-2** on a second dead **Drobo 5N**!), verified **`0 / 10,144` byte differences** vs. [`PMU_Full_v307a.txt`](../../drobo-5n/firmware/pmu/PMU_Full_v307a.txt), **caught the 5N2 re-corrupting its own flash live when power-cycled without a battery**, and after a verified clean reflash **booted the dead Drobo 5N2 100% back into official Drobo Dashboard over Ethernet!**
 
 > [!WARNING]
 > **USE AT YOUR OWN RISK:** Board-level soldering and microcontroller flashing carry real risk of permanent hardware damage. Always dump existing flash first, **NEVER erase Info Segment A (`0x10C0`–`0x10FF`)**, and never connect both `VCC_TOOL` (Pin 2) and external 12 V power simultaneously!
@@ -35,7 +35,7 @@ Reading from the **outer board edge inward** (starting at the **Square Pad**):
 Right next to the 1×4 `SBW` header sits a populated **2-pin blue shunt jumper**:
 - **Blue Jumper ON (Normal Run Mode):** Clamps `RST/SBWTDIO` (Pad 3 / `U30` Pin 7) down to **`0.01 V`** (connecting the board's supervisor/reset circuit). Any Spy-Bi-Wire programmer will fail with **`err=5 (Unknown device)`**!
 - **Blue Jumper OFF (Spy-Bi-Wire Programming Mode):** Isolates `RST/SBWTDIO` so it rises cleanly to **`+2.88 V`** and `TEST/SBWTCK` sits cleanly at **`0.00 V`**, allowing **`TI MSP-FET430UIF`** and **TI UniFlash** to detect **`MSP430F2252_G2544`** instantly!
-- **⚠️ REMEMBER TO PUT THE BLUE JUMPER BACK ON** after flashing before testing normal boot!
+- **Note on Booting:** On `2026-12-07`, our revived Drobo 5N2 booted all the way into Drobo Dashboard even with the blue jumper accidentally left off (thanks to the internal/external pull-up on `RST`), though it is still best practice to **replace the blue jumper** once you finish flashing so hardware reset/supervision operates as designed!
 
 ---
 
@@ -125,10 +125,27 @@ Before flashing, we extracted all **`636` Motorola S-Record lines** of `Pmu_DVT_
 6. **Unplug 12 V power**, disconnect the 4 Spy-Bi-Wire leads, and **PUT THE 2-PIN BLUE ISOLATION JUMPER BACK ON!**
 7. Reconnect 12 V power (and press the rear power switch if needed).
 
-### Live Bench Result (`2026-12-06`) — Dead Drobo 5N2 Woke Up Alive!
+### Live Bench Results (`2026-12-06`–`2026-12-07`) — Live Self-Re-Corruption Caught Red-Handed → Full Dashboard Revival!
 
-![Revived Drobo 5N2 motherboard illuminated with all 5 backplane drive bay LEDs and front power LED active](photos/revived_5n2_leds_alive.jpg)
+1. **Initial Reflash & Live Observed Self-Re-Corruption Proof (`2026-12-06` → `2026-12-07`):**
+   - Immediately after our first reflash, the dead 5N2 woke up and lit all 5 drive bay LEDs + front power LED yellow, **but** after power-cycling without an 18650 battery connected, the fan locked back to 100% and it stalled at all-yellow LEDs:
 
-- **Before reflashing:** Completely dead front panel & backplane, MSP430 permanently trapped at `0xF32C = 0x0000`, main VRM rails never enabled.
-- **Immediately after reflashing `PMU_Full_v307a.txt`:** The `MSP430F2252` passed `validateAppCRC`, entered `POWER_GOOD`, enabled the main VRM power rails, and **illuminated all 5 drive bay LEDs + the front power LED (amber/yellow hardware power-on default)!**
-- **Current Investigation (Next Step):** On this specific board, the LEDs currently remain at the all-yellow pre-VxWorks state (no blue capacity LED sweep yet) with a genuine 5N2 test DOM (`4.3.1`, clean shutdown `2023-07-01`) attached. Next up: connect **UART0 (`JP3`, `115200 8N1`)** to capture `U-Boot`'s exact console output and diagnose the remaining Armada XP boot stage, then dump & revive **`5N2 #2`**, **`5N #1`**, and **`5D #1`**!
+   ![Initial 5N2 half-boot state with all 5 bay LEDs and power LED yellow after self-re-corruption](photos/revived_5n2_leds_alive.jpg)
+
+   - Reading back the MSP430 flash with `msp430_sbw_dump.py --prefix 5N2_postflash` **caught Drobo's brownout self-bricking bug RED-HANDED in real time!**
+     - `App_v122` had started booting and written **52 / 64 bytes** of `Info C` (`0x1040`–`0x1073`), then **aborted mid-write** (`0x1074`–`0x107F` blank `0xFF`, magic `0xD36C` missing!).
+     - Simultaneously, **7 fresh `1 → 0` bit corruptions** were sprayed directly into `Failsafe_v3`:
+       - **`0xF12C..0xF12D`** (`F2 93` → **`00 00`** — boot DCO calibration check!)
+       - **`0xFB02..0xFB03`** (`E5 58` → **`44 50`** — **inside the CRC-16 lookup table**, breaking `Failsafe_v3`'s CRC verification and locking the fan right back to 100%!)
+       - **`0xF788..0xF789`** (`16 38` → **`06 30`** — inside `Syscall 9` Flash Erase!)
+       - **`0xF58A`** (`03` → **`00`**)
+   - **Proving the Chip Was Healthy:** Immediately reflashing `PMU_Full_v307a.txt` and reading back **before booting** (`5N2_verify`) verified **100% clean** (`App CRC 0x76E9 OK`, `Failsafe CRC 0xD5CB OK`, `Info C BLANK`, `Info A INTACT`), proving the `MSP430F2252` silicon itself was healthy and that **yanking 12 V without a charged 18650 battery causes stock `App_v122` to re-corrupt its own flash!**
+   - **CRITICAL LESSON:** Until our brownout-proof **"Immortal PMU"** patch is ready, **NEVER yank 12 V power from a running Drobo without a healthy 18650 battery** — always shut down cleanly via Drobo Dashboard or the rear power button!
+
+2. **Full Dead-to-Dashboard Resurrection (`2026-12-07`):**
+   - Powering up cleanly after the verified `5N2_verify` reflash (with our genuine 5N2 test DOM attached), the **Drobo 5N2 (`DRA171802300677`) booted cleanly on the very first try** — quiet normal fan, green power LED, top bay red ("Add a drive"), and **100% online over Ethernet in official Drobo Dashboard!**
+   - *(Note: The test DOM used for this diskless revival check carries `4.3.1-13.48.117497`; always downgrade to `4.2.x` before inserting real data drives!)*
+
+![Revived Drobo 5N2 ready with green power LED and bay 1 red](photos/revived_5n2_ready_red_bay.jpg)
+
+![Revived Drobo 5N2 online in official Drobo Dashboard over Ethernet](photos/revived_5n2_dashboard_online.jpg)

@@ -4,19 +4,19 @@
 
 ---
 
-## Current Status & World-First Breakthrough (`2026-12-06`)
+## Current Status & World-First Breakthrough (`2026-12-06`–`2026-12-07`)
 
-- 🔥 **WORLD-FIRST DEAD-BOARD `MSP430F2252` FORENSIC DUMP & LIVE PMU REVIVAL:**
+- ✅ **WORLD-FIRST DEAD-BOARD `MSP430F2252` FORENSIC DUMP & FULL DEAD-TO-DASHBOARD REVIVAL:**
   - See [**`hardware-recovery/README.md`**](hardware-recovery/README.md) for the complete photo-documented guide!
-  - Physically traced `U30` (`MSP430F2252`) to the **unpopulated 1×4 Spy-Bi-Wire (`SBW`) header** and discovered the **critical adjacent 2-pin Blue Isolation Jumper** that MUST be removed for Spy-Bi-Wire access (otherwise `RST/SBWTDIO` is clamped to `0.01 V`!) and replaced to boot normally.
-  - Dumped our dead Drobo 5N2's `MSP430F2252` flash strictly read-only via **TI `MSP-FET430UIF`** + [`tools/msp430-pmu/msp430_sbw_dump.py`](../../tools/msp430-pmu/msp430_sbw_dump.py) — capturing **two irrefutable forensic smoking guns**:
+  - Physically traced `U30` (`MSP430F2252`) to the **unpopulated 1×4 Spy-Bi-Wire (`SBW`) header** and discovered the **critical adjacent 2-pin Blue Isolation Jumper** that MUST be removed for Spy-Bi-Wire access (otherwise `RST/SBWTDIO` is clamped to `0.01 V`!).
+  - Dumped our dead Drobo 5N2 (`DRA171802300677`) strictly read-only via **TI `MSP-FET430UIF`** + [`tools/msp430-pmu/msp430_sbw_dump.py`](../../tools/msp430-pmu/msp430_sbw_dump.py) — capturing **two irrefutable forensic smoking guns** (subsequently proven **2-for-2** on a dead Drobo 5N!):
     1. **`Info C` (`0x1040`–`0x107F`) aborted mid-brownout write** (`00 E0 FF FF ...` — erased and died after only 2 bytes; `0xD36C` magic missing!), AND
-    2. **`Failsafe_v3` `validateAppCRC` at `0xF32C` zeroed from `B2 90` to `00 00`** — trapping the chip in permanent Failsafe lockup on every boot forever (impossible to fix with Drobo's in-band updater!).
+    2. **`Failsafe_v3` `validateAppCRC` at `0xF32C` zeroed from `B2 90` to `00 00`** — trapping the chip in permanent Failsafe lockup on every boot forever!
   - Extracted all `636` S-Records of `Pmu_DVT_Firmware` directly from a genuine Drobo 5N2 DOM's `vxWorks` (`Baymax_VIP`) and proved **`0 / 10,144` byte differences (`100.000%` byte-identical!)** vs. Drobo 5N/5D [`PMU_Full_v307a.txt`](../drobo-5n/firmware/pmu/PMU_Full_v307a.txt)!
-  - **Reflashed `PMU_Full_v307a.txt` via TI UniFlash `9.7.2` (protecting Info Segment A `0x10C0`–`0x10FF`) → DEAD DROBO 5N2 WOKE UP ALIVE!** The PMU now passes CRC, brings up main VRM rails, and illuminates all 5 backplane drive bay LEDs + the front power LED (next step: `JP3` UART0 serial trace to diagnose why Armada XP pauses at all-yellow pre-boot LEDs!).
+  - **Caught Self-Re-Corruption Live & Achieved Full Dashboard Resurrection (`2026-12-07`):** Caught stock `App_v122` re-corrupting `7` fresh bytes (`0xF12C`, `0xF58A`, `0xF788`, `0xFB02` CRC table + `Info C` aborted at byte 52) after a battery-less power-pull; after a verified clean reflash (`5N2_verify` `OK`) and clean boot, **Drobo 5N2 (`DRA171802300677`) booted 100% into official Drobo Dashboard over Ethernet!**
 - ⏳ **Next Milestones for Drobo 5N2:**
-  1. Connect `JP3` UART0 (`115200 8N1`) to the revived 5N2 #1 board to complete full OS boot (and downgrade the test DOM from `4.3.1` to `4.2.x` before inserting any drives — **never run `4.3.0`/`4.3.1` with real data!**).
-  2. Dump and revive our **2nd dead Drobo 5N2 motherboard** (`5N2 #2`) to compare corruption signatures across boards.
+  1. Downgrade the test DOM from `4.3.1` to known-good **`4.2.x`** before inserting real data drives (**never run `4.3.0`/`4.3.1` with real data!**).
+  2. Dump and revive our **2nd dead Drobo 5N2 motherboard** (`5N2 #2`) to check if it hits 3-for-3 on `0xF32C = 0x0000`!
   3. Capture live **Drobo 5N2 (`2/19` NAS)** BeyondRAID disk-pack dumps to extend our hardware-verified recovery engine beyond 5N & 5D!
 
 ---

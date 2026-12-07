@@ -4,6 +4,14 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `Unreleased` — 2-for-2 Dead Motherboard Resurrections (`Drobo 5N` & `Drobo 5N2` Online in Drobo Dashboard!) & Live Self-Re-Corruption Proof
+
+- **2-for-2 Dead-to-Dashboard Resurrections (`2026-12-07`):**
+  - **Dead Drobo 5N #1 (`DRA165101A00178`, `FW 4.2.1`):** Dumped strictly read-only via `MSP-FET430UIF` ([`devices/drobo-5n/hardware-recovery/`](devices/drobo-5n/hardware-recovery/README.md)) — proving **2-for-2 identical `0xF32C = 0x0000` corruption** (restoring ONLY those 2 bytes changes Failsafe CRC-16 from `0x6C37` to the exact stored `0xEB52`, 1-in-65,536 proof!) + `Info C` aborted at `14/64` bytes. Reflashed `PMU_Full_v307a.txt` via TI UniFlash `9.7.2` (protecting Info A) → **booted cleanly on the very first try all the way into official Drobo Dashboard over Ethernet!** (3 new EXIF-stripped victory photos added.)
+  - **Dead Drobo 5N2 #1 (`DRA171802300677`, `4.3.1` test DOM):** Caught stock `App_v122` **re-corrupting its own flash live** (`Info C` aborted at `52/64` bytes + `7` fresh `1→0` bit flips at `0xF12C` DCO init, `0xF58A`, `0xF788` Flash Erase, and `0xFB02` CRC-16 lookup table) after power-cycling without a charged 18650 battery! Verified clean reflash (`5N2_verify`: `App CRC 0x76E9 OK`, `Failsafe CRC 0xD5CB OK`) → **booted cleanly all the way into official Drobo Dashboard over Ethernet** (even confirming boot with the Blue Jumper left off — 2 new EXIF-stripped victory photos added to [`devices/drobo-5n2/hardware-recovery/`](devices/drobo-5n2/hardware-recovery/README.md)!).
+
+---
+
 ## `v1.53` — Phase 2.5B `J1`/`J2` Write Journals, Hardened Linux NBD Launcher & World-First Dead Drobo 5N2 `MSP430F2252` Forensic Proof & PMU Revival
 
 ### 1. Community Contributions by Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan)) — PR #3 & PR #4
