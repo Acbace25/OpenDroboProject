@@ -14,16 +14,16 @@
     2. **`Failsafe_v3` `validateAppCRC` at `0xF32C` zeroed from `B2 90` to `00 00`** — trapping the chip in permanent Failsafe lockup on every boot forever!
   - Extracted all `636` S-Records of `Pmu_DVT_Firmware` directly from a genuine Drobo 5N2 DOM's `vxWorks` (`Baymax_VIP`) and proved **`0 / 10,144` byte differences (`100.000%` byte-identical!)** vs. Drobo 5N/5D [`PMU_Full_v307a.txt`](../drobo-5n/firmware/pmu/PMU_Full_v307a.txt)!
   - **Caught Self-Re-Corruption Live & Achieved Full Dashboard Resurrection (`2026-12-07`):** Caught stock `App_v122` re-corrupting `7` fresh bytes (`0xF12C`, `0xF58A`, `0xF788`, `0xFB02` CRC table + `Info C` aborted at byte 52) after a battery-less power-pull; after a verified clean reflash (`5N2_verify` `OK`) and clean boot, **Drobo 5N2 (`DRA171802300677`) booted 100% into official Drobo Dashboard over Ethernet!**
-- ⏳ **Next Milestones for Drobo 5N2:**
-  1. Downgrade the test DOM from `4.3.1` to known-good **`4.2.x`** before inserting real data drives (**never run `4.3.0`/`4.3.1` with real data!**).
-  2. Dump and revive our **2nd dead Drobo 5N2 motherboard** (`5N2 #2`) to check if it hits 3-for-3 on `0xF32C = 0x0000`!
-  3. Capture live **Drobo 5N2 (`2/19` NAS)** BeyondRAID disk-pack dumps to extend our hardware-verified recovery engine beyond 5N & 5D!
+- ✅ **4-FOR-4 CLEAN SWEEP — BOTH `5N2 #1` (`DRA171802300677`) & `5N2 #2` (`DRA171402300425`) REVIVED & LIVE-VERIFIED ON IMMORTAL PMU `4.2.2` (`2026-12-07`–`2026-12-08`)!**
+  - Both dead 5N2 boards proved `0 / 6,110` Failsafe diffs vs. dead `5N #1` (`0xF32C = 0x0000` + aborted `Info C`), were revived cleanly into official Drobo Dashboard, and are now permanently immunized with **`App_Immortal_v123`** on known-good **`4.2.2`**!
+- ⏳ **Next Milestone for Drobo 5N2:** Capture live **Drobo 5N2 (`2/19` NAS)** BeyondRAID disk-pack dumps to extend our hardware-verified recovery engine beyond 5N & 5D!
 
 ---
 
 ## Documentation Map
 
-- [**Stock `4.2.2` + Immortal PMU `.tdf` Update (`pmu/`)**](pmu/README.md) 🛡️ — Pre-built `stock_5N2_422_immortal_pmu_v123.tdf` (known-good `4.2.2` base + Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
+- [**Stock `4.2.2` + Immortal PMU `.tdf` Update (`pmu/`)**](pmu/README.md) 🛡️ — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pre-built `stock_5N2_422_immortal_pmu_v123.tdf` (known-good `4.2.2` base + Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
+- [**SuperCompatible Cross-Model Disk-Pack Firmware (`supercompatible/`)**](supercompatible/README.md) 🧪 — Load `5N`, `B810n`, and other Drobo packs on your 5N2 without overwriting foreign `DIS` headers (`--preserve-dis`)!
 - [**Hardware Recovery, Spy-Bi-Wire Pinout, Blue Jumper & Dead-5N2 Forensic Revival (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — Complete photo-illustrated guide, `MSP-FET430UIF` wiring, `0xF32C`/`0x1040` forensic proof, and live revival walkthrough.
 - [**MSP430F2252 PMU Battery & Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) — Disassembly of `App_v122` + `Failsafe_v3` (`100.000%` shared across 5N, 5N2 & 5D!).
 - [**Unified PMU Reflash Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) — Cross-model `5N` / `5N2` / `5D` MSP430F2252 recovery reference.

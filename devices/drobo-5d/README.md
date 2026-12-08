@@ -25,16 +25,17 @@
 - ⏸️ **PAUSED — Drobo 5D Custom Firmware `v3` (Real-Life Post-Mortem & Active `TI MSP-FET430UIF` PMU Rescue):**
   - During live testing on Acbace25's Drobo 5D (2026-12-04, with the 18650 unplugged), the initial experimental `v3` build hit a `Data abort` (`0xCF4BFFDC` — VxWorks 6.8 relocates `/romfs/runesa.vxe` to `0xCF101000`, breaking un-relocated literal-pool pointers in `tODShow`). Repeated crash-reboots with the 18650 removed then triggered the **`TI MSP430F2252` Failsafe lockup** (dark front panel, full-speed fan, intermittent blinking rear green LED) — **identical to Acbace25's other 3 dead Drobo motherboards (`1× 5N + 2× 5N2`)!**
   - We immediately **removed the `.tdf`**, **safety-gated all 5D custom builders**, and published the complete forensic post-mortem in [**`custom-firmware/v3/README.md`**](custom-firmware/v3/README.md). Reflashing stock `4.2.3` to the Apacer DOM did not clear it because the corruption lives inside the MSP430 flash — proving why our **active `TI MSP-FET430UIF` rescue** is so critical!
-- 🔥 **Current Main Focus & Next Milestones (Physical Unit):**
-  1. **Active `TI MSP-FET430UIF` Rescue via 1×4 `SBW` Header + Blue Jumper ([`hardware-recovery/`](hardware-recovery/README.md)):** Already dumped & revived our first dead **Drobo 5N2** PMU (`2026-12-06`!); next up: dump & revive our dead **Drobo 5D**, `5N #1`, and `5N2 #2`, and develop a permanent brownout-proof **"Immortal PMU"** patch ([`pmu-recovery.md`](../drobo-5n/pmu-recovery.md)).
-  2. Wire the **UART0 serial console** for live boot monitoring.
-  3. Rewrite 5D Custom Firmware `v3` with pure **PC-relative ARM32 addressing** and re-test safely over UART0!
+- ✅ **REVIVED, IMMORTAL-PMU VERIFIED & BATTERY-LESS DIRTY POWER-CUT TESTED (`2026-12-07`–`2026-12-08`):**
+  1. Revived hands-free via [`msp430_sbw_flash.py`](../../tools/msp430-pmu/msp430_sbw_flash.py) and **live-upgraded to `App_Immortal_v123`** via [`stock_5D_423_immortal_pmu_v123.tdf`](pmu/README.md)!
+  2. **Survived a real battery-less mid-copy AC power pull with ZERO PMU bricking (`2026-12-08`):** `38/38` baseline `Recovery_Test` files (`3.88 GiB`) `100%` SHA-256 intact (healthy & degraded with Disk 2 dropped), `1,354.8 MiB` `Space Engineers` video flushed intact, `4/4` `J2IdentBlock` (`B10C`) CRCs verified, and live torn `HSTRIPE3` XOR parity caught in active `Zone 137` (`20/24`) — see [**`docs/beyondraid/features-and-quirks.md`**](../../docs/beyondraid/features-and-quirks.md)!
+  3. Built [**SuperCompatible Universal Cross-Model Disk-Pack Patcher**](supercompatible/README.md) (100% position-independent — safe on 5D `0xCF101000` RTP!).
 
 ---
 
 ## Documentation Map
 
-- [**Stock `4.2.3` + Immortal PMU `.tdf` Update (`pmu/README.md`)**](pmu/README.md) 🛡️ — Pre-built `stock_5D_423_immortal_pmu_v123.tdf` (Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
+- [**Stock `4.2.3` + Immortal PMU `.tdf` Update (`pmu/README.md`)**](pmu/README.md) 🛡️ — ✅ **LIVE-VERIFIED & BATTERY-LESS AC-PULL PROVEN!** Pre-built `stock_5D_423_immortal_pmu_v123.tdf` (Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
+- [**SuperCompatible Universal Disk-Pack Reader (`supercompatible/README.md`)**](supercompatible/README.md) 🧪 — Position-independent patch allowing your 5D to read `Mini`, `5D3`, `5C`, `Gen3`, `5N`, and `5N2` packs over USB 3.0 / Thunderbolt without overwriting foreign `DIS` headers (`--preserve-dis`)!
 - [**Drobo 5D Hardware Recovery Hub (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — **REVIVED LIVE (`2026-12-07`)!** 3-for-3 `0xF32C = 00 00` forensic proof, hands-free countdown probe flash, and victory photo!
 - [**Drobo 5D Custom Firmware `v3` — ⏸️ PAUSED Post-Mortem (`custom-firmware/v3/README.md`)**](custom-firmware/v3/README.md) — Transparent forensic crashlog report (`0xCF4BFFDC` RTP relocation bug), battery-removed MSP430 Failsafe proof, safety gate, and recovery plan.
 - [**MSP430F2252 PMU Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) & [**TI `MSP-FET430UIF` PMU Rescue Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) 🔥 — `0/10,304` byte-identical 5D/5N PMU proof, why removing the 18650 still bricks the PMU, and our active 4-board rescue bench!
