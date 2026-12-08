@@ -1,8 +1,9 @@
 # Drobo 5N2 — Stock `4.2.2` + OpenDrobo Immortal PMU (`v123`) `.tdf` Update
 
 > [!IMPORTANT]
-> **✅ WORLD-FIRST LIVE-VERIFIED ON PHYSICAL DROBO 5N2 (`DRA171802300677`, `FW 4.2.2-13.45.114559`, `2026-12-07`)!**
-> Flashed through official **Drobo Dashboard** with zero soldering — cleanly downgraded from `4.3.1` → known-good **`4.2.2`**, upgraded `MSP430F2252` in-band to **`App_Immortal_v123` (`writeInfoC` = `RET 0`)**, and booted cleanly back into Drobo Dashboard (~5 minutes total from update reboot to ready!).
+> **✅ WORLD-FIRST LIVE-VERIFIED ON 2 PHYSICAL DROBO 5N2 UNITS (`DRA171802300677` & `DRA171402300425`, `FW 4.2.2-13.45.114559`, `2026-12-07`–`2026-12-08`)!**
+> Flashed through official **Drobo Dashboard** with zero soldering — cleanly downgraded `5N2 #1` from `4.3.1` → known-good **`4.2.2`**, upgraded `MSP430F2252` in-band to **`App_Immortal_v123` (`writeInfoC` = `RET 0`)**, and booted cleanly back into Drobo Dashboard (~5 minutes total from update reboot to ready!).
+> On `2026-12-08`, we also proved that **booting a second 5N2 (`5N2 #2`, `DRA171402300425`) from a DOM already updated with this `.tdf` automatically patches that board's PMU (`v122 → v123`) within ~10 seconds on first boot** — and manual Dashboard flashing also completed cleanly!
 >
 > *Built strictly from known-good **Drobo 5N2 `4.2.2`** (**NEVER** `4.3.0` / `4.3.1`!). Always back up your data and internal eUSB DOM before flashing. Provided **AS-IS** under GNU GPL-3.0. **Never** interrupt 12 V wall power during the first reboot while the PMU updates!*
 

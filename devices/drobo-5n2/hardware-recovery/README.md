@@ -150,3 +150,33 @@ Before flashing, we extracted all **`636` Motorola S-Record lines** of `Pmu_DVT_
 ![Revived Drobo 5N2 ready with green power LED and bay 1 red](photos/revived_5n2_ready_red_bay.jpg)
 
 ![Revived Drobo 5N2 online in official Drobo Dashboard over Ethernet](photos/revived_5n2_dashboard_online.jpg)
+
+---
+
+## 5. Second Dead Drobo 5N2 (`#2`, `DRA171402300425`, PCB `200-00067-001`) — 4-for-4 Clean Sweep (`2026-12-08`)!
+
+To complete **4-for-4** across Acbace25's entire dead-motherboard bench (`5N #1`, `5N2 #1`, `5D #1`, and `5N2 #2`), we pulled a second dead Drobo 5N2 motherboard (`DRA171402300425`, PCB `200-00067-001`) straight out of storage, dumped its `MSP430F2252` strictly read-only, and revived it hands-free on the **very first attempt**!
+
+![Dead Drobo 5N2 #2 mainboard (DRA171402300425, PCB 200-00067-001) on bench prior to revival](photos/dead_5n2_board2_pcb.jpg)
+
+### Forensic Dump (`5N2_dead_2verify`) — Identical 4-for-4 `0xF32C = 0x0000` Proof!
+
+- **Info D:** `ver=120 (0x0078)`, `App CRC-16 = 0xB003` -> **OK** (`App_v120` 100% intact!)
+- **Info B / Failsafe:** `stored=0xEB52`, `computed=0x6C37` -> **EXACT SAME `0x6C37` CRC & `0 / 6,110` BYTE DIFFS vs. dead `5N #1` AND dead `5N2 #1`!** ONLY `0xF32C..0xF32D` (`validateAppCRC`) was zeroed from `B2 90` → **`00 00`**!
+- **Info C (`0x1040`–`0x107F`):** **INCOMPLETE / ABORTED MID-WRITE!** (`2/64` non-`0xFF`, `0x1040 = 00 40`, magic `0xD36C` missing!)
+- **Info A DCO Cal (`0x10F8`):** `74 8F 7C 8E 69 8D AE 86` -> **INTACT** (preserved 100%!)
+
+### Hands-Free Revival + Pre-Patched DOM Auto-Patch Discovery
+
+1. Flashed `PMU_Full_v307a.txt` with [`msp430_sbw_flash.py --delay 5`](../../../tools/msp430-pmu/msp430_sbw_flash.py) → **Attempt 1/10 (`AUTOMATIC_IF, SLOW`)**, **`16,512 / 16,512` bytes 100% verified**, `Info A` 100% untouched!
+2. Plugged in the eUSB DOM borrowed from **5N2 #1** (which already contained our patched `4.2.2` Immortal PMU `vxWorks`):
+   - **Booted on the very first try!** About 10 seconds into boot, it rebooted once cleanly — `vxWorks` automatically detected `App_v122 < v123`, upgraded `5N2 #2`'s PMU to **`App_Immortal_v123`** in-band, and came straight up with **Green Power LED + Bay 1 Red** into official Drobo Dashboard (`DRA171402300425`, `4.2.2-13.45.114559`)!
+3. Also ran a manual Drobo Dashboard update with [`stock_5N2_422_immortal_pmu_v123.tdf`](../pmu/stock_5N2_422_immortal_pmu_v123.tdf) to double-confirm — installed cleanly (`83%` → reboot → online in Drobo Dashboard)!
+
+![Revived Drobo 5N2 #2 booted on bench with Green Power LED and Bay 1 Red](photos/revived_5n2_board2_bench_boot.jpg)
+
+![Revived Drobo 5N2 #2 online in official Drobo Dashboard (DRA171402300425, 4.2.2-13.45.114559)](photos/revived_5n2_board2_dashboard_boot.jpg)
+
+![Manual Drobo Dashboard firmware update in progress (83%) on revived Drobo 5N2 #2](photos/revived_5n2_board2_tdf_updating_83pct.jpg)
+
+![Revived Drobo 5N2 #2 cleanly rebooted and online in Drobo Dashboard after manual Immortal PMU .tdf update](photos/revived_5n2_board2_dashboard_post_update.jpg)

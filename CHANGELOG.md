@@ -4,6 +4,16 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
+## `Unreleased` — 4-for-4 Dead-Board Clean Sweep (`5N2 #2`), Pre-Patched DOM Auto-Patch Discovery & OEM Battery Catalog
+
+- **4-for-4 Clean Sweep — Second Dead Drobo 5N2 (`#2`, `DRA171402300425`, PCB `200-00067-001`, `2026-12-08`):**
+  - Dumped strictly read-only (`5N2_dead_2verify`), proving **4-for-4 (`100%`) identical `0xF32C = 0x0000` (`validateAppCRC`) + aborted `Info C` (`2/64` B `00 40`)** and **`0 / 6,110` Failsafe byte differences** vs. dead `5N #1` and `5N2 #1`!
+  - Revived hands-free on Attempt 1 via `msp430_sbw_flash.py --delay 5` (`16,512/16,512` B verified, `Info A` preserved), **discovered that booting a freshly revived board with a pre-patched 5N2 Immortal PMU DOM automatically upgrades its MSP430 PMU (`v122 → v123`) within ~10 seconds**, and confirmed manual `.tdf` updating + Dashboard boot (5 EXIF-stripped photos added to [`devices/drobo-5n2/hardware-recovery/`](devices/drobo-5n2/hardware-recovery/README.md)).
+- **OEM Internal Battery Pack Reference Catalog ([`devices/pmu/oem-batteries.md`](devices/pmu/oem-batteries.md)):**
+  - Added 4 EXIF-stripped macro photos & full label specs for genuine Drobo OEM packs pulled from real units: **5N/5D `668-00008-001`** (`Panasonic CGR18650 CH`, `2150 mAh`, `2013` & `2016`), **5N2 / late 5-bay `668-00008-001 / 668-00009-001`** (`Samsung SDI INR18650-20Q`, `2000 mAh`, `2017`), and **DroboPro / 8-bay `55-002011-01 Rev. 01`** (`3.7 V 7500 mAh 27.75 Wh`, `2013`).
+
+---
+
 ## `v1.54` — World-First Live-Verified No-Solder "Immortal PMU" (`5N`/`5N2`/`5D`), 3-for-3 Dead-Board Resurrections, `OpenBeyondRAID v1` Prototype & Emulation Study
 
 Everything added since **`v1.53`** (`fd4fd4c`):

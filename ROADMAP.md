@@ -7,19 +7,15 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because major miles
 
 ---
 
-## 🔥 Current Main Focus — Saving Dead Drobo Motherboards (`3/4` Revived + WORLD-FIRST 3-for-3 Live-Verified "Immortal PMU" `.tdf` Fix!)
+## ✅ Just Completed — 4-for-4 Dead Motherboard Rescue Clean Sweep & "Immortal PMU" Fix!
 
-> **WORLD FIRST ACHIEVED (`2026-12-07`):** We have now **forensically proven 3-for-3 `0xF32C = 0x0000` + aborted `Info C`** across dead **Drobo 5N, Drobo 5N2, AND Drobo 5D** motherboards, **resurrected all 3 dead boards back into official Drobo Dashboard**, AND **live-verified our no-solder OpenDrobo "Immortal PMU" (`App_Immortal_v123`) `.tdf` software update across ALL 3 models (`5N 4.2.1`, `5N2 4.2.2`, `5D 4.2.3`)!** See [**`devices/pmu/armada-xp-msp430f2252/`**](devices/pmu/armada-xp-msp430f2252/README.md) and per-device guides ([`5N`](devices/drobo-5n/pmu/README.md) · [`5N2`](devices/drobo-5n2/pmu/README.md) · [`5D`](devices/drobo-5d/pmu/README.md)).
+> **4-FOR-4 CLEAN SWEEP (`2026-12-06`–`2026-12-08`):** ALL FOUR dead Drobo motherboards on Acbace25's bench (**`Drobo 5N #1`**, **`Drobo 5N2 #1`**, **`Drobo 5D #1`**, and **`Drobo 5N2 #2`** `DRA171402300425`) have been forensically dumped (**4-for-4 `0xF32C = 0x0000` + aborted `Info C`!**), resurrected back into official Drobo Dashboard, AND live-immunized with **OpenDrobo Immortal PMU (`App_Immortal_v123`)**! Also cataloged all OEM internal battery packs ([`devices/pmu/oem-batteries.md`](devices/pmu/oem-batteries.md)). See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md) & [**`devices/pmu/`**](devices/pmu/README.md).
 
-- [ ] **Step 1 — Forensic Corrupted-Flash Dumps Across All 4 Dead Boards (`3/4` DONE: `5N2 #1` ✅, `5N #1` ✅, `5D #1` ✅ — 3-FOR-3 `0xF32C = 0x0000`!; Remaining: `5N2 #2`):**
-  - ✅ **`Drobo 5N2 #1`, `Drobo 5N #1` & `Drobo 5D #1` — 3-FOR-3 ACROSS ALL THREE MODELS (`2026-12-06`–`2026-12-07`):** ALL THREE independent bricked boards (including `5D #1`, dumped manually right off `U30`!) had `Info C` (`0x1040`) aborted mid-write (`2/64` B on `5N2`, `14/64` B on `5N`, `4/64` B on `5D`) **AND** the **EXACT SAME 2 bytes at `0xF32C..0xF32D` zeroed from `B2 90` → `00 00`** (all 3 restore exact factory Failsafe CRC `0xEB52`!). Furthermore, on `5N2 #1` we **caught stock `App_v122` re-corrupting `7` fresh bytes live (`0xF12C`, `0xF58A`, `0xF788`, `0xFB02` CRC table + `Info C` aborted at byte 52)** when power-cycled without an 18650 battery!
-  - [ ] Dump **`5N2 #2`** **BEFORE erasing** to see if `0xF32C = 0x0000` goes 4-for-4!
-- [ ] **Step 2 — Revive All 4 Dead Motherboards Live (`3/4` REVIVED TO DASHBOARD: `5N #1` ✅, `5N2 #1` ✅, `5D #1` ✅!):**
-  - ✅ **`Drobo 5N #1` (`DRA165101A00178`, `4.2.1`), `Drobo 5N2 #1` (`DRA171802300677`, `4.2.2`), & `Drobo 5D #1` (`DRB163401701003`, `4.2.3`) FULL RESURRECTIONS (`2026-12-07`):** All 3 dead boards are back in official Drobo Dashboard (with `5D #1` revived hands-free via [`msp430_sbw_flash.py`](tools/msp430-pmu/msp430_sbw_flash.py))!
-  - [ ] Dump & revive **`5N2 #2`** (final 4th board!) next!
-- [x] **Step 3 — Build & Live-Hardware-Verify the Permanent Brownout-Proof "Immortal PMU" Firmware ✅ WORLD-FIRST 3-FOR-3 COMPLETE! ([`devices/pmu/armada-xp-msp430f2252/`](devices/pmu/armada-xp-msp430f2252/README.md)):**
-  - ✅ Built customizable 4-layer [`build_immortal_pmu.py`](tools/msp430-pmu/build_immortal_pmu.py) + [`patch_tdf_immortal_pmu.py`](tools/msp430-pmu/patch_tdf_immortal_pmu.py) (`5/5` unit tests PASS), caught & fixed the live `0xC7C2` UART `'V'` immediate (`0x7A→0x7B`), and **live-verified our stock-patched `.tdf` Immortal PMU updates via official Drobo Dashboard on ALL 3 physical models (`5N 4.2.1`, `5N2 4.2.2`, `5D 4.2.3`)!**
-  - 🎯 **Unlocked Next Bench Test:** Because our **Drobo 5D (`4.2.3`)** now runs **`App_Immortal_v123`**, we can now **safely perform a battery-less dirty AC power-cut capture** (zero risk of MSP430 PMU death!) to validate Phase 2.5 `J1`/`J2` dirty journals & `BFC-rmrh` mSATA dirty cache on real hardware!
+### 🔥 New Active Bench Focus — Safe Battery-Less Dirty Power-Cut Capture (`Drobo 5D`) & `5N2` / `B800fs` Validation
+- [ ] **Phase 2.5 Live Dirty Power-Cut Capture on Immortal-PMU `Drobo 5D` (Safe Without Battery!):**
+  - Because `Drobo 5D` (`4.2.3`) now runs **`App_Immortal_v123`**, we can rebuild its chassis **without the 18650 battery**, pull AC power mid-write with drives + mSATA installed (zero risk of bricking the MSP430 PMU!), and immediately image the **eUSB DOM (`/bd0/hibHdr`, `J1`, `J1TAGS`, `J2`) + mSATA (`BFC-rmrh`) + HDDs** to live-validate Phase 2.5 `J1`/`J2` dirty replay and build our `BFC-rmrh` dirty mSATA cache overlay!
+- [ ] **Drobo 5N2 (`4.2.2`) Live Disk-Pack Recovery Validation:**
+  - Capture a live Drobo 5N2 (`2/19` NAS) disk pack across our newly revived 5N2 units to validate `beyondraid/recovery` & Stage 4A `R:\`/`/dev/nbd0` mounting on real 5N2 hardware.
 
 ---
 
