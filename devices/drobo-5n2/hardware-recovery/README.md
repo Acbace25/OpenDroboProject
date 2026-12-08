@@ -53,7 +53,7 @@ Looking directly into the `MSP-FET430UIF` male `Target` socket (**notch UP**, Pi
 | **Pin 4** | **`VCC_TARGET`** (Voltage Sense) | **Pad 1** (Square pad, `VCC` `+2.97 V`) | **Power Drobo from its own 12 V brick; leave Pin 2 (`VCC_TOOL`) EMPTY!** |
 
 ![Working TI MSP-FET430UIF 4-wire Spy-Bi-Wire hookup to dead Drobo 5N2 motherboard](photos/sbw_wiring_5n2_fet430uif.jpg)
-Ended up having issues with this 5N board, it would not connect but everything tested okay. Swapped to a 5N2 from this point after redoing all the steps upto this again.
+Ended up having issues with this 5D board, it would not connect but everything tested okay. Swapped to a 5N2 from this point after redoing all the steps upto this again.
 
 ### Windows 11 `MSP-FET430UIF` Driver Fix (UniFlash `9.7.2`)
 
