@@ -5,8 +5,8 @@
 > Because the Drobo 5D exports BeyondRAID pools as raw USB 3.0 / Thunderbolt block devices, **`v4`** turns your 5D into a **~300 MB/s universal reader** for **Drobo Mini, 5D3, 5C, Gen3, 8D (≤5 drives), AND Drobo 5N / 5N2 (`ext4`) packs** — while keeping your motherboard permanently protected by **Immortal PMU (`App_Immortal_v123`)**!
 
 > [!IMPORTANT]
-> **100% POSITION-INDEPENDENT (ZERO `0xCF101000` RELOCATION HAZARD!):**
-> Unlike our paused `v3` LED experiment (which had un-relocated literal-pool addresses inside `/romfs/runesa.vxe`), **`v4` patches ONLY two single 4-byte position-independent instructions** (`mov r7, #1` and PC-relative `b +0x350`) inside `runesa.vxe` — zero literal pools, zero absolute pointers!
+> **✅ LIVE-FLASHED & BOOTED ON PHYSICAL DROBO 5D HARDWARE (`2026-12-08`) — 100% POSITION-INDEPENDENT (ZERO `0xCF101000` RELOCATION HAZARD!):**
+> Unlike our paused `v3` LED experiment (which had un-relocated literal-pool addresses inside `/romfs/runesa.vxe`), **`v4` patches ONLY two single 4-byte position-independent instructions** (`mov r7, #1` and PC-relative `b +0x350`) inside `runesa.vxe` — zero literal pools, zero absolute pointers! Confirmed flashing & booting cleanly on Acbace25's physical Drobo 5D (`4.2.3`) on 2026-12-08 (cross-model disk-pack swap testing queued next!).
 > - **Always back up your internal eUSB DOM & data first!** Provided **AS-IS** under GNU GPL-3.0.
 
 ---

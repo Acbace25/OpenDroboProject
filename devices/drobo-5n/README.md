@@ -23,7 +23,8 @@
   - **[`v1`](custom-firmware/v1/README.md)** (1-byte `CmdID 51` LAN unlock) · **[`v2`](custom-firmware/v2/README.md)** (17 LEDs + Dropbear SSH + `vxsh`) · **[`v3 Hardened`](custom-firmware/v3/README.md)** (60s boot Cylon + zero phone-home + UPS shutdown + `[v3]` LAN tag) — ✅ **all confirmed working live on our physical Drobo 5N!**
   - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, NAS/DAS compatibility matrix & custom CLI builder flags (`--preserve-dis` / `--allow-migrate`).
 
-### Hardware, OS & Recovery Docs
+### Hardware, OS, Lifetime Stats & Recovery Docs
+- [**Drobo Lifetime Biography & Heirloom Stats Extractor (`tools/drobo_lifetime_stats.py`)**](../../tools/drobo_lifetime_stats.py) 🆕 — **100% stock & strictly read-only!** Pulls 10+ years of power-on hours, longest uptime streak, every drive ever installed, failed drives/rebuilds, total data scrubbed, capacity growth, PMU battery cycles, and SMART odometers from a 1-click Drobo Dashboard Diagnostics `.zip`, backed-up DOM folder, or live LAN snapshot — zero firmware flashing required!
 - [**Hardware Map**](hardware.md) — Armada XP SoC, DDR3 `<16 MB` write hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA controllers, PCA9555 I²C expanders (`TWSI0 0x21`/`0x50`, `TWSI1 0x20`/`0x23`), GPIOs & UARTs.
 - [**Front-Panel LEDs, I²C Map & Power-Off ("North Star")**](leds-and-i2c.md) — Complete byte-verified bit maps for all 5 bay Red/Green LEDs (`i2c-1 0x20`, active-LOW), all 10 Blue capacity-gauge LEDs (`i2c-0 0x21`, active-HIGH), Power/Activity LEDs (`GPIO 26/28/35`), buttons (`GPIO 40/65`), and mainline Linux PMU power-off (`S\n`).
 - [**Dual-OS AMP Architecture**](dual-os-amp.md) — Core 0 VxWorks + Cores 1–3 Linux split, `SHMQueue` (`VxToLx`/`LxToVx`) IPC, shared-memory arenas, and NOR flash rootfs slots.
