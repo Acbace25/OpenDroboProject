@@ -63,6 +63,8 @@ Master map of all verified technical documentation across **BeyondRAID (device-i
   - [**Firmware Archive (`3.2.2` – `4.2.3` + 9 Release-Note PDFs)**](../devices/drobo-5d/firmware/README.md) — All 6 `.tdf` packages (`imageKey = 0x18812005` verified), `UBBB`/`UBWH` U-Boot binaries, unpacked `4.1.3`/`4.2.3` `vxWorks`, and `29,564` exported symbols.
   - [**Hardware & 5N Comparison (Why 5N ↔ 5D Packs Reject Each Other)**](../devices/drobo-5d/hardware-and-5n-comparison.md) — Machine-code proof of `DiskPackManager::understandLayout()` (`2/18` NAS vs `0/34` DAS despite `99.65%` identical BeyondRAID C++ code) plus `PLX USB3380`, Thunderbolt, and shared I²C/PMU tables.
 - [**Drobo B800fs / ProFS Hub (8-Bay NAS — Owned, Queued After 5N & 5D)**](../devices/drobo-b800fs/README.md)
+- [**DroboShare ("Sled") Hub (USB → GbE NAS Sled — 2 Units Acquired, `.tds` `DSIH` v1 & `v1.1.2` Rootfs Pre-Analyzed!)**](../devices/droboshare/README.md) 🆕
+  - [**DroboShare Firmware Inventory (`v1.0.1`–`v1.1.2.tds` & `v1.253.25784.tdz`)**](../devices/droboshare/firmware/README.md)
 - [**DroboPro Hub (8-Bay — Community / Future Target)**](../devices/drobo-pro/README.md)
 
 ---

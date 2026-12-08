@@ -46,7 +46,8 @@ Built by [`tools/patch_supercompatible.py`](../../tools/patch_supercompatible.py
 > 1. **ALWAYS enable Hardware Read-Only Mode (`Ctrl+Alt+Shift+R`) FIRST** when testing or recovering a foreign pack:
 >    - Power on the **empty** Drobo → wait for Drobo Dashboard to connect → press **`Ctrl+Alt+Shift+R`** (*"Read-only state updated successfully"*) → shut down → insert the foreign drives → power on!
 >    - This prevents BeyondRAID's background `ClusterScavenger`, relayouts, or host OS probes from writing anything to the foreign pack.
-> 2. **NEVER click "Format" or "Repair"** if Drobo Dashboard (`5N`/`5N2` showing `Mount Failed` on an `NTFS` pack) or Windows Explorer (`5D` showing an `ext4` LUN) offers to format/repair!
+> 2. **NEVER click "Format" OR "Drobo Repair"** if Drobo Dashboard (`5N`/`5N2` showing `Mount Failed` on an `NTFS` pack) or Windows Explorer (`5D` showing an `ext4` LUN) offers to format or repair!
+>    - **PROVEN FROM `/sbin/fix_fs` (`2026-12-08`):** On a 5N/5N2, **"Drobo Repair"** runs **`mkswap /dev/sda2` + `swapon /dev/sda2`** (assuming `sda2` is the 5N's 4 GB Linux swap partition!) before running `e2fsck -y /dev/sda1`. On a **Drobo 5D** pack, `/dev/sda2` IS your **NTFS data partition**, so clicking "Drobo Repair" overwrites the NTFS boot sector (first 4 KiB of `sda2`) with a Linux `SWAPSPACE2` signature! *(Details & NTFS backup-boot-sector note in [`features-and-quirks.md §5`](../beyondraid/features-and-quirks.md#5-what-drobo-repair-cmdid-16--sbinfix_fs--etcinitdenable_swap-actually-do-critical-cross-model-trap)!)*
 > 3. **Keep a backup** of your eUSB DOM and irreplaceable files before testing. Provided **AS-IS** under GNU GPL-3.0.
 
 ---

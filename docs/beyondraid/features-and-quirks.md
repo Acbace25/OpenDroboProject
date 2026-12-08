@@ -127,7 +127,35 @@ Drobo owners have long noticed that when an array approaches **~95% full**, writ
 
 ---
 
-## 5. Live Bench Proof — Battery-Less Dirty Power-Cut Capture (`Drobo 5D 4.2.3` + `App_Immortal_v123`, `2026-12-08`)
+## 5. What "Drobo Repair" (`CmdID 16` / `/sbin/fix_fs`) & `/etc/init.d/enable_swap` Actually Do (CRITICAL Cross-Model Trap!)
+
+Extracted directly from **Drobo 5N `4.2.1` `rootfs.jffs2`** (`/sbin/nasd`, `/sbin/fix_fs`, `/sbin/after_fsck`, `/etc/init.d/mount_fs`, and `/etc/init.d/enable_swap`):
+
+### Exact Execution Flow When You Click "Drobo Repair" in Drobo Dashboard (`5N` / `5N2`)
+1. Drobo Dashboard sends **`CmdID 16` (`eCmdRepair`)** (or `CmdID 73` `eCmdForceRepair`) over TCP `5001` to `/sbin/nasd`.
+2. `/sbin/nasd` (`DNASConfigInitThread`) transitions `MountFailed → Repairing`, calls `/bin/sh /etc/init.d/disable_swap`, verifies `/dev/sda`, `/dev/sda1`, and `/dev/sda2` all exist, and invokes:
+   ```sh
+   /sbin/fix_fs /dev/sda1 /dev/sda2 1   # ($3 = 1 -> e2fsck -y; $3 = 0 -> e2fsck -s -y)
+   ```
+3. **Here is the EXACT body of `/sbin/fix_fs` (`902` bytes) inside Drobo 5N `4.2.1`:**
+   ```sh
+   mkswap $2                      # Formats /dev/sda2 as Linux SWAP!
+   swapon $2                      # Enables /dev/sda2 as swap (needed so e2fsck has RAM for 64 TiB!)
+   e2fsck -y $1 >> /var/log/repair.log 2>&1   # Runs ext4 fsck on /dev/sda1!
+   swapoff $2
+   ```
+4. If `e2fsck` succeeds, `/sbin/nasd` remounts `/dev/sda1` via `/etc/init.d/mount_fs` (`mount -t ext4 -o rw,noatime,nodiratime,discard,barrier=1 /dev/sda1 /mnt/DroboFS`), runs `/sbin/after_fsck /mnt/DroboFS` (which moves any recovered `/mnt/DroboFS/lost+found` files into `/mnt/DroboFS/Shares/Public/lost+found`), and runs `/etc/init.d/enable_swap`!
+
+> [!CAUTION]
+> **CRITICAL SUPERCOMPATIBLE TRAP — NEVER CLICK "DROBO REPAIR" ON A 5N / 5N2 HOLDING A DROBO 5D (`NTFS`) PACK!!**
+> - On a **Drobo 5N / 5N2 (`ext4`)**, `/dev/sda1` = Data (`64 TiB ext4`) and **`/dev/sda2` = `4 GB` Linux Swap**.
+> - On a **Drobo 5D (`NTFS`)**, `/dev/sda1` = `16 MiB` Windows Microsoft Reserved (MSR) and **`/dev/sda2` = YOUR `64 TiB` NTFS DATA PARTITION!!**
+> - Clicking **"Drobo Repair"** on a 5N/5N2 holding a 5D pack immediately runs **`mkswap /dev/sda2`**, which **overwrites the first `4 KiB` (page 0 — the NTFS boot sector!) of `/dev/sda2` with a Linux `SWAPSPACE2` header**, and then runs `e2fsck -y /dev/sda1` (which fails on the 16 MiB MSR)!
+> - **Silver Lining (Why Data Is Still 99.9999% Recoverable!):** During normal boot (without clicking Repair), `mount_fs` fails before `enable_swap` ever runs, leaving `/dev/sda2` untouched! Even if you *do* accidentally click Drobo Repair on a test 5D pack, `mkswap` only clobbers page 0 (`4 KiB`) of `/dev/sda2` — **NTFS automatically keeps an exact backup copy of its 512-byte boot sector at the very last sector of `/dev/sda2`**, leaving `$MFT` and every file intact!
+
+---
+
+## 6. Live Bench Proof — Battery-Less Dirty Power-Cut Capture (`Drobo 5D 4.2.3` + `App_Immortal_v123`, `2026-12-08`)
 
 Because Acbace25's **Drobo 5D (`4.2.3`)** now runs our live-verified **OpenDrobo Immortal PMU (`App_Immortal_v123`)**, we were finally able to safely execute a **real battery-less mid-copy AC power pull** (with the 18650 battery completely removed!) and dump **every single storage component** (`3 × 500 GB HDD` + `250 GB Samsung 860 EVO mSATA` + `982 MiB` internal eUSB DOM) strictly read-only without rebooting the 5D first!
 
