@@ -29,7 +29,13 @@
 3. **Testing Foreign Packs (e.g. `5N` / `5N2` Drives in Your `5D`):**
    - **Step A (MANDATORY SAFETY STEP):** With the 5D empty and online in Drobo Dashboard, press **`Ctrl+Alt+Shift+R`** to enable **Hardware Read-Only Mode**!
    - **Step B:** Power off, insert your test **5N / 5N2 (`ext4`)** or **Mini / 5D3 / 5C (`NTFS`/`HFS+`)** drives, and power on.
-   - **Step C (CRITICAL WINDOWS WARNING FOR `5N`/`5N2` `ext4` PACKS!):** When Windows sees a `5N`/`5N2` `ext4` LUN over USB, Windows will pop up *"You need to format the disk before you can use it"* — **CLICK CANCEL!** Read the `ext4` volume safely on Linux, Windows WSL2 (`wsl --mount --bare` + `mount -o ro`), or DiskInternals Linux Reader!
+   - **Step C (CRITICAL WINDOWS WARNING FOR `5N`/`5N2` `ext4` PACKS!):** When Windows sees a `5N`/`5N2` `ext4` LUN over USB, Windows will pop up *"You need to format the disk before you can use it"* — **CLICK CANCEL!**
+   - **Step D (Browse `5N`/`5N2` `ext4` Files Right in Windows File Explorer `R:\` — ZERO Linux/WSL Needed!):** Open **PowerShell as Administrator** and run:
+     ```powershell
+     py tools\drobo_5n_remote_mount.py list-das
+     py tools\drobo_5n_remote_mount.py mount --das-auto --drive R:
+     ```
+     *(Or copy an entire share at USB 3.0 speed: `py tools\drobo_5n_remote_mount.py extract --das-auto /Shares/Public D:\Recovered5N`. See [**Complete SuperCompatible Cross-Model Guide**](../../../../docs/guides/supercompatible-cross-model-guide.md) for all examples!)*
    - Because `--preserve-dis` is baked in, your `5N`/`5N2` drives' `DIS` headers (`2/18`, `2/19`) are **never overwritten**, so they pop straight back into your 5N/5N2 afterward!
 
 ---

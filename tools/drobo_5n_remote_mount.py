@@ -1,38 +1,39 @@
 #!/usr/bin/env python3
-"""OpenDrobo 5N SuperCompatible Remote Explorer Bridge (Strictly Read-Only, Zero Dependencies).
+"""OpenDrobo SuperCompatible Universal Explorer Bridge — 5N, 5N2 & 5D (Strictly Read-Only, Zero Dependencies).
 
-Browse and mount a Drobo 5D (NTFS) — or any foreign ext4/NTFS — disk pack currently loaded
-inside a SuperCompatible Drobo 5N directly in Windows File Explorer (`R:\\`) or your browser
-(`http://127.0.0.1:8089/`) over Ethernet via Dropbear SSH!
+Browse and mount ANY foreign Drobo disk pack (`NTFS` or `ext4`!) directly in Windows File
+Explorer (`R:\\`) or your browser (`http://127.0.0.1:8089/`) — across ALL THREE models:
 
-Why This Exists:
-  When you insert a Drobo 5D (`0/34` DAS, NTFS) disk pack into a SuperCompatible Drobo 5N,
-  Core 0 VxWorks (`runesa.vxe`) loads the full BeyondRAID array + mSATA cache to solid GREEN
-  and exposes the reconstructed 64 TiB block device at `/dev/sda` (`/dev/sda2` = NTFS) inside
-  the 5N's Linux shell — while stock 5N Linux (`3.2.96`) only has `ext4` compiled in.
+  1. Drobo 5N or 5N2 (NAS, over Ethernet SSH — `--host <IP>`):
+       Insert a Drobo 5D (`NTFS`) pack into your SuperCompatible 5N (`v2`/`v3`) or 5N2 (`v2`),
+       then stream `/dev/sda` strictly read-only over SSH straight into Windows File Explorer `R:\\`!
 
-  This tool bridges `/dev/sda2` (or `/dev/sda`) strictly read-only over SSH straight into
-  OpenDrobo's zero-dependency `NtfsVolume` / `Ext4Volume` + `ReadOnlyWebDavServer`, so you can
-  browse, stream, and copy your 5D files right in Windows File Explorer without recompiling
-  the 5N Linux kernel or moving the drives!
+  2. Drobo 5D (DAS, over USB 3.0 / Thunderbolt — `--das-auto` or `--local-file \\\\.\\PhysicalDriveN`):
+       Insert a Drobo 5N or 5N2 (`ext4`) pack into your SuperCompatible 5D, click CANCEL on
+       Windows' format prompt, then run Admin PowerShell with `--das-auto` to mount your 5N/5N2's
+       `ext4` files directly into Windows File Explorer `R:\\` at USB 3.0 speed (~300 MB/s) —
+       ZERO Linux, ZERO WSL2, and ZERO third-party drivers required!
 
 Quick Start (Windows / macOS / Linux):
-  # 1. Mount the 5D NTFS pack inside your 5N as R:\\ in Windows File Explorer (+ browser):
+  # Drobo 5N or 5N2 holding a Drobo 5D (NTFS) pack:
   python tools/drobo_5n_remote_mount.py mount --host 192.168.0.21 --drive R:
 
-  # 2. List folders & files straight in the terminal:
-  python tools/drobo_5n_remote_mount.py ls --host 192.168.0.21 /
+  # Drobo 5D (USB 3.0 / TB) holding a Drobo 5N or 5N2 (ext4) pack (Run PowerShell as Admin!):
+  python tools/drobo_5n_remote_mount.py list-das
+  python tools/drobo_5n_remote_mount.py mount --das-auto --drive R:
 
-  # 3. Copy a file or whole folder to your PC (no 50 MB WebDAV limit!):
+  # Copy any file or whole folder straight to your PC (no 50 MB Windows WebDAV limit!):
   python tools/drobo_5n_remote_mount.py extract --host 192.168.0.21 /Recovery_Test D:\\Recovered
+  python tools/drobo_5n_remote_mount.py extract --das-auto /Public D:\\Recovered5N
 
-Provided AS-IS under GNU GPL-3.0 with NO warranty. Strictly read-only — never writes to /dev/sd*.
+Provided AS-IS under GNU GPL-3.0 with NO warranty. Strictly read-only — never writes to disks.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import json
 import os
 import platform
 import shlex
@@ -94,10 +95,19 @@ class RemoteBlockReader:
 
     def open(self) -> None:
         if self.local_file is not None:
-            self._fh = open(self.local_file, "rb")
+            raw_path = str(self.local_file)
+            is_raw_win = raw_path.startswith("\\\\.\\") or raw_path.startswith("//./")
+            try:
+                # Windows raw \\.\PhysicalDriveN requires unbuffered sector-aligned reads
+                self._fh = open(raw_path, "rb", buffering=0 if is_raw_win else -1)
+            except PermissionError as exc:
+                raise PermissionError(
+                    f"Access denied opening {raw_path!r}. Right-click PowerShell -> 'Run as administrator' "
+                    "to read a raw Drobo 5D USB/Thunderbolt disk!"
+                ) from exc
             return
         if not self.host:
-            raise ValueError("Either --host or --local-file is required")
+            raise ValueError("Provide --host <5N_or_5N2_IP>, --das-auto (Drobo 5D USB/TB), or --local-file <path>")
 
         # Validate device path strictly (prevent shell injection)
         if not self.device.startswith("/dev/") or any(c in self.device for c in ";|&$`\"' \t\r\n"):
@@ -249,6 +259,40 @@ class RemoteBlockReader:
         return bytes(out)
 
 
+def discover_drobo_das_drives() -> list[dict[str, Any]]:
+    """Strictly read-only detection of connected Drobo DAS (5D/5D3/Mini/5C/Gen3) USB/TB raw disks on Windows."""
+    if platform.system() != "Windows":
+        return []
+    ps_cmd = (
+        "Get-CimInstance Win32_DiskDrive | "
+        "Select-Object DeviceID, Model, InterfaceType, Size, MediaType | ConvertTo-Json -Compress"
+    )
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_cmd],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return []
+    parsed = json.loads(proc.stdout)
+    rows = parsed if isinstance(parsed, list) else [parsed]
+    found: list[dict[str, Any]] = []
+    for r in rows:
+        model = str(r.get("Model") or "")
+        dev = str(r.get("DeviceID") or "")
+        if not dev:
+            continue
+        if "drobo" in model.lower() or "trusted mass storage" in model.lower():
+            found.append({
+                "device_id": dev,
+                "model": model.strip(),
+                "interface": str(r.get("InterfaceType") or ""),
+                "size": int(r.get("Size") or 0),
+            })
+    return found
+
+
 def open_remote_volume(reader: RemoteBlockReader) -> tuple[NtfsVolume | Ext4Volume, str]:
     """Auto-detect NTFS or ext4 directly at offset 0 (e.g. `/dev/sda2`) or via GPT/MBR (`/dev/sda`)."""
     head = reader.read_lun(0, 2048)
@@ -317,24 +361,27 @@ def _extract_recursive(vol: NtfsVolume | Ext4Volume, remote_path: str, dest: Pat
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="OpenDrobo 5N SuperCompatible Remote Explorer Bridge (Browse 5D NTFS packs in Windows Explorer via 5N SSH!)"
+        description="OpenDrobo SuperCompatible Universal Explorer Bridge (5N / 5N2 over SSH + 5D over USB 3.0 / TB!)"
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    sub.add_parser("list-das", help="List connected Drobo 5D / DAS USB/Thunderbolt raw disks on Windows")
+
     def _add_common(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--host", type=str, help="Drobo 5N IP address (e.g. 192.168.0.21)")
+        p.add_argument("--host", type=str, help="Drobo 5N or 5N2 IP address (e.g. 192.168.0.21)")
         p.add_argument("--user", type=str, default="root", help="SSH username (default: root)")
         p.add_argument("--port", type=int, default=22, help="SSH port (default: 22)")
-        p.add_argument("--device", type=str, default="/dev/sda", help="Remote block device (default: /dev/sda auto-detects GPT NTFS/ext4; or pass /dev/sda2)")
-        p.add_argument("--local-file", type=Path, help="Optional local raw image/partition file instead of SSH")
+        p.add_argument("--device", type=str, default="/dev/sda", help="Remote block device on 5N/5N2 (default: /dev/sda auto-detects GPT NTFS/ext4)")
+        p.add_argument("--das-auto", action="store_true", help="Auto-detect a connected Drobo 5D USB/Thunderbolt raw disk on Windows (Run as Admin!)")
+        p.add_argument("--local-file", type=Path, help="Local raw image or Windows raw disk (e.g. \\\\.\\PhysicalDrive4)")
 
-    p_ls = sub.add_parser("ls", help="List folders and files on the remote Drobo disk pack")
+    p_ls = sub.add_parser("ls", help="List folders and files on the Drobo disk pack")
     _add_common(p_ls)
     p_ls.add_argument("path", nargs="?", default="/", help="Folder path to list (default: /)")
 
     p_ex = sub.add_parser("extract", help="Copy a file or folder tree to your PC (no 50 MB WebDAV limit!)")
     _add_common(p_ex)
-    p_ex.add_argument("remote_path", help="Remote file or folder path (e.g. /Recovery_Test)")
+    p_ex.add_argument("remote_path", help="File or folder path inside the pack (e.g. /Recovery_Test or /Public)")
     p_ex.add_argument("dest", type=Path, help="Local destination file or folder path")
 
     p_mt = sub.add_parser("mount", help="Mount read-only as a Windows Explorer drive letter (R:\\) + Browser!")
@@ -345,12 +392,33 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.cmd == "list-das":
+        found = discover_drobo_das_drives()
+        if not found:
+            print("No connected Drobo DAS (5D/5D3/Mini/5C) USB/Thunderbolt raw disks detected.")
+            print("(Ensure your Drobo 5D is powered on with a pack loaded; click CANCEL if Windows asks to format!)")
+            return 1
+        print("Detected Drobo DAS Raw Disk(s):")
+        for d in found:
+            print(f"  {d['device_id']:<20}  {d['model']:<30}  [{d['interface']}]  {_fmt_size(d['size']).strip()}")
+        return 0
+
+    local_target = args.local_file
+    if args.das_auto:
+        found = discover_drobo_das_drives()
+        if not found:
+            print("ERROR: No connected Drobo 5D / DAS USB/Thunderbolt disk detected!", file=sys.stderr)
+            print("Tip: plug in your SuperCompatible 5D, click CANCEL on any Windows format popup, and re-run as Admin.", file=sys.stderr)
+            return 2
+        local_target = Path(found[0]["device_id"])
+        print(f"Auto-detected Drobo DAS: {found[0]['device_id']} ({found[0]['model']}, {_fmt_size(found[0]['size']).strip()})")
+
     with RemoteBlockReader(
         host=args.host,
         user=args.user,
         device=args.device,
         port=args.port,
-        local_file=args.local_file,
+        local_file=local_target,
     ) as reader:
         vol, desc = open_remote_volume(reader)
         print(f"[OK] Mounted strictly READ-ONLY: {desc}")

@@ -33,7 +33,7 @@ Stock Drobo 5D (`4.2.3`) hardcodes `understandLayout()` to accept ONLY `0/23, 0/
 | Foreign Disk Pack Source | BeyondRAID Engine | Host OS Behavior Over USB 3.0 / Thunderbolt | Recommended Mode |
 |---|---|---|---|
 | **Drobo 5D3 / 5C / Mini / Gen3 / 8D (≤5 drives, `0/*`, `NTFS`/`HFS+`/`exFAT`)** | ✅ Full BeyondRAID parity, `TI0Z-MA` & thin LUN | ✅ **Mounts natively on Windows / macOS / Linux** straight over USB 3.0 or Thunderbolt! | `--preserve-dis` + `Ctrl+Alt+Shift+R` Read-Only first |
-| **Drobo 5N / 5N2 / FS / B810n (≤5 drives, `2/*`, `ext4`)** | ✅ Full BeyondRAID parity & thin LUN | ✅ **Mounts natively on Linux / WSL2 (`ext4`)!**<br>⚠️ **On Windows: CLICK CANCEL if Windows asks to format!** | **MANDATORY:** `--preserve-dis` + **`Ctrl+Alt+Shift+R` Read-Only Mode!** |
+| **Drobo 5N / 5N2 / FS / B810n (≤5 drives, `2/*`, `ext4`)** | ✅ Full BeyondRAID parity & thin LUN | ✅ **Mounts straight into Windows File Explorer (`R:\`) + Browser via [`tools/drobo_5n_remote_mount.py`](../../../tools/drobo_5n_remote_mount.py) (`--das-auto`, Admin PowerShell — zero Linux/WSL needed!), OR natively on Linux/WSL2!**<br>⚠️ **On Windows: CLICK CANCEL if Windows asks to format!** | **MANDATORY:** `--preserve-dis` + **`Ctrl+Alt+Shift+R` Read-Only Mode!** · [**Full Step-by-Step Guide**](../../../docs/guides/supercompatible-cross-model-guide.md#5-step-by-step-guide-b--reading-a-drobo-5n-or-5n2-ext4-pack-inside-a-drobo-5d-usb-30--thunderbolt) |
 | **DroboPro / B800i / B810i (≤5 drives, `1/*` iSCSI)** | ✅ Loads raw BeyondRAID LUNs | ⚠️ Block-level read-only inspection over USB/TB (same filesystem rules as above). | `--preserve-dis` + Read-Only |
 
 ---
