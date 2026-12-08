@@ -32,7 +32,7 @@ Stock Drobo 5N (`4.2.1`) hardcodes an `understandLayout()` whitelist allowing ON
 |---|---|---|---|
 | **Drobo 5N2 (`2/19`, `ext4`, ≤5 bays)** | ✅ Full BeyondRAID parity & thin LUN | ✅ **Native `ext4` mount & SMB/AFP shares!** *(5N Linux mounts `/dev/sda1` automatically!)* | `--preserve-dis` (safe back-and-forth!) or `--allow-migrate` |
 | **Drobo FS / B810n (`2/13`, `2/20`, `2/21`, `ext4`, ≤5 drives)** | ✅ Full BeyondRAID parity & thin LUN | ✅ **Native `ext4` mount & SMB shares!** | `--preserve-dis` + Read-Only first |
-| **Drobo 5D / 5D3 / 5C / Mini / Gen3 (`0/*`, `NTFS`/`HFS+`)** | ✅ `runesa.vxe` loads pack & exports block LUN to CPU 1–3 Linux | ⚠️ **Filesystem Caveat:** Stock 5N Linux (`3.2.96`) auto-mounts `ext4` only (no built-in NTFS-3G/HFS+ SMB auto-mount). For DAS `NTFS`/`HFS+` packs, either insert them into a [**SuperCompatible Drobo 5D**](../../drobo-5d/supercompatible/README.md) OR recover directly on your PC with [`beyondraid/recovery`](../../../beyondraid/recovery/README.md)! | Read-Only (`Ctrl+Alt+Shift+R`) / SSH block access |
+| **Drobo 5D / 5D3 / 5C / Mini / Gen3 (`0/*`, `NTFS`/`HFS+`)** | ✅ **LIVE-VERIFIED (`2026-12-08`)!** `runesa.vxe` loads pack & exports `/dev/sda` (`sda1` MSR + `sda2` NTFS) to CPU 1–3 Linux | ⚠️ Stock 5N Linux (`3.2.96`) only has `ext4` compiled in (`0` NTFS/FUSE drivers), so Dashboard shows `Mount Failed` — **HOWEVER, with `v2`/`v3` SSH you can browse & mount your 5D NTFS files right in Windows File Explorer (`R:\`) straight over Ethernet using [`tools/drobo_5n_remote_mount.py`](../../../tools/drobo_5n_remote_mount.py)!** | `python tools/drobo_5n_remote_mount.py mount --host <5N_IP> --drive R:` |
 
 ---
 

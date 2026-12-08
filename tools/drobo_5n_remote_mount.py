@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""OpenDrobo 5N SuperCompatible Remote Explorer Bridge (Strictly Read-Only, Zero Dependencies).
+
+Browse and mount a Drobo 5D (NTFS) — or any foreign ext4/NTFS — disk pack currently loaded
+inside a SuperCompatible Drobo 5N directly in Windows File Explorer (`R:\\`) or your browser
+(`http://127.0.0.1:8089/`) over Ethernet via Dropbear SSH!
+
+Why This Exists:
+  When you insert a Drobo 5D (`0/34` DAS, NTFS) disk pack into a SuperCompatible Drobo 5N,
+  Core 0 VxWorks (`runesa.vxe`) loads the full BeyondRAID array + mSATA cache to solid GREEN
+  and exposes the reconstructed 64 TiB block device at `/dev/sda` (`/dev/sda2` = NTFS) inside
+  the 5N's Linux shell — while stock 5N Linux (`3.2.96`) only has `ext4` compiled in.
+
+  This tool bridges `/dev/sda2` (or `/dev/sda`) strictly read-only over SSH straight into
+  OpenDrobo's zero-dependency `NtfsVolume` / `Ext4Volume` + `ReadOnlyWebDavServer`, so you can
+  browse, stream, and copy your 5D files right in Windows File Explorer without recompiling
+  the 5N Linux kernel or moving the drives!
+
+Quick Start (Windows / macOS / Linux):
+  # 1. Mount the 5D NTFS pack inside your 5N as R:\\ in Windows File Explorer (+ browser):
+  python tools/drobo_5n_remote_mount.py mount --host 192.168.0.21 --drive R:
+
+  # 2. List folders & files straight in the terminal:
+  python tools/drobo_5n_remote_mount.py ls --host 192.168.0.21 /
+
+  # 3. Copy a file or whole folder to your PC (no 50 MB WebDAV limit!):
+  python tools/drobo_5n_remote_mount.py extract --host 192.168.0.21 /Recovery_Test D:\\Recovered
+
+Provided AS-IS under GNU GPL-3.0 with NO warranty. Strictly read-only — never writes to /dev/sd*.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import os
+import platform
+import shlex
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _TOOLS_DIR.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from beyondraid.recovery.ext4 import Ext4Volume  # noqa: E402
+from beyondraid.recovery.models import SECTOR_BYTES  # noqa: E402
+from beyondraid.recovery.ntfs import NTFS_OEM_ID, NtfsVolume, parse_partitions  # noqa: E402
+from beyondraid.recovery.pack import BeyondRaidError  # noqa: E402
+from beyondraid.recovery.webdav_mount import ReadOnlyWebDavServer  # noqa: E402
+from beyondraid.recovery import win_mount  # noqa: E402
+
+READY_MARKER = b"READY_OPENDROBO_BLK\n"
+DEFAULT_BLOCK_SIZE = 65536  # 64 KiB -> 64 TiB fits inside 32-bit block index!
+DEFAULT_CACHE_BLOCKS = 1024  # 64 MiB in-memory LRU cache on PC
+
+
+class RemoteBlockReader:
+    """Thread-safe LRU-cached read-only block device adapter matching `BeyondRaidPack.read_lun()`."""
+
+    def __init__(
+        self,
+        *,
+        host: str | None = None,
+        user: str = "root",
+        device: str = "/dev/sda",
+        port: int = 22,
+        local_file: Path | None = None,
+        block_size: int = DEFAULT_BLOCK_SIZE,
+        cache_blocks: int = DEFAULT_CACHE_BLOCKS,
+        ssh_bin: str = "ssh",
+    ) -> None:
+        self.host = host
+        self.user = user
+        self.device = device
+        self.port = port
+        self.local_file = local_file
+        self.block_size = block_size
+        self.cache_blocks = cache_blocks
+        self.ssh_bin = ssh_bin
+
+        self._lock = threading.Lock()
+        self._cache: collections.OrderedDict[int, bytes] = collections.OrderedDict()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._fh = None
+        self.remote_reads = 0
+        self.cache_hits = 0
+
+    def open(self) -> None:
+        if self.local_file is not None:
+            self._fh = open(self.local_file, "rb")
+            return
+        if not self.host:
+            raise ValueError("Either --host or --local-file is required")
+
+        # Validate device path strictly (prevent shell injection)
+        if not self.device.startswith("/dev/") or any(c in self.device for c in ";|&$`\"' \t\r\n"):
+            raise ValueError(f"Refusing unsafe remote device path: {self.device!r}")
+
+        remote_cmd = (
+            f"echo READY_OPENDROBO_BLK; "
+            f"while read s c; do "
+            f"dd if={shlex.quote(self.device)} bs={self.block_size} skip=$s count=$c 2>/dev/null; "
+            f"done"
+        )
+        cmd = [
+            self.ssh_bin,
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ServerAliveInterval=15",
+            "-p", str(self.port),
+            f"{self.user}@{self.host}",
+            remote_cmd,
+        ]
+        print(f"Connecting via SSH to {self.user}@{self.host}:{self.port} (reading {self.device} strictly read-only)...")
+        print("(If prompted, enter your Drobo 5N SSH password — default on v2/v3 is 'opendrobo')")
+        self._proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+        )
+        assert self._proc.stdout is not None
+        # Drain any pre-ready lines until READY_OPENDROBO_BLK
+        deadline = time.monotonic() + 90.0
+        buf = bytearray()
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                raise RuntimeError(f"SSH exited early with code {self._proc.returncode}")
+            ch = self._proc.stdout.read(1)
+            if not ch:
+                raise RuntimeError("SSH stream closed before READY banner (check password / SSH enabled)")
+            buf += ch
+            if buf.endswith(READY_MARKER):
+                return
+            if len(buf) > 16384:
+                del buf[:-64]
+        raise TimeoutError("Timed out waiting for SSH remote block reader READY banner")
+
+    def close(self) -> None:
+        if self._fh is not None:
+            try:
+                self._fh.close()
+            except OSError:
+                pass
+            self._fh = None
+        if self._proc is not None:
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=3.0)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+
+    def __enter__(self) -> RemoteBlockReader:
+        self.open()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def _read_exact(self, n: int) -> bytes:
+        assert self._proc is not None and self._proc.stdout is not None
+        chunks = bytearray()
+        while len(chunks) < n:
+            part = self._proc.stdout.read(n - len(chunks))
+            if not part:
+                break
+            chunks += part
+        return bytes(chunks)
+
+    def _fetch_blocks_locked(self, start_blk: int, count: int) -> list[bytes]:
+        if self._fh is not None:
+            self._fh.seek(start_blk * self.block_size)
+            raw = self._fh.read(count * self.block_size)
+        else:
+            assert self._proc is not None and self._proc.stdin is not None
+            if self._proc.poll() is not None:
+                raise RuntimeError(f"SSH connection lost (exit code {self._proc.returncode})")
+            req = f"{start_blk} {count}\n".encode("ascii")
+            self._proc.stdin.write(req)
+            self._proc.stdin.flush()
+            raw = self._read_exact(count * self.block_size)
+
+        self.remote_reads += 1
+        blocks: list[bytes] = []
+        for i in range(count):
+            off = i * self.block_size
+            blk = raw[off:off + self.block_size]
+            if len(blk) < self.block_size:
+                blk = blk + b"\x00" * (self.block_size - len(blk))
+            blocks.append(blk)
+            bidx = start_blk + i
+            self._cache[bidx] = blk
+            self._cache.move_to_end(bidx)
+            while len(self._cache) > self.cache_blocks:
+                self._cache.popitem(last=False)
+        return blocks
+
+    def read_lun(self, offset: int, length: int, lun_index: int = 0) -> bytes:
+        """Duck-typed `BeyondRaidPack.read_lun()` interface for `NtfsVolume` & `Ext4Volume`."""
+        _ = lun_index
+        if length <= 0:
+            return b""
+        if offset < 0:
+            raise BeyondRaidError(f"Negative offset {offset}")
+
+        bs = self.block_size
+        first_blk = offset // bs
+        last_blk = (offset + length - 1) // bs
+
+        out = bytearray()
+        with self._lock:
+            cur = first_blk
+            while cur <= last_blk:
+                if cur in self._cache:
+                    blk = self._cache[cur]
+                    self._cache.move_to_end(cur)
+                    self.cache_hits += 1
+                    cur_blocks = [blk]
+                    next_cur = cur + 1
+                else:
+                    # Coalesce contiguous cache misses (up to 16 blocks = 1 MiB per SSH round-trip!)
+                    run_end = cur
+                    while run_end <= last_blk and run_end not in self._cache and (run_end - cur) < 16:
+                        run_end += 1
+                    cur_blocks = self._fetch_blocks_locked(cur, run_end - cur)
+                    next_cur = run_end
+
+                for i, blk in enumerate(cur_blocks):
+                    bidx = cur + i
+                    s = (offset - bidx * bs) if bidx == first_blk else 0
+                    e = ((offset + length) - bidx * bs) if bidx == last_blk else bs
+                    out += blk[s:e]
+                cur = next_cur
+        return bytes(out)
+
+
+def open_remote_volume(reader: RemoteBlockReader) -> tuple[NtfsVolume | Ext4Volume, str]:
+    """Auto-detect NTFS or ext4 directly at offset 0 (e.g. `/dev/sda2`) or via GPT/MBR (`/dev/sda`)."""
+    head = reader.read_lun(0, 2048)
+    # 1. Direct NTFS partition (`/dev/sda2` on a 5D pack!)
+    if len(head) >= 512 and head[3:11] == NTFS_OEM_ID:
+        vol = NtfsVolume(reader, 0)  # type: ignore[arg-type]
+        return vol, f"NTFS (direct partition, label={vol.volume_label or 'unnamed'})"
+
+    # 2. Direct ext4 partition (`/dev/sda1` on a 5N/5N2 pack!)
+    if len(head) >= 1024 + 0x3A and int.from_bytes(head[1024 + 0x38:1024 + 0x3A], "little") == 0xEF53:
+        vol_e = Ext4Volume(reader, 0)  # type: ignore[arg-type]
+        return vol_e, f"ext4 (direct partition, label={vol_e.volume_label or 'unnamed'})"
+
+    # 3. Whole disk (`/dev/sda`) -> scan GPT/MBR partitions!
+    parts = parse_partitions(reader)  # type: ignore[arg-type]
+    for p in parts:
+        phead = reader.read_lun(p.start_byte, 2048)
+        if len(phead) >= 512 and phead[3:11] == NTFS_OEM_ID:
+            vol = NtfsVolume(reader, p.start_byte)  # type: ignore[arg-type]
+            return vol, f"NTFS (part #{p.index} @ LBA {p.first_lba}, label={vol.volume_label or 'unnamed'})"
+        if len(phead) >= 1024 + 0x3A and int.from_bytes(phead[1024 + 0x38:1024 + 0x3A], "little") == 0xEF53:
+            vol_e = Ext4Volume(reader, p.start_byte)  # type: ignore[arg-type]
+            return vol_e, f"ext4 (part #{p.index} @ LBA {p.first_lba}, label={vol_e.volume_label or 'unnamed'})"
+
+    raise BeyondRaidError(
+        "No NTFS or ext4 filesystem found! Try --device /dev/sda2 (5D NTFS) or --device /dev/sda (whole disk)."
+    )
+
+
+def _fmt_size(n: int) -> str:
+    f = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if f < 1024.0 or unit == "TiB":
+            return f"{f:6.1f} {unit}" if unit != "B" else f"{int(f):6d} B"
+        f /= 1024.0
+    return f"{n} B"
+
+
+def _extract_recursive(vol: NtfsVolume | Ext4Volume, remote_path: str, dest: Path) -> tuple[int, int]:
+    """Copy a file or entire folder tree strictly read-only to local disk."""
+    inode = vol.resolve_path(remote_path)
+    if inode.is_file:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        written = 0
+        with open(dest, "wb") as fh:
+            for chunk in vol.iter_file_chunks(inode):
+                fh.write(chunk)
+                written += len(chunk)
+        print(f"  [FILE] {remote_path} -> {dest} ({_fmt_size(written).strip()})")
+        return 1, written
+
+    if inode.is_dir:
+        dest.mkdir(parents=True, exist_ok=True)
+        files_n, bytes_n = 0, 0
+        for ent in vol.read_dir(inode.ino):
+            if ent.name in (".", "..") or ent.name.startswith("$"):
+                continue
+            sub_r = (remote_path.rstrip("/") + "/" + ent.name) if remote_path != "/" else ("/" + ent.name)
+            f_add, b_add = _extract_recursive(vol, sub_r, dest / ent.name)
+            files_n += f_add
+            bytes_n += b_add
+        return files_n, bytes_n
+
+    return 0, 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="OpenDrobo 5N SuperCompatible Remote Explorer Bridge (Browse 5D NTFS packs in Windows Explorer via 5N SSH!)"
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    def _add_common(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--host", type=str, help="Drobo 5N IP address (e.g. 192.168.0.21)")
+        p.add_argument("--user", type=str, default="root", help="SSH username (default: root)")
+        p.add_argument("--port", type=int, default=22, help="SSH port (default: 22)")
+        p.add_argument("--device", type=str, default="/dev/sda", help="Remote block device (default: /dev/sda auto-detects GPT NTFS/ext4; or pass /dev/sda2)")
+        p.add_argument("--local-file", type=Path, help="Optional local raw image/partition file instead of SSH")
+
+    p_ls = sub.add_parser("ls", help="List folders and files on the remote Drobo disk pack")
+    _add_common(p_ls)
+    p_ls.add_argument("path", nargs="?", default="/", help="Folder path to list (default: /)")
+
+    p_ex = sub.add_parser("extract", help="Copy a file or folder tree to your PC (no 50 MB WebDAV limit!)")
+    _add_common(p_ex)
+    p_ex.add_argument("remote_path", help="Remote file or folder path (e.g. /Recovery_Test)")
+    p_ex.add_argument("dest", type=Path, help="Local destination file or folder path")
+
+    p_mt = sub.add_parser("mount", help="Mount read-only as a Windows Explorer drive letter (R:\\) + Browser!")
+    _add_common(p_mt)
+    p_mt.add_argument("--drive", type=str, default="R:", help="Windows drive letter (default: R:, or 'none' for browser-only)")
+    p_mt.add_argument("--http-port", type=int, default=8089, help="Localhost WebDAV/HTTP port (default: 8089)")
+    p_mt.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
+
+    args = parser.parse_args(argv)
+
+    with RemoteBlockReader(
+        host=args.host,
+        user=args.user,
+        device=args.device,
+        port=args.port,
+        local_file=args.local_file,
+    ) as reader:
+        vol, desc = open_remote_volume(reader)
+        print(f"[OK] Mounted strictly READ-ONLY: {desc}")
+
+        if args.cmd == "ls":
+            target_inode = vol.resolve_path(args.path)
+            entries = vol.read_dir(target_inode.ino)
+            print(f"\nContents of {args.path}:")
+            for ent in entries:
+                if ent.name in (".", ".."):
+                    continue
+                try:
+                    ino = vol.read_inode(ent.ino)
+                    kind = "<DIR> " if ino.is_dir else "      "
+                    sz = "" if ino.is_dir else _fmt_size(ino.size)
+                except Exception:
+                    kind, sz = "      ", ""
+                print(f"  {kind} {sz:>12}  {ent.name}")
+            return 0
+
+        if args.cmd == "extract":
+            t0 = time.monotonic()
+            fn, bn = _extract_recursive(vol, args.remote_path, args.dest)
+            dt = max(0.01, time.monotonic() - t0)
+            print(f"\n[DONE] Copied {fn:,} file(s) ({_fmt_size(bn).strip()}) in {dt:.1f}s ({(bn/1048576)/dt:.1f} MiB/s)")
+            return 0
+
+        if args.cmd == "mount":
+            label = f"Drobo5N-Remote ({vol.volume_label or '5D-Pack'})"
+            srv = ReadOnlyWebDavServer(vol, host="127.0.0.1", port=args.http_port, volume_label=label, log_cb=print)
+            srv.start()
+            mapped_drive: str | None = None
+            try:
+                if platform.system() == "Windows" and args.drive.lower() != "none":
+                    dl = win_mount.normalize_drive_letter(args.drive)
+                    ok_wc, wc_msg = win_mount.ensure_webclient_running()
+                    print(f"WebClient: {wc_msg}")
+                    if ok_wc:
+                        ok_m, m_msg = win_mount.map_windows_drive(dl, srv.url)
+                        print(m_msg)
+                        if ok_m:
+                            mapped_drive = dl
+                            try:
+                                os.startfile(dl + "\\")  # type: ignore[attr-defined]
+                            except Exception:
+                                pass
+                    else:
+                        print(f"(Tip: start Windows 'WebClient' service or run as Admin to map {dl}; browser works immediately!)")
+                print(f"\n>>> Browse in Browser (no 50 MB limit for videos!): {srv.url}")
+                if mapped_drive:
+                    print(f">>> Browse in Windows File Explorer (Read-Only):   {mapped_drive}\\")
+                print(">>> Press Ctrl+C when done to cleanly unmount and disconnect.\n")
+                if not args.no_browser:
+                    webbrowser.open(srv.url)
+                while True:
+                    time.sleep(0.5)
+            except KeyboardInterrupt:
+                print("\nStopping read-only server and unmounting...")
+            finally:
+                if mapped_drive and platform.system() == "Windows":
+                    win_mount.unmap_windows_drive(mapped_drive)
+                srv.stop()
+            return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
