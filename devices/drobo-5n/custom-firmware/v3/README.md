@@ -8,17 +8,17 @@
 
 ---
 
-## Pre-Built Image Details
+## Pre-Built Image Details (Two Choices in This Folder!)
+
+| Build Variant | Firmware File (`53,589,509 B`) | SHA-256 | What's Included & Live Status |
+|---|---|---|---|
+| **⭐ `v3 Hardened` + Immortal PMU + SuperCompatible** *(RECOMMENDED!)* | [`drobo_5n_421_v3_hardened_immortal_supercompat.tdf`](./drobo_5n_421_v3_hardened_immortal_supercompat.tdf) | `93196db42c9daa70b8182f67ad91d9f0301102c4bf254118210c250f5cee5a6b` | **ALL-IN-ONE!** `v3 Hardened` + **Immortal PMU `v123`** + **SuperCompatible `--preserve-dis`**. ✅ **LIVE-VERIFIED (`2026-12-08`) on `DRB144401A00550`:** booted with 60s Cylon, Dropbear SSH, **AND accepted a Drobo 5D (`0/34`) 3-HDD + mSATA pack to solid GREEN ("Health: Good")!** *(Note: stock 5N Linux `3.2.96` only mounts `ext4`, so DAS `NTFS` shows `Mount Failed` in Dashboard while `/dev/sda` is live!)* |
+| **Classic `v3 Hardened`** *(Stock PMU)* | [`custom_5n_421_v3_hardened.tdf`](./custom_5n_421_v3_hardened.tdf) | `fb65df65460771e50cbd1090561b211d6c89b10bb778de3b65ed12b9d37da64b` | `v3 Hardened` only (stock PMU & stock layout whitelist). ✅ **LIVE-VERIFIED** on physical 5N. |
 
 | Field | Value |
 |---|---|
-| **File** | [`custom_5n_421_v3_hardened.tdf`](./custom_5n_421_v3_hardened.tdf) |
-| **Verification Status** | ✅ **Confirmed working live on our physical Drobo 5N (`4.2.1-8.123.114095`)** via standard Drobo Dashboard manual update (60s boot Cylon, `[v3]` LAN tag, 17-LED Studio, SSH, hardening — *individual hardware/setups may vary; always back up your DOM & data first!*) |
 | **Base Official Firmware** | Drobo 5N `4.2.1` (`release.Drobo5N.4-2-1.tdf`, `build_tag 0x007BBDAF`) |
-| **File Size** | `53,589,509` bytes (exact byte-for-byte size match to stock `4.2.1`) |
-| **SHA-256** | `fb65df65460771e50cbd1090561b211d6c89b10bb778de3b65ed12b9d37da64b` |
-| **Segments Patched** | `VXI2` (`0x1cc02cfd`), `RTPI` (`0x06c2c0e4` — `[v3]` LAN tag!), `LXFS` (`0x9f572c9a`) |
-| **Segments Untouched** | `UBSW` (U-Boot), `LXKI` (Linux Kernel `0xd1ad3771`), TI MSP430 PMU — **100% untouched!** |
+| **Segments Untouched** | `UBSW` (U-Boot), `LXKI` (Linux Kernel `0xd1ad3771`) — **100% untouched!** |
 | **JFFS2 `EB #239` Space Used** | `13,072` bytes appended (`63,544` bytes of `0xFF` free space remaining in eraseblock #239!) |
 | **Default SSH Login** | `ssh root@<DROBO_IP>` — Password: **`opendrobo`** (change immediately!) |
 

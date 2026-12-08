@@ -23,7 +23,7 @@
 ## OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
 
 - [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear comparison of **ALL OpenDrobo 5N2 (`4.2.2`) `.tdf` packages** (never `4.3.0`/`4.3.1`!):
-  - **[`v4` All-in-One (Stock `4.2.2` + Immortal PMU `v123` + SuperCompatible)](custom-firmware/v4/README.md) 🆕** — Ready-to-flash `.tdf` combining **Immortal PMU** + **SuperCompatible `--preserve-dis`** (load `5N`, `B810n`, and other packs without overwriting `DIS` headers!).
+  - **[`stock/` Stock `4.2.2` + Immortal PMU `v123` + SuperCompatible](custom-firmware/stock/README.md) 🆕** — Ready-to-flash `drobo_5n2_422_stock_immortal_supercompat.tdf` combining **Immortal PMU** + **SuperCompatible `--preserve-dis`** (load `5N`, `B810n`, and other packs without overwriting `DIS` headers!).
   - **[`pmu/` Stock `4.2.2` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pure stock `4.2.2` + Layer 1 `App_Immortal_v123` only.
   - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, compatibility matrix & custom CLI builder flags.
 

@@ -35,7 +35,7 @@
 ## OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
 
 - [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear side-by-side comparison of **ALL OpenDrobo 5D (`4.2.3`) `.tdf` releases**:
-  - **[`v4` All-in-One (Stock `4.2.3` + Immortal PMU `v123` + SuperCompatible)](custom-firmware/v4/README.md) 🆕** — Ready-to-flash `.tdf` turning your 5D into a **~300 MB/s universal USB 3.0 / Thunderbolt disk-pack reader** (`Mini`, `5D3`, `5C`, `Gen3`, `5N`, `5N2`!) with **100% position-independent patches** (ZERO `0xCF101000` relocation hazard!) + `--preserve-dis`!
+  - **[`stock/` Stock `4.2.3` + Immortal PMU `v123` + SuperCompatible](custom-firmware/stock/README.md) ⭐** — ✅ **LIVE-FLASHED & BOOTED (`2026-12-08`)!** Ready-to-flash `drobo_5d_423_stock_immortal_supercompat.tdf` turning your 5D into a **~300 MB/s universal USB 3.0 / Thunderbolt disk-pack reader** (`Mini`, `5D3`, `5C`, `Gen3`, `5N`, `5N2`!) with **100% position-independent patches** (ZERO `0xCF101000` relocation hazard!) + `--preserve-dis`!
   - **[`pmu/` Stock `4.2.3` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED & BATTERY-LESS AC-PULL PROVEN!** Pure stock `4.2.3` + Layer 1 `App_Immortal_v123` only.
   - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, Windows `ext4` format-cancel safety rules & custom CLI builder flags.
   - **[`custom-firmware/v3/` — ⏸️ PAUSED Post-Mortem](custom-firmware/v3/README.md)** — Transparent forensic crashlog report (`0xCF4BFFDC` RTP relocation bug in the earlier LED show experiment — completely separate from `v4`!).

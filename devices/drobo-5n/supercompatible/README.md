@@ -2,7 +2,7 @@
 
 > [!TIP]
 > **WANT READY-TO-FLASH `.tdf` BUNDLES (IMMORTAL PMU + SUPERCOMPATIBLE ALREADY PACKED)?**
-> Go straight to [**`devices/drobo-5n/custom-firmware/v4/`**](../custom-firmware/v4/README.md) — includes **4 pre-built, byte-verified `.tdf` choices** (`Stock`, `v1`, `v2`, and `v3 Hardened`), ALL bundled with **Immortal PMU `v123`** + **SuperCompatible `--preserve-dis`**!
+> Go straight to [**`devices/drobo-5n/custom-firmware/`**](../custom-firmware/README.md) — each tier (`stock/`, `v1/`, `v2/`, and **`v3/` Hardened ✅ LIVE-VERIFIED**) has its matching Immortal PMU + SuperCompatible `.tdf` right inside!
 
 > [!WARNING]
 > **EXPERIMENTAL — BYTE-VERIFIED & UNIT-TESTED (PENDING LIVE BENCH TEST):**

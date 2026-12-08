@@ -1,9 +1,13 @@
 # Drobo 5N Custom Firmware `v2` — Full 17-LED Front-Panel Control (5 Bays + Activity `⇌`) + Persistent Admin SSH & `vxsh` (`4.2.1`)
 
-- **Firmware File:** [`custom_5n_421_v2_leds_ssh.tdf`](./custom_5n_421_v2_leds_ssh.tdf) (`53,589,509 bytes` — exact stock file size)
-- **Base Official Firmware:** Drobo 5N [`4.2.1-8.123.114095`](../../firmware/4.2.1/README.md) (`release.Drobo5N.4-2-1.tdf`, `build_tag = 0x007BBDAF`)
-- **SHA-256:** `8e5c3ad01848d6e5243e1bfd4b66d06d19825762a437e9071790d79445b0b41e`
-- **Verification Status:** ✅ **LIVE-HARDWARE VERIFIED** *(5-Bay LEDs + Admin SSH + `vxsh` live-tested on physical Drobo 5N `4.2.1-8.123.114095`; `VXI2` 34-byte Activity LED `⇌` hook offline-disassembled & ready for live confirmation!)*
+Two pre-built `.tdf` choices live in this folder (both built strictly from known-good **Drobo 5N `4.2.1-8.123.114095`** [`release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/README.md), `53,589,509 B`):
+
+| Build Variant | Firmware File | SHA-256 | What's Included |
+|---|---|---|---|
+| **⭐ `v2` + Immortal PMU + SuperCompatible** *(Recommended!)* | [`drobo_5n_421_v2_immortal_supercompat.tdf`](./drobo_5n_421_v2_immortal_supercompat.tdf) | `d79ff7127f8956d7a1e825d0e58c0c828a29acc053be7259854a8aa7b144dd59` | `v2` (17 LEDs + Dropbear SSH + `vxsh`) + **Immortal PMU `v123`** (`writeInfoC → RET 0`, `stay-off`) + **SuperCompatible `--preserve-dis`** |
+| **Classic `v2`** *(Stock PMU)* | [`custom_5n_421_v2_leds_ssh.tdf`](./custom_5n_421_v2_leds_ssh.tdf) | `8e5c3ad01848d6e5243e1bfd4b66d06d19825762a437e9071790d79445b0b41e` | 17 LEDs + Dropbear SSH + `vxsh` only (stock PMU & stock layout whitelist) |
+
+- **Verification Status:** ✅ **LIVE-HARDWARE VERIFIED** *(5-Bay LEDs + Admin SSH + `vxsh` live-tested on physical Drobo 5N `4.2.1-8.123.114095`; `VXI2` 34-byte Activity LED `⇌` hook offline-disassembled & verified cleanly in `v3`!)*
   - Accepted by standard **Drobo Dashboard Manual Update**, flashed cleanly onto a physical **Drobo 5N** (`4.2.1-8.123.114095`), rebooted cleanly onto LAN, and live-verified across `CmdID 51`, ALL 5 Drive-Bay Bi-Color LEDs (`ledtest bays`), persistent Dropbear `v2018.76` Linux Admin SSH (`root` / `opendrobo`), and `/usr/local/bin/vxsh` CPU 0 diagnostics!
   - **Latest `v2` revision adds the 17th and final LED (`⇌` Data Activity LED, GPIO 26)** via a 12-word (`34 B`) symbol-driven patch inside `vxWorks` `esaRegisterDeviceIoctl` (`case 0x21` → `bspSetHDActivity`), verified cleanly on **5N `4.2.1`**, **5N `4.3.1`**, and **5D `4.2.3`**!
   - U-Boot (`UBSW`), TI MSP430 PMU, and `LXKI` (`LxImage`) are **never touched**. Always keep a verified backup of your removable eUSB DOM (`/bd0`) and test diskless first.

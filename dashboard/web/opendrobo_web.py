@@ -1586,12 +1586,18 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
                     out += "\n(Note: stock `showPMUState` calls printf() -> UART0 serial only; use `showBattState`, `showPMUTemps`, `batVoltHistory`, or `cpuTempHistory` over USB/TB!)"
                 return 200, {"ok": True, "command": cmd_str, "output": out or "(empty reply)"}
 
-        with leds.DroboNetClient(host, timeout=8.0) as client:
-            resp = client.send_tmcmd(51, f"<Params><ESACommand>{html.escape(cmd_str)}</ESACommand></Params>")
-            out = leds.extract_result_details(resp)
-            if cmd_str.lower() == "showpmustate" and "PMU state" not in out:
-                out += "\n(Note: stock `showPMUState` calls printf() -> UART0 JP3 serial only; use `showBattState`, `showPMUTemps`, `batVoltHistory`, or `cpuTempHistory` over LAN!)"
-            return 200, {"ok": True, "command": cmd_str, "output": out or "(empty reply)"}
+        try:
+            with leds.DroboNetClient(host, timeout=12.0) as client:
+                resp = client.send_tmcmd(51, f"<Params><ESACommand>{html.escape(cmd_str)}</ESACommand></Params>")
+                out = leds.extract_result_details(resp)
+                if cmd_str.lower() == "showpmustate" and "PMU state" not in out:
+                    out += "\n(Note: stock `showPMUState` calls printf() -> UART0 JP3 serial only; use `showBattState`, `showPMUTemps`, `batVoltHistory`, or `cpuTempHistory` over LAN!)"
+                return 200, {"ok": True, "command": cmd_str, "output": out or "(empty reply)"}
+        except (TimeoutError, socket.timeout):
+            raise TimeoutError(
+                "Timed out waiting for Drobo 5N reply. Tip: if official Drobo Dashboard (DDService) is open on this PC, "
+                "close it first — Drobo 5N only allows one TCP 5000/5001 control session per client IP!"
+            )
 
     if path == "/api/tmcmd":
         cmd_id = int(data.get("cmd_id", 61))
@@ -1623,9 +1629,17 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
                 f"<!-- [Demo] Simulated <TMCmd> reply for CmdID={cmd_id} -->\n<TMCmd><CmdID>{cmd_id}</CmdID><Result>0</Result><ResultDetails>Demo OK</ResultDetails></TMCmd>",
             )
             return 200, {"ok": True, "cmd_id": cmd_id, "raw": demo_tm}
-        with leds.DroboNetClient(host, timeout=8.0) as client:
-            resp = client.send_tmcmd(cmd_id, params_xml)
-            return 200, {"ok": True, "cmd_id": cmd_id, "raw": resp or "(empty reply)"}
+        tm_timeout = 18.0 if cmd_id in (83, 91) else 10.0
+        try:
+            with leds.DroboNetClient(host, timeout=tm_timeout) as client:
+                resp = client.send_tmcmd(cmd_id, params_xml)
+                return 200, {"ok": True, "cmd_id": cmd_id, "raw": resp or "(empty reply)"}
+        except (TimeoutError, socket.timeout):
+            raise TimeoutError(
+                f"CmdID {cmd_id} timed out after {int(tm_timeout)}s. Tip: close official Drobo Dashboard (DDService) if it is "
+                "running on this same PC (Drobo 5N allows only one TCP 5000/5001 session per IP), and note that CmdID 83/91 "
+                "log queries can also stall while a foreign volume is in Mount Failed state."
+            )
 
     if path == "/api/export":
         st = fetch_full_status(host or "demo")

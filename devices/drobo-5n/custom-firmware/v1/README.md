@@ -1,8 +1,12 @@
 # Drobo 5N Custom Firmware `v1` — Surgical 1-Byte `CmdID 51` LAN Console & LED Unlock (`4.2.1`)
 
-- **Firmware File:** [`custom_5n_421_esacommand.tdf`](./custom_5n_421_esacommand.tdf) (`53,589,509 bytes`)
-- **Base Official Firmware:** Drobo 5N [`4.2.1-8.123.114095`](../../firmware/4.2.1/README.md) (`release.Drobo5N.4-2-1.tdf`, `build_tag = 0x007BBDAF`)
-- **SHA-256:** `627d59edf2bacecd2ea9701b487be98f2999941dee7758cc439a377c64bf9575`
+Two pre-built `.tdf` choices live in this folder (both built strictly from known-good **Drobo 5N `4.2.1-8.123.114095`** [`release.Drobo5N.4-2-1.tdf`](../../firmware/4.2.1/README.md), `53,589,509 B`):
+
+| Build Variant | Firmware File | SHA-256 | What's Included |
+|---|---|---|---|
+| **⭐ `v1` + Immortal PMU + SuperCompatible** *(Recommended!)* | [`drobo_5n_421_v1_immortal_supercompat.tdf`](./drobo_5n_421_v1_immortal_supercompat.tdf) | `354003a398e6bd3e16c4b75c53a54fd73c448e66d5d9f06cd7e1310029d68349` | `v1` (`CmdID 51` unlock) + **Immortal PMU `v123`** (`writeInfoC → RET 0`, `stay-off`) + **SuperCompatible `--preserve-dis`** |
+| **Classic `v1`** *(Stock PMU)* | [`custom_5n_421_esacommand.tdf`](./custom_5n_421_esacommand.tdf) | `627d59edf2bacecd2ea9701b487be98f2999941dee7758cc439a377c64bf9575` | 1-byte `CmdID 51` LAN console unlock only (stock PMU & stock layout whitelist) |
+
 - **Hardware Status:** ✅ **LIVE-HARDWARE VERIFIED!** Accepted by standard **Drobo Dashboard Manual Update**, validated by `fwDUpgrade::validImageHdr` + `fwDUpgrade::validateImage`, flashed to `/bd0` on a live physical **Drobo 5N**, rebooted cleanly, and executed live `CmdID 51` commands inside `runesa.vxe`'s `ConsoleCommand::ExecuteCommand` over Ethernet TCP `5001`!
 
 ---

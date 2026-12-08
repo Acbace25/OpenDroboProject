@@ -2,7 +2,7 @@
 
 > [!TIP]
 > **WANT THE READY-TO-FLASH `.tdf` BUNDLE (IMMORTAL PMU + SUPERCOMPATIBLE ALREADY PACKED)?**
-> Go straight to [**`devices/drobo-5n2/custom-firmware/v4/`**](../custom-firmware/v4/README.md) for the pre-built, byte-verified `opendrobo_5n2_422_v4_stock_immortal_supercompat.tdf`!
+> Go straight to [**`devices/drobo-5n2/custom-firmware/stock/`**](../custom-firmware/stock/README.md) for the pre-built, byte-verified `drobo_5n2_422_stock_immortal_supercompat.tdf`!
 
 > [!WARNING]
 > **EXPERIMENTAL — BYTE-VERIFIED & UNIT-TESTED (PENDING LIVE BENCH TEST):**

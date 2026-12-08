@@ -2,7 +2,7 @@
 
 > [!TIP]
 > **WANT THE READY-TO-FLASH `.tdf` BUNDLE (IMMORTAL PMU + SUPERCOMPATIBLE ALREADY PACKED)?**
-> Go straight to [**`devices/drobo-5d/custom-firmware/v4/`**](../custom-firmware/v4/README.md) for the pre-built, byte-verified `opendrobo_5d_423_v4_stock_immortal_supercompat.tdf`!
+> Go straight to [**`devices/drobo-5d/custom-firmware/stock/`**](../custom-firmware/stock/README.md) for the **live-booted (`2026-12-08`)** `drobo_5d_423_stock_immortal_supercompat.tdf`!
 >
 > **WHY THE DROBO 5D IS THE ULTIMATE "SUPERCOMPATIBLE" UNIVERSAL READER:**
 > Because a Drobo 5D exports the BeyondRAID pool directly as a **raw USB 3.0 / Thunderbolt block device** to your PC (rather than trying to mount `ext4` internally like a NAS), a **SuperCompatible Drobo 5D** can act as a **hardware universal reader for almost ANY ≤5-bay Drobo pack** — **Drobo Mini, 5D3, 5C, Gen3, 8D (≤5 drives), AND even Drobo 5N / 5N2 (`ext4`) packs!**
