@@ -20,10 +20,15 @@
 
 ---
 
-## Documentation Map
+## OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
 
-- [**Stock `4.2.2` + Immortal PMU `.tdf` Update (`pmu/`)**](pmu/README.md) 🛡️ — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pre-built `stock_5N2_422_immortal_pmu_v123.tdf` (known-good `4.2.2` base + Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
-- [**SuperCompatible Cross-Model Disk-Pack Firmware (`supercompatible/`)**](supercompatible/README.md) 🧪 — Load `5N`, `B810n`, and other Drobo packs on your 5N2 without overwriting foreign `DIS` headers (`--preserve-dis`)!
+- [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear comparison of **ALL OpenDrobo 5N2 (`4.2.2`) `.tdf` packages** (never `4.3.0`/`4.3.1`!):
+  - **[`v4` All-in-One (Stock `4.2.2` + Immortal PMU `v123` + SuperCompatible)](custom-firmware/v4/README.md) 🆕** — Ready-to-flash `.tdf` combining **Immortal PMU** + **SuperCompatible `--preserve-dis`** (load `5N`, `B810n`, and other packs without overwriting `DIS` headers!).
+  - **[`pmu/` Stock `4.2.2` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pure stock `4.2.2` + Layer 1 `App_Immortal_v123` only.
+  - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, compatibility matrix & custom CLI builder flags.
+
+## Hardware Recovery & Technical Docs
+
 - [**Hardware Recovery, Spy-Bi-Wire Pinout, Blue Jumper & Dead-5N2 Forensic Revival (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — Complete photo-illustrated guide, `MSP-FET430UIF` wiring, `0xF32C`/`0x1040` forensic proof, and live revival walkthrough.
 - [**MSP430F2252 PMU Battery & Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) — Disassembly of `App_v122` + `Failsafe_v3` (`100.000%` shared across 5N, 5N2 & 5D!).
 - [**Unified PMU Reflash Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) — Cross-model `5N` / `5N2` / `5D` MSP430F2252 recovery reference.

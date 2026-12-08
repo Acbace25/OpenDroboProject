@@ -9,9 +9,18 @@ Every verified offset, magic constant, CRC algorithm, and replay rule below was 
   - Live DOM sample [`devices/drobo-5n/dom/live-files/hibHdr`](../../devices/drobo-5n/dom/live-files/hibHdr)
 - **Drobo 5D Firmware `4.2.3` cross-check:**
   - [`devices/drobo-5d/firmware/4.2.3/vxworks_symbols.json`](../../devices/drobo-5d/firmware/4.2.3/vxworks_symbols.json) (`hibHdr` 512 B @ `0x030abb5c`, `hibHdrInitialize` @ `0x0208045c`, `hibCopyBack` @ `0x020806a0`, `hibInitialize` @ `0x02080c5c`, `hibHdrWrite` @ `0x02081628`, `bspHibernateRecordUpdate` @ `0x02081a20`, `getCRC_C` @ `0x0207fd34`) and [`devices/drobo-5d/dom/README.md`](../../devices/drobo-5d/dom/README.md) (live 46-second AC-loss `tHibernate` capture).
-- Implemented strictly read-only in [`beyondraid/recovery/journal.py`](../../beyondraid/recovery/journal.py) and integrated into [`beyondraid/recovery/pack.py`](../../beyondraid/recovery/pack.py) and [`beyondraid/recovery/cli.py`](../../beyondraid/recovery/cli.py), alongside the primary/backup `RMMD` + `ZoneTabl` + bad-sector resilience engine.
+- Implemented strictly read-only in [`beyondraid/recovery/journal.py`](../../beyondraid/recovery/journal.py) and integrated into [`beyondraid/recovery/pack.py`](../../beyondraid/recovery/pack.py) and [`beyondraid/recovery/cli.py`](../../beyondraid/recovery/cli.py) by **Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan), [PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3))**, alongside the primary/backup `RMMD` + `ZoneTabl` + bad-sector resilience engine ([PR #2](https://github.com/Acbace25/OpenDroboProject/pull/2)).
 
-Anything not yet validated on a live dirty power-cut hardware capture is explicitly marked **`TBD`**.
+> [!TIP]
+> **LIVE PHYSICAL HARDWARE CONFIRMATION (`2026-12-08`, Drobo 5D `4.2.3` Battery-Less Dirty Power-Cut Dump) — Huge Thanks to [`@ricotrevisan`](https://github.com/ricotrevisan)!**
+> Running `beyondraid.recovery` against Acbace25's live physical **Drobo 5D (`4.2.3` + Immortal PMU `v123`)** battery-less mid-copy AC power-cut dump (3× 500 GB HDD + 250 GB Samsung 860 EVO mSATA + `982 MiB` internal eUSB DOM — full report in [`features-and-quirks.md §5`](features-and-quirks.md#5-live-bench-proof--battery-less-dirty-power-cut-capture-drobo-5d-423--app_immortal_v123-2026-12-08)) **directly proved four critical parts of Rico Trevisan's PR #2 & PR #3 on real physical silicon**:
+> 1. **`HibHdr.parse()` (`PR #3`):** Byte-for-byte verified on live physical Drobo 5D `4.2.3` `/bd0/hibHdr` (`version=2`, `flags=0`, `num_regions=4`: `J2 10 MiB`, `J1 256 MiB`, `J1TAGS 1 MiB`, `AMIT 8 MiB`).
+> 2. **`discover_hib_dir()` fail-closed guard (`PR #3`):** Confirmed live on a real battery-less dirty power-cut DOM (`flags=0`, `isDirty=1, isComplete=0`) — cleanly warns and refuses to replay stale/incomplete DRAM data!
+> 3. **`J2IdentBlock.parse()` LBA `512` `B10C` (`PR #3`):** **4-for-4 (`100%`, `crc_ok=True`) live-verified** across ALL 3 physical HDDs (`Hitachi HDS721050CLA362`, `Hitachi HDP725050GLA360`, `Seagate ST500DM002`) **AND** the `250 GB Samsung SSD 860 EVO` mSATA Accelerator Cache!
+> 4. **`BeyondRaidPack` / `ZisReplicaInfo` metadata & parity verification (`PR #2`):** Verified `38/38` baseline `Recovery_Test` files (`100.000%` SHA-256, healthy & Disk-2 dropped) and pinpointed live torn XOR parity (`20/24`) in active `Zone 137` (`HSTRIPE3`)!
+> *(Still pending for a future battery-backed test: live dirty `/bd0/J1` + `/bd0/J1TAGS` + `/bd0/J2` files written by `tHibernate` — because this test was battery-less, `tHibernate` had `0 ms` to flush DRAM to `/bd0`.)*
+
+Anything not yet validated on a live battery-backed dirty power-cut hardware capture is explicitly marked **`TBD`**.
 
 ---
 

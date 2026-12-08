@@ -1,5 +1,9 @@
 # Drobo 5N (`4.2.1`) — OpenDrobo "SuperCompatible" Cross-Model Disk-Pack Firmware
 
+> [!TIP]
+> **WANT READY-TO-FLASH `.tdf` BUNDLES (IMMORTAL PMU + SUPERCOMPATIBLE ALREADY PACKED)?**
+> Go straight to [**`devices/drobo-5n/custom-firmware/v4/`**](../custom-firmware/v4/README.md) — includes **4 pre-built, byte-verified `.tdf` choices** (`Stock`, `v1`, `v2`, and `v3 Hardened`), ALL bundled with **Immortal PMU `v123`** + **SuperCompatible `--preserve-dis`**!
+
 > [!WARNING]
 > **EXPERIMENTAL — BYTE-VERIFIED & UNIT-TESTED (PENDING LIVE BENCH TEST):**
 > Now that our [**Immortal PMU (`App_Immortal_v123`)**](../pmu/README.md) protects your Drobo 5N motherboard from brownout bricking (and failed updates are simply a matter of copying stock `vxWorks`/`hdr` back to the eUSB DOM), **SuperCompatible** unlocks cross-model BeyondRAID disk-pack loading directly on your Drobo 5N!

@@ -1,0 +1,16 @@
+# Drobo 5N2 Custom Firmware Releases (`devices/drobo-5n2/custom-firmware/`)
+
+OpenDrobo custom `.tdf` firmware releases for the **Drobo 5N2 ("Baymax")**, built strictly from **known-good official `4.2.2`** (**NEVER pulled/bad `4.3.0`/`4.3.1`**) and verified with [`tools/tdf_pack.py`](../../../tools/tdf_pack.py).
+
+## Quick Decision Guide — Which Drobo 5N2 Firmware Should I Flash?
+
+| Release / Folder | Base FW | Immortal PMU (`v123`) | SuperCompatible (Cross-Model Packs) | Extra Features | Verification Status |
+|---|---|:---:|:---:|---|---|
+| **[`pmu/`](../pmu/README.md)** *(PMU Fix Only)* | `4.2.2` | ✅ **Yes** | — | 100% stock `4.2.2` + unbrickable PMU *(also safely downgrades a `4.3.1` DOM back to `4.2.2`!)* | ✅ **LIVE-VERIFIED ON 2 PHYSICAL 5N2 UNITS** (`2026-12-07`–`2026-12-08`) |
+| **[`v4/`](./v4/README.md)** ⭐ *(Immortal + SuperCompatible)* | `4.2.2` | ✅ **Yes** | ✅ **Yes (`--preserve-dis`)** | Stock `4.2.2` + **Immortal PMU `v123`** + **SuperCompatible** (accepts `5N`/`FS`/`B810n`/`5D` packs without rewriting foreign `DIS` headers!) | 🧪 **Byte-Verified — Ready for Live Bench Test** |
+
+*(Porting 5N's `v1`/`v2`/`v3` LAN Console, 17-LED Studio, Dropbear SSH & hardening to 5N2 `4.2.2`'s `60 MiB` JFFS2 is planned on [`ROADMAP.md`](../../../ROADMAP.md)!)*
+
+## Related Links
+- [**Drobo 5N2 `v4` Firmware Guide (`v4/`)**](./v4/README.md) · [**Drobo 5N2 Immortal PMU (`pmu/`)**](../pmu/README.md) · [**Drobo 5N2 SuperCompatible Technical Details**](../supercompatible/README.md)
+- [**Drobo 5N2 Device Hub**](../README.md) · [**Drobo 5N2 Hardware Recovery Hub**](../hardware-recovery/README.md)

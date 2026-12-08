@@ -16,6 +16,13 @@
 
 ## Folder Contents
 
+### OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
+- [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear side-by-side comparison of **ALL OpenDrobo 5N (`4.2.1`) custom `.tdf` releases**:
+  - **[`v4` All-in-One (Immortal PMU + SuperCompatible)](custom-firmware/v4/README.md) 🆕** — **4 ready-to-flash `.tdf` bundles** (`Stock`, `v1`, `v2`, and `v3 Hardened`) ALL pre-bundled with **Immortal PMU `v123`** + **SuperCompatible `--preserve-dis`** cross-model disk-pack loading!
+  - **[`pmu/` Stock `4.2.1` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED!** Pure stock `4.2.1` + Layer 1 `App_Immortal_v123` only (no other changes).
+  - **[`v1`](custom-firmware/v1/README.md)** (1-byte `CmdID 51` LAN unlock) · **[`v2`](custom-firmware/v2/README.md)** (17 LEDs + Dropbear SSH + `vxsh`) · **[`v3 Hardened`](custom-firmware/v3/README.md)** (60s boot Cylon + zero phone-home + UPS shutdown + `[v3]` LAN tag) — ✅ **all confirmed working live on our physical Drobo 5N!**
+  - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, NAS/DAS compatibility matrix & custom CLI builder flags (`--preserve-dis` / `--allow-migrate`).
+
 ### Hardware, OS & Recovery Docs
 - [**Hardware Map**](hardware.md) — Armada XP SoC, DDR3 `<16 MB` write hang quirk, `0xD0000000` registers, SPI/NOR/DOM storage, SATA controllers, PCA9555 I²C expanders (`TWSI0 0x21`/`0x50`, `TWSI1 0x20`/`0x23`), GPIOs & UARTs.
 - [**Front-Panel LEDs, I²C Map & Power-Off ("North Star")**](leds-and-i2c.md) — Complete byte-verified bit maps for all 5 bay Red/Green LEDs (`i2c-1 0x20`, active-LOW), all 10 Blue capacity-gauge LEDs (`i2c-0 0x21`, active-HIGH), Power/Activity LEDs (`GPIO 26/28/35`), buttons (`GPIO 40/65`), and mainline Linux PMU power-off (`S\n`).
@@ -23,11 +30,8 @@
 - [**MSP430 PMU UART2 Protocol**](pmu-msp430-protocol.md) — Complete 38400 8N1 ASCII commands (`V`, `Y`, `B`, `D`, `R`, `S`, `K`, `A`, `T`, `FD`/`FT`/`FA`, `LD`/`LT`/`LA`) and decoded variable tokens (`a`, `v`, `Cd/Cc/Cp`, `Sd/Sc/Sp`, `Td/Tc/Tp`, `w`, `X`, `s`, `L`).
 - [**Serial Console & U-Boot Guide**](serial-and-uboot.md) — `JP3`/`JP2` wiring, `J3` jumper requirement, headless `ENVY.bin`, and U-Boot brick traps (`flinfo`, `tdsetup`).
 - [**PMU Battery Logic & "Dead Drobo" Brick Analysis**](pmu-battery-and-death-analysis.md) — Full MSP430F22xx (`App_v122` + `Failsafe_v3`) + `vxWorks` disassembly proving why AC masks dead Li-ion cells (`"unknown, probably <= "`), how zero-`SVSCTL` brownout flash writes corrupt Info Flash, and the exact constant-fan + dim/rapid blinking `P4.6` rear LED Failsafe trap.
-- [**Stock `4.2.1` + Immortal PMU `.tdf` Update (`pmu/`)**](pmu/README.md) 🛡️ — ✅ **LIVE-VERIFIED!** Pre-built `stock_5N_421_immortal_pmu_v123.tdf` (Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Drobo Dashboard manual update guide!
-- [**SuperCompatible Cross-Model Disk-Pack Firmware (`supercompatible/`)**](supercompatible/README.md) 🧪 — Load `5N2`, `B810n`, and other Drobo disk packs on your 5N (`understandLayout` + `--preserve-dis` so foreign `DIS` headers are never overwritten)!
 - [**Hardware Recovery Hub (`hardware-recovery/`)**](hardware-recovery/README.md) 🔥 — Continuity-verified **1×4 `MSP430F2252` Spy-Bi-Wire header + Blue Isolation Jumper**, `MSP-FET430UIF` wiring, `JP3` UART0, and internal eUSB DOM recovery.
 - [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt` (preserving Info Segment A `0x10FC`–`0x10FF`!).
-- [**Custom Firmware Releases (`custom-firmware/`)**](custom-firmware/README.md) — ✅ **Confirmed working live on our physical Drobo 5N (`4.2.1`):** [`v1`](custom-firmware/v1/README.md) (1-byte `CmdID 51` LAN unlock), [`v2`](custom-firmware/v2/README.md) (all 17 LEDs + Dropbear Admin SSH + `vxsh`), and **[`v3 Hardened`](custom-firmware/v3/README.md) ⭐** (+ 60s standalone Boot Speed-5 Cylon @ full brightness, zero phone-home hardening, UDP `4999` removal, built-in UPS auto-shutdown & `[v3]` LAN tag; *individual units may differ — always back up DOM/data first!*)
 - [**Testing & Dump Tracker (`devices/testing-tracker.md`)**](../testing-tracker.md#1-drobo-5n-shockwave--5-bay-nas) — All 8 completed 1–5 bay SDR/DDR dump campaigns (`53/53` verified runs) plus planned **Drobo 5N teardown guide & high-res PCB photography (`photos/`)**!
 - [**Custom Firmware Feasibility (`.tdf` Pipeline, Signing & Lab-Mode Study)**](custom-firmware-feasibility.md) — Proof of `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), full `nasd` → `fwDUpgrade` → `/bd0` update chain, ready-to-build 1-byte `CmdID 51` custom `.tdf` patch ([`tools/drobo5n-leds/`](../../tools/drobo5n-leds/README.md)), built-in UDP `4999` Dropbear SSH hook, and Samba hardening.
 - [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.

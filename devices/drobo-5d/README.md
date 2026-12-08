@@ -32,13 +32,18 @@
 
 ---
 
-## Documentation Map
+## OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
 
-- [**Stock `4.2.3` + Immortal PMU `.tdf` Update (`pmu/README.md`)**](pmu/README.md) 🛡️ — ✅ **LIVE-VERIFIED & BATTERY-LESS AC-PULL PROVEN!** Pre-built `stock_5D_423_immortal_pmu_v123.tdf` (Layer 1 `App_Immortal_v123`, Stay Off) + plain-English tradeoffs & Dashboard guide!
-- [**SuperCompatible Universal Disk-Pack Reader (`supercompatible/README.md`)**](supercompatible/README.md) 🧪 — Position-independent patch allowing your 5D to read `Mini`, `5D3`, `5C`, `Gen3`, `5N`, and `5N2` packs over USB 3.0 / Thunderbolt without overwriting foreign `DIS` headers (`--preserve-dis`)!
+- [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear side-by-side comparison of **ALL OpenDrobo 5D (`4.2.3`) `.tdf` releases**:
+  - **[`v4` All-in-One (Stock `4.2.3` + Immortal PMU `v123` + SuperCompatible)](custom-firmware/v4/README.md) 🆕** — Ready-to-flash `.tdf` turning your 5D into a **~300 MB/s universal USB 3.0 / Thunderbolt disk-pack reader** (`Mini`, `5D3`, `5C`, `Gen3`, `5N`, `5N2`!) with **100% position-independent patches** (ZERO `0xCF101000` relocation hazard!) + `--preserve-dis`!
+  - **[`pmu/` Stock `4.2.3` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED & BATTERY-LESS AC-PULL PROVEN!** Pure stock `4.2.3` + Layer 1 `App_Immortal_v123` only.
+  - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, Windows `ext4` format-cancel safety rules & custom CLI builder flags.
+  - **[`custom-firmware/v3/` — ⏸️ PAUSED Post-Mortem](custom-firmware/v3/README.md)** — Transparent forensic crashlog report (`0xCF4BFFDC` RTP relocation bug in the earlier LED show experiment — completely separate from `v4`!).
+
+## Hardware, Teardown, DOM & Technical Docs
+
 - [**Drobo 5D Hardware Recovery Hub (`hardware-recovery/README.md`)**](hardware-recovery/README.md) 🔥 — **REVIVED LIVE (`2026-12-07`)!** 3-for-3 `0xF32C = 00 00` forensic proof, hands-free countdown probe flash, and victory photo!
-- [**Drobo 5D Custom Firmware `v3` — ⏸️ PAUSED Post-Mortem (`custom-firmware/v3/README.md`)**](custom-firmware/v3/README.md) — Transparent forensic crashlog report (`0xCF4BFFDC` RTP relocation bug), battery-removed MSP430 Failsafe proof, safety gate, and recovery plan.
-- [**MSP430F2252 PMU Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) & [**TI `MSP-FET430UIF` PMU Rescue Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) 🔥 — `0/10,304` byte-identical 5D/5N PMU proof, why removing the 18650 still bricks the PMU, and our active 4-board rescue bench!
+- [**MSP430F2252 PMU Death Analysis (`../drobo-5n/pmu-battery-and-death-analysis.md`)**](../drobo-5n/pmu-battery-and-death-analysis.md) & [**TI `MSP-FET430UIF` PMU Rescue Guide (`../drobo-5n/pmu-recovery.md`)**](../drobo-5n/pmu-recovery.md) 🔥 — `0/10,304` byte-identical 5D/5N PMU proof, why removing the 18650 still bricks the PMU, and our 4-for-4 clean sweep rescue bench!
 - [**Photo-Illustrated Teardown, Battery Removal & Silicon Guide (`teardown-guide.md`)**](teardown-guide.md) — Step-by-step 15-stage disassembly, safe 18650 battery removal, eUSB DOM extraction, full verified IC table (`MSP430F2252`, `PLX USB3380`, `Intel DSL3510L`, `1 GB` SK Hynix DDR3, `BP V4.0`), and 34 curated photos (`photos/`).
 - [**Internal eUSB DOM Backup & Live 18650 Hibernation Analysis (`dom/README.md`)**](dom/README.md) — Complete `982 MiB` Apacer FAT16 DOM layout (`vxWorks`, `hdr`, `hibHdr`, `Crashlogs/`), 5D vs. 5N comparison, safe USB cloning guide, and live `tHibernate` `4.214 V → 3.929 V` power-cut trace.
 - [**Firmware Archive (`firmware/`)**](firmware/README.md) — All 6 verified `.tdf` packages (`3.2.2`–`4.2.3`), `UBBB`/`UBWH` U-Boot segments, `4.2.3` unstripped symbols, and 9 release-note PDFs.
