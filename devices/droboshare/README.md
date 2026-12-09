@@ -41,9 +41,11 @@ Unlike modern Drobo `.tdf` (`TDIH` `imageKey = 0x18812005`) containers, **DroboS
 
 > **Exact File Size Math (`v1.1.2.tds`):** `280 + 8 + 6,968,944 + 1,699,520 = 8,668,752 B` (exact to the byte!).
 
-### How `sledd` Upgrades Firmware (From `usr/sbin/sledd` Strings)
+### How `sledd` Upgrades Firmware (VERIFIED by ARM32 Disassembly of `usr/sbin/sledd`)
 - `SledCommandThread::DownloadUpgradeFile` saves the incoming `.tds` into RAM at **`/dev/shm/sledware.tds`**.
-- `SledCommandThread::UpgradeSled` validates the `DSIH` header (`Non-destructive error. Header not valid`), extracts the `.tar.gz` rootfs, and flashes the `uImage` kernel directly to **`/dev/mtdblock0`**.
+- `SledUpgrade::verifySledUpgradeHeader` (`0x0000f6c8`) checks **only 4 fields**: `version == 1`, `header_size == 0x118` (`280`), `magic == 0x44534948` (`"DSIH"`), and `stat().st_size == header_size + fsSize + kernelSize` — **zero signature, zero CRC, zero hash, zero version rollback check!**
+- `SledUpgrade::flashKernelFile` (`0x0000fdac`) runs `/bin/dd if=<kernel> of=/dev/mtdblock0 bs=128k count=16` (`2 MiB`).
+- `SledUpgrade::flashFSFile` (`0x00010120`) runs `/bin/tar -xvzf <fs> -C /` directly over the live rootfs!
 - *(Note the warning string inside `sledd`: `NOTE:!!!!!!!! DESTRUCTIVE error. Unable to flash the kernel file` — always capture a full serial console + MTD flash backup BEFORE flashing any custom `.tds`!)*
 
 ---
@@ -70,10 +72,12 @@ When the two physical DroboShares arrive:
 - [ ] **Non-destructive inspection & teardown photos (`photos/`):** Identify exact Marvell Orion SoC part number (`MV88F5182`?), RAM, flash chip, USB host controller, power supply rating, and internal **3.3 V UART serial header** pinout!
 - [ ] **Boot-time serial capture & full `/dev/mtd*` flash backup:** Capture U-Boot `printenv` + full `dmesg` + raw dumps of every MTD partition (U-Boot, kernel, rootfs, config).
 - [ ] **Test live `DroboApps` SSH activation & `ufsd.ko` NTFS/HFS+ sharing** (curious bonus test: does DroboShare's USB 2.0 host + `ufsd.ko` share a modern USB Drobo 5D or standard USB drive over Gigabit Ethernet?!).
-- [ ] **Build a zero-dependency `tools/tds_pack.py`** (verify, unpack & repack `.tds` `DSIH` v1 images cleanly) once we confirm `sledd`'s exact `DSIH` validation logic!
+- [x] **Built zero-dependency [`tools/tds_pack.py`](../../tools/tds_pack.py)** (`info`, `unpack`, `pack`, `patch --enable-ssh` + `4/4` unit tests in [`tools/test_tds_pack.py`](../../tools/test_tds_pack.py)) and **disassembled `SledUpgrade::verifySledUpgradeHeader` (`0x0000f6c8`)** confirming 100% unsigned `DSIH` v1 validation!
 
 ---
 
 ## Folder Contents & Related Links
-- [**DroboShare Firmware Archive & `.tds` Inventory (`firmware/README.md`)**](firmware/README.md) — Exact specs, SHA-256s, and binary inventories for `v1.0.1.tds` – `v1.1.2.tds`, `v51SledUpgrade.tds`, and `v1.253.25784.tdz`.
+- [**DroboShare Static Reverse-Engineering Dossier (`reverse-engineering.md`)**](reverse-engineering.md) — Full ARM32 disassembly of `sledd` (`verifySledUpgradeHeader`, `flashKernelFile`, `flashFSFile`, `AuthenticateHost`), `damd`, boot sequence, security audit, and release-to-release SHA diffs!
+- [**DroboShare Firmware Archive & `.tds` Inventory (`firmware/README.md`)**](firmware/README.md) — Exact specs, SHA-256s, [`rootfs-manifest.tsv`](firmware/rootfs-manifest.tsv), [`sledd-1.1.2-functions.txt`](firmware/sledd-1.1.2-functions.txt), and [`v1.1.2-unpacked/`](firmware/v1.1.2-unpacked/) configs/scripts.
+- [**`tools/tds_pack.py`**](../../tools/tds_pack.py) — Zero-dependency `.tds` (`DSIH` v1) inspector, unpacker, repacker & `--enable-ssh` patcher.
 - [**17-Model Hardware & Firmware Matrix**](../all-models-hardware-matrix.md) · [**Device Testing Tracker**](../testing-tracker.md)

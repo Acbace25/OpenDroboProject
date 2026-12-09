@@ -148,9 +148,9 @@ py tools/drobo5n-leds/drobo5n_leds.py build-tdf `
 
 ## Related Guides
 
-- [**Custom Firmware `v3` (Hardened + 60s Boot Cylon + UPS/SSH)**](./v3/README.md)
-- [**Custom Firmware `v2` (All 17 LEDs + Persistent Admin SSH)**](./v2/README.md)
-- [**Custom Firmware `v1` (1-Byte `CmdID 51` Unlock)**](./v1/README.md)
+- [**Custom Firmware `v3` (Hardened + 60s Boot Cylon + UPS/SSH)**](./5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md)
+- [**Custom Firmware `v2` (All 17 LEDs + Persistent Admin SSH)**](./5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md)
+- [**Custom Firmware `v1` (1-Byte `CmdID 51` Unlock)**](./5N-ODP-CF-IMMORTAL_PMU/README.md)
 - [**Drobo 5N Custom Firmware Feasibility & Architecture**](../custom-firmware-feasibility.md)
 - [**Drobo 5N Front-Panel LED, I²C & GPIO Map**](../leds-and-i2c.md)
 - [**Drobo 5N Internal eUSB DOM Backup & Rollback**](../dom/README.md)

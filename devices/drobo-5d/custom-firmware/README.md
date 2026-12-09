@@ -1,15 +1,34 @@
-# Drobo 5D Custom Firmware Releases (`devices/drobo-5d/custom-firmware/`)
+# Drobo 5D — OpenDrobo Custom Firmware (`5D-ODP-CF-*`)
 
-OpenDrobo custom `.tdf` firmware releases for the **Drobo 5D ("Bumblebee")**, built strictly from **known-good official `4.2.3`** and verified with [`tools/tdf_pack.py`](../../../tools/tdf_pack.py).
+> [!IMPORTANT]
+> **Built on known-good stock `4.2.3-8.130.114174` (NEVER `4.3.x`!).**
+> Because the Drobo 5D is a **USB 3.0 / Thunderbolt DAS** running **VxWorks only** (no Linux `LXFS` rootfs), there is no SSH/Samba layer — custom features patch `vxWorks` (`VXI2`) and `runesa.vxe` (`RTPI`) directly!
+>
+> *(Want **100% pure stock** `4.2.3` with ONLY Immortal PMU and zero SuperCompatible patch? Use [`../pmu/stock_5D_423_immortal_pmu_v123.tdf`](../pmu/README.md)!)*
 
-## Quick Decision Guide — Which Drobo 5D Firmware Should I Flash?
+*(Folder & `.tdf` names use `+` instead of `&` for safe command-line usage across Windows PowerShell, `cmd`, Linux, and macOS.)*
 
-| Release / Folder | Base FW | Immortal PMU (`v123`) | SuperCompatible (Cross-Model Packs) | Extra Features / Safety Notes | Verification Status |
-|---|---|:---:|:---:|---|---|
-| **[`pmu/`](../pmu/README.md)** *(PMU Fix Only)* | `4.2.3` | ✅ **Yes** | — | 100% stock `4.2.3` + unbrickable PMU (even survived a live battery-less mid-copy AC pull!) | ✅ **LIVE-VERIFIED** on physical 5D (`2026-12-07`–`2026-12-08`) |
-| **[`stock/`](./stock/README.md)** ⭐ *(Universal USB/TB Pack Reader!)* | `4.2.3` | ✅ **Yes** | ✅ **Yes (`--preserve-dis`)** | Stock `4.2.3` + **Immortal PMU `v123`** + **100% Position-Independent SuperCompatible** (`drobo_5d_423_stock_immortal_supercompat.tdf`) — reads `Mini`, `5D3`, `5C`, `Gen3`, `5N`, and `5N2` packs over USB 3.0 / Thunderbolt without overwriting foreign `DIS` headers! *(ZERO `0xCF101000` RTP relocation hazard!)* | ✅ **LIVE-FLASHED & BOOTED** (`2026-12-08`) |
-| **[`v3/`](./v3/README.md)** *(Paused LED Show)* | `4.2.3` | — | — | Experimental LED show / `SYSOP 0x0A` console — **safely paused** after VxWorks RTP `0xCF101000` literal-pool relocation crash (`.tdf` removed; awaiting PC-relative rewrite over UART0). | ⏸️ **PAUSED (Post-Mortem)** |
+---
 
-## Related Links
-- [**Drobo 5D Stock + Immortal + SuperCompatible (`stock/`)**](./stock/README.md) · [**Drobo 5D Immortal PMU (`pmu/`)**](../pmu/README.md) · [**Drobo 5D SuperCompatible Technical Details**](../supercompatible/README.md)
-- [**Drobo 5D Device Hub**](../README.md) · [**Drobo 5D DOM Backup & Recovery Guide**](../dom/README.md)
+## Choose Your Drobo 5D Build
+
+| Folder / `.tdf` Build | Immortal PMU `v123` | SuperCompatible (`--preserve-dis`) | Boot Cylon / LED Show | Status |
+|---|:---:|:---:|:---:|---|
+| [**`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) ⭐ | ✅ | ✅ | *(pending UART0)* | ✅ **LIVE-VERIFIED** on Acbace25's Drobo 5D (`2026-12-09`) — loaded a **Drobo 5N2 (`2/19`)** pack straight to 3 solid green bays (`769.81 GB`)! |
+| [**`5D-ODP-CF-LED_SHOW_PAUSED/`**](5D-ODP-CF-LED_SHOW_PAUSED/README.md) | — | — | ⚠️ Paused | Technical post-mortem & roadmap for PC-relative 5D Boot Cylon LED show (paused pending `UART0` bench capture). |
+
+---
+
+## Quick Flash Instructions (Official Drobo Dashboard)
+
+1. Open **Drobo Dashboard** → **Tools** → **Manual Update**.
+2. Select [`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf`](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf).
+3. Wait for the update + automatic `MSP430F2252` PMU `v123` upgrade reboot to complete.
+
+### Note on Loading Linux NAS Packs (`5N` / `5N2`) Inside a Drobo 5D on Windows
+When you insert a **5N** or **5N2** `ext4` disk pack into a SuperCompatible **Drobo 5D** attached to Windows, BeyondRAID loads all bays solid GREEN and exposes the `64 TB` LUN over USB/Thunderbolt. Windows sees both GPT partitions (`sda1` = `64 TiB ext4` data, `sda2` = `4 GB` Linux Swap) and assigns **two unformatted drive letters** (e.g. `E:` and `G:`) — **CLICK CANCEL IF WINDOWS ASKS TO FORMAT THEM!!** Browse the `ext4` partition safely read-only using [`tools/drobo_5n_remote_mount.py --das-auto`](../../../tools/drobo_5n_remote_mount.py) (or WSL2 / Linux `mount -o ro`)!
+
+## Related
+- [**Pure Stock `4.2.3` + Immortal PMU Only (`../pmu/README.md`)**](../pmu/README.md)
+- [**SuperCompatible Cross-Model Guide (`docs/guides/supercompatible-cross-model-guide.md`)**](../../../docs/guides/supercompatible-cross-model-guide.md)
+- [**Drobo 5D Hardware & PMU Recovery (`../hardware-recovery/README.md`)**](../hardware-recovery/README.md)

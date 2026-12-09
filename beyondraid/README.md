@@ -16,7 +16,7 @@ Source code for **Priority 1 (BeyondRAID Data Recovery)** and **Priority 2 (Clea
   - [`launchers/`](recovery/launchers/README.md) — Plug-and-play external USB/SATA caddy launchers for Windows ([`recover_windows.bat`](recovery/launchers/recover_windows.bat)) and Linux ([`recover_linux.sh`](recovery/launchers/recover_linux.sh)).
   - [`gui.py`](recovery/gui.py) — Zero-dependency desktop file-browser recovery GUI (`python -m beyondraid.recovery gui`) with **Scan Plugged-In Caddy (Live)** and **Mount Virtual Drive (4A)** built in.
   - [`cli.py`](recovery/cli.py) / [`__main__.py`](recovery/__main__.py) — `python -m beyondraid.recovery` CLI (`live-scan`, `mount`, `gui`, `scan`, `inspect`, `ls`, `extract`, `hash`, `dump-lun`, `verify-parity`).
-- **`engine/`** — Clean-room open-source heterogeneous zone-RAID storage engine (Phase 4 Stages 4B–4D).
+- **`open_beyondraid/` ([OpenBeyondRAID v1 (`OBR1`) Reference Prototype](open_beyondraid/README.md))** — Clean-room open-source heterogeneous zone-RAID storage engine (A/B CoW superblocks, per-block `CRC32C` checksums, `GF(2^8)` Reed-Solomon `P+Q`, silent bit-rot repair, `TRIM`, and online disk expansion — replaces legacy empty `engine/` placeholder).
 - **`tests/`**:
   - [`test_beyondraid_recovery.py`](tests/test_beyondraid_recovery.py) — Offline synthetic multi-disk unit tests (healthy + 1-disk & 2-disk degraded modes across all 104 `DRStripe` pairs + `LBA 8` cache `DIS` fallback).
   - [`test_ntfs.py`](tests/test_ntfs.py) — Offline NTFS (4/64/128 KiB clusters, `$ATTRIBUTE_LIST`, `$BITMAP`), MBR fallback, `TI0Z-MA` alignment boundary, and GUI discovery tests.

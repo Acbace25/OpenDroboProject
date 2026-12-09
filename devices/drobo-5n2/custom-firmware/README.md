@@ -1,17 +1,40 @@
-# Drobo 5N2 Custom Firmware Releases (`devices/drobo-5n2/custom-firmware/`)
+# Drobo 5N2 — OpenDrobo Custom Firmware (`5N2-ODP-CF-*`)
 
-OpenDrobo custom `.tdf` firmware releases for the **Drobo 5N2 ("Baymax")**, built strictly from **known-good official `4.2.2`** (**NEVER pulled/bad `4.3.0`/`4.3.1`**) and verified with [`tools/tdf_pack.py`](../../../tools/tdf_pack.py).
+> [!IMPORTANT]
+> **Every Drobo 5N2 OpenDrobo Custom Firmware (`5N2-ODP-CF-*`) is built on known-good stock `4.2.2-13.45.114559` (NEVER `4.3.0`/`4.3.1`!) and ALWAYS includes:**
+> 1. **Immortal PMU (`v123`)** — brownout-proof `MSP430F2252` firmware so your 5N2 will never brick on a battery-less power cut!
+> 2. **Full 17-LED Hardware Control + LAN `ESACommand` Unlock** — freshly ported to 5N2 `4.2.2` (`esaRegisterDeviceIoctl` @ `0x012912cc`, `ledTestCommandHandler` @ `0x00492ec0`, `HAManager` @ `0x0012572c`)!
+> 3. **60-Second Boot Cylon Light Show** — sweeps the blue capacity bar at boot to visually confirm your custom firmware booted cleanly!
+>
+> **CRITICAL FIX (`2026-12-09`) — Why Previous `v2` 5N2 SSH Didn't Connect (NOW FIXED!):**
+> Stock 5N2 `4.2.2` pads `LXFS` to `60 MiB` (`480` eraseblocks), while all real stock data lives inside the first **`30 MiB` (`EB 0..239`)** — matching `vmlinux`'s `30 MiB` (`0x1e00000`) MTD window! Our earlier `v2` prototype appended SSH into `EB 479` (`60 MiB`), which the 5N2 flasher/MTD ignored. **All `5N2-ODP-CF-*` builds now place every JFFS2 node inside the `42,056 B` free region of `EB 239` (right inside the `30 MiB` active flash window — identical to live-verified Drobo 5N!)**
+>
+> *(Want **100% pure stock** `4.2.2` with ONLY Immortal PMU and zero LED/custom mods? Use [`../pmu/stock_5N2_422_immortal_pmu_v123.tdf`](../pmu/README.md)!)*
 
-## Quick Decision Guide — Which Drobo 5N2 Firmware Should I Flash?
+*(Folder & `.tdf` names use `+` instead of `&` for safe command-line usage across Windows PowerShell, `cmd`, Linux, and macOS.)*
 
-| Release / Folder | Base FW | Immortal PMU (`v123`) | SuperCompatible (Cross-Model Packs) | Extra Features | Verification Status |
-|---|---|:---:|:---:|---|---|
-| **[`pmu/`](../pmu/README.md)** *(PMU Fix Only)* | `4.2.2` | ✅ **Yes** | — | 100% stock `4.2.2` + unbrickable PMU *(also safely downgrades a `4.3.1` DOM back to `4.2.2`!)* | ✅ **LIVE-VERIFIED ON 2 PHYSICAL 5N2 UNITS** (`2026-12-07`–`2026-12-08`) |
-| **[`stock/`](./stock/README.md)** *(Stock + Immortal + SuperCompatible)* | `4.2.2` | ✅ **Yes** | ✅ **Yes (`--preserve-dis`)** | Stock `4.2.2` + **Immortal PMU `v123`** + **SuperCompatible** (`drobo_5n2_422_stock_immortal_supercompat.tdf`) — accepts `5N`/`FS`/`B810n`/`5D` packs without rewriting foreign `DIS` headers! | 🧪 **Byte-Verified — Ready for Live Bench Test** |
-| **[`v2/`](./v2/README.md)** ⭐ *(SSH + `vxsh` + `CmdID 51` + Immortal + SuperCompatible!)* | `4.2.2` | ✅ **Yes** | ✅ **Yes (`--preserve-dis`)** | **`drobo_5n2_422_v2_ssh_immortal_supercompat.tdf`** — adds persistent **Dropbear Admin SSH** (`root`/`opendrobo`), **`/usr/local/bin/vxsh`**, and **`CmdID 51`** so you can mount even **Drobo 5D (`NTFS`)** packs as **`R:\`** in Windows Explorer over Ethernet! | 🧪 **Byte-Verified & JFFS2 Readback Verified — Ready for Live Bench Test!** |
+---
 
-*(See our [**Complete SuperCompatible Cross-Model & Explorer Bridge Guide**](../../../docs/guides/supercompatible-cross-model-guide.md) for step-by-step `5N ↔ 5N2 ↔ 5D` testing instructions!)*
+## Choose Your Drobo 5N2 Build
 
-## Related Links
-- [**Drobo 5N2 `v2` SSH + Immortal + SuperCompatible (`v2/`)**](./v2/README.md) · [**Drobo 5N2 Stock + Immortal + SuperCompatible (`stock/`)**](./stock/README.md) · [**Drobo 5N2 Immortal PMU (`pmu/`)**](../pmu/README.md) · [**Drobo 5N2 SuperCompatible Technical Details**](../supercompatible/README.md)
-- [**Drobo 5N2 Device Hub**](../README.md) · [**Drobo 5N2 Hardware Recovery Hub**](../hardware-recovery/README.md)
+| Folder / `.tdf` Build | Immortal PMU `v123` | 17-LED + 60s Boot Cylon | SuperCompatible (`--preserve-dis`) | **FIXED** SSH + `vxsh` + Hardening + UPS | Recommended For |
+|---|:---:|:---:|:---:|:---:|---|
+| [**`5N2-ODP-CF-IMMORTAL_PMU/`**](5N2-ODP-CF-IMMORTAL_PMU/README.md) | ✅ | ✅ | — | — | Minimal custom build: Immortal PMU + LED/Boot Cylon only |
+| [**`5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) | ✅ | ✅ | ✅ | — | Cross-chassis disk pack migration (`5N` / `5N2` / `5D`) without SSH |
+| [**`5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/`**](5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐ | ✅ | ✅ | ✅ | ✅ | **Recommended Full Build:** Everything including **EB 239-fixed** persistent SSH, `vxsh`, remote mount (`R:\`), zero phone-home hardening & UPS auto-shutdown! |
+
+---
+
+## Quick Flash Instructions (Official Drobo Dashboard)
+
+1. Open **Drobo Dashboard** → **Tools** → **Manual Update**.
+2. Select the `.tdf` inside your chosen `5N2-ODP-CF-*` folder above.
+3. Wait **~5 minutes** for the 5N2 to flash, auto-upgrade its `MSP430F2252` PMU to **`v123`**, and reboot.
+4. Watch for the **60-second Boot Cylon** sweeping the blue capacity LEDs — confirming `5N2-ODP-CF-*` booted cleanly!
+
+> **Safety Rule:** Always back up your internal eUSB DOM before experimenting. Never flash `4.3.0` or `4.3.1`.
+
+## Related
+- [**Pure Stock `4.2.2` + Immortal PMU Only (`../pmu/README.md`)**](../pmu/README.md)
+- [**SuperCompatible Cross-Model Guide (`docs/guides/supercompatible-cross-model-guide.md`)**](../../../docs/guides/supercompatible-cross-model-guide.md)
+- [**Drobo 5N2 Hardware Recovery (`../hardware-recovery/README.md`)**](../hardware-recovery/README.md)

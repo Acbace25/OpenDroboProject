@@ -1,0 +1,25 @@
+#!/bin/sh
+
+NEW_NAME=DroboShare
+CONF_FILE=/etc/sled/sled.conf
+NETBIOS_STR="netbios = "
+NETBIOS_STR_LEN=${#NETBIOS_STR}
+
+if [ -d /etc/sled ]; then
+  if [ -f $CONF_FILE ]; then
+    exec < $CONF_FILE
+    while read line
+    do
+      #echo $line
+      MATCH_LEN=`expr match "$line" "$NETBIOS_STR"`
+      #echo match len: $MATCH_LEN property len: $NETBIOS_STR_LEN
+      if [ "$NETBIOS_STR_LEN" -eq "$MATCH_LEN" ]; then
+        NEW_NAME=${line##$NETBIOS_STR}
+        break
+      fi
+    done
+  fi
+fi
+echo Setting Hostname: $NEW_NAME
+/bin/hostname $NEW_NAME
+

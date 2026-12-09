@@ -1,0 +1,7 @@
+
+	# autoexec
+	::respawn:/etc/init.sh
+
+	# Stuff to do when restarting the init process
+	::restart:/sbin/init
+

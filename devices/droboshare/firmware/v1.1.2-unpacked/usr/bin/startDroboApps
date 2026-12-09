@@ -1,0 +1,113 @@
+#!/bin/sh
+
+# Copyright (c) 2008 Data Robotics Inc. All rights reserved.
+# Call this script with a volume name thats just mounted as argument
+
+MOUNT_PT=/mnt/DroboShares
+PACKAGES_DIRNAME=DroboApps
+PACKAGE_SUFFIX=.tgz
+volname=$(basename $1) # we receive an absolute pathname
+
+if [ ! -d /var/log/$PACKAGES_DIRNAME ]; then
+  mkdir /var/log/$PACKAGES_DIRNAME
+fi
+if [ -e /var/log/$PACKAGES_DIRNAME/$volname-start.prev.log ]; then
+  rm /var/log/$PACKAGES_DIRNAME/$volname-start.prev.log
+fi
+if [ -e /var/log/$PACKAGES_DIRNAME/$volname-start.log ]; then
+  mv /var/log/$PACKAGES_DIRNAME/$volname-start.log /var/log/$PACKAGES_DIRNAME/$volname-start.prev.log
+fi
+
+log() {
+  echo "$@" >> /var/log/$PACKAGES_DIRNAME/$volname-start.log
+}
+
+log $0 running for $volname
+absvol=$MOUNT_PT/$volname
+log Drobo is mounted at $absvol
+packages_dir=$absvol/$PACKAGES_DIRNAME
+
+# get the server name
+raw=$(grep netbios /etc/sled/sled.conf)
+servername=${raw#*= }
+log server name is $servername
+
+# first check that the directories exist
+# we're assuming here that if this script is run
+# then the user has enabled the 3rd party app feature
+# and the directories therefore need to exist
+
+if [ ! -d $packages_dir ]; then
+  log creating $packages_dir
+  mkdir $packages_dir
+fi
+
+# then look for packages in the well-known packages location
+# for each package found, look for any existing installs of the same name in all volumes
+# for any found, call the stop script and remove the install 
+# this helps enforce one instance globally but it doesnt guarantee that because the existing 
+# install might be on a volume that isnt mounted yet
+# it also implicitly provides an upgrade mechanism
+# then extract the package into an install folder of the same name
+# rename any shared lib files to the soname so as to match the name required by the app
+# and run the launch script
+
+# remove old stuff
+
+if [ $(find $packages_dir -name \*$PACKAGE_SUFFIX | wc -1) -gt 0 ]; then
+  for pkg in $(ls $packages_dir/*$PACKAGE_SUFFIX); do  
+    log found $pkg
+    dirname=`basename $pkg $PACKAGE_SUFFIX`
+    for relvol2 in $(ls $MOUNT_PT); do
+      absvol2=$MOUNT_PT/$relvol
+      packages_dir2=$absvol/$PACKAGES_DIRNAME
+      if [ -d $packages_dir2/$dirname ]; then
+        log found install at $packages_dir2/$dirname, stopping the app and removing the install
+        $packages_dir2/$dirname/$dirname-stop.sh
+        rm -rf $packages_dir2/$dirname
+      fi
+    done
+  done
+fi
+
+# extract new stuff
+  
+if [ $(find $packages_dir -name \*$PACKAGE_SUFFIX | wc -l) -gt 0 ]; then
+  for absfile in $(ls $packages_dir/*$PACKAGE_SUFFIX); do
+    log extracting $absfile
+    reldir=$(basename $absfile $PACKAGE_SUFFIX)
+    absdir=$packages_dir/$reldir
+    mkdir $absdir
+    tar zxf $absfile -C $absdir
+    # rename every shared lib file to the soname i.e. to end just .so.<maj> 
+    # this matches the symbol name expected by the app. 
+    # normally the match is achieved using symlinks
+    # created by ldconfig but ldconfig isnt present on sled
+    for lib in $(ls $absdir/*.so.*.*); do  
+      libbasename=$(basename $lib)
+      libmajvername=${libbasename%.*.*}
+      log rename $lib to $absdir/$libmajvername
+      mv $lib $absdir/$libmajvername
+    done
+    launchscript=$absdir/$reldir-start.sh
+    chmod +x $launchscript
+    log removing $absfile
+    rm $absfile
+  done
+fi
+
+# launch everything except things which are already running under the same name
+for reldir in $(ls $packages_dir); do
+  if ! ps | grep DroboApps | grep "/$reldir/" >/dev/null; then
+    absdir=$packages_dir/$reldir
+    scriptname=$reldir-start.sh
+    log launching $absdir/$scriptname
+    nohup $absdir/$scriptname $servername $MOUNT_PT $absdir > /dev/null &
+  fi
+done
+
+# if there isnt an instance of damd running yet, launch one
+if ! ps | grep damd >/dev/null; then
+  damd # self-daemonizing
+fi
+

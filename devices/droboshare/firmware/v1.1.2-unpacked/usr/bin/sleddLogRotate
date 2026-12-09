@@ -1,0 +1,69 @@
+#!/bin/sh
+
+LOG_FILE=/var/log/sledd.log
+ROTATE_FILE=/var/log/sledd.log.old
+HEAD_FILE=/var/log/sledd.log.head
+HEAD_CREATED=false
+ROTATE_SIZE=393216
+DEFAULT_SLEEP_TIME=30
+JUST_ROTATED_SLEEP_TIME=120
+SLEDD_PROCESS=sledd
+
+echo Starting Log Rotate for sledd.log
+
+# we wait 2 min before starting to allow sledd to 
+# reopen sledd.log and make it 0 bytes
+sleep 120
+
+while [ 1 ]
+do
+  SLEEP_TIME=$DEFAULT_SLEEP_TIME
+  
+  FILE_SIZE=`/usr/bin/fileSize $LOG_FILE`
+  #echo `date` : Filesize for $LOG_FILE : $FILE_SIZE
+  if [ $? == 0 ]; then
+    if [ $FILE_SIZE -gt $ROTATE_SIZE ]; then
+      
+      SLEEP_TIME=$JUST_ROTATED_SLEEP_TIME
+      echo `date` : Starting sledd.log Log Rotate
+      echo `date` : Filesize for $LOG_FILE : $FILE_SIZE
+      
+      if [ -f $LOG_FILE ]; then
+        cp -f $LOG_FILE $ROTATE_FILE
+      else
+        echo $LOG_FILE not available
+      fi
+      
+      sleep 10
+      
+      #echo head_created: $HEAD_CREATED
+
+      if [ "$HEAD_CREATED" == "false" ]; then
+        if [ -f $ROTATE_FILE ]; then
+          echo Creating $HEAD_FILE from $ROTATE_FILE
+          head -500 $ROTATE_FILE > $HEAD_FILE
+          echo $ROTATE_FILE size: `/usr/bin/fileSize $ROTATE_FILE`
+          echo $HEAD_FILE size: `/usr/bin/fileSize $HEAD_FILE`
+          HEAD_CREATED=true
+        else
+          echo $ROTATE_FILE unavailable for head rotate copy
+        fi
+      fi
+
+      : > $LOG_FILE
+
+      # Now SIGHUP again so reopening of file handle happens
+      # after the truncation
+      killall -SIGHUP $SLEDD_PROCESS
+      
+      echo `date` : Done with sledd.log Log Rotate
+    fi
+  else
+    echo Unable to get fileSize for $LOG_FILE
+  fi
+  
+  sleep $SLEEP_TIME
+done
+
+echo Exiting sledLogRotate.sh. Something went Wrong.
+

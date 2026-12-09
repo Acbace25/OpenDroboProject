@@ -28,5 +28,5 @@ Open-source cross-platform companion & replacement for the discontinued Drobo Da
 
 - [**Drobo LAN Management Protocol (`docs/protocols/network-protocol.md`)**](../docs/protocols/network-protocol.md)
 - [**DroboApps (52 Apps) & Dashboard 104-`<CmdID>` Catalog**](../docs/protocols/droboapps-and-dashboard-catalog.md)
-- [**Drobo 5N Custom Firmware `v3` (Hardened + 60s Boot Cylon + UPS/SSH + All 17 LEDs)**](../devices/drobo-5n/custom-firmware/v3/README.md)
+- [**Drobo 5N Custom Firmware `v3` (Hardened + 60s Boot Cylon + UPS/SSH + All 17 LEDs)**](../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md)
 - [**Drobo 5N Modding & Extending Guide (`MODDING-GUIDE.md`)**](../devices/drobo-5n/custom-firmware/MODDING-GUIDE.md)

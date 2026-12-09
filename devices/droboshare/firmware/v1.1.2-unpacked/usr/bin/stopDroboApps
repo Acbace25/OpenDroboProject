@@ -1,0 +1,37 @@
+#!/bin/sh
+
+# Copyright (c) 2008 Data Robotics Inc. All rights reserved.
+# Call this script with a volume name thats just about to be unmounted
+
+MOUNT_PT=/mnt/DroboShares
+PACKAGES_DIRNAME=DroboApps
+volname=$(basename $1) # we receive an absolute pathname
+
+if [ -e /var/log/$PACKAGES_DIRNAME/$volname-stop.prev.log ]; then
+  rm /var/log/$PACKAGES_DIRNAME/$volname-stop.prev.log
+fi
+if [ -e /var/log/$PACKAGES_DIRNAME/$volname-stop.log ]; then
+  mv /var/log/$PACKAGES_DIRNAME/$volname-stop.log /var/log/$PACKAGES_DIRNAME/$volname-stop.prev.log
+fi
+log () {
+  echo "$@" >> /var/log/$PACKAGES_DIRNAME/$volname-stop.log
+}
+
+log $0 running for $volname
+absvol=$MOUNT_PT/$volname
+log Drobo is mounted at $absvol
+packages_dir=$absvol/$PACKAGES_DIRNAME
+
+# get the servername, just so we can pass it to the stop script
+# like we do for the start script
+raw=$(grep netbios /etc/sled/sled.conf)
+servername=${raw#*= }
+log server name is $servername
+
+# stop everything
+for reldir in $(ls $packages_dir); do
+  absdir=$packages_dir/$reldir
+  scriptname=$reldir-stop.sh
+  log running $absdir/$scriptname
+  $absdir/$scriptname $servername $MOUNT_PT $absdir
+done

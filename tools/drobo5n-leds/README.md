@@ -119,8 +119,8 @@ Disassembling `ledSeqTestCommandHandler` (`0x00492698` in `runesa.vxe`) and `LED
 
 > **Summary:**
 > - On **Mainline Debian 13** (`--mode i2c`), `apeshit` drives **EVERY SINGLE LED on the 5N** (all 5 bi-color Drive Bays + all 10 Blue LEDs + Power LED + Activity LED + MSP430 PWM breathing!).
-> - On **Stock Dual-OS 5N with Custom Firmware `v2`** ([`devices/drobo-5n/custom-firmware/v2/`](../../devices/drobo-5n/custom-firmware/v2/README.md)), `--mode net` auto-detects `v2` and drives **ALL 5 bi-color Drive Bays (`Green/Amber/Red/Off`) + ALL 10 Blue LEDs + Power LED + MSP430 PWM breathing** in full frame sync over Ethernet TCP `5001` — PLUS persistent Linux Admin SSH (`root` / `opendrobo`) and interactive VxWorks `vxsh`!
-> - On **Stock Dual-OS 5N with Custom Firmware `v1`** ([`devices/drobo-5n/custom-firmware/v1/`](../../devices/drobo-5n/custom-firmware/v1/README.md), live-hardware verified!), `--mode net` drives **all 10 Blue LEDs + Power LED + MSP430 PWM brightness waves** while leaving your 5 Drive Bay health LEDs owned by BeyondRAID.
+> - On **Stock Dual-OS 5N with Custom Firmware `v2`** ([`devices/drobo-5n/custom-firmware/v2/`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md)), `--mode net` auto-detects `v2` and drives **ALL 5 bi-color Drive Bays (`Green/Amber/Red/Off`) + ALL 10 Blue LEDs + Power LED + MSP430 PWM breathing** in full frame sync over Ethernet TCP `5001` — PLUS persistent Linux Admin SSH (`root` / `opendrobo`) and interactive VxWorks `vxsh`!
+> - On **Stock Dual-OS 5N with Custom Firmware `v1`** ([`devices/drobo-5n/custom-firmware/v1/`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU/README.md), live-hardware verified!), `--mode net` drives **all 10 Blue LEDs + Power LED + MSP430 PWM brightness waves** while leaving your 5 Drive Bay health LEDs owned by BeyondRAID.
 
 ---
 
@@ -198,7 +198,7 @@ Disassembling BOTH stock `/sbin/nasd` (Linux side, `NetTMCmds` @ `0x0002d700` �
 > [!CAUTION]
 > **NEVER build or flash Drobo `4.3.0` or `4.3.1`!** Drobo pulled both `4.3.0` and `4.3.1` after verified bugs — ALWAYS use known-good **`4.2.1`** (`release.Drobo5N.4-2-1.tdf`). `build-tdf` permanently refuses `4.3.0`/`4.3.1` base images!
 
-Pre-built, verified `4.2.1` custom firmware builds are archived in [`devices/drobo-5n/custom-firmware/`](../../devices/drobo-5n/custom-firmware/README.md) (**[`v1`](../../devices/drobo-5n/custom-firmware/v1/README.md)** live-hardware verified; **[`v2`](../../devices/drobo-5n/custom-firmware/v2/README.md)** adds 5-bay `ledtest bays` + Activity LED `⇌` + persistent Admin SSH + `vxsh`). You can reproduce or customize either variant on `4.2.1` locally:
+Pre-built, verified `4.2.1` custom firmware builds are archived in [`devices/drobo-5n/custom-firmware/`](../../devices/drobo-5n/custom-firmware/README.md) (**[`v1`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU/README.md)** live-hardware verified; **[`v2`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md)** adds 5-bay `ledtest bays` + Activity LED `⇌` + persistent Admin SSH + `vxsh`). You can reproduce or customize either variant on `4.2.1` locally:
 
 ```bash
 # Build v2 (CmdID 51 + ALL 17 LEDs + Persistent Dropbear Admin SSH + vxsh — 4.2.1 ONLY):

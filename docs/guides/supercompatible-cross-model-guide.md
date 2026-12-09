@@ -4,7 +4,16 @@
 
 ![WORLD FIRST: Drobo 5D NTFS disk pack loaded inside a SuperCompatible Drobo 5N and mounted live as R:\ in Windows 11 File Explorer + http://127.0.0.1:8089/](../beyondraid/images/supercompatible_5d_in_5n_explorer_r_drive.jpg)
 
-> **LIVE HARDWARE PROOF (`2026-12-08`):** Above, Acbace25's **Drobo 5D (`0/34` DAS, NTFS, 3× 500 GB HDD + 250 GB Samsung 860 EVO mSATA cache)** disk pack is physically running inside an **11-year-old Drobo 5N (`2/18` NAS, `DRB144401A00550`)** flashed with [`drobo_5n_421_v3_hardened_immortal_supercompat.tdf`](../../devices/drobo-5n/custom-firmware/v3/README.md) — **all 3 drives + mSATA cache mounted solid GREEN** in BeyondRAID, and every NTFS folder & file (`Recovery_Test/`, `Powercut/`, `.mp4` videos, `.mp3`s, `.png`s) mounted live into **Windows 11 File Explorer (`R:\`)** over Ethernet via [`tools/drobo_5n_remote_mount.py`](../../tools/drobo_5n_remote_mount.py)!
+> **LIVE HARDWARE PROOFS (`2026-12-08`–`2026-12-09`) — ALL THREE DIRECTIONS PROVEN ON PHYSICAL HARDWARE!**
+> 1. **`Drobo 5D (0/34)` → `Drobo 5N (2/18)` (`2026-12-08`):** Above, Acbace25's **Drobo 5D (`0/34` DAS, NTFS, 3× 500 GB HDD + 250 GB Samsung 860 EVO mSATA cache)** disk pack ran inside an **11-year-old Drobo 5N (`DRB144401A00550`)** flashed with [`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) — **all 3 drives + mSATA cache mounted solid GREEN** in BeyondRAID, and every NTFS folder & file (`Recovery_Test/`, `Powercut/`, `.mp4` videos, `.mp3`s, `.png`s) mounted live into **Windows 11 File Explorer (`R:\`)** over Ethernet via [`tools/drobo_5n_remote_mount.py`](../../tools/drobo_5n_remote_mount.py)!
+> 2. **`Drobo 5N2 (2/19)` → `Drobo 5D (0/34)` (`2026-12-09`):** A live **Drobo 5N2 (`2/19` NAS, `ext4` + 4 GB swap)** 3-drive + mSATA pack was inserted straight into Acbace25's SuperCompatible **Drobo 5D** (`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf`). All 3 drive bays lit **solid GREEN** (`769.81 GB Total`, `64 TB` LUN), and Windows exposed both GPT partitions (`E:` = `64 TiB ext4` data, `G:` = `4 GB` Linux Swap — **never format them!**).
+> 3. **That Exact Same `Drobo 5N2 (2/19)` Pack → `Drobo 5N (2/18)` (`2026-12-09`):** Moved straight out of the 5D into Acbace25's **Drobo 5N (`DRB144401A00550`)**! Thanks to `--preserve-dis` (logged directly in decrypted `EventLog.bin`: `DPM::packViable: numDisks=3, missing=0, hard-cache=1, update NOT NEEDED` + `SM: PMU reprogram skipped - still running ver 1.000.0007b`!), the 5N loaded the 5N2 pack to **`Health: Good`**, **`Hot Data Cache: On`**, and mounted **`Y: Public (\\Drobo5N2)`** natively over SMB!
+
+![WORLD FIRST: Drobo 5N2 (2/19) disk pack running live inside a SuperCompatible Drobo 5D with 3 solid green bays and 64 TB LUN exposed as E: and G:](../beyondraid/images/supercompatible_5n2_in_5d_volumes.jpg)
+
+![WORLD FIRST: Same Drobo 5N2 (2/19) pack moved straight from 5D into SuperCompatible Drobo 5N — Health Good, Hot Data Cache On](../beyondraid/images/supercompatible_5n2_in_5n_status_good.jpg)
+
+![WORLD FIRST: Drobo 5N2 (2/19) pack inside SuperCompatible Drobo 5N mounting Y:Public natively over SMB](../beyondraid/images/supercompatible_5n2_in_5n_smb_connected.jpg)
 
 ---
 
@@ -20,9 +29,9 @@ Built by [`tools/patch_supercompatible.py`](../../tools/patch_supercompatible.py
 
 | Model (`Base FW`) | Ready-to-Flash `.tdf` (Includes Immortal PMU `v123` + SuperCompatible!) | Patch 1: `understandLayout()` (`mov r7, #1`) | Patch 2: `--preserve-dis` (`beq → b` skips `updateDis`) | Live Status |
 |---|---|---:|---:|---|
-| **Drobo 5N (`4.2.1`)** | [**`v3/` Hardened + SSH + Immortal + SuperCompat**](../../devices/drobo-5n/custom-firmware/v3/README.md) ⭐ *(also in `stock/`, `v1/`, `v2/`)* | `RTPI` `0x09042C`: `13A07000` → `E3A07001` | `RTPI` `0x08C650`: `0A0000D1` → `EA0000D1` | ✅ **LIVE-PROVEN (`2026-12-08`)** — loaded 5D pack to GREEN + mounted `R:\`! |
-| **Drobo 5N2 (`4.2.2`)** | [**`v2/` SSH + `vxsh` + `CmdID 51` + Immortal + SuperCompat**](../../devices/drobo-5n2/custom-firmware/v2/README.md) ⭐ *(or [`stock/`](../../devices/drobo-5n2/custom-firmware/stock/README.md))* | `RTPI` `0x09048C`: `13A07000` → `E3A07001` | `RTPI` `0x08C698`: `0A0000D1` → `EA0000D1` | 🧪 Byte-verified & JFFS2 readback verified — ready to bench test! |
-| **Drobo 5D (`4.2.3`)** | [**`stock/` Immortal + SuperCompat**](../../devices/drobo-5d/custom-firmware/stock/README.md) ⭐ *(100% position-independent!)* | `VXIM` `0x399150`: `13A07000` → `E3A07001` | `VXIM` `0x3A2674`: `0A0000D2` → `EA0000D2` | ✅ **FLASHED & BOOTED LIVE (`2026-12-08`)** — ready for `5N`/`5N2` swap! |
+| **Drobo 5N (`4.2.1`)** | [**`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/`**](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐ *(or without Extras: [`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md))* | `RTPI` `0x09042C`: `13A07000` → `E3A07001` | `RTPI` `0x08C650`: `0A0000D1` → `EA0000D1` | ✅ **LIVE-PROVEN (`2026-12-08`–`09`)** — loaded **5D** (`R:\` Explorer!) AND **5N2** (`Y:Public` native SMB!) |
+| **Drobo 5N2 (`4.2.2`)** | [**`5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/`**](../../devices/drobo-5n2/custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐ *(with **EB 239 SSH fix** + 17-LED & Boot Cylon! Or [`5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`](../../devices/drobo-5n2/custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md))* | `RTPI` `0x09048C`: `13A07000` → `E3A07001` | `RTPI` `0x08C698`: `0A0000D1` → `EA0000D1` | 🧪 EB `239` SSH + LEDs + Cylon + SuperCompat verified — ready for bench re-test! |
+| **Drobo 5D (`4.2.3`)** | [**`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](../../devices/drobo-5d/custom-firmware/5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) ⭐ *(100% position-independent!)* | `VXIM` `0x399150`: `13A07000` → `E3A07001` | `VXIM` `0x3A2674`: `0A0000D2` → `EA0000D2` | ✅ **LIVE-PROVEN (`2026-12-09`)** — loaded **5N2 (`2/19`)** pack straight to 3 green bays (`769.81 GB`)! |
 
 > **Why `--preserve-dis` Matters:** Because Patch 2 skips `updateDis()`, your drives' LBA 0 `DIS` headers (`0/34` 5D, `2/18` 5N, `2/19` 5N2) are **never silently rewritten** — you can safely move a pack into a different Drobo chassis and move it straight back to its original Drobo later!
 
@@ -55,8 +64,8 @@ Built by [`tools/patch_supercompatible.py`](../../tools/patch_supercompatible.py
 ## 4. Step-by-Step Guide A — Reading a Drobo 5D (`NTFS`) Pack Inside a Drobo 5N or 5N2
 
 ### Step 1: Flash the SSH-Enabled Immortal + SuperCompatible `.tdf`
-- **Drobo 5N (`4.2.1`):** Flash [`devices/drobo-5n/custom-firmware/v3/drobo_5n_421_v3_hardened_immortal_supercompat.tdf`](../../devices/drobo-5n/custom-firmware/v3/README.md) via **Drobo Dashboard → Tools → Manual Update** (allow ~5 minutes for the update + PMU upgrade reboot).
-- **Drobo 5N2 (`4.2.2`):** Flash [`devices/drobo-5n2/custom-firmware/v2/drobo_5n2_422_v2_ssh_immortal_supercompat.tdf`](../../devices/drobo-5n2/custom-firmware/v2/README.md) via **Drobo Dashboard → Tools → Manual Update** (allow ~5 minutes).
+- **Drobo 5N (`4.2.1`):** Flash [`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) via **Drobo Dashboard → Tools → Manual Update** (allow ~5 minutes for the update + PMU upgrade reboot).
+- **Drobo 5N2 (`4.2.2`):** Flash [`5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](../../devices/drobo-5n2/custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) via **Drobo Dashboard → Tools → Manual Update** (allow ~5 minutes).
 
 ### Step 2: Insert Your Drobo 5D Drives (and Optional mSATA Cache!)
 1. Shut down the 5N / 5N2 cleanly.
@@ -100,12 +109,12 @@ numNonCacheDrives:      3   (Slots 0, 2, 4: LED=GreenOn SLOT_MOUNTED)
 Your Drobo 5D is the **fastest universal Drobo hardware reader** (~300 MB/s over USB 3.0 / Thunderbolt) because it exports the BeyondRAID pool straight to your PC as a raw block disk (`\\.\PhysicalDriveN`)!
 
 ### Step 1: Flash Drobo 5D Immortal + SuperCompatible `.tdf`
-- Flash [`devices/drobo-5d/custom-firmware/stock/drobo_5d_423_stock_immortal_supercompat.tdf`](../../devices/drobo-5d/custom-firmware/stock/README.md) via **Drobo Dashboard → Tools → Manual Update** (✅ **live-flashed & booted on physical 5D `2026-12-08`!**).
+- Flash [`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf`](../../devices/drobo-5d/custom-firmware/5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) via **Drobo Dashboard → Tools → Manual Update** (✅ **live-proven loading a 5N2 pack `2026-12-09`!**).
 
 ### Step 2: Enable Read-Only Mode & Insert Your 5N / 5N2 Drives
 1. With the 5D empty and connected in Drobo Dashboard, press **`Ctrl+Alt+Shift+R`** (*Read-Only Mode ON*).
 2. Shut down the 5D, insert your **Drobo 5N (`2/18`)** or **Drobo 5N2 (`2/19`)** drives, and power on.
-3. **CRITICAL WINDOWS POPUP:** When Windows detects the `ext4` LUN over USB 3.0 / Thunderbolt, Windows will pop up *"You need to format the disk in drive X: before you can use it"* — **CLICK CANCEL IMMEDIATELY!!**
+3. **CRITICAL WINDOWS POPUP ("2 Phantom Drives"):** A Drobo 5N / 5N2 GPT disk has **two Linux partitions** — Partition 1 (`64 TiB` `ext4` data) and Partition 2 (`4 GB` Linux Swap) — so Windows assigns **two unformatted drive letters** (e.g. `E:` and `G:`) and may pop up *"You need to format the disk"* — **CLICK CANCEL IMMEDIATELY!!**
 
 ### Step 3: Mount Your 5N / 5N2 `ext4` Files Into Windows File Explorer (`R:\`)!
 Open **PowerShell as Administrator** (required by Windows to open raw `\\.\PhysicalDriveN` read-only):
@@ -129,9 +138,9 @@ py tools\drobo_5n_remote_mount.py extract --das-auto /Shares/Public D:\Recovered
 ## 6. Step-by-Step Guide C — Swapping Drives Between Drobo 5N ↔ Drobo 5N2 (`ext4` Native SMB!)
 
 Because both Drobo 5N and Drobo 5N2 use `ext4` + Samba/AFP:
-1. Flash `v3` (or `stock`) Immortal + SuperCompatible on your **5N**, and `v2` (or `stock`) Immortal + SuperCompatible on your **5N2**.
+1. Flash [`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS`](../../devices/drobo-5n/custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) (or `5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE`) on your **5N**, and [`5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS`](../../devices/drobo-5n2/custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) on your **5N2**.
 2. Shut down cleanly, move the drives between the 5N and 5N2, and power on.
-3. Both units load the BeyondRAID array **AND auto-mount your `ext4` shares natively over SMB/AFP!**
+3. Both units load the BeyondRAID array **AND auto-mount your `ext4` shares natively over SMB/AFP!** *(✅ Live-proven `2026-12-09`: `Drobo 5N2` pack mounted `Y: Public` natively inside `Drobo 5N`!)*
 4. Thanks to **`--preserve-dis`**, moving a `5N` (`2/18`) pack into a `5N2` does **NOT** permanently upgrade its `DIS` to `2/19` — so you can move it right back into even an unmodified stock Drobo 5N afterward!
 
 ---

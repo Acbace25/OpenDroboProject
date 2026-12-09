@@ -23,8 +23,8 @@
 ## OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
 
 - [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear comparison of **ALL OpenDrobo 5N2 (`4.2.2`) `.tdf` packages** (never `4.3.0`/`4.3.1`!):
-  - **[`v2/` SSH + `vxsh` + `CmdID 51` + Immortal PMU `v123` + SuperCompatible](custom-firmware/v2/README.md) ⭐** — Ready-to-flash `drobo_5n2_422_v2_ssh_immortal_supercompat.tdf`! Adds persistent Dropbear SSH + `vxsh` so you can browse even **Drobo 5D (`NTFS`)** packs in Windows File Explorer (`R:\`) straight from your 5N2!
-  - **[`stock/` Stock `4.2.2` + Immortal PMU `v123` + SuperCompatible](custom-firmware/stock/README.md)** — Minimalist stock base + Immortal PMU + SuperCompatible `--preserve-dis`.
+  - **[`v2/` SSH + `vxsh` + `CmdID 51` + Immortal PMU `v123` + SuperCompatible](custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐** — Ready-to-flash `drobo_5n2_422_v2_ssh_immortal_supercompat.tdf`! Adds persistent Dropbear SSH + `vxsh` so you can browse even **Drobo 5D (`NTFS`)** packs in Windows File Explorer (`R:\`) straight from your 5N2!
+  - **[`stock/` Stock `4.2.2` + Immortal PMU `v123` + SuperCompatible](custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md)** — Minimalist stock base + Immortal PMU + SuperCompatible `--preserve-dis`.
   - **[Complete SuperCompatible Cross-Model & Explorer Bridge Guide](../../docs/guides/supercompatible-cross-model-guide.md) 🔥** — Step-by-step `5N ↔ 5N2 ↔ 5D` guides & live proof!
   - **[`pmu/` Stock `4.2.2` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pure stock `4.2.2` + Layer 1 `App_Immortal_v123` only.
   - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, compatibility matrix & custom CLI builder flags.

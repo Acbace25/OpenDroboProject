@@ -51,6 +51,13 @@ Disassembly of `runesa.vxe` (`5N 4.2.1`) proves BeyondRAID runs **three dedicate
 > [!NOTE]
 > **What BeyondRAID Self-Healing Does *NOT* Do:** Unlike ZFS, Btrfs, or our clean-room [`OpenBeyondRAID v1`](open-beyondraid-v1-spec.md), stock BeyondRAID does **not** store per-block user-data checksums (CRC32C). It relies on the HDD's internal ECC reporting a SATA read error (`UNC`). If a drive silently returns corrupted bytes *without* raising an error ("silent bit-rot"), `ScrubZone` cannot know which copy is right.
 
+> [!TIP]
+> **Replicate Drobo's Self-Healing Trick on Any PC With [`tools/hdd_sector_healer.py`](../../tools/hdd_sector_healer.py)!**
+> We built a zero-dependency standalone Python tool that runs the exact same **`WriteData → Flush → ReadData`** cycle on any PC:
+> - **Strictly read-only surface scan:** `py tools\hdd_sector_healer.py scan \\.\PhysicalDrive3 --mapfile-out bad.map` (bisects unreadable chunks down to exact bad LBAs!)
+> - **Non-destructive repair from backup/clone:** `py tools\hdd_sector_healer.py heal-from-backup --target \\.\PhysicalDrive3 --source backup.img --mapfile bad.map`
+> - **Spare/scratch drive pending-sector clear (`C5`/`C6` → `0`):** `py tools\hdd_sector_healer.py wipe-and-heal --target \\.\PhysicalDrive3 --mapfile bad.map --i-understand-data-will-be-erased` (hard-refuses `PhysicalDrive0` / `/dev/sda` OS boot drives!).
+
 ---
 
 ## 2. Drobo 5D USB 3.0 / Thunderbolt Host-Disconnect Auto-Standby (Solid Yellow Power LED)

@@ -1,0 +1,1228 @@
+release	path	size	mode	sha256_or_target
+v1.0.1	bin/addgroup	0	symlink	-> busybox
+v1.0.1	bin/sed	0	symlink	-> busybox
+v1.0.1	bin/mknod	0	symlink	-> busybox
+v1.0.1	bin/h	513	0o755	05d24e81973ba1e0f8f6c82ef993174192ee469dc055b0fbdc2f74699282e61d
+v1.0.1	bin/pidof	0	symlink	-> busybox
+v1.0.1	bin/dd	0	symlink	-> busybox
+v1.0.1	bin/ps	0	symlink	-> busybox
+v1.0.1	bin/busybox	1376756	0o755	a294b06304b1f11a568335d95c1604514541df2a70f64d6133850f7d3e527fce
+v1.0.1	bin/mktemp	0	symlink	-> busybox
+v1.0.1	bin/dmesg	0	symlink	-> busybox
+v1.0.1	bin/touch	0	symlink	-> busybox
+v1.0.1	bin/sync	0	symlink	-> busybox
+v1.0.1	bin/ntpclient	19448	0o755	9fc087278b0364a676ff8c93374e1f63b419bc08164a09de9ac181eb97d118f6
+v1.0.1	bin/cat	0	symlink	-> busybox
+v1.0.1	bin/sh	0	symlink	-> busybox
+v1.0.1	bin/delgroup	0	symlink	-> busybox
+v1.0.1	bin/false	0	symlink	-> busybox
+v1.0.1	bin/dhcpd	0	symlink	-> busybox
+v1.0.1	bin/rm	0	symlink	-> busybox
+v1.0.1	bin/egrep	0	symlink	-> busybox
+v1.0.1	bin/kill	0	symlink	-> busybox
+v1.0.1	bin/MVSled_Switch	7909	0o755	7c20734b5f3823a204c5a0125a152f14633155d3a3dc871538b2bc8035708d53
+v1.0.1	bin/gzip	0	symlink	-> busybox
+v1.0.1	bin/gunzip	0	symlink	-> busybox
+v1.0.1	bin/mount	0	symlink	-> busybox
+v1.0.1	bin/cp	0	symlink	-> busybox
+v1.0.1	bin/adduser	0	symlink	-> busybox
+v1.0.1	bin/fgrep	0	symlink	-> busybox
+v1.0.1	bin/chown	0	symlink	-> busybox
+v1.0.1	bin/more	0	symlink	-> busybox
+v1.0.1	bin/sleep	0	symlink	-> busybox
+v1.0.1	bin/chmod	0	symlink	-> busybox
+v1.0.1	bin/echo	0	symlink	-> busybox
+v1.0.1	bin/deluser	0	symlink	-> busybox
+v1.0.1	bin/ash	0	symlink	-> busybox
+v1.0.1	bin/mv	0	symlink	-> busybox
+v1.0.1	bin/hostname	0	symlink	-> busybox
+v1.0.1	bin/umount	0	symlink	-> busybox
+v1.0.1	bin/login	0	symlink	-> busybox
+v1.0.1	bin/dhcpc	0	symlink	-> busybox
+v1.0.1	bin/grep	0	symlink	-> busybox
+v1.0.1	bin/ping	0	symlink	-> busybox
+v1.0.1	bin/zcat	0	symlink	-> busybox
+v1.0.1	bin/uname	0	symlink	-> busybox
+v1.0.1	bin/date	0	symlink	-> busybox
+v1.0.1	bin/fuser	0	symlink	-> busybox
+v1.0.1	bin/tar	0	symlink	-> busybox
+v1.0.1	bin/rmdir	0	symlink	-> busybox
+v1.0.1	bin/ls	0	symlink	-> busybox
+v1.0.1	bin/df	0	symlink	-> busybox
+v1.0.1	bin/chgrp	0	symlink	-> busybox
+v1.0.1	bin/netstat	0	symlink	-> busybox
+v1.0.1	bin/ln	0	symlink	-> busybox
+v1.0.1	bin/su	0	symlink	-> busybox
+v1.0.1	bin/pwd	0	symlink	-> busybox
+v1.0.1	bin/ip	0	symlink	-> busybox
+v1.0.1	bin/mkdir	0	symlink	-> busybox
+v1.0.1	bin/true	0	symlink	-> busybox
+v1.0.1	bin/usleep	0	symlink	-> busybox
+v1.0.1	etc/init.sh	3288	0o755	ee86c196e19bdae99eca12e0614ae536762911ff89a519045fe03bb3878931b7
+v1.0.1	etc/diag.conf	123	0o644	b7fd5869d07fd876be10026fd6fadefb47cae4d6b970cfa4433c222eb3414f1e
+v1.0.1	etc/httpd.conf	2348	0o644	8374b3b37e7f2028faa3ab8c311466b8084b730cfeba6aed73c59f0d494bd0a2
+v1.0.1	etc/group	27	0o755	26a2c3a39a979b80db7c9996b9dda07a082cfa1e19171c010df233a601d18dd0
+v1.0.1	etc/fstab	380	0o755	4994998ac6b682a8028e60f99c2a3b8699e7565841e6eccc4ec5f7f67f1b3871
+v1.0.1	etc/printcap	181	0o644	47b3433efe470dd2f3037e227f1a149580ce5f675de46c2feef41fa53f88d4da
+v1.0.1	etc/snmpd.conf	18595	0o644	d5f9df7d9731dfaea235daf75e63afc8bff742f7e28efc2b1bd2fb77d6090bf1
+v1.0.1	etc/motd	261	0o755	b0f8b4405b1875caeafec039dc8bdd14f3715fe573e758cc4edf95174e39d87c
+v1.0.1	etc/.smb_backup.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.0.1	etc/smb.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.0.1	etc/udhcpc.sh	1132	0o755	78712fb9588c680e3ae9df1a20c1d9ce2bd32d17dd332b57755c4537747cfb89
+v1.0.1	etc/mtab	108	0o644	95317a4c34fb02befd22a12e6238716c400f2d98930eed81071a5af35727fa99
+v1.0.1	etc/print_serial.sh	833	0o755	3f8f7dd095950c8711b61c4301b8fbc6bfdeb7b1fd628fdcb20de851e05e9602
+v1.0.1	etc/passwd	140	0o755	36e41c599c11ef0959a95982c13cb84e2c26b4a0a0a52050d24d926ee2869864
+v1.0.1	etc/udev/rules.d/50-udev.rules	4473	0o744	9280384416150f5e5d5b739341eb22163f7b85a5921fb3904c3e208cc1c3985c
+v1.0.1	etc/udev/udev.conf	1148	0o744	d3ac1289869ed2ce99a31133b0a9c79ce7a830e1e9a323ee3fa0acf67cf1d707
+v1.0.1	etc/usb_add.sh	47	0o755	ac9bfd1533564ff3b02d72c3b8adf6949b12f341b2820956194c2e9a6d9deeec
+v1.0.1	etc/passwd-	141	0o600	87af9c7351dfebc36e79a44d49fd2abd097af1c4d8fd0b4a21f9febb4f15514b
+v1.0.1	etc/usb_remove.sh	47	0o755	ac9bfd1533564ff3b02d72c3b8adf6949b12f341b2820956194c2e9a6d9deeec
+v1.0.1	etc/inittab	109	0o755	956ec62b493755b0afa324537244f7876246a110132561e1486c180f4322cc95
+v1.0.1	etc/welcome	329	0o755	b3a5ee66501075cc45d5f8510730464664192a9a4c3ffde0a7f970ab33799d3c
+v1.0.1	etc/ld.so.conf	15	0o644	180128dc1407f3e5edc224ff382637325fe799bbb7e8e2680e79f07a40e95eca
+v1.0.1	etc/dropbear/dropbear_rsa_host_key	427	0o640	1a880b4d8c0c77f3e4762efe1e2f9dec93eee2e2c1f138353b7d50dc1f8d5e57
+v1.0.1	etc/resolv.conf	65	0o644	8b90794856a58280101957257e7bc85d1c55beae7169b4619240455efb916973
+v1.0.1	lib/libm.so.6	0	symlink	-> libm-2.3.6.so
+v1.0.1	lib/libnss_compat.so.2	0	symlink	-> libnss_compat-2.3.6.so
+v1.0.1	lib/libnss_nisplus-2.3.6.so	43540	0o755	fa91e002a1dfe43ee2a3956774e142e9cebabdc82655caab54f51bb6eec496ba
+v1.0.1	lib/ld-linux.so.3	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.0.1	lib/ld-2.3.6.so	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.0.1	lib/libanl.so.1	0	symlink	-> libanl-2.3.6.so
+v1.0.1	lib/ld-linux-so.2	0	symlink	-> ld-2.3.6.so
+v1.0.1	lib/libdl-2.3.6.so	10480	0o755	54f4d9eae04dfc4b6cbac76195f475a864e794641d94653f174f0aade8b664b4
+v1.0.1	lib/libgcc_s.so	0	symlink	-> libgcc_s.so.1
+v1.0.1	lib/libgcc_s.so.1	38036	0o755	8409edf1f933f80b5bf36aea041e7b0561cf94a0857de863c4e9b54abd4777b7
+v1.0.1	lib/libthread_db.so.1	0	symlink	-> libthread_db-1.0.so
+v1.0.1	lib/libc-2.3.6.so	1159488	0o755	8f038ca723c900331abe48a3bf323a5344dd94f981db4185f289a1d426eb3419
+v1.0.1	lib/libnss_dns.so.2	0	symlink	-> libnss_dns-2.3.6.so
+v1.0.1	lib/libnss_files-2.3.6.so	39360	0o755	142723c24bb241a75b63bdaeba8afea8bb65ca3ecbb3552ee1d6365954aacc5d
+v1.0.1	lib/libnss_nisplus.so.2	0	symlink	-> libnss_nisplus-2.3.6.so
+v1.0.1	lib/libm-2.3.6.so	706060	0o755	38c0d1dd18b9793cecaa14b2575405e6c70c2b9926d2fbb084b9bf086a62c43a
+v1.0.1	lib/libz.so	0	symlink	-> libz.so.1.2.3
+v1.0.1	lib/libcidn.so.1	0	symlink	-> libcidn-2.3.6.so
+v1.0.1	lib/libcrypt.so.1	0	symlink	-> libcrypt-2.3.6.so
+v1.0.1	lib/libcrypt-2.3.6.so	22464	0o755	cee4d66d242d704723929843853331cf0b8149a789026b49ac380bfd926210d9
+v1.0.1	lib/libpthread.so.0	0	symlink	-> libpthread-2.3.6.so
+v1.0.1	lib/libresolv.so.2	0	symlink	-> libresolv-2.3.6.so
+v1.0.1	lib/libutil.so.1	0	symlink	-> libutil-2.3.6.so
+v1.0.1	lib/libdl.so.2	0	symlink	-> libdl-2.3.6.so
+v1.0.1	lib/librt.so.1	0	symlink	-> librt-2.3.6.so
+v1.0.1	lib/libz.so.1	0	symlink	-> libz.so.1.2.3
+v1.0.1	lib/libnss_nis.so.2	0	symlink	-> libnss_nis-2.3.6.so
+v1.0.1	lib/libnss_dns-2.3.6.so	18328	0o755	cb7addd1ae8dfac989dc2fe637f227024824829f886c162ef174712701528438
+v1.0.1	lib/libcidn-2.3.6.so	182396	0o755	e1f08afe7318ba4b10ac304ef2a27c4a9fdda7286a895a742dcdcda4fac8f99b
+v1.0.1	lib/libpcprofile.so	5764	0o755	7a774892e72f26fc14c2794b97135fdbe7da4e4df68d4f101ce9bb864a66a1f3
+v1.0.1	lib/libnsl.so.1	0	symlink	-> libnsl-2.3.6.so
+v1.0.1	lib/libBrokenLocale-2.3.6.so	5804	0o755	8f0fde3c36446d95c0553af2d657a055af4b1689fb71111d813ab6632c6a625d
+v1.0.1	lib/libnss_hesiod.so.2	0	symlink	-> libnss_hesiod-2.3.6.so
+v1.0.1	lib/libnss_nis-2.3.6.so	39532	0o755	83093a6e60cdf1366c1e69ff885f0d9dd7fa53d10ab33605730a5f8c77dd6764
+v1.0.1	lib/libnss_hesiod-2.3.6.so	18500	0o755	bd9af8bceecfbd39f2e7f223ee7907d386a77a1d4b75022681f8fff4034d25f8
+v1.0.1	lib/libutil-2.3.6.so	10304	0o755	c8925ac5ca279039002fcff63e4dcb88c1f516f160131e9af7ddadd36223162b
+v1.0.1	lib/libnsl-2.3.6.so	71084	0o755	f269e2842cf1237f79265cc25e1494f4e39c8a602f315e0f2585fa07c80da188
+v1.0.1	lib/modules/ufsd.ko	378831	0o664	2cdcd7ddfd93691269294eb1d6c1ae45d021d0b11a5e3f27c928f688c9ae8dee
+v1.0.1	lib/libresolv-2.3.6.so	64524	0o755	d78dd4116b8f171d7b621f5c9e22fea313c6b5d420ce8b22d35889bec2f6de6a
+v1.0.1	lib/libmemusage.so	14036	0o755	e47bc3390c40fdb23cf1d581f5841fc9dc14d6b68c03af100683a070ad76dba3
+v1.0.1	lib/libpthread-2.3.6.so	105951	0o755	fe09681639bb14cafc190c8fd72bf1c7b711166d3940e6249ae9116137129068
+v1.0.1	lib/libz.so.1.2.3	74300	0o755	18b04b1624c5e76b6352a8af5fe95e2866754f8c231d0e5003520baddf0c335c
+v1.0.1	lib/libnss_compat-2.3.6.so	26816	0o755	f261b3c2e25b3d773400a3aecf65723aa5726d5972f7b07e35df64cc75cd1510
+v1.0.1	lib/libc.so.6	0	symlink	-> libc-2.3.6.so
+v1.0.1	lib/libanl-2.3.6.so	10448	0o755	d3fa5b4ea962456e509c3f792f6b150cb65083b047a56758745d93fc72fd7519
+v1.0.1	lib/librt-2.3.6.so	37236	0o755	f185661fb48e6443cbfb8efb1e4a71bf4ca351c68cd5ca555c19bae25d8e4212
+v1.0.1	lib/libSegFault.so	14040	0o755	7b45f407f33a78a192f9d5fe531baea412af8d8038fe82c6cd69a60c90e859bc
+v1.0.1	lib/libBrokenLocale.so.1	0	symlink	-> libBrokenLocale-2.3.6.so
+v1.0.1	lib/libnss_files.so.2	0	symlink	-> libnss_files-2.3.6.so
+v1.0.1	lib/libthread_db-1.0.so	28800	0o755	6198e784d0afdd6c4b3c20674fb5ddcb4a35c9a430a2d873b54a5394c750b419
+v1.0.1	sbin/mkntfs	305068	0o755	0284effa7ddc904a9acd60810adc618a0f45196de7731649f523220f46b243d5
+v1.0.1	sbin/ifconfig	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/ifup	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/halt	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/pivot_root	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/mke2fs	527680	0o755	422d258b1752a9318679105d63d40b72c5bebf782e8c1900eab3da87823aea3b
+v1.0.1	sbin/route	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/newfs_hfs	567564	0o755	2af1a98548825a725644ab07ffcdbd6ba891122ca8803ae3da43f150b8248ee6
+v1.0.1	sbin/poweroff	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/swapon	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/init	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/modprobe	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/ifdown	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/udevinfo	108422	0o755	2bcd6260e17b6529949bcf0cb81b554b70c7685145a2d53cf6db1583ab47521f
+v1.0.1	sbin/vol_id	27292	0o755	26b2cdb612d95cc2b63ea1b86f7c329de372e2665c0beb0cc176fe410cfe3faa
+v1.0.1	sbin/lsmod	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/udevstart	108687	0o755	64da969ee704db8ef4857f2b2b094553762fe03287f3600cbb3e5d282447c800
+v1.0.1	sbin/sulogin	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/reboot	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/fdisk	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/udevd	126432	0o755	6cf1a02c6d081b5673cd2696578afe62a7ef64e5d9e7a53f7fd1fae4a6a40028
+v1.0.1	sbin/findfs	93104	0o755	d2aa780135d32cf96d8a13b649e96ce8635e8170021cc1b6c31d8ec045466460
+v1.0.1	sbin/dosfsck	45440	0o755	caeaca09c193877e29cbba1ff193dc5cc3cd0cdf34022c452912e50608751dd0
+v1.0.1	sbin/chkntfs	912640	0o755	59a15ecd77eb488bb52116e040a462f17136ae44bbfdefc97cba1ab42e7d4f56
+v1.0.1	sbin/usb_id	38447	0o755	30caf70e4e405c153d1fc7a04be93963b0c6c06e5a7ce1b9b7f0f0157b556d2c
+v1.0.1	sbin/insmod	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/getty	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/syslogd	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/drclock	23573	0o755	ac42969ddc29f9768111d786596b3b6a8d438aaff4875f9d557419704e62868d
+v1.0.1	sbin/mlabel	96924	0o755	3177e3a5089321c0f110c212bf80fbb9021ebb9aff060bc42c5a45305c357a0e
+v1.0.1	sbin/klogd	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/pdisk	52959	0o755	d06d4f0eb2a77618d18a282a7b99367a7487d15a042fe3e2644527130d5612dc
+v1.0.1	sbin/swapoff	0	symlink	-> ../bin/busybox
+v1.0.1	sbin/e2fsck	1568560	0o755	240d50d16021c5c2ea72eada99ae0a0e384f65575d420d282260b408f02c69c0
+v1.0.1	sbin/tune2fs	414365	0o755	257208956a9dc01339d27de20580a6b8bbd3baeb923a161c211d734790b64b1f
+v1.0.1	sbin/rmmod	0	symlink	-> ../bin/busybox
+v1.0.1	usr/private/secrets.tdb	8192	0o600	46ff933aeecdc852e49345f17814f725a0c41a4d6d1cb750d08d6af4d497e042
+v1.0.1	usr/private/smbpasswd	0	0o600	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+v1.0.1	usr/bin/arping	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/wc	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/strings	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/unzip	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/uniq	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/dirname	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/bzcat	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/hexdump	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/free	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/reset	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/which	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/wget	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/ftpget	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/sort	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/vlock	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/uptime	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/find	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/readlink	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/deallocvt	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/openvt	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/tr	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/tty	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/clear	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/logger	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/cmp	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/expr	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/env	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/whoami	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/md5sum	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/head	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/bunzip2	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/cut	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/du	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/id	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/xargs	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/tail	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/ftpput	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/top	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/basename	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/killall	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/time	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/test	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/yes	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/tftp	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/dropbear	129192	0o755	d4a7d5d352d7d068010a7f3bc2ea566fd28d7b4995e2c263d39e6ac9449d8111
+v1.0.1	usr/bin/chvt	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/[	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/nslookup	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/tee	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/telnet	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/bin/install	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/lib/libvolume_id.so.0	104599	0o744	6c746a1884503443b2256152bff1571dcd82561b428b3c9162aebc4224b86027
+v1.0.1	usr/lib/libstdc++.so.6	756700	0o744	5b02f7b0ceb104ef71b19886e35bf84c5a9c7499e992fb5dba8058f3a07215dc
+v1.0.1	usr/var/smbd.log	561	0o644	54f00acd39bea20f98e3441a6c25bc8dbd70e22b5515bab3a7651652268efca2
+v1.0.1	usr/var/log.smbd	9367	0o644	1dab34ef9dd69bda46d512a27eebbe82229ea0ce0a888e40e3680def6fd5b1d8
+v1.0.1	usr/var/locks/messages.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.0.1	usr/var/locks/brlock.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.0.1	usr/var/locks/ntdrivers.tdb	8192	0o600	bba7671aefd0c48040c1d18c35737a519304ee39f76fdf74ec739b1eab5cc29b
+v1.0.1	usr/var/locks/smbd.pid	4	0o644	b0b8bff299a44d1aeff054facc6b4f8211ab4a5b03be5cac34618201ac8f4cef
+v1.0.1	usr/var/locks/sessionid.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.0.1	usr/var/locks/browse.dat	154	0o644	456940c4de6de2a44a1b4844634268bda179dc317d13707efcd0c89f4c6a2a28
+v1.0.1	usr/var/locks/unexpected.tdb	8192	0o644	edeb01a86c42d2434fbdd3f276e76d1e0e193166476631919b06d756b96ac6b5
+v1.0.1	usr/var/locks/connections.tdb	8192	0o644	e2545f313e05a24180bcbfbfd3d217f7e407e4200bcfb4ea526b4f25b5ee0ef7
+v1.0.1	usr/var/locks/nmbd.pid	4	0o644	d030dea268935dbd3e2db7c17196757924d0463c5800349904bc5dcf538e1149
+v1.0.1	usr/var/locks/gencache.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.0.1	usr/var/locks/ntforms.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.0.1	usr/var/locks/printing/usbprinter.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.0.1	usr/var/locks/printing/printers.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.0.1	usr/var/locks/account_policy.tdb	8192	0o600	98fe465760460e04dbd515ae56981ac6862275eb69e1b15b3831b0e51ffb3772
+v1.0.1	usr/var/locks/registry.tdb	8192	0o600	bf83bd0e3f2f8eaa84c700bb5b6b1f31652d0c25b725c9e130bf26edb83b3ae0
+v1.0.1	usr/var/locks/locking.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.0.1	usr/var/locks/share_info.tdb	8192	0o600	dc8f76c5c4feb2d915f8c29f30f52e1e8a0664b4a802bad5af3d6d6b695dcc55
+v1.0.1	usr/var/locks/group_mapping.tdb	8192	0o600	d01ab92f8455eb0822dec3bf5b6e4cff304a806d7f29c8a36127987e91acc829
+v1.0.1	usr/var/locks/ntprinters.tdb	8192	0o600	7a84808accd09338eed386b943cf35b9f4520a5afd5f96b3d4bad1ea15bfbfe5
+v1.0.1	usr/var/log.smbd.old	20568	0o644	82a42c54ceff43a30bd32ded322a8d3a684237cb1ca9d1da00d34e27fc996a66
+v1.0.1	usr/var/log.nmbd	6808	0o644	43a4f7b67a479c2f045263f951cc5bfa62dcfe5338be5512e0de3289be3739cf
+v1.0.1	usr/sbin/inetd	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/sbin/nmbd	1030308	0o755	1598e4d7611ed2cd7ae57a50262982a5371fe135b2ff44395f26bbd5b5b9b3d8
+v1.0.1	usr/sbin/sledd	1304527	0o755	8766d93325b8456c1687986e10142d4ce922b5e5d86513677df35ddc0b651a1c
+v1.0.1	usr/sbin/smbd	2791658	0o755	33e662bfdd2822309589e1137d5e6bb61e5666f15f86f8dcdb0bf4eefbdcf6d1
+v1.0.1	usr/sbin/chroot	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/sbin/strace	345958	0o755	af3a9484201419bef6d481f1a9fc602b1696cef23333d289f3b285ddf690e996
+v1.0.1	usr/sbin/telnetd	0	symlink	-> ../../bin/busybox
+v1.0.1	usr/htdocs/cgi-bin/network_management/set_mtu.cgi~	134	0o755	ca03135d864491c820adcd0c227e3cfde4c53a3db5f37b53c70ff87b3baefea6
+v1.0.1	usr/htdocs/cgi-bin/network_management/enable_wifi.cgi	560	0o755	d156c63c1a82ecbb3a6c971c0de268a767224f0446b6a8bfa09f1d0009c8d96a
+v1.0.1	usr/htdocs/cgi-bin/network_management/set_mtu.cgi	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.0.1	usr/htdocs/cgi-bin/network_management/enable_qos.cgi	447	0o755	eefb43e7c433548534b66d97866a53b56a881e038964ef5c5777d9d8c5fa0f97
+v1.0.1	usr/htdocs/cgi-bin/bite.sh~	230	0o755	5f27a414cc5ec6309890714cea8c98c6d445d2a51c3203be9417d48003c8bffa
+v1.0.1	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.0.1	usr/htdocs/cgi-bin/general_management/system_status.cgi~	313	0o755	a058e224823a8262f8fc7ed229e1bc3b5a4f66ed0581ecf2c7cd90f3af621638
+v1.0.1	usr/htdocs/cgi-bin/general_management/print_server.cgi~	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.0.1	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.0.1	usr/htdocs/cgi-bin/general_management/system_status.cgi	552	0o755	3d0bcdbafbd362ccee601f46237b2b4ecd84983ee4a141f583712e5ccfec29ee
+v1.0.1	usr/htdocs/cgi-bin/general_management/print_server.cgi	534	0o755	26d11c44418a107447e01bebfcb750148090ec19da49336519114b0fe9538600
+v1.0.1	usr/htdocs/cgi-bin/test-cgi	779	0o644	689dcc26ea15ed125ae6f5bbf2e2aa55b3d4bab0467a9b8a2291e538259b4f8e
+v1.0.1	usr/htdocs/cgi-bin/share_management/show_users.cgi	349	0o755	17424ff193f30478d9ab222b7dcad0ad7d3b4f1d98aebc44115033bee77ca558
+v1.0.1	usr/htdocs/cgi-bin/share_management/add_user.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.0.1	usr/htdocs/cgi-bin/share_management/add_user.cgi	912	0o755	99c0652035092eb1c849370378573e18572b77300105adc80ea2cd0f1019cc67
+v1.0.1	usr/htdocs/cgi-bin/share_management/del_user.cgi~	1142	0o755	3582700c127745acbbbe3798fe918e462b81b10a32438d5ae6440ec4238489e4
+v1.0.1	usr/htdocs/cgi-bin/share_management/show_users.cgi~	418	0o755	0af16b7391769849ec1712fb2db4da971a8c69c210e7cbf68fcdb89e3bc2ca71
+v1.0.1	usr/htdocs/cgi-bin/share_management/del_user.cgi	442	0o755	bac524f7e59ce4e81891ce0489012a980bc846afe4dc89278e557f71613c996e
+v1.0.1	usr/htdocs/cgi-bin/printenv	294	0o644	caa049d26c7d68f1ca42f740ed9303d324c85b27b9135ff08c928b44cafed819
+v1.0.1	usr/htdocs/cgi-bin/storage_management/create_raid.cgi	3053	0o755	9a2c0659ba8073f609011ee69549b08a867fd72b461f58e5bbb4a34e7f8f9523
+v1.0.1	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi	2726	0o755	849d72ab9529aff11f2199d2301857a87d5db3a0de1f971b7bbbb5c0b1c1099b
+v1.0.1	usr/htdocs/cgi-bin/storage_management/create_raid.cgi~	2055	0o755	a6e17c15aebce026442b5e5ded72c1e8a6b44dba5bb4c781f4f8608df7d31eb5
+v1.0.1	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi~	1957	0o755	4acf81c02fa38ec9756ef5ffaca52e4c1059bdc2f7fe2013ea51e34fbc8b865f
+v1.0.1	usr/htdocs/cgi-bin/bite.sh	297	0o755	92261e94e028b859024aaa808212c306f063fbece37dd9c9834440fc8761c8c4
+v1.0.1	usr/htdocs/network-management.html~	1598	0o644	3e0dd929014b03603c1d7a6be954001bade63f8905b46e93fd57b053b8667f24
+v1.0.1	usr/htdocs/network-management.html	2479	0o644	35104fb2f0f27b6b5819147a810c3947b857c53644a84d31792099aa452eb080
+v1.0.1	usr/htdocs/storage-management.html	4819	0o644	595cfb44917eb4109f220167f2de45f9f6f21fffac2a06366bc4938c81d6fcb1
+v1.0.1	usr/htdocs/general-management.html~	3683	0o644	c10ad7f4ef087002bb3446161dcd2564ae5d407e4793d2d4aa723732844e8ddb
+v1.0.1	usr/htdocs/general-management.html	4282	0o644	80aab53479d98e9c2c4625f5183adae26886fe0af5efa49fb9c73f54973197e8
+v1.0.1	usr/htdocs/rabeeh/images/mt-daapd.png	17605	0o644	682eb1f3b01c3d59fa2b06c51acf49345f58735b390e1b206f90cc767f045538
+v1.0.1	usr/htdocs/rabeeh/images/left-nav.gif	35765	0o644	4aa71b01f420a8d84b7370ea7a351637133ae709b1ce01baef252233422194e8
+v1.0.1	usr/htdocs/rabeeh/images/header.gif	28415	0o644	9a5264d249e416987da525460b31c128414f0722aa1303777ebf846eb6115c76
+v1.0.1	usr/htdocs/share-management.html~	4431	0o664	e926a3a65fb1d3d882ebef5b438099e2bc394dea478dcfcc9be23cf2849fa69d
+v1.0.1	usr/htdocs/index.html	1371	0o644	22316d738f9283abbb5f4491e37e9f845f6d3e962481b8dc9079cf5a3da876be
+v1.0.1	usr/htdocs/share-management.html.old	1285	0o644	914b82e86461b09328249b1907b6ffdd45e70774a3bdf06823d26beeb386a542
+v1.0.1	usr/htdocs/share-management.html	2775	0o664	e6e47caaab0438b141d0d441bcffc2623e4626636824909fce4c93049cd96aef
+v1.0.1	usr/htdocs/storage-management.html~	6292	0o644	c615e9b7590884d26d543bf518d721d38ffdbdd7af6e118c246e06880aabf6a0
+v1.0.1	usr/local/vol_rename.sh	3350	0o755	315a3149dba8de71a21326116910ff624263ec48e4c3fd971db6feee193fb704
+v1.0.1	usr/local/tune_iosched.sh	741	0o755	f3a7e523d7193f0163aefb0b7a862bca13eb71e03f63f01c4a726aa806e19a6c
+v1.0.1	usr/local/set_clock_from_ntp.sh	1163	0o755	42c8d592fa64e87c9073aa6e087b6917448c9f0ec02591e977c6fd5ea99b4a2f
+v1.0.1	usr/local/lock_rtc_to_wall_clock.sh	170	0o755	923510e7baa7fc8dcd24d55fce8b308f39095422c27da49438acf6b3a808a0ad
+v1.0.1	version/version	17	0o644	8b9892c8ddbdbc5d1abf46035b7f57ae59500f03171c2884d569c5835e1039f3
+v1.1.0	bin/addgroup	0	symlink	-> busybox
+v1.1.0	bin/sed	0	symlink	-> busybox
+v1.1.0	bin/mknod	0	symlink	-> busybox
+v1.1.0	bin/h	513	0o755	05d24e81973ba1e0f8f6c82ef993174192ee469dc055b0fbdc2f74699282e61d
+v1.1.0	bin/pidof	0	symlink	-> busybox
+v1.1.0	bin/dd	0	symlink	-> busybox
+v1.1.0	bin/ps	0	symlink	-> busybox
+v1.1.0	bin/busybox	1376756	0o755	a294b06304b1f11a568335d95c1604514541df2a70f64d6133850f7d3e527fce
+v1.1.0	bin/mktemp	0	symlink	-> busybox
+v1.1.0	bin/dmesg	0	symlink	-> busybox
+v1.1.0	bin/touch	0	symlink	-> busybox
+v1.1.0	bin/sync	0	symlink	-> busybox
+v1.1.0	bin/ntpclient	19448	0o755	9fc087278b0364a676ff8c93374e1f63b419bc08164a09de9ac181eb97d118f6
+v1.1.0	bin/cat	0	symlink	-> busybox
+v1.1.0	bin/sh	0	symlink	-> busybox
+v1.1.0	bin/delgroup	0	symlink	-> busybox
+v1.1.0	bin/false	0	symlink	-> busybox
+v1.1.0	bin/dhcpd	0	symlink	-> busybox
+v1.1.0	bin/rm	0	symlink	-> busybox
+v1.1.0	bin/egrep	0	symlink	-> busybox
+v1.1.0	bin/kill	0	symlink	-> busybox
+v1.1.0	bin/MVSled_Switch	7909	0o755	7c20734b5f3823a204c5a0125a152f14633155d3a3dc871538b2bc8035708d53
+v1.1.0	bin/gzip	0	symlink	-> busybox
+v1.1.0	bin/gunzip	0	symlink	-> busybox
+v1.1.0	bin/mount	0	symlink	-> busybox
+v1.1.0	bin/cp	0	symlink	-> busybox
+v1.1.0	bin/adduser	0	symlink	-> busybox
+v1.1.0	bin/fgrep	0	symlink	-> busybox
+v1.1.0	bin/chown	0	symlink	-> busybox
+v1.1.0	bin/more	0	symlink	-> busybox
+v1.1.0	bin/sleep	0	symlink	-> busybox
+v1.1.0	bin/chmod	0	symlink	-> busybox
+v1.1.0	bin/echo	0	symlink	-> busybox
+v1.1.0	bin/deluser	0	symlink	-> busybox
+v1.1.0	bin/ash	0	symlink	-> busybox
+v1.1.0	bin/mv	0	symlink	-> busybox
+v1.1.0	bin/hostname	0	symlink	-> busybox
+v1.1.0	bin/umount	0	symlink	-> busybox
+v1.1.0	bin/login	0	symlink	-> busybox
+v1.1.0	bin/dhcpc	0	symlink	-> busybox
+v1.1.0	bin/grep	0	symlink	-> busybox
+v1.1.0	bin/ping	0	symlink	-> busybox
+v1.1.0	bin/zcat	0	symlink	-> busybox
+v1.1.0	bin/uname	0	symlink	-> busybox
+v1.1.0	bin/date	0	symlink	-> busybox
+v1.1.0	bin/fuser	0	symlink	-> busybox
+v1.1.0	bin/tar	0	symlink	-> busybox
+v1.1.0	bin/rmdir	0	symlink	-> busybox
+v1.1.0	bin/ls	0	symlink	-> busybox
+v1.1.0	bin/df	0	symlink	-> busybox
+v1.1.0	bin/chgrp	0	symlink	-> busybox
+v1.1.0	bin/netstat	0	symlink	-> busybox
+v1.1.0	bin/ln	0	symlink	-> busybox
+v1.1.0	bin/su	0	symlink	-> busybox
+v1.1.0	bin/pwd	0	symlink	-> busybox
+v1.1.0	bin/ip	0	symlink	-> busybox
+v1.1.0	bin/mkdir	0	symlink	-> busybox
+v1.1.0	bin/true	0	symlink	-> busybox
+v1.1.0	bin/usleep	0	symlink	-> busybox
+v1.1.0	etc/init.sh	4149	0o755	0091c0c3d9b8d63bf3f58997c495d2903c9ca358076e911b1b1748c220ec7ee5
+v1.1.0	etc/diag.conf	198	0o644	3a1025d49cabf2a1c31e78c0d7eb64a2bbfbae8fe541c1983af6bcbb9b516b0d
+v1.1.0	etc/httpd.conf	2348	0o644	8374b3b37e7f2028faa3ab8c311466b8084b730cfeba6aed73c59f0d494bd0a2
+v1.1.0	etc/group	27	0o755	26a2c3a39a979b80db7c9996b9dda07a082cfa1e19171c010df233a601d18dd0
+v1.1.0	etc/fstab	380	0o755	4994998ac6b682a8028e60f99c2a3b8699e7565841e6eccc4ec5f7f67f1b3871
+v1.1.0	etc/printcap	181	0o644	47b3433efe470dd2f3037e227f1a149580ce5f675de46c2feef41fa53f88d4da
+v1.1.0	etc/profile	52	0o644	fd3b991336f1ef5fcadf176d2690dbc9e44e5233468f0b71573502e850b744a9
+v1.1.0	etc/snmpd.conf	18595	0o644	d5f9df7d9731dfaea235daf75e63afc8bff742f7e28efc2b1bd2fb77d6090bf1
+v1.1.0	etc/motd	261	0o755	b0f8b4405b1875caeafec039dc8bdd14f3715fe573e758cc4edf95174e39d87c
+v1.1.0	etc/.smb_backup.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.1.0	etc/smb.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.1.0	etc/udhcpc.sh	1132	0o755	78712fb9588c680e3ae9df1a20c1d9ce2bd32d17dd332b57755c4537747cfb89
+v1.1.0	etc/mtab	108	0o644	95317a4c34fb02befd22a12e6238716c400f2d98930eed81071a5af35727fa99
+v1.1.0	etc/print_serial.sh	833	0o755	3f8f7dd095950c8711b61c4301b8fbc6bfdeb7b1fd628fdcb20de851e05e9602
+v1.1.0	etc/passwd	140	0o755	36e41c599c11ef0959a95982c13cb84e2c26b4a0a0a52050d24d926ee2869864
+v1.1.0	etc/Wireless/RT2870STA/RT2870STA.dat	562	0o644	fdc61ab3de0fa2cd1d7e1666b4f87e110cdd511fd2b0deec9d994e739c7a440b
+v1.1.0	etc/Wireless/RT73STA/rt73sta.dat	491	0o644	4c38e1a07a0a818b3eeb6dd210393b39a0dddf334b566cc9e13b32768e9646e5
+v1.1.0	etc/Wireless/RT73STA/rt73.bin	2048	0o644	a57745fa55b7700ff410bc69f3630c889e46d771ac17f6c48bda1c02908116bc
+v1.1.0	etc/udev/rules.d/50-udev.rules	4887	0o744	35b877595b35c4309fa5912045e169d1a2a298470b2392cdfc176874eda3d7e0
+v1.1.0	etc/udev/udev.conf	1148	0o744	d3ac1289869ed2ce99a31133b0a9c79ce7a830e1e9a323ee3fa0acf67cf1d707
+v1.1.0	etc/usb_add.sh	1017	0o755	15dc2ae84f255f52b5e27581f21b222b09409ea07800cf07bbf8b99fda963382
+v1.1.0	etc/passwd-	141	0o600	87af9c7351dfebc36e79a44d49fd2abd097af1c4d8fd0b4a21f9febb4f15514b
+v1.1.0	etc/usb_remove.sh	47	0o755	ac9bfd1533564ff3b02d72c3b8adf6949b12f341b2820956194c2e9a6d9deeec
+v1.1.0	etc/inittab	109	0o755	956ec62b493755b0afa324537244f7876246a110132561e1486c180f4322cc95
+v1.1.0	etc/welcome	329	0o755	b3a5ee66501075cc45d5f8510730464664192a9a4c3ffde0a7f970ab33799d3c
+v1.1.0	etc/ld.so.conf	15	0o644	180128dc1407f3e5edc224ff382637325fe799bbb7e8e2680e79f07a40e95eca
+v1.1.0	etc/dropbear/dropbear_rsa_host_key	427	0o640	1a880b4d8c0c77f3e4762efe1e2f9dec93eee2e2c1f138353b7d50dc1f8d5e57
+v1.1.0	etc/resolv.conf	65	0o644	8b90794856a58280101957257e7bc85d1c55beae7169b4619240455efb916973
+v1.1.0	lib/libm.so.6	0	symlink	-> libm-2.3.6.so
+v1.1.0	lib/libnss_compat.so.2	0	symlink	-> libnss_compat-2.3.6.so
+v1.1.0	lib/libnss_nisplus-2.3.6.so	43540	0o755	fa91e002a1dfe43ee2a3956774e142e9cebabdc82655caab54f51bb6eec496ba
+v1.1.0	lib/ld-linux.so.3	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.1.0	lib/ld-2.3.6.so	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.1.0	lib/libanl.so.1	0	symlink	-> libanl-2.3.6.so
+v1.1.0	lib/ld-linux-so.2	0	symlink	-> ld-2.3.6.so
+v1.1.0	lib/libdl-2.3.6.so	10480	0o755	54f4d9eae04dfc4b6cbac76195f475a864e794641d94653f174f0aade8b664b4
+v1.1.0	lib/libgcc_s.so	0	symlink	-> libgcc_s.so.1
+v1.1.0	lib/libgcc_s.so.1	38036	0o755	8409edf1f933f80b5bf36aea041e7b0561cf94a0857de863c4e9b54abd4777b7
+v1.1.0	lib/libthread_db.so.1	0	symlink	-> libthread_db-1.0.so
+v1.1.0	lib/libc-2.3.6.so	1159488	0o755	8f038ca723c900331abe48a3bf323a5344dd94f981db4185f289a1d426eb3419
+v1.1.0	lib/libnss_dns.so.2	0	symlink	-> libnss_dns-2.3.6.so
+v1.1.0	lib/libnss_files-2.3.6.so	39360	0o755	142723c24bb241a75b63bdaeba8afea8bb65ca3ecbb3552ee1d6365954aacc5d
+v1.1.0	lib/libnss_nisplus.so.2	0	symlink	-> libnss_nisplus-2.3.6.so
+v1.1.0	lib/libm-2.3.6.so	706060	0o755	38c0d1dd18b9793cecaa14b2575405e6c70c2b9926d2fbb084b9bf086a62c43a
+v1.1.0	lib/libz.so	0	symlink	-> libz.so.1.2.3
+v1.1.0	lib/libcidn.so.1	0	symlink	-> libcidn-2.3.6.so
+v1.1.0	lib/libcrypt.so.1	0	symlink	-> libcrypt-2.3.6.so
+v1.1.0	lib/libcrypt-2.3.6.so	22464	0o755	cee4d66d242d704723929843853331cf0b8149a789026b49ac380bfd926210d9
+v1.1.0	lib/libpthread.so.0	0	symlink	-> libpthread-2.3.6.so
+v1.1.0	lib/libresolv.so.2	0	symlink	-> libresolv-2.3.6.so
+v1.1.0	lib/libutil.so.1	0	symlink	-> libutil-2.3.6.so
+v1.1.0	lib/libdl.so.2	0	symlink	-> libdl-2.3.6.so
+v1.1.0	lib/librt.so.1	0	symlink	-> librt-2.3.6.so
+v1.1.0	lib/libz.so.1	0	symlink	-> libz.so.1.2.3
+v1.1.0	lib/libnss_nis.so.2	0	symlink	-> libnss_nis-2.3.6.so
+v1.1.0	lib/libnss_dns-2.3.6.so	18328	0o755	cb7addd1ae8dfac989dc2fe637f227024824829f886c162ef174712701528438
+v1.1.0	lib/libcidn-2.3.6.so	182396	0o755	e1f08afe7318ba4b10ac304ef2a27c4a9fdda7286a895a742dcdcda4fac8f99b
+v1.1.0	lib/libpcprofile.so	5764	0o755	7a774892e72f26fc14c2794b97135fdbe7da4e4df68d4f101ce9bb864a66a1f3
+v1.1.0	lib/libnsl.so.1	0	symlink	-> libnsl-2.3.6.so
+v1.1.0	lib/libBrokenLocale-2.3.6.so	5804	0o755	8f0fde3c36446d95c0553af2d657a055af4b1689fb71111d813ab6632c6a625d
+v1.1.0	lib/libnss_hesiod.so.2	0	symlink	-> libnss_hesiod-2.3.6.so
+v1.1.0	lib/libnss_nis-2.3.6.so	39532	0o755	83093a6e60cdf1366c1e69ff885f0d9dd7fa53d10ab33605730a5f8c77dd6764
+v1.1.0	lib/libnss_hesiod-2.3.6.so	18500	0o755	bd9af8bceecfbd39f2e7f223ee7907d386a77a1d4b75022681f8fff4034d25f8
+v1.1.0	lib/libutil-2.3.6.so	10304	0o755	c8925ac5ca279039002fcff63e4dcb88c1f516f160131e9af7ddadd36223162b
+v1.1.0	lib/libnsl-2.3.6.so	71084	0o755	f269e2842cf1237f79265cc25e1494f4e39c8a602f315e0f2585fa07c80da188
+v1.1.0	lib/modules/rt2870sta.ko	481807	0o644	87ab932e35396aff87a6d2c37a9aaacca8b310dea53c2c394f9b089dcc9af986
+v1.1.0	lib/modules/ufsd.ko	506579	0o644	2154f52b82c9407be0c70e3b555b2d2a9c7b96539f74321196961777aa3ebe55
+v1.1.0	lib/modules/rt73.ko	357402	0o644	e546fac5ba552e288843b4db699544589463da93f9c11af478c249a624ab87cf
+v1.1.0	lib/libresolv-2.3.6.so	64524	0o755	d78dd4116b8f171d7b621f5c9e22fea313c6b5d420ce8b22d35889bec2f6de6a
+v1.1.0	lib/libmemusage.so	14036	0o755	e47bc3390c40fdb23cf1d581f5841fc9dc14d6b68c03af100683a070ad76dba3
+v1.1.0	lib/libpthread-2.3.6.so	105951	0o755	fe09681639bb14cafc190c8fd72bf1c7b711166d3940e6249ae9116137129068
+v1.1.0	lib/libz.so.1.2.3	74300	0o755	18b04b1624c5e76b6352a8af5fe95e2866754f8c231d0e5003520baddf0c335c
+v1.1.0	lib/libnss_compat-2.3.6.so	26816	0o755	f261b3c2e25b3d773400a3aecf65723aa5726d5972f7b07e35df64cc75cd1510
+v1.1.0	lib/libc.so.6	0	symlink	-> libc-2.3.6.so
+v1.1.0	lib/libanl-2.3.6.so	10448	0o755	d3fa5b4ea962456e509c3f792f6b150cb65083b047a56758745d93fc72fd7519
+v1.1.0	lib/librt-2.3.6.so	37236	0o755	f185661fb48e6443cbfb8efb1e4a71bf4ca351c68cd5ca555c19bae25d8e4212
+v1.1.0	lib/libSegFault.so	14040	0o755	7b45f407f33a78a192f9d5fe531baea412af8d8038fe82c6cd69a60c90e859bc
+v1.1.0	lib/libBrokenLocale.so.1	0	symlink	-> libBrokenLocale-2.3.6.so
+v1.1.0	lib/libnss_files.so.2	0	symlink	-> libnss_files-2.3.6.so
+v1.1.0	lib/libthread_db-1.0.so	28800	0o755	6198e784d0afdd6c4b3c20674fb5ddcb4a35c9a430a2d873b54a5394c750b419
+v1.1.0	sbin/mkntfs	305068	0o755	0284effa7ddc904a9acd60810adc618a0f45196de7731649f523220f46b243d5
+v1.1.0	sbin/ifconfig	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/ifup	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/halt	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/pivot_root	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/mke2fs	527680	0o755	422d258b1752a9318679105d63d40b72c5bebf782e8c1900eab3da87823aea3b
+v1.1.0	sbin/route	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/newfs_hfs	567564	0o755	2af1a98548825a725644ab07ffcdbd6ba891122ca8803ae3da43f150b8248ee6
+v1.1.0	sbin/poweroff	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/swapon	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/init	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/modprobe	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/ifdown	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/udevinfo	108422	0o755	2bcd6260e17b6529949bcf0cb81b554b70c7685145a2d53cf6db1583ab47521f
+v1.1.0	sbin/vol_id	27024	0o755	65a5df5f30a56c88ebf4c32df75a1005924c1a79e040629e4aeeaad0686a6bf6
+v1.1.0	sbin/lsmod	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/udevstart	108687	0o755	64da969ee704db8ef4857f2b2b094553762fe03287f3600cbb3e5d282447c800
+v1.1.0	sbin/sulogin	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/reboot	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/fdisk	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/udevd	126432	0o755	6cf1a02c6d081b5673cd2696578afe62a7ef64e5d9e7a53f7fd1fae4a6a40028
+v1.1.0	sbin/findfs	93104	0o755	d2aa780135d32cf96d8a13b649e96ce8635e8170021cc1b6c31d8ec045466460
+v1.1.0	sbin/dosfsck	45440	0o755	caeaca09c193877e29cbba1ff193dc5cc3cd0cdf34022c452912e50608751dd0
+v1.1.0	sbin/chkntfs	912640	0o755	59a15ecd77eb488bb52116e040a462f17136ae44bbfdefc97cba1ab42e7d4f56
+v1.1.0	sbin/iwlist	45673	0o755	906c55f68a44493eae1da4b231f3683ab517d747d4431f46cb9f097db5c889cd
+v1.1.0	sbin/usb_id	38447	0o755	30caf70e4e405c153d1fc7a04be93963b0c6c06e5a7ce1b9b7f0f0157b556d2c
+v1.1.0	sbin/insmod	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/getty	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/syslogd	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/drclock	23573	0o755	ac42969ddc29f9768111d786596b3b6a8d438aaff4875f9d557419704e62868d
+v1.1.0	sbin/mlabel	96924	0o755	3177e3a5089321c0f110c212bf80fbb9021ebb9aff060bc42c5a45305c357a0e
+v1.1.0	sbin/klogd	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/pdisk	52959	0o755	d06d4f0eb2a77618d18a282a7b99367a7487d15a042fe3e2644527130d5612dc
+v1.1.0	sbin/swapoff	0	symlink	-> ../bin/busybox
+v1.1.0	sbin/e2fsck	1568560	0o755	240d50d16021c5c2ea72eada99ae0a0e384f65575d420d282260b408f02c69c0
+v1.1.0	sbin/tune2fs	414365	0o755	257208956a9dc01339d27de20580a6b8bbd3baeb923a161c211d734790b64b1f
+v1.1.0	sbin/rmmod	0	symlink	-> ../bin/busybox
+v1.1.0	usr/private/secrets.tdb	8192	0o600	46ff933aeecdc852e49345f17814f725a0c41a4d6d1cb750d08d6af4d497e042
+v1.1.0	usr/private/smbpasswd	0	0o600	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+v1.1.0	usr/bin/arping	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/wc	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/strings	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/unzip	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/uniq	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/sleddLogRotate	1719	0o744	251d531e22f66a3fe4e8132e15628afeca3e8a5dcc787d67691e50e8ddab4553
+v1.1.0	usr/bin/dirname	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/bzcat	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/hexdump	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/free	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/reset	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/which	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/setHostname	550	0o744	ed5939729bd1d2cb4da4db3ca68ff7f0e9b5c608465299108937539044a4a59f
+v1.1.0	usr/bin/wget	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/ftpget	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/sort	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/vlock	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/uptime	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/find	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/readlink	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/deallocvt	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/openvt	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/tr	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/tty	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/clear	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/logger	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/cmp	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/expr	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/env	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/whoami	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/fileSize	7495	0o755	73bc3b9199ec5fd1f05ffa96075cc8fae9e62a5e71f295612005e627d8d29bb3
+v1.1.0	usr/bin/stopDroboApps	1140	0o744	a5e86c88f1231b524303a4a960607cc80cc89a37ab72f07d4a6b47ac29546d36
+v1.1.0	usr/bin/md5sum	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/head	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/bunzip2	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/cut	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/du	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/id	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/xargs	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/tail	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/ftpput	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/top	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/basename	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/killall	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/time	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/test	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/stopDroboApps~	977	0o744	06c4fd1a45165262adc4c2f8323a41f9ac0e83498863f0a0733ba0bfdea33278
+v1.1.0	usr/bin/yes	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/tftp	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/startDroboApps	3762	0o744	ac55ee6a2001802a3be9b7127a577cc9c31e70687b1b2a4dfd0edfe5bd8f6875
+v1.1.0	usr/bin/dropbear	129192	0o755	d4a7d5d352d7d068010a7f3bc2ea566fd28d7b4995e2c263d39e6ac9449d8111
+v1.1.0	usr/bin/chvt	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/[	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/nslookup	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/tee	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/telnet	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/bin/install	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/lib/libvolume_id.so.0	104599	0o744	6c746a1884503443b2256152bff1571dcd82561b428b3c9162aebc4224b86027
+v1.1.0	usr/lib/libstdc++.so.6	1221774	0o744	89cb5e081ff403887749fcabbc18fc915c22d4b939bfb924a2758e23cd5b12d1
+v1.1.0	usr/var/smbd.log	561	0o644	54f00acd39bea20f98e3441a6c25bc8dbd70e22b5515bab3a7651652268efca2
+v1.1.0	usr/var/log.smbd	9367	0o644	1dab34ef9dd69bda46d512a27eebbe82229ea0ce0a888e40e3680def6fd5b1d8
+v1.1.0	usr/var/locks/messages.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.0	usr/var/locks/brlock.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.0	usr/var/locks/ntdrivers.tdb	8192	0o600	bba7671aefd0c48040c1d18c35737a519304ee39f76fdf74ec739b1eab5cc29b
+v1.1.0	usr/var/locks/smbd.pid	4	0o644	b0b8bff299a44d1aeff054facc6b4f8211ab4a5b03be5cac34618201ac8f4cef
+v1.1.0	usr/var/locks/sessionid.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.0	usr/var/locks/browse.dat	154	0o644	456940c4de6de2a44a1b4844634268bda179dc317d13707efcd0c89f4c6a2a28
+v1.1.0	usr/var/locks/unexpected.tdb	8192	0o644	edeb01a86c42d2434fbdd3f276e76d1e0e193166476631919b06d756b96ac6b5
+v1.1.0	usr/var/locks/connections.tdb	8192	0o644	e2545f313e05a24180bcbfbfd3d217f7e407e4200bcfb4ea526b4f25b5ee0ef7
+v1.1.0	usr/var/locks/nmbd.pid	4	0o644	d030dea268935dbd3e2db7c17196757924d0463c5800349904bc5dcf538e1149
+v1.1.0	usr/var/locks/gencache.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.0	usr/var/locks/ntforms.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.0	usr/var/locks/printing/usbprinter.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.1.0	usr/var/locks/printing/printers.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.1.0	usr/var/locks/account_policy.tdb	8192	0o600	98fe465760460e04dbd515ae56981ac6862275eb69e1b15b3831b0e51ffb3772
+v1.1.0	usr/var/locks/registry.tdb	8192	0o600	bf83bd0e3f2f8eaa84c700bb5b6b1f31652d0c25b725c9e130bf26edb83b3ae0
+v1.1.0	usr/var/locks/locking.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.0	usr/var/locks/share_info.tdb	8192	0o600	dc8f76c5c4feb2d915f8c29f30f52e1e8a0664b4a802bad5af3d6d6b695dcc55
+v1.1.0	usr/var/locks/group_mapping.tdb	8192	0o600	d01ab92f8455eb0822dec3bf5b6e4cff304a806d7f29c8a36127987e91acc829
+v1.1.0	usr/var/locks/ntprinters.tdb	8192	0o600	7a84808accd09338eed386b943cf35b9f4520a5afd5f96b3d4bad1ea15bfbfe5
+v1.1.0	usr/var/log.smbd.old	20568	0o644	82a42c54ceff43a30bd32ded322a8d3a684237cb1ca9d1da00d34e27fc996a66
+v1.1.0	usr/var/log.nmbd	6808	0o644	43a4f7b67a479c2f045263f951cc5bfa62dcfe5338be5512e0de3289be3739cf
+v1.1.0	usr/sbin/inetd	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/sbin/nmbd	1030308	0o755	1598e4d7611ed2cd7ae57a50262982a5371fe135b2ff44395f26bbd5b5b9b3d8
+v1.1.0	usr/sbin/sledd	1342973	0o755	10cc85a1e8cb4363a6ca2efc308a32a01c98d14738cba3231a7b32ebb7b2cacc
+v1.1.0	usr/sbin/smbd	2791658	0o755	33e662bfdd2822309589e1137d5e6bb61e5666f15f86f8dcdb0bf4eefbdcf6d1
+v1.1.0	usr/sbin/chroot	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/sbin/strace	345958	0o755	af3a9484201419bef6d481f1a9fc602b1696cef23333d289f3b285ddf690e996
+v1.1.0	usr/sbin/damd	146155	0o755	fe4b2c32a539ec9f14b3d0119c6a46fd6095925d981349baed22915eae7356bf
+v1.1.0	usr/sbin/telnetd	0	symlink	-> ../../bin/busybox
+v1.1.0	usr/htdocs/cgi-bin/network_management/set_mtu.cgi~	134	0o755	ca03135d864491c820adcd0c227e3cfde4c53a3db5f37b53c70ff87b3baefea6
+v1.1.0	usr/htdocs/cgi-bin/network_management/enable_wifi.cgi	560	0o755	d156c63c1a82ecbb3a6c971c0de268a767224f0446b6a8bfa09f1d0009c8d96a
+v1.1.0	usr/htdocs/cgi-bin/network_management/set_mtu.cgi	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.0	usr/htdocs/cgi-bin/network_management/enable_qos.cgi	447	0o755	eefb43e7c433548534b66d97866a53b56a881e038964ef5c5777d9d8c5fa0f97
+v1.1.0	usr/htdocs/cgi-bin/bite.sh~	230	0o755	5f27a414cc5ec6309890714cea8c98c6d445d2a51c3203be9417d48003c8bffa
+v1.1.0	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.1.0	usr/htdocs/cgi-bin/general_management/system_status.cgi~	313	0o755	a058e224823a8262f8fc7ed229e1bc3b5a4f66ed0581ecf2c7cd90f3af621638
+v1.1.0	usr/htdocs/cgi-bin/general_management/print_server.cgi~	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.1.0	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.0	usr/htdocs/cgi-bin/general_management/system_status.cgi	552	0o755	3d0bcdbafbd362ccee601f46237b2b4ecd84983ee4a141f583712e5ccfec29ee
+v1.1.0	usr/htdocs/cgi-bin/general_management/print_server.cgi	534	0o755	26d11c44418a107447e01bebfcb750148090ec19da49336519114b0fe9538600
+v1.1.0	usr/htdocs/cgi-bin/test-cgi	779	0o644	689dcc26ea15ed125ae6f5bbf2e2aa55b3d4bab0467a9b8a2291e538259b4f8e
+v1.1.0	usr/htdocs/cgi-bin/share_management/show_users.cgi	349	0o755	17424ff193f30478d9ab222b7dcad0ad7d3b4f1d98aebc44115033bee77ca558
+v1.1.0	usr/htdocs/cgi-bin/share_management/add_user.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.0	usr/htdocs/cgi-bin/share_management/add_user.cgi	912	0o755	99c0652035092eb1c849370378573e18572b77300105adc80ea2cd0f1019cc67
+v1.1.0	usr/htdocs/cgi-bin/share_management/del_user.cgi~	1142	0o755	3582700c127745acbbbe3798fe918e462b81b10a32438d5ae6440ec4238489e4
+v1.1.0	usr/htdocs/cgi-bin/share_management/show_users.cgi~	418	0o755	0af16b7391769849ec1712fb2db4da971a8c69c210e7cbf68fcdb89e3bc2ca71
+v1.1.0	usr/htdocs/cgi-bin/share_management/del_user.cgi	442	0o755	bac524f7e59ce4e81891ce0489012a980bc846afe4dc89278e557f71613c996e
+v1.1.0	usr/htdocs/cgi-bin/printenv	294	0o644	caa049d26c7d68f1ca42f740ed9303d324c85b27b9135ff08c928b44cafed819
+v1.1.0	usr/htdocs/cgi-bin/storage_management/create_raid.cgi	3053	0o755	9a2c0659ba8073f609011ee69549b08a867fd72b461f58e5bbb4a34e7f8f9523
+v1.1.0	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi	2726	0o755	849d72ab9529aff11f2199d2301857a87d5db3a0de1f971b7bbbb5c0b1c1099b
+v1.1.0	usr/htdocs/cgi-bin/storage_management/create_raid.cgi~	2055	0o755	a6e17c15aebce026442b5e5ded72c1e8a6b44dba5bb4c781f4f8608df7d31eb5
+v1.1.0	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi~	1957	0o755	4acf81c02fa38ec9756ef5ffaca52e4c1059bdc2f7fe2013ea51e34fbc8b865f
+v1.1.0	usr/htdocs/cgi-bin/bite.sh	297	0o755	92261e94e028b859024aaa808212c306f063fbece37dd9c9834440fc8761c8c4
+v1.1.0	usr/htdocs/network-management.html~	1598	0o644	3e0dd929014b03603c1d7a6be954001bade63f8905b46e93fd57b053b8667f24
+v1.1.0	usr/htdocs/network-management.html	2479	0o644	35104fb2f0f27b6b5819147a810c3947b857c53644a84d31792099aa452eb080
+v1.1.0	usr/htdocs/storage-management.html	4819	0o644	595cfb44917eb4109f220167f2de45f9f6f21fffac2a06366bc4938c81d6fcb1
+v1.1.0	usr/htdocs/general-management.html~	3683	0o644	c10ad7f4ef087002bb3446161dcd2564ae5d407e4793d2d4aa723732844e8ddb
+v1.1.0	usr/htdocs/general-management.html	4282	0o644	80aab53479d98e9c2c4625f5183adae26886fe0af5efa49fb9c73f54973197e8
+v1.1.0	usr/htdocs/rabeeh/images/mt-daapd.png	17605	0o644	682eb1f3b01c3d59fa2b06c51acf49345f58735b390e1b206f90cc767f045538
+v1.1.0	usr/htdocs/rabeeh/images/left-nav.gif	35765	0o644	4aa71b01f420a8d84b7370ea7a351637133ae709b1ce01baef252233422194e8
+v1.1.0	usr/htdocs/rabeeh/images/header.gif	28415	0o644	9a5264d249e416987da525460b31c128414f0722aa1303777ebf846eb6115c76
+v1.1.0	usr/htdocs/share-management.html~	4431	0o664	e926a3a65fb1d3d882ebef5b438099e2bc394dea478dcfcc9be23cf2849fa69d
+v1.1.0	usr/htdocs/index.html	1371	0o644	22316d738f9283abbb5f4491e37e9f845f6d3e962481b8dc9079cf5a3da876be
+v1.1.0	usr/htdocs/share-management.html.old	1285	0o644	914b82e86461b09328249b1907b6ffdd45e70774a3bdf06823d26beeb386a542
+v1.1.0	usr/htdocs/share-management.html	2775	0o664	e6e47caaab0438b141d0d441bcffc2623e4626636824909fce4c93049cd96aef
+v1.1.0	usr/htdocs/storage-management.html~	6292	0o644	c615e9b7590884d26d543bf518d721d38ffdbdd7af6e118c246e06880aabf6a0
+v1.1.0	usr/local/vol_rename.sh	3879	0o755	290adffec3f17dbc9349011978367563816a23c3389dcdbf13f65a89316776b8
+v1.1.0	usr/local/tune_iosched.sh	741	0o755	f3a7e523d7193f0163aefb0b7a862bca13eb71e03f63f01c4a726aa806e19a6c
+v1.1.0	usr/local/set_clock_from_ntp.sh	1163	0o755	42c8d592fa64e87c9073aa6e087b6917448c9f0ec02591e977c6fd5ea99b4a2f
+v1.1.0	usr/local/lock_rtc_to_wall_clock.sh	170	0o755	923510e7baa7fc8dcd24d55fce8b308f39095422c27da49438acf6b3a808a0ad
+v1.1.0	usr/local/boot_load_wifi_drivers.sh	546	0o755	814ffc2edd5873937036b6baca4ea092bca873b1d96896a54b68353a52301d7a
+v1.1.0	version/version	17	0o644	be14d50b8b82f77bf77dd8b77904e3872c7fb7b9b53bd34fb602e4abff6dd578
+v1.1.1	bin/addgroup	0	symlink	-> busybox
+v1.1.1	bin/sed	0	symlink	-> busybox
+v1.1.1	bin/mknod	0	symlink	-> busybox
+v1.1.1	bin/h	513	0o755	05d24e81973ba1e0f8f6c82ef993174192ee469dc055b0fbdc2f74699282e61d
+v1.1.1	bin/pidof	0	symlink	-> busybox
+v1.1.1	bin/dd	0	symlink	-> busybox
+v1.1.1	bin/ps	0	symlink	-> busybox
+v1.1.1	bin/busybox	1376756	0o755	a294b06304b1f11a568335d95c1604514541df2a70f64d6133850f7d3e527fce
+v1.1.1	bin/mktemp	0	symlink	-> busybox
+v1.1.1	bin/dmesg	0	symlink	-> busybox
+v1.1.1	bin/touch	0	symlink	-> busybox
+v1.1.1	bin/sync	0	symlink	-> busybox
+v1.1.1	bin/ntpclient	19448	0o755	9fc087278b0364a676ff8c93374e1f63b419bc08164a09de9ac181eb97d118f6
+v1.1.1	bin/cat	0	symlink	-> busybox
+v1.1.1	bin/sh	0	symlink	-> busybox
+v1.1.1	bin/delgroup	0	symlink	-> busybox
+v1.1.1	bin/false	0	symlink	-> busybox
+v1.1.1	bin/dhcpd	0	symlink	-> busybox
+v1.1.1	bin/rm	0	symlink	-> busybox
+v1.1.1	bin/egrep	0	symlink	-> busybox
+v1.1.1	bin/kill	0	symlink	-> busybox
+v1.1.1	bin/MVSled_Switch	7909	0o755	7c20734b5f3823a204c5a0125a152f14633155d3a3dc871538b2bc8035708d53
+v1.1.1	bin/gzip	0	symlink	-> busybox
+v1.1.1	bin/gunzip	0	symlink	-> busybox
+v1.1.1	bin/mount	0	symlink	-> busybox
+v1.1.1	bin/cp	0	symlink	-> busybox
+v1.1.1	bin/adduser	0	symlink	-> busybox
+v1.1.1	bin/fgrep	0	symlink	-> busybox
+v1.1.1	bin/chown	0	symlink	-> busybox
+v1.1.1	bin/more	0	symlink	-> busybox
+v1.1.1	bin/sleep	0	symlink	-> busybox
+v1.1.1	bin/chmod	0	symlink	-> busybox
+v1.1.1	bin/echo	0	symlink	-> busybox
+v1.1.1	bin/deluser	0	symlink	-> busybox
+v1.1.1	bin/ash	0	symlink	-> busybox
+v1.1.1	bin/mv	0	symlink	-> busybox
+v1.1.1	bin/hostname	0	symlink	-> busybox
+v1.1.1	bin/umount	0	symlink	-> busybox
+v1.1.1	bin/login	0	symlink	-> busybox
+v1.1.1	bin/dhcpc	0	symlink	-> busybox
+v1.1.1	bin/grep	0	symlink	-> busybox
+v1.1.1	bin/ping	0	symlink	-> busybox
+v1.1.1	bin/zcat	0	symlink	-> busybox
+v1.1.1	bin/uname	0	symlink	-> busybox
+v1.1.1	bin/date	0	symlink	-> busybox
+v1.1.1	bin/fuser	0	symlink	-> busybox
+v1.1.1	bin/tar	0	symlink	-> busybox
+v1.1.1	bin/rmdir	0	symlink	-> busybox
+v1.1.1	bin/ls	0	symlink	-> busybox
+v1.1.1	bin/df	0	symlink	-> busybox
+v1.1.1	bin/chgrp	0	symlink	-> busybox
+v1.1.1	bin/netstat	0	symlink	-> busybox
+v1.1.1	bin/ln	0	symlink	-> busybox
+v1.1.1	bin/su	0	symlink	-> busybox
+v1.1.1	bin/pwd	0	symlink	-> busybox
+v1.1.1	bin/ip	0	symlink	-> busybox
+v1.1.1	bin/mkdir	0	symlink	-> busybox
+v1.1.1	bin/true	0	symlink	-> busybox
+v1.1.1	bin/usleep	0	symlink	-> busybox
+v1.1.1	etc/init.sh	4149	0o755	0091c0c3d9b8d63bf3f58997c495d2903c9ca358076e911b1b1748c220ec7ee5
+v1.1.1	etc/diag.conf	198	0o644	3a1025d49cabf2a1c31e78c0d7eb64a2bbfbae8fe541c1983af6bcbb9b516b0d
+v1.1.1	etc/httpd.conf	2348	0o644	8374b3b37e7f2028faa3ab8c311466b8084b730cfeba6aed73c59f0d494bd0a2
+v1.1.1	etc/group	27	0o755	26a2c3a39a979b80db7c9996b9dda07a082cfa1e19171c010df233a601d18dd0
+v1.1.1	etc/fstab	380	0o755	4994998ac6b682a8028e60f99c2a3b8699e7565841e6eccc4ec5f7f67f1b3871
+v1.1.1	etc/printcap	181	0o644	47b3433efe470dd2f3037e227f1a149580ce5f675de46c2feef41fa53f88d4da
+v1.1.1	etc/profile	52	0o644	fd3b991336f1ef5fcadf176d2690dbc9e44e5233468f0b71573502e850b744a9
+v1.1.1	etc/snmpd.conf	18595	0o644	d5f9df7d9731dfaea235daf75e63afc8bff742f7e28efc2b1bd2fb77d6090bf1
+v1.1.1	etc/motd	261	0o755	b0f8b4405b1875caeafec039dc8bdd14f3715fe573e758cc4edf95174e39d87c
+v1.1.1	etc/.smb_backup.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.1.1	etc/smb.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.1.1	etc/udhcpc.sh	1132	0o755	78712fb9588c680e3ae9df1a20c1d9ce2bd32d17dd332b57755c4537747cfb89
+v1.1.1	etc/mtab	108	0o644	95317a4c34fb02befd22a12e6238716c400f2d98930eed81071a5af35727fa99
+v1.1.1	etc/print_serial.sh	833	0o755	3f8f7dd095950c8711b61c4301b8fbc6bfdeb7b1fd628fdcb20de851e05e9602
+v1.1.1	etc/passwd	140	0o755	36e41c599c11ef0959a95982c13cb84e2c26b4a0a0a52050d24d926ee2869864
+v1.1.1	etc/Wireless/RT2870STA/RT2870STA.dat	562	0o644	fdc61ab3de0fa2cd1d7e1666b4f87e110cdd511fd2b0deec9d994e739c7a440b
+v1.1.1	etc/Wireless/RT73STA/rt73sta.dat	491	0o644	4c38e1a07a0a818b3eeb6dd210393b39a0dddf334b566cc9e13b32768e9646e5
+v1.1.1	etc/Wireless/RT73STA/rt73.bin	2048	0o644	a57745fa55b7700ff410bc69f3630c889e46d771ac17f6c48bda1c02908116bc
+v1.1.1	etc/udev/rules.d/50-udev.rules	4887	0o744	35b877595b35c4309fa5912045e169d1a2a298470b2392cdfc176874eda3d7e0
+v1.1.1	etc/udev/udev.conf	1148	0o744	d3ac1289869ed2ce99a31133b0a9c79ce7a830e1e9a323ee3fa0acf67cf1d707
+v1.1.1	etc/usb_add.sh	1017	0o755	15dc2ae84f255f52b5e27581f21b222b09409ea07800cf07bbf8b99fda963382
+v1.1.1	etc/passwd-	141	0o600	87af9c7351dfebc36e79a44d49fd2abd097af1c4d8fd0b4a21f9febb4f15514b
+v1.1.1	etc/usb_remove.sh	47	0o755	ac9bfd1533564ff3b02d72c3b8adf6949b12f341b2820956194c2e9a6d9deeec
+v1.1.1	etc/inittab	109	0o755	956ec62b493755b0afa324537244f7876246a110132561e1486c180f4322cc95
+v1.1.1	etc/welcome	329	0o755	b3a5ee66501075cc45d5f8510730464664192a9a4c3ffde0a7f970ab33799d3c
+v1.1.1	etc/ld.so.conf	15	0o644	180128dc1407f3e5edc224ff382637325fe799bbb7e8e2680e79f07a40e95eca
+v1.1.1	etc/dropbear/dropbear_rsa_host_key	427	0o640	1a880b4d8c0c77f3e4762efe1e2f9dec93eee2e2c1f138353b7d50dc1f8d5e57
+v1.1.1	etc/resolv.conf	65	0o644	8b90794856a58280101957257e7bc85d1c55beae7169b4619240455efb916973
+v1.1.1	lib/libm.so.6	0	symlink	-> libm-2.3.6.so
+v1.1.1	lib/libnss_compat.so.2	0	symlink	-> libnss_compat-2.3.6.so
+v1.1.1	lib/libnss_nisplus-2.3.6.so	43540	0o755	fa91e002a1dfe43ee2a3956774e142e9cebabdc82655caab54f51bb6eec496ba
+v1.1.1	lib/ld-linux.so.3	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.1.1	lib/ld-2.3.6.so	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.1.1	lib/libanl.so.1	0	symlink	-> libanl-2.3.6.so
+v1.1.1	lib/ld-linux-so.2	0	symlink	-> ld-2.3.6.so
+v1.1.1	lib/libdl-2.3.6.so	10480	0o755	54f4d9eae04dfc4b6cbac76195f475a864e794641d94653f174f0aade8b664b4
+v1.1.1	lib/libgcc_s.so	0	symlink	-> libgcc_s.so.1
+v1.1.1	lib/libgcc_s.so.1	38036	0o755	8409edf1f933f80b5bf36aea041e7b0561cf94a0857de863c4e9b54abd4777b7
+v1.1.1	lib/libthread_db.so.1	0	symlink	-> libthread_db-1.0.so
+v1.1.1	lib/libc-2.3.6.so	1159488	0o755	8f038ca723c900331abe48a3bf323a5344dd94f981db4185f289a1d426eb3419
+v1.1.1	lib/libnss_dns.so.2	0	symlink	-> libnss_dns-2.3.6.so
+v1.1.1	lib/libnss_files-2.3.6.so	39360	0o755	142723c24bb241a75b63bdaeba8afea8bb65ca3ecbb3552ee1d6365954aacc5d
+v1.1.1	lib/libnss_nisplus.so.2	0	symlink	-> libnss_nisplus-2.3.6.so
+v1.1.1	lib/libm-2.3.6.so	706060	0o755	38c0d1dd18b9793cecaa14b2575405e6c70c2b9926d2fbb084b9bf086a62c43a
+v1.1.1	lib/libz.so	0	symlink	-> libz.so.1.2.3
+v1.1.1	lib/libcidn.so.1	0	symlink	-> libcidn-2.3.6.so
+v1.1.1	lib/libcrypt.so.1	0	symlink	-> libcrypt-2.3.6.so
+v1.1.1	lib/libcrypt-2.3.6.so	22464	0o755	cee4d66d242d704723929843853331cf0b8149a789026b49ac380bfd926210d9
+v1.1.1	lib/libpthread.so.0	0	symlink	-> libpthread-2.3.6.so
+v1.1.1	lib/libresolv.so.2	0	symlink	-> libresolv-2.3.6.so
+v1.1.1	lib/libutil.so.1	0	symlink	-> libutil-2.3.6.so
+v1.1.1	lib/libdl.so.2	0	symlink	-> libdl-2.3.6.so
+v1.1.1	lib/librt.so.1	0	symlink	-> librt-2.3.6.so
+v1.1.1	lib/libz.so.1	0	symlink	-> libz.so.1.2.3
+v1.1.1	lib/libnss_nis.so.2	0	symlink	-> libnss_nis-2.3.6.so
+v1.1.1	lib/libnss_dns-2.3.6.so	18328	0o755	cb7addd1ae8dfac989dc2fe637f227024824829f886c162ef174712701528438
+v1.1.1	lib/libcidn-2.3.6.so	182396	0o755	e1f08afe7318ba4b10ac304ef2a27c4a9fdda7286a895a742dcdcda4fac8f99b
+v1.1.1	lib/libpcprofile.so	5764	0o755	7a774892e72f26fc14c2794b97135fdbe7da4e4df68d4f101ce9bb864a66a1f3
+v1.1.1	lib/libnsl.so.1	0	symlink	-> libnsl-2.3.6.so
+v1.1.1	lib/libBrokenLocale-2.3.6.so	5804	0o755	8f0fde3c36446d95c0553af2d657a055af4b1689fb71111d813ab6632c6a625d
+v1.1.1	lib/libnss_hesiod.so.2	0	symlink	-> libnss_hesiod-2.3.6.so
+v1.1.1	lib/libnss_nis-2.3.6.so	39532	0o755	83093a6e60cdf1366c1e69ff885f0d9dd7fa53d10ab33605730a5f8c77dd6764
+v1.1.1	lib/libnss_hesiod-2.3.6.so	18500	0o755	bd9af8bceecfbd39f2e7f223ee7907d386a77a1d4b75022681f8fff4034d25f8
+v1.1.1	lib/libutil-2.3.6.so	10304	0o755	c8925ac5ca279039002fcff63e4dcb88c1f516f160131e9af7ddadd36223162b
+v1.1.1	lib/libnsl-2.3.6.so	71084	0o755	f269e2842cf1237f79265cc25e1494f4e39c8a602f315e0f2585fa07c80da188
+v1.1.1	lib/modules/rt2870sta.ko	481807	0o644	87ab932e35396aff87a6d2c37a9aaacca8b310dea53c2c394f9b089dcc9af986
+v1.1.1	lib/modules/ufsd.ko	506579	0o644	2154f52b82c9407be0c70e3b555b2d2a9c7b96539f74321196961777aa3ebe55
+v1.1.1	lib/modules/rt73.ko	357402	0o644	e546fac5ba552e288843b4db699544589463da93f9c11af478c249a624ab87cf
+v1.1.1	lib/libresolv-2.3.6.so	64524	0o755	d78dd4116b8f171d7b621f5c9e22fea313c6b5d420ce8b22d35889bec2f6de6a
+v1.1.1	lib/libmemusage.so	14036	0o755	e47bc3390c40fdb23cf1d581f5841fc9dc14d6b68c03af100683a070ad76dba3
+v1.1.1	lib/libpthread-2.3.6.so	105951	0o755	fe09681639bb14cafc190c8fd72bf1c7b711166d3940e6249ae9116137129068
+v1.1.1	lib/libz.so.1.2.3	74300	0o755	18b04b1624c5e76b6352a8af5fe95e2866754f8c231d0e5003520baddf0c335c
+v1.1.1	lib/libnss_compat-2.3.6.so	26816	0o755	f261b3c2e25b3d773400a3aecf65723aa5726d5972f7b07e35df64cc75cd1510
+v1.1.1	lib/libc.so.6	0	symlink	-> libc-2.3.6.so
+v1.1.1	lib/libanl-2.3.6.so	10448	0o755	d3fa5b4ea962456e509c3f792f6b150cb65083b047a56758745d93fc72fd7519
+v1.1.1	lib/librt-2.3.6.so	37236	0o755	f185661fb48e6443cbfb8efb1e4a71bf4ca351c68cd5ca555c19bae25d8e4212
+v1.1.1	lib/libSegFault.so	14040	0o755	7b45f407f33a78a192f9d5fe531baea412af8d8038fe82c6cd69a60c90e859bc
+v1.1.1	lib/libBrokenLocale.so.1	0	symlink	-> libBrokenLocale-2.3.6.so
+v1.1.1	lib/libnss_files.so.2	0	symlink	-> libnss_files-2.3.6.so
+v1.1.1	lib/libthread_db-1.0.so	28800	0o755	6198e784d0afdd6c4b3c20674fb5ddcb4a35c9a430a2d873b54a5394c750b419
+v1.1.1	sbin/mkntfs	305068	0o755	0284effa7ddc904a9acd60810adc618a0f45196de7731649f523220f46b243d5
+v1.1.1	sbin/ifconfig	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/ifup	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/halt	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/pivot_root	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/mke2fs	527680	0o755	422d258b1752a9318679105d63d40b72c5bebf782e8c1900eab3da87823aea3b
+v1.1.1	sbin/route	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/newfs_hfs	567564	0o755	2af1a98548825a725644ab07ffcdbd6ba891122ca8803ae3da43f150b8248ee6
+v1.1.1	sbin/poweroff	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/swapon	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/init	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/modprobe	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/ifdown	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/udevinfo	108422	0o755	2bcd6260e17b6529949bcf0cb81b554b70c7685145a2d53cf6db1583ab47521f
+v1.1.1	sbin/vol_id	27024	0o755	65a5df5f30a56c88ebf4c32df75a1005924c1a79e040629e4aeeaad0686a6bf6
+v1.1.1	sbin/lsmod	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/udevstart	108687	0o755	64da969ee704db8ef4857f2b2b094553762fe03287f3600cbb3e5d282447c800
+v1.1.1	sbin/sulogin	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/reboot	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/fdisk	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/udevd	126432	0o755	6cf1a02c6d081b5673cd2696578afe62a7ef64e5d9e7a53f7fd1fae4a6a40028
+v1.1.1	sbin/findfs	93104	0o755	d2aa780135d32cf96d8a13b649e96ce8635e8170021cc1b6c31d8ec045466460
+v1.1.1	sbin/dosfsck	45440	0o755	caeaca09c193877e29cbba1ff193dc5cc3cd0cdf34022c452912e50608751dd0
+v1.1.1	sbin/chkntfs	912640	0o755	59a15ecd77eb488bb52116e040a462f17136ae44bbfdefc97cba1ab42e7d4f56
+v1.1.1	sbin/iwlist	45673	0o755	906c55f68a44493eae1da4b231f3683ab517d747d4431f46cb9f097db5c889cd
+v1.1.1	sbin/usb_id	38447	0o755	30caf70e4e405c153d1fc7a04be93963b0c6c06e5a7ce1b9b7f0f0157b556d2c
+v1.1.1	sbin/insmod	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/getty	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/syslogd	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/drclock	23573	0o755	ac42969ddc29f9768111d786596b3b6a8d438aaff4875f9d557419704e62868d
+v1.1.1	sbin/mlabel	96924	0o755	3177e3a5089321c0f110c212bf80fbb9021ebb9aff060bc42c5a45305c357a0e
+v1.1.1	sbin/klogd	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/pdisk	52959	0o755	d06d4f0eb2a77618d18a282a7b99367a7487d15a042fe3e2644527130d5612dc
+v1.1.1	sbin/swapoff	0	symlink	-> ../bin/busybox
+v1.1.1	sbin/e2fsck	1568560	0o755	240d50d16021c5c2ea72eada99ae0a0e384f65575d420d282260b408f02c69c0
+v1.1.1	sbin/tune2fs	414365	0o755	257208956a9dc01339d27de20580a6b8bbd3baeb923a161c211d734790b64b1f
+v1.1.1	sbin/rmmod	0	symlink	-> ../bin/busybox
+v1.1.1	usr/private/secrets.tdb	8192	0o600	46ff933aeecdc852e49345f17814f725a0c41a4d6d1cb750d08d6af4d497e042
+v1.1.1	usr/private/smbpasswd	0	0o600	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+v1.1.1	usr/bin/arping	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/wc	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/strings	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/unzip	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/uniq	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/sleddLogRotate	1719	0o744	251d531e22f66a3fe4e8132e15628afeca3e8a5dcc787d67691e50e8ddab4553
+v1.1.1	usr/bin/dirname	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/bzcat	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/hexdump	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/free	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/reset	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/which	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/setHostname	550	0o744	ed5939729bd1d2cb4da4db3ca68ff7f0e9b5c608465299108937539044a4a59f
+v1.1.1	usr/bin/wget	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/ftpget	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/sort	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/vlock	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/uptime	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/find	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/readlink	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/deallocvt	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/openvt	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/tr	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/tty	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/clear	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/logger	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/cmp	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/expr	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/env	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/whoami	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/fileSize	7495	0o755	73bc3b9199ec5fd1f05ffa96075cc8fae9e62a5e71f295612005e627d8d29bb3
+v1.1.1	usr/bin/stopDroboApps	1140	0o744	a5e86c88f1231b524303a4a960607cc80cc89a37ab72f07d4a6b47ac29546d36
+v1.1.1	usr/bin/md5sum	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/head	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/bunzip2	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/cut	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/du	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/id	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/xargs	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/tail	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/ftpput	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/top	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/basename	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/killall	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/time	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/test	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/yes	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/tftp	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/startDroboApps	3814	0o744	5401ed23a12ec6723ddd7edd6df7e1519b07bdf3e562004c84f3dfa4401c0fc7
+v1.1.1	usr/bin/dropbear	129192	0o755	d4a7d5d352d7d068010a7f3bc2ea566fd28d7b4995e2c263d39e6ac9449d8111
+v1.1.1	usr/bin/chvt	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/[	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/nslookup	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/tee	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/telnet	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/bin/install	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/lib/libvolume_id.so.0	104599	0o744	6c746a1884503443b2256152bff1571dcd82561b428b3c9162aebc4224b86027
+v1.1.1	usr/lib/libstdc++.so.6	1221774	0o744	89cb5e081ff403887749fcabbc18fc915c22d4b939bfb924a2758e23cd5b12d1
+v1.1.1	usr/var/smbd.log	561	0o644	54f00acd39bea20f98e3441a6c25bc8dbd70e22b5515bab3a7651652268efca2
+v1.1.1	usr/var/log.smbd	9367	0o644	1dab34ef9dd69bda46d512a27eebbe82229ea0ce0a888e40e3680def6fd5b1d8
+v1.1.1	usr/var/locks/messages.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.1	usr/var/locks/brlock.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.1	usr/var/locks/ntdrivers.tdb	8192	0o600	bba7671aefd0c48040c1d18c35737a519304ee39f76fdf74ec739b1eab5cc29b
+v1.1.1	usr/var/locks/smbd.pid	4	0o644	b0b8bff299a44d1aeff054facc6b4f8211ab4a5b03be5cac34618201ac8f4cef
+v1.1.1	usr/var/locks/sessionid.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.1	usr/var/locks/browse.dat	154	0o644	456940c4de6de2a44a1b4844634268bda179dc317d13707efcd0c89f4c6a2a28
+v1.1.1	usr/var/locks/unexpected.tdb	8192	0o644	edeb01a86c42d2434fbdd3f276e76d1e0e193166476631919b06d756b96ac6b5
+v1.1.1	usr/var/locks/connections.tdb	8192	0o644	e2545f313e05a24180bcbfbfd3d217f7e407e4200bcfb4ea526b4f25b5ee0ef7
+v1.1.1	usr/var/locks/nmbd.pid	4	0o644	d030dea268935dbd3e2db7c17196757924d0463c5800349904bc5dcf538e1149
+v1.1.1	usr/var/locks/gencache.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.1	usr/var/locks/ntforms.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.1	usr/var/locks/printing/usbprinter.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.1.1	usr/var/locks/printing/printers.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.1.1	usr/var/locks/account_policy.tdb	8192	0o600	98fe465760460e04dbd515ae56981ac6862275eb69e1b15b3831b0e51ffb3772
+v1.1.1	usr/var/locks/registry.tdb	8192	0o600	bf83bd0e3f2f8eaa84c700bb5b6b1f31652d0c25b725c9e130bf26edb83b3ae0
+v1.1.1	usr/var/locks/locking.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.1	usr/var/locks/share_info.tdb	8192	0o600	dc8f76c5c4feb2d915f8c29f30f52e1e8a0664b4a802bad5af3d6d6b695dcc55
+v1.1.1	usr/var/locks/group_mapping.tdb	8192	0o600	d01ab92f8455eb0822dec3bf5b6e4cff304a806d7f29c8a36127987e91acc829
+v1.1.1	usr/var/locks/ntprinters.tdb	8192	0o600	7a84808accd09338eed386b943cf35b9f4520a5afd5f96b3d4bad1ea15bfbfe5
+v1.1.1	usr/var/log.smbd.old	20568	0o644	82a42c54ceff43a30bd32ded322a8d3a684237cb1ca9d1da00d34e27fc996a66
+v1.1.1	usr/var/log.nmbd	6808	0o644	43a4f7b67a479c2f045263f951cc5bfa62dcfe5338be5512e0de3289be3739cf
+v1.1.1	usr/sbin/inetd	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/sbin/nmbd	1030308	0o755	1598e4d7611ed2cd7ae57a50262982a5371fe135b2ff44395f26bbd5b5b9b3d8
+v1.1.1	usr/sbin/sledd	1342973	0o755	10cc85a1e8cb4363a6ca2efc308a32a01c98d14738cba3231a7b32ebb7b2cacc
+v1.1.1	usr/sbin/smbd	2791658	0o755	33e662bfdd2822309589e1137d5e6bb61e5666f15f86f8dcdb0bf4eefbdcf6d1
+v1.1.1	usr/sbin/chroot	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/sbin/strace	345958	0o755	af3a9484201419bef6d481f1a9fc602b1696cef23333d289f3b285ddf690e996
+v1.1.1	usr/sbin/damd	146155	0o755	fe4b2c32a539ec9f14b3d0119c6a46fd6095925d981349baed22915eae7356bf
+v1.1.1	usr/sbin/telnetd	0	symlink	-> ../../bin/busybox
+v1.1.1	usr/htdocs/cgi-bin/network_management/set_mtu.cgi~	134	0o755	ca03135d864491c820adcd0c227e3cfde4c53a3db5f37b53c70ff87b3baefea6
+v1.1.1	usr/htdocs/cgi-bin/network_management/enable_wifi.cgi	560	0o755	d156c63c1a82ecbb3a6c971c0de268a767224f0446b6a8bfa09f1d0009c8d96a
+v1.1.1	usr/htdocs/cgi-bin/network_management/set_mtu.cgi	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.1	usr/htdocs/cgi-bin/network_management/enable_qos.cgi	447	0o755	eefb43e7c433548534b66d97866a53b56a881e038964ef5c5777d9d8c5fa0f97
+v1.1.1	usr/htdocs/cgi-bin/bite.sh~	230	0o755	5f27a414cc5ec6309890714cea8c98c6d445d2a51c3203be9417d48003c8bffa
+v1.1.1	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.1.1	usr/htdocs/cgi-bin/general_management/system_status.cgi~	313	0o755	a058e224823a8262f8fc7ed229e1bc3b5a4f66ed0581ecf2c7cd90f3af621638
+v1.1.1	usr/htdocs/cgi-bin/general_management/print_server.cgi~	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.1.1	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.1	usr/htdocs/cgi-bin/general_management/system_status.cgi	552	0o755	3d0bcdbafbd362ccee601f46237b2b4ecd84983ee4a141f583712e5ccfec29ee
+v1.1.1	usr/htdocs/cgi-bin/general_management/print_server.cgi	534	0o755	26d11c44418a107447e01bebfcb750148090ec19da49336519114b0fe9538600
+v1.1.1	usr/htdocs/cgi-bin/test-cgi	779	0o644	689dcc26ea15ed125ae6f5bbf2e2aa55b3d4bab0467a9b8a2291e538259b4f8e
+v1.1.1	usr/htdocs/cgi-bin/share_management/show_users.cgi	349	0o755	17424ff193f30478d9ab222b7dcad0ad7d3b4f1d98aebc44115033bee77ca558
+v1.1.1	usr/htdocs/cgi-bin/share_management/add_user.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.1	usr/htdocs/cgi-bin/share_management/add_user.cgi	912	0o755	99c0652035092eb1c849370378573e18572b77300105adc80ea2cd0f1019cc67
+v1.1.1	usr/htdocs/cgi-bin/share_management/del_user.cgi~	1142	0o755	3582700c127745acbbbe3798fe918e462b81b10a32438d5ae6440ec4238489e4
+v1.1.1	usr/htdocs/cgi-bin/share_management/show_users.cgi~	418	0o755	0af16b7391769849ec1712fb2db4da971a8c69c210e7cbf68fcdb89e3bc2ca71
+v1.1.1	usr/htdocs/cgi-bin/share_management/del_user.cgi	442	0o755	bac524f7e59ce4e81891ce0489012a980bc846afe4dc89278e557f71613c996e
+v1.1.1	usr/htdocs/cgi-bin/printenv	294	0o644	caa049d26c7d68f1ca42f740ed9303d324c85b27b9135ff08c928b44cafed819
+v1.1.1	usr/htdocs/cgi-bin/storage_management/create_raid.cgi	3053	0o755	9a2c0659ba8073f609011ee69549b08a867fd72b461f58e5bbb4a34e7f8f9523
+v1.1.1	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi	2726	0o755	849d72ab9529aff11f2199d2301857a87d5db3a0de1f971b7bbbb5c0b1c1099b
+v1.1.1	usr/htdocs/cgi-bin/storage_management/create_raid.cgi~	2055	0o755	a6e17c15aebce026442b5e5ded72c1e8a6b44dba5bb4c781f4f8608df7d31eb5
+v1.1.1	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi~	1957	0o755	4acf81c02fa38ec9756ef5ffaca52e4c1059bdc2f7fe2013ea51e34fbc8b865f
+v1.1.1	usr/htdocs/cgi-bin/bite.sh	297	0o755	92261e94e028b859024aaa808212c306f063fbece37dd9c9834440fc8761c8c4
+v1.1.1	usr/htdocs/network-management.html~	1598	0o644	3e0dd929014b03603c1d7a6be954001bade63f8905b46e93fd57b053b8667f24
+v1.1.1	usr/htdocs/network-management.html	2479	0o644	35104fb2f0f27b6b5819147a810c3947b857c53644a84d31792099aa452eb080
+v1.1.1	usr/htdocs/storage-management.html	4819	0o644	595cfb44917eb4109f220167f2de45f9f6f21fffac2a06366bc4938c81d6fcb1
+v1.1.1	usr/htdocs/general-management.html~	3683	0o644	c10ad7f4ef087002bb3446161dcd2564ae5d407e4793d2d4aa723732844e8ddb
+v1.1.1	usr/htdocs/general-management.html	4282	0o644	80aab53479d98e9c2c4625f5183adae26886fe0af5efa49fb9c73f54973197e8
+v1.1.1	usr/htdocs/rabeeh/images/mt-daapd.png	17605	0o644	682eb1f3b01c3d59fa2b06c51acf49345f58735b390e1b206f90cc767f045538
+v1.1.1	usr/htdocs/rabeeh/images/left-nav.gif	35765	0o644	4aa71b01f420a8d84b7370ea7a351637133ae709b1ce01baef252233422194e8
+v1.1.1	usr/htdocs/rabeeh/images/header.gif	28415	0o644	9a5264d249e416987da525460b31c128414f0722aa1303777ebf846eb6115c76
+v1.1.1	usr/htdocs/share-management.html~	4431	0o664	e926a3a65fb1d3d882ebef5b438099e2bc394dea478dcfcc9be23cf2849fa69d
+v1.1.1	usr/htdocs/index.html	1371	0o644	22316d738f9283abbb5f4491e37e9f845f6d3e962481b8dc9079cf5a3da876be
+v1.1.1	usr/htdocs/share-management.html.old	1285	0o644	914b82e86461b09328249b1907b6ffdd45e70774a3bdf06823d26beeb386a542
+v1.1.1	usr/htdocs/share-management.html	2775	0o664	e6e47caaab0438b141d0d441bcffc2623e4626636824909fce4c93049cd96aef
+v1.1.1	usr/htdocs/storage-management.html~	6292	0o644	c615e9b7590884d26d543bf518d721d38ffdbdd7af6e118c246e06880aabf6a0
+v1.1.1	usr/local/vol_rename.sh	3879	0o755	290adffec3f17dbc9349011978367563816a23c3389dcdbf13f65a89316776b8
+v1.1.1	usr/local/tune_iosched.sh	741	0o755	f3a7e523d7193f0163aefb0b7a862bca13eb71e03f63f01c4a726aa806e19a6c
+v1.1.1	usr/local/set_clock_from_ntp.sh	1163	0o755	42c8d592fa64e87c9073aa6e087b6917448c9f0ec02591e977c6fd5ea99b4a2f
+v1.1.1	usr/local/lock_rtc_to_wall_clock.sh	170	0o755	923510e7baa7fc8dcd24d55fce8b308f39095422c27da49438acf6b3a808a0ad
+v1.1.1	usr/local/boot_load_wifi_drivers.sh	546	0o755	814ffc2edd5873937036b6baca4ea092bca873b1d96896a54b68353a52301d7a
+v1.1.1	version/version	17	0o644	5cb3e971d391537485fe9b17b552ef87b9d9878e326e39d43de84c719154d276
+v1.1.2	bin/addgroup	0	symlink	-> busybox
+v1.1.2	bin/sed	0	symlink	-> busybox
+v1.1.2	bin/mknod	0	symlink	-> busybox
+v1.1.2	bin/h	513	0o755	05d24e81973ba1e0f8f6c82ef993174192ee469dc055b0fbdc2f74699282e61d
+v1.1.2	bin/pidof	0	symlink	-> busybox
+v1.1.2	bin/dd	0	symlink	-> busybox
+v1.1.2	bin/ps	0	symlink	-> busybox
+v1.1.2	bin/busybox	1376756	0o755	a294b06304b1f11a568335d95c1604514541df2a70f64d6133850f7d3e527fce
+v1.1.2	bin/mktemp	0	symlink	-> busybox
+v1.1.2	bin/dmesg	0	symlink	-> busybox
+v1.1.2	bin/touch	0	symlink	-> busybox
+v1.1.2	bin/sync	0	symlink	-> busybox
+v1.1.2	bin/ntpclient	19448	0o755	9fc087278b0364a676ff8c93374e1f63b419bc08164a09de9ac181eb97d118f6
+v1.1.2	bin/cat	0	symlink	-> busybox
+v1.1.2	bin/sh	0	symlink	-> busybox
+v1.1.2	bin/delgroup	0	symlink	-> busybox
+v1.1.2	bin/false	0	symlink	-> busybox
+v1.1.2	bin/dhcpd	0	symlink	-> busybox
+v1.1.2	bin/rm	0	symlink	-> busybox
+v1.1.2	bin/egrep	0	symlink	-> busybox
+v1.1.2	bin/kill	0	symlink	-> busybox
+v1.1.2	bin/MVSled_Switch	7909	0o755	7c20734b5f3823a204c5a0125a152f14633155d3a3dc871538b2bc8035708d53
+v1.1.2	bin/gzip	0	symlink	-> busybox
+v1.1.2	bin/gunzip	0	symlink	-> busybox
+v1.1.2	bin/mount	0	symlink	-> busybox
+v1.1.2	bin/cp	0	symlink	-> busybox
+v1.1.2	bin/adduser	0	symlink	-> busybox
+v1.1.2	bin/fgrep	0	symlink	-> busybox
+v1.1.2	bin/chown	0	symlink	-> busybox
+v1.1.2	bin/more	0	symlink	-> busybox
+v1.1.2	bin/sleep	0	symlink	-> busybox
+v1.1.2	bin/chmod	0	symlink	-> busybox
+v1.1.2	bin/echo	0	symlink	-> busybox
+v1.1.2	bin/deluser	0	symlink	-> busybox
+v1.1.2	bin/ash	0	symlink	-> busybox
+v1.1.2	bin/mv	0	symlink	-> busybox
+v1.1.2	bin/hostname	0	symlink	-> busybox
+v1.1.2	bin/umount	0	symlink	-> busybox
+v1.1.2	bin/login	0	symlink	-> busybox
+v1.1.2	bin/dhcpc	0	symlink	-> busybox
+v1.1.2	bin/grep	0	symlink	-> busybox
+v1.1.2	bin/ping	0	symlink	-> busybox
+v1.1.2	bin/zcat	0	symlink	-> busybox
+v1.1.2	bin/uname	0	symlink	-> busybox
+v1.1.2	bin/date	0	symlink	-> busybox
+v1.1.2	bin/fuser	0	symlink	-> busybox
+v1.1.2	bin/tar	0	symlink	-> busybox
+v1.1.2	bin/rmdir	0	symlink	-> busybox
+v1.1.2	bin/ls	0	symlink	-> busybox
+v1.1.2	bin/df	0	symlink	-> busybox
+v1.1.2	bin/chgrp	0	symlink	-> busybox
+v1.1.2	bin/netstat	0	symlink	-> busybox
+v1.1.2	bin/ln	0	symlink	-> busybox
+v1.1.2	bin/su	0	symlink	-> busybox
+v1.1.2	bin/pwd	0	symlink	-> busybox
+v1.1.2	bin/ip	0	symlink	-> busybox
+v1.1.2	bin/mkdir	0	symlink	-> busybox
+v1.1.2	bin/true	0	symlink	-> busybox
+v1.1.2	bin/usleep	0	symlink	-> busybox
+v1.1.2	etc/init.sh	4149	0o755	0091c0c3d9b8d63bf3f58997c495d2903c9ca358076e911b1b1748c220ec7ee5
+v1.1.2	etc/diag.conf	198	0o644	3a1025d49cabf2a1c31e78c0d7eb64a2bbfbae8fe541c1983af6bcbb9b516b0d
+v1.1.2	etc/httpd.conf	2348	0o644	8374b3b37e7f2028faa3ab8c311466b8084b730cfeba6aed73c59f0d494bd0a2
+v1.1.2	etc/group	27	0o755	26a2c3a39a979b80db7c9996b9dda07a082cfa1e19171c010df233a601d18dd0
+v1.1.2	etc/fstab	380	0o755	4994998ac6b682a8028e60f99c2a3b8699e7565841e6eccc4ec5f7f67f1b3871
+v1.1.2	etc/printcap	181	0o644	47b3433efe470dd2f3037e227f1a149580ce5f675de46c2feef41fa53f88d4da
+v1.1.2	etc/profile	52	0o644	fd3b991336f1ef5fcadf176d2690dbc9e44e5233468f0b71573502e850b744a9
+v1.1.2	etc/snmpd.conf	18595	0o644	d5f9df7d9731dfaea235daf75e63afc8bff742f7e28efc2b1bd2fb77d6090bf1
+v1.1.2	etc/motd	261	0o755	b0f8b4405b1875caeafec039dc8bdd14f3715fe573e758cc4edf95174e39d87c
+v1.1.2	etc/.smb_backup.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.1.2	etc/smb.conf	596	0o644	9222b0acf2086ea362f7e28d30120414da994f54731e81f6a2c548c0a58a7a2c
+v1.1.2	etc/udhcpc.sh	1132	0o755	78712fb9588c680e3ae9df1a20c1d9ce2bd32d17dd332b57755c4537747cfb89
+v1.1.2	etc/mtab	108	0o644	95317a4c34fb02befd22a12e6238716c400f2d98930eed81071a5af35727fa99
+v1.1.2	etc/print_serial.sh	833	0o755	3f8f7dd095950c8711b61c4301b8fbc6bfdeb7b1fd628fdcb20de851e05e9602
+v1.1.2	etc/passwd	140	0o755	36e41c599c11ef0959a95982c13cb84e2c26b4a0a0a52050d24d926ee2869864
+v1.1.2	etc/Wireless/RT2870STA/RT2870STA.dat	562	0o644	fdc61ab3de0fa2cd1d7e1666b4f87e110cdd511fd2b0deec9d994e739c7a440b
+v1.1.2	etc/Wireless/RT73STA/rt73sta.dat	491	0o644	4c38e1a07a0a818b3eeb6dd210393b39a0dddf334b566cc9e13b32768e9646e5
+v1.1.2	etc/Wireless/RT73STA/rt73.bin	2048	0o644	a57745fa55b7700ff410bc69f3630c889e46d771ac17f6c48bda1c02908116bc
+v1.1.2	etc/udev/rules.d/50-udev.rules	4887	0o744	35b877595b35c4309fa5912045e169d1a2a298470b2392cdfc176874eda3d7e0
+v1.1.2	etc/udev/udev.conf	1148	0o744	d3ac1289869ed2ce99a31133b0a9c79ce7a830e1e9a323ee3fa0acf67cf1d707
+v1.1.2	etc/usb_add.sh	1017	0o755	15dc2ae84f255f52b5e27581f21b222b09409ea07800cf07bbf8b99fda963382
+v1.1.2	etc/passwd-	141	0o600	87af9c7351dfebc36e79a44d49fd2abd097af1c4d8fd0b4a21f9febb4f15514b
+v1.1.2	etc/usb_remove.sh	47	0o755	ac9bfd1533564ff3b02d72c3b8adf6949b12f341b2820956194c2e9a6d9deeec
+v1.1.2	etc/inittab	109	0o755	956ec62b493755b0afa324537244f7876246a110132561e1486c180f4322cc95
+v1.1.2	etc/welcome	329	0o755	b3a5ee66501075cc45d5f8510730464664192a9a4c3ffde0a7f970ab33799d3c
+v1.1.2	etc/ld.so.conf	15	0o644	180128dc1407f3e5edc224ff382637325fe799bbb7e8e2680e79f07a40e95eca
+v1.1.2	etc/dropbear/dropbear_rsa_host_key	427	0o640	1a880b4d8c0c77f3e4762efe1e2f9dec93eee2e2c1f138353b7d50dc1f8d5e57
+v1.1.2	etc/resolv.conf	65	0o644	8b90794856a58280101957257e7bc85d1c55beae7169b4619240455efb916973
+v1.1.2	lib/libm.so.6	0	symlink	-> libm-2.3.6.so
+v1.1.2	lib/libnss_compat.so.2	0	symlink	-> libnss_compat-2.3.6.so
+v1.1.2	lib/libnss_nisplus-2.3.6.so	43540	0o755	fa91e002a1dfe43ee2a3956774e142e9cebabdc82655caab54f51bb6eec496ba
+v1.1.2	lib/ld-linux.so.3	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.1.2	lib/ld-2.3.6.so	99468	0o755	57a47afd0462199503207cc3753e4496874ad0bdc666124b23c568a6d7f5f5e1
+v1.1.2	lib/libanl.so.1	0	symlink	-> libanl-2.3.6.so
+v1.1.2	lib/ld-linux-so.2	0	symlink	-> ld-2.3.6.so
+v1.1.2	lib/libdl-2.3.6.so	10480	0o755	54f4d9eae04dfc4b6cbac76195f475a864e794641d94653f174f0aade8b664b4
+v1.1.2	lib/libgcc_s.so	0	symlink	-> libgcc_s.so.1
+v1.1.2	lib/libgcc_s.so.1	38036	0o755	8409edf1f933f80b5bf36aea041e7b0561cf94a0857de863c4e9b54abd4777b7
+v1.1.2	lib/libthread_db.so.1	0	symlink	-> libthread_db-1.0.so
+v1.1.2	lib/libc-2.3.6.so	1159488	0o755	8f038ca723c900331abe48a3bf323a5344dd94f981db4185f289a1d426eb3419
+v1.1.2	lib/libnss_dns.so.2	0	symlink	-> libnss_dns-2.3.6.so
+v1.1.2	lib/libnss_files-2.3.6.so	39360	0o755	142723c24bb241a75b63bdaeba8afea8bb65ca3ecbb3552ee1d6365954aacc5d
+v1.1.2	lib/libnss_nisplus.so.2	0	symlink	-> libnss_nisplus-2.3.6.so
+v1.1.2	lib/libm-2.3.6.so	706060	0o755	38c0d1dd18b9793cecaa14b2575405e6c70c2b9926d2fbb084b9bf086a62c43a
+v1.1.2	lib/libz.so	0	symlink	-> libz.so.1.2.3
+v1.1.2	lib/libcidn.so.1	0	symlink	-> libcidn-2.3.6.so
+v1.1.2	lib/libcrypt.so.1	0	symlink	-> libcrypt-2.3.6.so
+v1.1.2	lib/libcrypt-2.3.6.so	22464	0o755	cee4d66d242d704723929843853331cf0b8149a789026b49ac380bfd926210d9
+v1.1.2	lib/libpthread.so.0	0	symlink	-> libpthread-2.3.6.so
+v1.1.2	lib/libresolv.so.2	0	symlink	-> libresolv-2.3.6.so
+v1.1.2	lib/libutil.so.1	0	symlink	-> libutil-2.3.6.so
+v1.1.2	lib/libdl.so.2	0	symlink	-> libdl-2.3.6.so
+v1.1.2	lib/librt.so.1	0	symlink	-> librt-2.3.6.so
+v1.1.2	lib/libz.so.1	0	symlink	-> libz.so.1.2.3
+v1.1.2	lib/libnss_nis.so.2	0	symlink	-> libnss_nis-2.3.6.so
+v1.1.2	lib/libnss_dns-2.3.6.so	18328	0o755	cb7addd1ae8dfac989dc2fe637f227024824829f886c162ef174712701528438
+v1.1.2	lib/libcidn-2.3.6.so	182396	0o755	e1f08afe7318ba4b10ac304ef2a27c4a9fdda7286a895a742dcdcda4fac8f99b
+v1.1.2	lib/libpcprofile.so	5764	0o755	7a774892e72f26fc14c2794b97135fdbe7da4e4df68d4f101ce9bb864a66a1f3
+v1.1.2	lib/libnsl.so.1	0	symlink	-> libnsl-2.3.6.so
+v1.1.2	lib/libBrokenLocale-2.3.6.so	5804	0o755	8f0fde3c36446d95c0553af2d657a055af4b1689fb71111d813ab6632c6a625d
+v1.1.2	lib/libnss_hesiod.so.2	0	symlink	-> libnss_hesiod-2.3.6.so
+v1.1.2	lib/libnss_nis-2.3.6.so	39532	0o755	83093a6e60cdf1366c1e69ff885f0d9dd7fa53d10ab33605730a5f8c77dd6764
+v1.1.2	lib/libnss_hesiod-2.3.6.so	18500	0o755	bd9af8bceecfbd39f2e7f223ee7907d386a77a1d4b75022681f8fff4034d25f8
+v1.1.2	lib/libutil-2.3.6.so	10304	0o755	c8925ac5ca279039002fcff63e4dcb88c1f516f160131e9af7ddadd36223162b
+v1.1.2	lib/libnsl-2.3.6.so	71084	0o755	f269e2842cf1237f79265cc25e1494f4e39c8a602f315e0f2585fa07c80da188
+v1.1.2	lib/modules/rt2870sta.ko	481807	0o644	87ab932e35396aff87a6d2c37a9aaacca8b310dea53c2c394f9b089dcc9af986
+v1.1.2	lib/modules/ufsd.ko	506579	0o644	2154f52b82c9407be0c70e3b555b2d2a9c7b96539f74321196961777aa3ebe55
+v1.1.2	lib/modules/rt73.ko	357402	0o644	e546fac5ba552e288843b4db699544589463da93f9c11af478c249a624ab87cf
+v1.1.2	lib/libresolv-2.3.6.so	64524	0o755	d78dd4116b8f171d7b621f5c9e22fea313c6b5d420ce8b22d35889bec2f6de6a
+v1.1.2	lib/libmemusage.so	14036	0o755	e47bc3390c40fdb23cf1d581f5841fc9dc14d6b68c03af100683a070ad76dba3
+v1.1.2	lib/libpthread-2.3.6.so	105951	0o755	fe09681639bb14cafc190c8fd72bf1c7b711166d3940e6249ae9116137129068
+v1.1.2	lib/libz.so.1.2.3	74300	0o755	18b04b1624c5e76b6352a8af5fe95e2866754f8c231d0e5003520baddf0c335c
+v1.1.2	lib/libnss_compat-2.3.6.so	26816	0o755	f261b3c2e25b3d773400a3aecf65723aa5726d5972f7b07e35df64cc75cd1510
+v1.1.2	lib/libc.so.6	0	symlink	-> libc-2.3.6.so
+v1.1.2	lib/libanl-2.3.6.so	10448	0o755	d3fa5b4ea962456e509c3f792f6b150cb65083b047a56758745d93fc72fd7519
+v1.1.2	lib/librt-2.3.6.so	37236	0o755	f185661fb48e6443cbfb8efb1e4a71bf4ca351c68cd5ca555c19bae25d8e4212
+v1.1.2	lib/libSegFault.so	14040	0o755	7b45f407f33a78a192f9d5fe531baea412af8d8038fe82c6cd69a60c90e859bc
+v1.1.2	lib/libBrokenLocale.so.1	0	symlink	-> libBrokenLocale-2.3.6.so
+v1.1.2	lib/libnss_files.so.2	0	symlink	-> libnss_files-2.3.6.so
+v1.1.2	lib/libthread_db-1.0.so	28800	0o755	6198e784d0afdd6c4b3c20674fb5ddcb4a35c9a430a2d873b54a5394c750b419
+v1.1.2	sbin/mkntfs	305068	0o755	0284effa7ddc904a9acd60810adc618a0f45196de7731649f523220f46b243d5
+v1.1.2	sbin/ifconfig	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/ifup	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/halt	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/pivot_root	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/mke2fs	527680	0o755	422d258b1752a9318679105d63d40b72c5bebf782e8c1900eab3da87823aea3b
+v1.1.2	sbin/route	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/newfs_hfs	567564	0o755	2af1a98548825a725644ab07ffcdbd6ba891122ca8803ae3da43f150b8248ee6
+v1.1.2	sbin/poweroff	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/swapon	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/init	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/modprobe	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/ifdown	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/udevinfo	108422	0o755	2bcd6260e17b6529949bcf0cb81b554b70c7685145a2d53cf6db1583ab47521f
+v1.1.2	sbin/vol_id	27024	0o755	65a5df5f30a56c88ebf4c32df75a1005924c1a79e040629e4aeeaad0686a6bf6
+v1.1.2	sbin/lsmod	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/udevstart	108687	0o755	64da969ee704db8ef4857f2b2b094553762fe03287f3600cbb3e5d282447c800
+v1.1.2	sbin/sulogin	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/reboot	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/fdisk	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/udevd	126432	0o755	6cf1a02c6d081b5673cd2696578afe62a7ef64e5d9e7a53f7fd1fae4a6a40028
+v1.1.2	sbin/findfs	93104	0o755	d2aa780135d32cf96d8a13b649e96ce8635e8170021cc1b6c31d8ec045466460
+v1.1.2	sbin/dosfsck	45440	0o755	caeaca09c193877e29cbba1ff193dc5cc3cd0cdf34022c452912e50608751dd0
+v1.1.2	sbin/chkntfs	912640	0o755	59a15ecd77eb488bb52116e040a462f17136ae44bbfdefc97cba1ab42e7d4f56
+v1.1.2	sbin/iwlist	45673	0o755	906c55f68a44493eae1da4b231f3683ab517d747d4431f46cb9f097db5c889cd
+v1.1.2	sbin/usb_id	38447	0o755	30caf70e4e405c153d1fc7a04be93963b0c6c06e5a7ce1b9b7f0f0157b556d2c
+v1.1.2	sbin/insmod	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/getty	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/syslogd	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/drclock	23573	0o755	ac42969ddc29f9768111d786596b3b6a8d438aaff4875f9d557419704e62868d
+v1.1.2	sbin/mlabel	96924	0o755	3177e3a5089321c0f110c212bf80fbb9021ebb9aff060bc42c5a45305c357a0e
+v1.1.2	sbin/klogd	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/pdisk	52959	0o755	d06d4f0eb2a77618d18a282a7b99367a7487d15a042fe3e2644527130d5612dc
+v1.1.2	sbin/swapoff	0	symlink	-> ../bin/busybox
+v1.1.2	sbin/e2fsck	1568560	0o755	240d50d16021c5c2ea72eada99ae0a0e384f65575d420d282260b408f02c69c0
+v1.1.2	sbin/tune2fs	414365	0o755	257208956a9dc01339d27de20580a6b8bbd3baeb923a161c211d734790b64b1f
+v1.1.2	sbin/rmmod	0	symlink	-> ../bin/busybox
+v1.1.2	usr/private/secrets.tdb	8192	0o600	46ff933aeecdc852e49345f17814f725a0c41a4d6d1cb750d08d6af4d497e042
+v1.1.2	usr/private/smbpasswd	0	0o600	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+v1.1.2	usr/bin/arping	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/wc	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/strings	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/unzip	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/uniq	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/sleddLogRotate	1719	0o744	251d531e22f66a3fe4e8132e15628afeca3e8a5dcc787d67691e50e8ddab4553
+v1.1.2	usr/bin/dirname	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/bzcat	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/hexdump	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/free	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/reset	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/which	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/setHostname	550	0o744	ed5939729bd1d2cb4da4db3ca68ff7f0e9b5c608465299108937539044a4a59f
+v1.1.2	usr/bin/wget	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/ftpget	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/sort	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/vlock	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/uptime	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/find	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/readlink	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/deallocvt	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/openvt	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/tr	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/tty	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/clear	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/logger	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/cmp	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/expr	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/env	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/whoami	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/fileSize	7495	0o755	73bc3b9199ec5fd1f05ffa96075cc8fae9e62a5e71f295612005e627d8d29bb3
+v1.1.2	usr/bin/stopDroboApps	1140	0o744	a5e86c88f1231b524303a4a960607cc80cc89a37ab72f07d4a6b47ac29546d36
+v1.1.2	usr/bin/md5sum	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/head	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/bunzip2	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/cut	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/du	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/id	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/xargs	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/tail	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/ftpput	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/top	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/basename	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/killall	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/time	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/test	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/yes	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/tftp	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/startDroboApps	3814	0o744	5401ed23a12ec6723ddd7edd6df7e1519b07bdf3e562004c84f3dfa4401c0fc7
+v1.1.2	usr/bin/dropbear	129192	0o755	d4a7d5d352d7d068010a7f3bc2ea566fd28d7b4995e2c263d39e6ac9449d8111
+v1.1.2	usr/bin/chvt	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/[	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/nslookup	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/tee	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/telnet	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/bin/install	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/lib/libvolume_id.so.0	104599	0o744	6c746a1884503443b2256152bff1571dcd82561b428b3c9162aebc4224b86027
+v1.1.2	usr/lib/libstdc++.so.6	1221774	0o744	89cb5e081ff403887749fcabbc18fc915c22d4b939bfb924a2758e23cd5b12d1
+v1.1.2	usr/var/smbd.log	561	0o644	54f00acd39bea20f98e3441a6c25bc8dbd70e22b5515bab3a7651652268efca2
+v1.1.2	usr/var/log.smbd	9367	0o644	1dab34ef9dd69bda46d512a27eebbe82229ea0ce0a888e40e3680def6fd5b1d8
+v1.1.2	usr/var/locks/messages.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.2	usr/var/locks/brlock.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.2	usr/var/locks/ntdrivers.tdb	8192	0o600	bba7671aefd0c48040c1d18c35737a519304ee39f76fdf74ec739b1eab5cc29b
+v1.1.2	usr/var/locks/smbd.pid	4	0o644	b0b8bff299a44d1aeff054facc6b4f8211ab4a5b03be5cac34618201ac8f4cef
+v1.1.2	usr/var/locks/sessionid.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.2	usr/var/locks/browse.dat	154	0o644	456940c4de6de2a44a1b4844634268bda179dc317d13707efcd0c89f4c6a2a28
+v1.1.2	usr/var/locks/unexpected.tdb	8192	0o644	edeb01a86c42d2434fbdd3f276e76d1e0e193166476631919b06d756b96ac6b5
+v1.1.2	usr/var/locks/connections.tdb	8192	0o644	e2545f313e05a24180bcbfbfd3d217f7e407e4200bcfb4ea526b4f25b5ee0ef7
+v1.1.2	usr/var/locks/nmbd.pid	4	0o644	d030dea268935dbd3e2db7c17196757924d0463c5800349904bc5dcf538e1149
+v1.1.2	usr/var/locks/gencache.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.2	usr/var/locks/ntforms.tdb	696	0o600	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.2	usr/var/locks/printing/usbprinter.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.1.2	usr/var/locks/printing/printers.tdb	24576	0o600	6f928c2afe14efaa467a262b6013efed45cb862b06d10597608f069db08fe707
+v1.1.2	usr/var/locks/account_policy.tdb	8192	0o600	98fe465760460e04dbd515ae56981ac6862275eb69e1b15b3831b0e51ffb3772
+v1.1.2	usr/var/locks/registry.tdb	8192	0o600	bf83bd0e3f2f8eaa84c700bb5b6b1f31652d0c25b725c9e130bf26edb83b3ae0
+v1.1.2	usr/var/locks/locking.tdb	696	0o644	b8d73aebd937a5cc607a02edb519e5205d2e16f2d432aaad10500e2771e4f806
+v1.1.2	usr/var/locks/share_info.tdb	8192	0o600	dc8f76c5c4feb2d915f8c29f30f52e1e8a0664b4a802bad5af3d6d6b695dcc55
+v1.1.2	usr/var/locks/group_mapping.tdb	8192	0o600	d01ab92f8455eb0822dec3bf5b6e4cff304a806d7f29c8a36127987e91acc829
+v1.1.2	usr/var/locks/ntprinters.tdb	8192	0o600	7a84808accd09338eed386b943cf35b9f4520a5afd5f96b3d4bad1ea15bfbfe5
+v1.1.2	usr/var/log.smbd.old	20568	0o644	82a42c54ceff43a30bd32ded322a8d3a684237cb1ca9d1da00d34e27fc996a66
+v1.1.2	usr/var/log.nmbd	6808	0o644	43a4f7b67a479c2f045263f951cc5bfa62dcfe5338be5512e0de3289be3739cf
+v1.1.2	usr/sbin/inetd	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/sbin/nmbd	1030308	0o755	1598e4d7611ed2cd7ae57a50262982a5371fe135b2ff44395f26bbd5b5b9b3d8
+v1.1.2	usr/sbin/sledd	1373398	0o755	60a1e9fcb37f3bba9085187ab557bac75c3e695533762727154384f0ed2b6876
+v1.1.2	usr/sbin/smbd	2791658	0o755	33e662bfdd2822309589e1137d5e6bb61e5666f15f86f8dcdb0bf4eefbdcf6d1
+v1.1.2	usr/sbin/chroot	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/sbin/strace	345958	0o755	af3a9484201419bef6d481f1a9fc602b1696cef23333d289f3b285ddf690e996
+v1.1.2	usr/sbin/damd	146155	0o755	fe4b2c32a539ec9f14b3d0119c6a46fd6095925d981349baed22915eae7356bf
+v1.1.2	usr/sbin/telnetd	0	symlink	-> ../../bin/busybox
+v1.1.2	usr/htdocs/cgi-bin/network_management/set_mtu.cgi~	134	0o755	ca03135d864491c820adcd0c227e3cfde4c53a3db5f37b53c70ff87b3baefea6
+v1.1.2	usr/htdocs/cgi-bin/network_management/enable_wifi.cgi	560	0o755	d156c63c1a82ecbb3a6c971c0de268a767224f0446b6a8bfa09f1d0009c8d96a
+v1.1.2	usr/htdocs/cgi-bin/network_management/set_mtu.cgi	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.2	usr/htdocs/cgi-bin/network_management/enable_qos.cgi	447	0o755	eefb43e7c433548534b66d97866a53b56a881e038964ef5c5777d9d8c5fa0f97
+v1.1.2	usr/htdocs/cgi-bin/bite.sh~	230	0o755	5f27a414cc5ec6309890714cea8c98c6d445d2a51c3203be9417d48003c8bffa
+v1.1.2	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.1.2	usr/htdocs/cgi-bin/general_management/system_status.cgi~	313	0o755	a058e224823a8262f8fc7ed229e1bc3b5a4f66ed0581ecf2c7cd90f3af621638
+v1.1.2	usr/htdocs/cgi-bin/general_management/print_server.cgi~	402	0o755	ea8e98f0691d7a05f12ea058c0b0b704ffd6c45678c74c400090edcacb346dfc
+v1.1.2	usr/htdocs/cgi-bin/general_management/shutdown_reboot.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.2	usr/htdocs/cgi-bin/general_management/system_status.cgi	552	0o755	3d0bcdbafbd362ccee601f46237b2b4ecd84983ee4a141f583712e5ccfec29ee
+v1.1.2	usr/htdocs/cgi-bin/general_management/print_server.cgi	534	0o755	26d11c44418a107447e01bebfcb750148090ec19da49336519114b0fe9538600
+v1.1.2	usr/htdocs/cgi-bin/test-cgi	779	0o644	689dcc26ea15ed125ae6f5bbf2e2aa55b3d4bab0467a9b8a2291e538259b4f8e
+v1.1.2	usr/htdocs/cgi-bin/share_management/show_users.cgi	349	0o755	17424ff193f30478d9ab222b7dcad0ad7d3b4f1d98aebc44115033bee77ca558
+v1.1.2	usr/htdocs/cgi-bin/share_management/add_user.cgi~	373	0o755	493e16c8b5bb7c6459d2b7c05a2ef6468c911775694f8b8fd11fd5202d32d81a
+v1.1.2	usr/htdocs/cgi-bin/share_management/add_user.cgi	912	0o755	99c0652035092eb1c849370378573e18572b77300105adc80ea2cd0f1019cc67
+v1.1.2	usr/htdocs/cgi-bin/share_management/del_user.cgi~	1142	0o755	3582700c127745acbbbe3798fe918e462b81b10a32438d5ae6440ec4238489e4
+v1.1.2	usr/htdocs/cgi-bin/share_management/show_users.cgi~	418	0o755	0af16b7391769849ec1712fb2db4da971a8c69c210e7cbf68fcdb89e3bc2ca71
+v1.1.2	usr/htdocs/cgi-bin/share_management/del_user.cgi	442	0o755	bac524f7e59ce4e81891ce0489012a980bc846afe4dc89278e557f71613c996e
+v1.1.2	usr/htdocs/cgi-bin/printenv	294	0o644	caa049d26c7d68f1ca42f740ed9303d324c85b27b9135ff08c928b44cafed819
+v1.1.2	usr/htdocs/cgi-bin/storage_management/create_raid.cgi	3053	0o755	9a2c0659ba8073f609011ee69549b08a867fd72b461f58e5bbb4a34e7f8f9523
+v1.1.2	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi	2726	0o755	849d72ab9529aff11f2199d2301857a87d5db3a0de1f971b7bbbb5c0b1c1099b
+v1.1.2	usr/htdocs/cgi-bin/storage_management/create_raid.cgi~	2055	0o755	a6e17c15aebce026442b5e5ded72c1e8a6b44dba5bb4c781f4f8608df7d31eb5
+v1.1.2	usr/htdocs/cgi-bin/storage_management/create_raid_final.cgi~	1957	0o755	4acf81c02fa38ec9756ef5ffaca52e4c1059bdc2f7fe2013ea51e34fbc8b865f
+v1.1.2	usr/htdocs/cgi-bin/bite.sh	297	0o755	92261e94e028b859024aaa808212c306f063fbece37dd9c9834440fc8761c8c4
+v1.1.2	usr/htdocs/network-management.html~	1598	0o644	3e0dd929014b03603c1d7a6be954001bade63f8905b46e93fd57b053b8667f24
+v1.1.2	usr/htdocs/network-management.html	2479	0o644	35104fb2f0f27b6b5819147a810c3947b857c53644a84d31792099aa452eb080
+v1.1.2	usr/htdocs/storage-management.html	4819	0o644	595cfb44917eb4109f220167f2de45f9f6f21fffac2a06366bc4938c81d6fcb1
+v1.1.2	usr/htdocs/general-management.html~	3683	0o644	c10ad7f4ef087002bb3446161dcd2564ae5d407e4793d2d4aa723732844e8ddb
+v1.1.2	usr/htdocs/general-management.html	4282	0o644	80aab53479d98e9c2c4625f5183adae26886fe0af5efa49fb9c73f54973197e8
+v1.1.2	usr/htdocs/rabeeh/images/mt-daapd.png	17605	0o644	682eb1f3b01c3d59fa2b06c51acf49345f58735b390e1b206f90cc767f045538
+v1.1.2	usr/htdocs/rabeeh/images/left-nav.gif	35765	0o644	4aa71b01f420a8d84b7370ea7a351637133ae709b1ce01baef252233422194e8
+v1.1.2	usr/htdocs/rabeeh/images/header.gif	28415	0o644	9a5264d249e416987da525460b31c128414f0722aa1303777ebf846eb6115c76
+v1.1.2	usr/htdocs/share-management.html~	4431	0o664	e926a3a65fb1d3d882ebef5b438099e2bc394dea478dcfcc9be23cf2849fa69d
+v1.1.2	usr/htdocs/index.html	1371	0o644	22316d738f9283abbb5f4491e37e9f845f6d3e962481b8dc9079cf5a3da876be
+v1.1.2	usr/htdocs/share-management.html.old	1285	0o644	914b82e86461b09328249b1907b6ffdd45e70774a3bdf06823d26beeb386a542
+v1.1.2	usr/htdocs/share-management.html	2775	0o664	e6e47caaab0438b141d0d441bcffc2623e4626636824909fce4c93049cd96aef
+v1.1.2	usr/htdocs/storage-management.html~	6292	0o644	c615e9b7590884d26d543bf518d721d38ffdbdd7af6e118c246e06880aabf6a0
+v1.1.2	usr/local/vol_rename.sh	3879	0o755	290adffec3f17dbc9349011978367563816a23c3389dcdbf13f65a89316776b8
+v1.1.2	usr/local/tune_iosched.sh	741	0o755	f3a7e523d7193f0163aefb0b7a862bca13eb71e03f63f01c4a726aa806e19a6c
+v1.1.2	usr/local/set_clock_from_ntp.sh	1163	0o755	42c8d592fa64e87c9073aa6e087b6917448c9f0ec02591e977c6fd5ea99b4a2f
+v1.1.2	usr/local/lock_rtc_to_wall_clock.sh	170	0o755	923510e7baa7fc8dcd24d55fce8b308f39095422c27da49438acf6b3a808a0ad
+v1.1.2	usr/local/boot_load_wifi_drivers.sh	546	0o755	814ffc2edd5873937036b6baca4ea092bca873b1d96896a54b68353a52301d7a
+v1.1.2	version/version	17	0o644	483dee3f783c07a20db828dbc04210b7a10c24ad6f721599b7f50426572cafe0
