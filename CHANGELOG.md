@@ -4,7 +4,9 @@ All notable releases of **OpenDroboProject (`Acbace25/OpenDroboProject`)** are d
 
 ---
 
-## `Unreleased` — Descriptive `*-ODP-CF-*` Custom Firmware Architecture (Mandatory LED + Boot Cylon on All 5N/5N2 Builds + 5N2 EB 239 SSH Fix!), World-First `5N2 → 5D` & `5N2 → 5N` Native SMB Live Proofs, DroboShare Deep ARM32 RE & `.tds` Packer, Standalone HDD Self-Healer (`112/112` CI PASS!), Heirloom Lifetime Stats & 4-for-4 Clean Sweep!
+## `v1.55` (`2026-12-10`) — WORLD-FIRST 6/6 Live-Proven "SuperCompatible" Cross-Model Migration (`5N` ↔ `5N2` ↔ `5D`), Hardened `*-ODP-CF-*` Firmwares, DroboShare & DroboDR Full RE, Telemetry Audit, Lifetime Stats, HDD Self-Healer & 4-for-4 Dead-Board Sweep (`112/112` CI PASS!)
+
+Everything added since **`v1.54`** (`4d533f3`):
 
 - **6 / 6 LIVE CROSS-CHASSIS HARDWARE MATRIX COMPLETE + New `docs/stock-firmware-analysis/` & `docs/DroboDR/` Reverse-Engineering Dossiers (`2026-12-10`):**
   - **5N2 EB `239` SSH + Boot Cylon + Hardening + `eth1` Outer NIC LIVE-VERIFIED:** `5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf` booted with Boot Cylon, Dropbear SSH (`root@192.168.0.7` / `192.168.0.135`), null-routed `/etc/hosts`, `vxsh listSlots`, and working `eth1` (`1000Mb/s Full`).
