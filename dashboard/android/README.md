@@ -23,7 +23,18 @@ A **native Kotlin + Jetpack Compose (Material 3) Android app** (Android 8.0+ / A
 
 ---
 
-## How to Build the `.apk` (Android Studio — Easiest)
+## 1-Click Download & Install (No Android Studio Needed!)
+
+Every push to `main` and every tagged release automatically builds a **ready-to-install `OpenDrobo-Dashboard-android.apk`** via GitHub Actions ([`.github/workflows/android-apk.yml`](../../.github/workflows/android-apk.yml) & [`.github/workflows/release.yml`](../../.github/workflows/release.yml)):
+
+1. Open the repository's **GitHub Releases** page (either the latest `v1.56+` release or the rolling **`android-latest`** auto-build).
+2. Download **`OpenDrobo-Dashboard-android.apk`** directly onto your Android phone (Android 8.0+ / API 26+).
+3. Tap the `.apk` to install (allow *"Install unknown apps"* if prompted — signed cleanly with Gradle's debug keystore for zero-friction sideloading).
+4. Connect your phone to the **same private Wi-Fi subnet** as your Drobo `5N` or `5N2`, enter its IP, and tap **Connect**! *(Now recognizes `[ODP-CF*]` custom firmwares on both `5N` and `5N2`!)*
+
+---
+
+## How to Build Locally (Android Studio)
 
 1. Install **Android Studio** (Ladybug / 2024.2+ with JDK 17 & Android SDK 35).
 2. Choose **File → Open…** and select `open-drobo-project/dashboard/android/`.

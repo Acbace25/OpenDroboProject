@@ -25,11 +25,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Run BeyondRAID Recovery & Stage 4A Virtual Mount unit tests
-        run: python -W error -m unittest discover -s beyondraid/tests -v
+      - name: Run BeyondRAID Recovery, HFS+/exFAT, OpenBeyondRAID Chaos & NBD tests
+        run: python -W error -m unittest discover -s beyondraid/tests -p "test_*.py" -v
 
-      - name: Run TDF Packer, Custom Firmware v1/v2/v3, Dashboard & MathJax unit tests
-        run: python -W error -m unittest tools/test_tdf_pack.py -v
+      - name: Run Tools, Immortal PMU, SuperCompatible, DroboShare & Healer tests
+        run: python -W error -m unittest discover -s tools -p "test_*.py" -v
+
+      - name: Run OpenDrobo Web Dashboard v2.0 API unit tests
+        run: python -W error -m unittest discover -s dashboard/web -p "test_*.py" -v
 
       - name: Run repository hygiene & Markdown link audit
         run: python tools/ci_audit.py

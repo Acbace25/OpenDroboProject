@@ -170,9 +170,10 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
 
     fun detectV2(): Triple<Boolean, Boolean, Boolean> {
         val txt = sendEsaCommand("ledtest")
-        val isV3 = txt.contains("[v3]")
-        val hasBays = isV3 || txt.contains("[v2]")
-        val hasAct = txt.contains("hex14")
+        val isOdpCf = txt.contains("[ODP-CF")
+        val isV3 = isOdpCf || txt.contains("[v3]")
+        val hasBays = isV3 || txt.contains("[v2]") || txt.contains("bays <hex")
+        val hasAct = isOdpCf || txt.contains("hex14") || txt.contains("bays <hex")
         return Triple(hasBays, hasAct, isV3)
     }
 
