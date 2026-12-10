@@ -11,6 +11,7 @@ Every finding in this section is verified directly from unpacked JFFS2 rootfs sc
 | Document | What It Covers |
 |---|---|
 | [**Telemetry, Analytics, Phone-Home & Stock Security Audit (`telemetry-and-phone-home.md`)**](telemetry-and-phone-home.md) | Complete forensic breakdown of **what** stock Drobo firmware records, **exact payloads** sent to `ssl.google-analytics.com` (`UA-18066430-6`), **every external domain & IP** contacted (`updates.drobo.com`, `files.drobo.com`, `pool.ntp.org`, `8.8.8.8`/`8.8.4.4`), **why** stock Drobos phone home, **modern security risks** (dead domains, unsigned FTP `wget`, unauthenticated UDP `4999` backdoor), and how **OpenDrobo `ODP-CF`** neutralizes every vector! |
+| [**Companion Apps & `DroboLock.tda` RE (`drobo-companion-apps-and-drobolock.md`)**](drobo-companion-apps-and-drobolock.md) | Forensic audit of `DroboLock.tda` (56-byte QA fixture), `DroboAccess.tgz` (rebranded EOL `ownCloud 9.1.8` + `*.mydrobo.com` relay + `incron` adapter), and `DroboPix.1.0.8.apk` — plus safe modern LAN/WireGuard replacements! |
 
 ## Cross-References to Related Firmware Deep-Dives
 - [**DroboDR (Drobo Disaster Recovery) Reverse Engineering (`../DroboDR/README.md`)**](../DroboDR/README.md) — How stock `5N2`/`B810n` (and hidden `5N`!) replication actually works under the hood.

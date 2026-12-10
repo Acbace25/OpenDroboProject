@@ -11,13 +11,15 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because major miles
 
 > **4-FOR-4 CLEAN SWEEP (`2026-12-06`–`2026-12-08`):** ALL FOUR dead Drobo motherboards on Acbace25's bench (**`Drobo 5N #1`**, **`Drobo 5N2 #1`**, **`Drobo 5D #1`**, and **`Drobo 5N2 #2`** `DRA171402300425`) have been forensically dumped (**4-for-4 `0xF32C = 0x0000` + aborted `Info C`!**), resurrected back into official Drobo Dashboard, AND live-immunized with **OpenDrobo Immortal PMU (`App_Immortal_v123`)**! Also cataloged all OEM internal battery packs ([`devices/pmu/oem-batteries.md`](devices/pmu/oem-batteries.md)). See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md) & [**`devices/pmu/`**](devices/pmu/README.md).
 
-### 🔥 Active Bench Focus — Live SuperCompatible Testing, `5N2` & `B800fs` Validation
+### 🔥 Active Bench Focus — `B800fs` Live Teardown, `DroboShare` Live Bench & Native `5N/5N2` NTFS Module
 - [x] **Phase 2.5 Live Battery-Less Dirty Power-Cut Capture on Immortal-PMU `Drobo 5D` ✅ COMPLETED (`2026-12-08`!):**
   - Pulled 12 V mid-copy WITH NO 18650 BATTERY on our Immortal-PMU `5D` (`4.2.3`) → **ZERO PMU corruption!** Verified `38/38` baseline `Recovery_Test` files `100%` SHA-256 (healthy & Disk-2 dropped), `1,354.8 MiB` `Space Engineers` video flushed intact, `4/4` `J2IdentBlock` (`B10C`) CRCs verified, `hibHdr` `flags=0` confirmed `tHibernate` never fires without a battery, and caught **live torn `HSTRIPE3` XOR parity (`20/24`) in active `Zone 137`**! Full report in [`docs/beyondraid/features-and-quirks.md`](docs/beyondraid/features-and-quirks.md).
-- [ ] **Live Bench-Test "SuperCompatible" Cross-Model `.tdf` Firmware (`5N`, `5N2`, `5D`):**
-  - Patcher & unit tests shipped (`tools/patch_supercompatible.py`, `tools/test_supercompatible.py`, per-device guides in `devices/drobo-{5n,5n2,5d}/supercompatible/`). Next: live bench-test inserting a `5N` test pack into our Immortal-PMU `5D` & `5N2` in Read-Only mode!
-- [ ] **Drobo 5N2 (`4.2.2`) Live Disk-Pack Recovery Validation:**
-  - Capture a live Drobo 5N2 (`2/19` NAS) disk pack across our newly revived 5N2 units to validate `beyondraid/recovery` & Stage 4A `R:\`/`/dev/nbd0` mounting on real 5N2 hardware.
+- [x] **Live Bench-Test "SuperCompatible" Cross-Model `.tdf` Firmware (`5N` ↔ `5N2` ↔ `5D`) ✅ COMPLETED (`6/6` LIVE-PROVEN `2026-12-10`!) + Expanded to 10 Models!**
+  - Live-verified all 6 cross-model pairs (`5D → 5N`, `5N2 → 5D`, `5N2 → 5N`, `5N → 5N2 → 5N` preserving `2/18`, `5D → 5N2`, plus non-SuperCompatible rejection control!). Extended [`tools/patch_supercompatible.py`](tools/patch_supercompatible.py) and [`tools/msp430-pmu/patch_tdf_immortal_pmu.py`](tools/msp430-pmu/patch_tdf_immortal_pmu.py) across **all 10 TI MSP430 modern ARM32 models** (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `5C`, `Gen3`, `8D`, `B810n`, `B810i`)!
+- [x] **Drobo 5N2 (`4.2.2`) Live Validation + EB `239` SSH + Hardened `*-ODP-CF-*` Firmwares ✅ COMPLETED (`2026-12-10`!):**
+  - Live-verified `5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf` (Boot Cylon, Dropbear SSH, `vxsh`, null-routed telemetry, `eth1` outer NIC, 5N `2/18` SMB + 5D `NTFS` `R:\` Explorer mount!).
+- [ ] **Live Bench-Test Acbace25's 2× `DroboShare` Units & `Drobo B800fs` (`Fugitoid`) 8-Bay Hardware:**
+  - Static RE is **100% COMPLETE** for both [`devices/droboshare/`](devices/droboshare/reverse-engineering.md) and [`devices/drobo-b800fs/`](devices/drobo-b800fs/README.md)! Next: physical teardowns, PCB photos, UART captures, and live 6–8 bay B800fs BeyondRAID validation!
 
 ---
 
@@ -29,8 +31,8 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
   - Implemented Primary/Backup `RMMD` probing + generation-number selection (`--rmmd-source auto|primary|backup`, matching `RegionManager::ReadRMMD` @ `0x001b51f8`), `--force-zis-seq`, `--backup-zonetable`, same-sequence `ZoneTabl` sector-level peer healing, automatic downstream Zone 0 / `CATLooku` CRC fallback, GNU `ddrescue` mapfiles (`--ddrescue-map LD=PATH`), sub-block `DRStripe` RDP bad-sector reconstruction, `512 B` → `4Kn` raw read auto-escalation, and `--tolerate-read-errors` (`22` new offline unit tests in `beyondraid/tests/test_metadata_resilience.py`!).
 - [x] **`J1` / `J2` Write-Journal Inspection & Read-Only Replay Overlay ✅ DISASSEMBLY-PROVEN & IMPLEMENTED! *(Contributed by `@ricotrevisan` in [PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3)!)*:**
   - Reverse-engineered `/bd0/hibHdr`, `J1`/`J1TAGS` host write journal (pre-`TI0Z-MA` alignment space), and `J2` physical sector journal (LBA `512` `B10C` Ident Block + 64-bit `atomicSetID` cross-disk forward repair) across **Drobo 5N `4.2.1` & 5D `4.2.3`**, verified byte-for-byte against live 5N `hibHdr`, added `inspect-journal` + opt-in `--hib-dir` / `--j2` / `--j1-tags` / `--j1-data` read-only overlays, [`docs/beyondraid/journals-and-hibernation.md`](docs/beyondraid/journals-and-hibernation.md), and `9` unit tests! *(Live dirty power-cut DOM capture cross-validation remains `TBD` once our brownout-proof PMU patch is ready.)*
-- [ ] **mSATA Accelerator Cache (`BFC-rmrh`) Deep Analysis & Dirty-Cache Overlay:**
-  - Document the exact `BFC-rmrh` region layout, hash/index entries, and clean-vs-dirty flags across Drobo 5N and Drobo 5D, and implement dirty write-cache overlay once a safe dirty sample is captured (post-PMU patch or via firmware analysis).
+- [x] **mSATA Accelerator Cache (`BFC-rmrh` / `BFC-Z0IT`) Deep Analysis ✅ COMPLETED (`2026-12-10`!):**
+  - Reverse-engineered all `1,777` `BFC`/`HardCache` symbols in `runesa.vxe` ([`docs/beyondraid/msata-bfc-cache.md`](docs/beyondraid/msata-bfc-cache.md)): proved `BFC` is strictly a clean read-accelerating / write-invalidated cache (dirty user data is NEVER exclusively stranded on the mSATA SSD!), explaining why removing a dead mSATA SSD or skipping `is_cache_ssd` in offline recovery never loses data!
 
 ---
 
@@ -45,16 +47,15 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 - [ ] **Drobo 5N Teardown Guide & High-Res PCB Photography (`devices/drobo-5n/photos/`):**
   - Document a full step-by-step disassembly, internal battery replacement, and DOM-access photo guide matching the Drobo 5D teardown standard (highlighting `JP3`/`J3` UART, MSP430 Spy-Bi-Wire pads, `TWSI` expanders, and the removable Apacer eUSB DOM).
 
-### Drobo B800fs / ProFS ("Fugitoid", 8-Bay NAS — Owned by Acbace25, Queued Next After 5N & 5D)
-- [ ] **Firmware & Architecture Baseline (`devices/drobo-b800fs/`):**
-  - Unpack and analyze `FW 2.1.8` (`Fugitoid`, `MV78200` dual-OS `Linux 2.6.22.18` + VxWorks; `imageKey = 0x18812005` already verified).
-  - Document `DIS` / 8-bay NAS layout deltas vs. Armada XP (`5N` `2/18`, `5D` `0/34`), dual-bank flash recovery (`flashboot 1/2`), and UART headers.
+### Drobo B800fs / ProFS ("Fugitoid", 8-Bay NAS — Owned by Acbace25, Static RE Complete!)
+- [x] **Firmware & Architecture Baseline (`devices/drobo-b800fs/README.md`) ✅ COMPLETED (`2026-12-10`!):**
+  - Unpacked and analyzed `FW 2.1.8` (`Drobo-B800fs-Firmware-2.1.8.tdz` → `release.Fugitoid.tdf`, `MV78200` `Linux 2.6.22.18` + `VxWorks 5.5`, `21 MiB` JFFS2 `LXFS` with built-in Dropbear SSH, `DroboSync` `rsync` daemon, dual-GbE `bond0`, zero Google Analytics telemetry, and legacy `0xE000..0xF4F7` MSP430 PMU).
 - [ ] **Live 8-Bay BeyondRAID Validation & Teardown:**
   - Capture and verify 6- to 8-bay stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, and `PQStripe*` Reed-Solomon `Q` if emitted!), test Stage 4A plug-and-play caddy recovery, complete full teardown/PCB photos, and build custom hardened B800fs `.tdf` firmware!
 
 ### Additional Filesystems & Community Expansion
-- [ ] **Native Read-Only `HFS+` & `exFAT` Browsers (Without NBD):**
-  - *(Note: Today, Linux users can already mount `HFS+`/`APFS`/`exFAT` packs read-only via **Stage 4A NBD** (`beyondraid/recovery/launchers/recover_linux.sh`)!)* Native zero-dependency `HFS+` & `exFAT` readers inside `beyondraid/recovery/` will bring Mac-formatted pack browsing directly to Windows without NBD/drivers.
+- [x] **Native Zero-Dependency Read-Only `HFS+` (`HFSX`) & `exFAT` Readers ✅ COMPLETED (`2026-12-10`!):**
+  - Implemented [`beyondraid/recovery/hfsplus.py`](beyondraid/recovery/hfsplus.py) (HFS+/HFSX Volume Header, Catalog B-Tree, Extents Overflow B-Tree >8 extents, UTF-16BE) and [`beyondraid/recovery/exfat.py`](beyondraid/recovery/exfat.py) (`EXFAT   ` VBR, `NoFatChain` + FAT cluster chains, UTF-16LE), wired cleanly into CLI, GUI, `ReadOnlyWebDavServer` (`R:\`), and `tools/drobo_5n_remote_mount.py`, with full synthetic unit tests in [`beyondraid/tests/test_hfsplus_exfat.py`](beyondraid/tests/test_hfsplus_exfat.py)!
 
 ### Community Device Expansion (All 17 Models)
 - [ ] Collect & validate community disk-pack metadata (`DIS` + `RMMD` + `ZoneTabl` headers) and hardware photos for **`5N2`, `5D3`, `5C`, `8D`, `B810n`, `B810i`, `Mini`, `Gen3`, `FS`, `B800fs`, `B800i`, `Drobo S`, `Gen2`, and `B1200i`**.
@@ -68,11 +69,11 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
 - [x] **Stage 4A — Read-Only Virtual Drive & Live Caddy Auto-Recovery ✅ COMPLETE!** *(See [`ROADMAP-COMPLETED.md`](ROADMAP-COMPLETED.md) & [`beyondraid/recovery/launchers/`](beyondraid/recovery/launchers/README.md): pure-Python Read-Only NBD block server, zero-driver Read-Only WebDAV drive letter `R:\`, cross-platform live caddy scanner, Desktop GUI integration, and Windows/Linux plug-and-play launchers!)*
 - [x] **Stage 4B — Clean-Room Open-Format Specification (`OpenBeyondRAID v1` / `OBR1`) ✅ v1 SPEC PUBLISHED!**
   - Published [**`docs/beyondraid/open-beyondraid-v1-spec.md`**](docs/beyondraid/open-beyondraid-v1-spec.md) defining a modern, patent-clean open on-disk format with **A/B Copy-on-Write (CoW) versioned superblocks**, **end-to-end per-block `CRC32C` Castagnoli checksums** (automatic silent bit-rot detection & self-healing), **mixed-size free-space-weighted zone allocation** (`Mirror2`, `Mirror3`, `XOR`, `GF(2^8)` Reed-Solomon `P+Q`), and **standard OS `TRIM` / `DISCARD`**!
-- [ ] **Stage 4C — Userspace Read/Write Engine (`beyondraid/open_beyondraid/` → NBD / `ublk`):**
-  - ✅ **Pure-Python Reference Prototype & Test Suite Shipped (`v1.54`):** Implemented [`beyondraid/open_beyondraid/`](beyondraid/open_beyondraid/README.md) (`parity.py` + `pool.py`, `5/5` unit tests PASS in [`test_open_beyondraid.py`](beyondraid/tests/test_open_beyondraid.py) proving torn-write rollback, mixed-size `RS_PQ` double-disk recovery, bay shuffling, silent bit-rot self-healing, `TRIM`, and online `add_disk()`!).
-  - [ ] Next: add read/write NBD server adapter (`open-beyondraid serve-nbd`), disk-label raw device binding, and evaluate Rust / `ublk` native backend for high-throughput Linux/Windows mounting.
-- [ ] **Stage 4D — Crash-Safe Live Relayout Engine & Chaos Torture Suite:**
-  - Implement atomic zone migration (SDR ↔ DDR, drive-size upgrade, drive rebuild) backed by an automated **power-cut / fuzz / chaos test suite** (thousands of simulated mid-write and mid-relayout power failures with 100% SHA-256 verification before ever recommending for real user data).
+- [x] **Stage 4C — Userspace Read/Write Engine (`beyondraid/open_beyondraid/` → R/W NBD) ✅ COMPLETED (`2026-12-10`!):**
+  - Shipped [`beyondraid/open_beyondraid/nbd_rw.py`](beyondraid/open_beyondraid/nbd_rw.py) (full fixed-newstyle R/W NBD server supporting `READ`/`WRITE`/`FLUSH`/`TRIM`/`WRITE_ZEROES`) + [`beyondraid/open_beyondraid/__main__.py`](beyondraid/open_beyondraid/__main__.py) CLI (`create`, `inspect`, `add-disk`, `relayout`, `rebuild`, `scrub`, `serve-nbd`)!
+  - [ ] Optional future optimization: Rust / Linux `ublk` native backend for multi-gigabit throughput.
+- [x] **Stage 4D — Crash-Safe Live Relayout Engine & 250-Cycle Power-Cut Chaos Torture Suite ✅ COMPLETED (`2026-12-10`!):**
+  - Implemented atomic Copy-on-Write live `relayout_redundancy()` (`SDR ↔ DDR`), `rebuild_degraded()`, `rebalance()`, and `scrub(repair=True)` in [`beyondraid/open_beyondraid/pool.py`](beyondraid/open_beyondraid/pool.py), verified by **250 simulated sudden power-cut cycles** (mid-chunk crashes, pre-superblock cuts, and torn partial superblock sector writes!) in [`beyondraid/tests/test_open_beyondraid_chaos.py`](beyondraid/tests/test_open_beyondraid_chaos.py) with 100% SHA-256 survival!
 
 ---
 
@@ -92,10 +93,10 @@ Right now our recovery engine achieves **100% SHA-256 recovery** on cleanly shut
   - Port the verified `v2`/`v3` patches to Drobo 5N2 (`60 MiB` JFFS2, `Baymax`) and B810n (`Kryten`) once community DOM backups and test volunteers are available (always strictly avoiding pulled/bad `4.3.0`/`4.3.1`!).
 
 ### OpenDrobo Web Dashboard & Android App (`dashboard/`)
-- [ ] **Web Dashboard Enhancements (`dashboard/web/`):**
-  - Add multi-Drobo sidebar/switcher (monitor a 5N + 5D simultaneously in one window!).
-  - Add guided **DOM Backup & Recovery Checklist** + live **BeyondRAID Pack Inspector** enhancements (showing exact zone/tier breakdown when inspecting `.img` clones directly from the web UI!).
-  - Explore standalone packaged builds (PyInstaller `.exe` / macOS `.app` / Docker container) for non-technical Drobo owners.
+- [x] **Web Dashboard `v2.0` Upgrades (`dashboard/web/`) ✅ COMPLETED (`2026-12-10`!):**
+  - Added **Multi-Drobo Fleet Switcher** (pin & switch between multiple LAN `5N`/`5N2`/`B800fs` + USB/TB `5D` units in 1 click!), built-in **DroboDR (`rsyncd`) Sync Manager & Linux/UnRAID/Synology/TrueNAS Target Generator**, and built-in **Lifetime Biography & Heirloom Stats** Diagnostics `.zip` uploader (`dashboard/web/test_web_dashboard.py` PASS!).
+- [ ] **Web Dashboard & Packaging Next:**
+  - Explore standalone packaged builds (PyInstaller `.exe` / macOS `.app` / Docker container) and cross-compiling ARMv7 `fuse.ko` + `ntfs-3g` for native on-box 5N/5N2 SMB serving of 5D NTFS packs ([`docs/research/nas-native-ntfs-kernel-study.md`](docs/research/nas-native-ntfs-kernel-study.md)).
 - [ ] **Android App Enhancements (`dashboard/android/`):**
   - Add **LAN Relay Mode** (optional connection to a PC running OpenDrobo Web Dashboard so Android can also monitor & control a USB/Thunderbolt Drobo 5D remotely!).
   - Add pre-built GitHub Releases `.apk` CI workflow so Android users don't need Android Studio to install it.
