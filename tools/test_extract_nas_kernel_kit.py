@@ -1,0 +1,52 @@
+"""Offline unit tests for `tools/extract_nas_kernel_kit.py`."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TOOLS_DIR = REPO_ROOT / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import extract_nas_kernel_kit as kit  # noqa: E402
+
+
+class TestExtractNasKernelKit(unittest.TestCase):
+    def test_extracts_5n_421_ikconfig_and_generates_build_kit(self) -> None:
+        tdf_5n = REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "4.2.1" / "release.Drobo5N.4-2-1.tdf"
+        if not tdf_5n.is_file():
+            self.skipTest("Archived 5N 4.2.1 .tdf not present")
+
+        info = kit.extract_vmlinux_and_ikconfig(tdf_5n.read_bytes())
+        self.assertEqual(info["model"], "5N")
+        self.assertIn("3.2.96-3", str(info["linux_banner"]))
+        self.assertEqual(info["vermagic"], "3.2.96-3 SMP mod_unload ARMv7 ")
+        flags = info["flags"]
+        self.assertEqual(flags["CONFIG_MODULES"], "y")
+        self.assertEqual(flags["CONFIG_MODVERSIONS"], "n")
+        self.assertEqual(flags["CONFIG_FUSE_FS"], "m")
+        self.assertEqual(flags["CONFIG_NLS_UTF8"], "y")
+
+        with tempfile.TemporaryDirectory() as td:
+            files = kit.write_cross_compile_kit(info, Path(td))
+            self.assertEqual(len(files), 4)
+            mod_cfg = (Path(td) / "drobo_with_ntfs_hfsplus.config").read_text(encoding="utf-8")
+            self.assertIn("CONFIG_NTFS_FS=m", mod_cfg)
+            self.assertIn("CONFIG_HFSPLUS_FS=m", mod_cfg)
+            self.assertIn("CONFIG_FUSE_FS=m", mod_cfg)
+            self.assertIn("M=fs/fuse modules", (Path(td) / "build_modules.sh").read_text(encoding="utf-8"))
+
+    def test_rejects_das_tdf_without_lxki(self) -> None:
+        tdf_5d = REPO_ROOT / "devices" / "drobo-5d" / "firmware" / "4.2.3" / "release.Drobo5D.4-2-3.tdf"
+        if not tdf_5d.is_file():
+            self.skipTest("Archived 5D 4.2.3 .tdf not present")
+        with self.assertRaises(ValueError):
+            kit.extract_vmlinux_and_ikconfig(tdf_5d.read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 
 **World-first free, open-source, hardware-free BeyondRAID data recovery & live plug-and-play virtual drive engine** — written in **100% pure Python 3.10+ stdlib** (zero `pip install`, zero proprietary drivers, zero Drobo chassis required!).
 
-> **Why this is a breakthrough (`v1.5` Headline Feature):** If your Drobo chassis dies (dead power supply, dead MSP430 PMU battery lockup, fried mainboard), you can pull your drives out, plug them into **any regular Windows, Linux, or macOS PC using an external multi-bay USB/SATA caddy** (in **any bay order**, even with **1 drive missing in SDR** or **2 drives missing in DDR**!), and mount your entire **Drobo 5N (`ext4`) OR Drobo 5D (`NTFS`)** array as a **read-only drive letter (`R:\` on Windows File Explorer or `/dev/nbd0` on Linux)** in seconds — **completely free and strictly read-only!**
+> **Why this is a breakthrough (`v1.5+` Headline Feature):** If your Drobo chassis dies (dead power supply, dead MSP430 PMU battery lockup, fried mainboard), you can pull your drives out, plug them into **any regular Windows, Linux, or macOS PC using an external multi-bay USB/SATA caddy** (in **any bay order**, even with **1 drive missing in SDR** or **2 drives missing in DDR**!), and mount your entire **Drobo NAS (`ext4`) OR Drobo DAS (`NTFS`, `HFS+`/`HFSX`, `exFAT`)** array as a **read-only drive letter (`R:\` on Windows File Explorer or `/dev/nbd0` on Linux)** in seconds — **completely free and strictly read-only!**
 
 ---
 
@@ -39,6 +39,8 @@ beyondraid/recovery/
 ├── [Built-In Read-Only Filesystems]
 ├── ext4.py                   # Native GPT + ext4 reader (Drobo 5N / 5N2 / FS / B800fs / B810n)
 ├── ntfs.py                   # Native GPT/MBR + 64 TiB NTFS reader (Drobo 5D / 5C / 5D3 / 8D; 4–128 KiB clusters, MSR skip)
+├── hfsplus.py                # Native Apple HFS+ / HFSX reader (Catalog + Extents Overflow B-Trees, UTF-16BE, macOS DAS packs!)
+├── exfat.py                  # Native Microsoft exFAT reader (NoFatChain + FAT chains, UTF-16LE, cross-platform DAS packs!)
 │
 ├── [Stage 4A — Live Caddy Discovery & Read-Only Virtual Drives]
 ├── live_disks.py             # Cross-platform read-only USB/SATA caddy scanner (Win/Linux/macOS, LBA 0 & LBA 8 DIS)
