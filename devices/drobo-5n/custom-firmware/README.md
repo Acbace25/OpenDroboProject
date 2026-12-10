@@ -2,12 +2,12 @@
 
 > [!IMPORTANT]
 > **Every Drobo 5N OpenDrobo Custom Firmware (`5N-ODP-CF-*`) is built on known-good stock `4.2.1-8.123.114095` (NEVER `4.3.0`/`4.3.1`!) and ALWAYS includes:**
-> 1. **Immortal PMU (`v123`)** — brownout-proof `MSP430F2252` firmware so your 5N will never brick on a battery-less power cut!
+> 1. **Immortal PMU (`v124`)** — brownout-proof `MSP430F2252` firmware so your 5N will never brick on a battery-less power cut!
 > 2. **Zero Phone-Home Security Hardening (MANDATORY ON ALL BUILDS)** — permanently disables `analytics.sh` / `analytics_boot.sh` / `DroboAppsAnalytics.sh`, null-routes dead `drobo.com` / `datarobotics.com` / `droboports.com` / `google-analytics.com` domains in `/etc/hosts`, and removes stock Drobo's unauthenticated UDP port `4999` SSH backdoor!
 > 3. **Full 17-LED Hardware Control + LAN `ESACommand` Unlock** — drives all 17 front LEDs (`CmdID 51` + `ledtest bays`) from the OpenDrobo Web Dashboard or CLI!
 > 4. **60-Second Boot Cylon Light Show** — sweeps the blue capacity bar at boot so you immediately **see** your custom firmware booted cleanly (zero PC needed; auto-restores stock BeyondRAID LEDs after 60 s!).
 >
-> *(Want **100% pure stock** `4.2.1` with ONLY Immortal PMU and zero LED/custom mods? Use [`../pmu/stock_5N_421_immortal_pmu_v123.tdf`](../pmu/README.md)!)*
+> *(Want **100% pure stock** `4.2.1` with ONLY Immortal PMU and zero LED/custom mods? Use [`../pmu/stock_5N_421_immortal_pmu_v124.tdf`](../pmu/README.md)!)*
 
 *(Folder & `.tdf` names use `+` instead of `&` for safe command-line usage across Windows PowerShell, `cmd`, Linux, and macOS.)*
 
@@ -15,7 +15,7 @@
 
 ## Choose Your Drobo 5N Build
 
-| Folder / `.tdf` Build | Immortal PMU `v123` | Zero Phone-Home Hardening | 17-LED + 60s Boot Cylon | SuperCompatible (`--preserve-dis`) | SSH + `vxsh` + UPS + `rc.local` | Recommended For |
+| Folder / `.tdf` Build | Immortal PMU `v124` | Zero Phone-Home Hardening | 17-LED + 60s Boot Cylon | SuperCompatible (`--preserve-dis`) | SSH + `vxsh` + UPS + `rc.local` | Recommended For |
 |---|:---:|:---:|:---:|:---:|:---:|---|
 | [**`5N-ODP-CF-IMMORTAL_PMU/`**](5N-ODP-CF-IMMORTAL_PMU/README.md) | ✅ | ✅ | ✅ | — | — | Minimal hardened build: Immortal PMU + zero phone-home + LED/Boot Cylon only |
 | [**`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) | ✅ | ✅ | ✅ | ✅ | — | Hardened cross-chassis disk pack migration (`5N` / `5N2` / `5D`) without SSH |

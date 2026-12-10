@@ -1,12 +1,12 @@
-# Drobo 5N — Stock `4.2.1` + OpenDrobo Immortal PMU (`v123`) `.tdf` Update
+# Drobo 5N — Stock `4.2.1` + OpenDrobo Immortal PMU (`v124`) `.tdf` Update
 
 > [!IMPORTANT]
 > **✅ WORLD-FIRST LIVE-VERIFIED ON PHYSICAL DROBO 5N (`DRA165101A00178`, `FW 4.2.1-8.123.114095`, `2026-12-07`)!**
-> Flashed through official **Drobo Dashboard** with zero soldering — updated `MSP430F2252` in-band to **`App_Immortal_v123` (`writeInfoC` = `RET 0`, zero runtime flash writes!)** and booted cleanly back into Drobo Dashboard (~5 minutes total from update reboot to ready!).
+> Flashed through official **Drobo Dashboard** with zero soldering — updated `MSP430F2252` in-band to **`App_Immortal_v124` (`writeInfoC` = `RET 0`, zero runtime flash writes!)** and booted cleanly back into Drobo Dashboard (~5 minutes total from update reboot to ready!).
 >
 > *Always back up your data and internal eUSB DOM before flashing any firmware. Provided **AS-IS** under GNU GPL-3.0. **Never** interrupt 12 V wall power during the first reboot while the PMU updates (~5 seconds over UART2)!*
 
-![Drobo 5N live in official Drobo Dashboard after flashing stock_5N_421_immortal_pmu_v123.tdf](immortal_5n_421_dashboard.jpg)
+![Drobo 5N live in official Drobo Dashboard after flashing stock_5N_421_immortal_pmu_v124.tdf](immortal_5n_421_dashboard.jpg)
 
 ---
 
@@ -14,10 +14,10 @@
 
 | Field | Value |
 |---|---|
-| **Patched Firmware File** | [`stock_5N_421_immortal_pmu_v123.tdf`](stock_5N_421_immortal_pmu_v123.tdf) (`53,589,509 B`) |
-| **SHA-256** | `b9298798e9028988f91a0b50eb88b6f3ca42e57e7ce7ce43bae146b17666a86b` |
+| **Patched Firmware File** | [`stock_5N_421_immortal_pmu_v124.tdf`](stock_5N_421_immortal_pmu_v124.tdf) (`53,589,509 B`) |
+| **SHA-256** | `6304069ed665afda49026d54613479537a69f01947f428cf75145313a8bfc951` |
 | **Base Official Release** | Known-good stock **Drobo 5N `4.2.1`** (`release.Drobo5N.4-2-1.tdf`) — `runesa.vxe`, `LxImage`, and `rootfs.jffs2` are **100% stock untouched!** |
-| **What Was Patched (`VXI2` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 123` (`0x007B`) in **BOTH** Info D (`0x1000`) AND UART `'V'` (`0xC7C2`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0xAEBC`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x78` (`0xAFFE8`, `0xB0034`, `0xB0080`) → **`#0x7B` (`123`)**. |
+| **What Was Patched (`VXI2` `vxWorks` Only)** | 1) `Pmu_DVT_Firmware`: `writeInfoC` (`0xDD78`) → `RET 0` (zero runtime flash writes!), App version `122 → 124` (`0x007C`) in **BOTH** Info D (`0x1000`) AND UART `'V'` (`0xC7C2`), Layer 3 **`stay-off`** (`0xDC98 = 0x0080`), App CRC-16 = **`0xAEBC`**.<br>2) `sendPmuVerCmd()`: bumped `3× mov r3, #0x78` (`0xAFFE8`, `0xB0034`, `0xB0080`) → **`#0x7B` (`123`)**. |
 | **PMU Family** | [**Armada XP `TI MSP430F2252`**](../../pmu/armada-xp-msp430f2252/README.md) (`5N` · `5N2` · `5D` · `5D3`) |
 
 ---
@@ -41,7 +41,7 @@
 
 1. **Verify your 5N is currently working & plugged into reliable 12 V power** (and ideally remove drives or back up data first while bench-testing!).
 2. *(Note: If you ALREADY flashed **Layer 2 `full-lockdown`** onto this board via Spy-Bi-Wire, you do NOT need this `.tdf` — Layer 2 intentionally disables UART2 flashing and is already stronger than Layer 1!)*
-3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5N_421_immortal_pmu_v123.tdf`](stock_5N_421_immortal_pmu_v123.tdf).
+3. Open **Drobo Dashboard** → **Tools** → **Manual Update** → select [`stock_5N_421_immortal_pmu_v124.tdf`](stock_5N_421_immortal_pmu_v124.tdf).
 4. Let the 5N install and reboot completely (**allow ~5 minutes total** from update reboot to normal Dashboard online — **do NOT unplug power during reboot!**). On boot, `vxWorks` upgrades the MSP430 (`v120`/`v122` → **`v123`**) and reboots once more cleanly into normal operation.
 5. **Verify:** Check UART0 (`JP3`), `runesa.vxe` console (`showPMUState` → `1.0.0x007b` / `Download Version 123`), or read back via [`msp430_sbw_dump.py`](../../../tools/msp430-pmu/README.md) (`ver=123`, `App CRC=0xAEBC`, `Info C=BLANK`)!
 

@@ -17,10 +17,10 @@
 ## Folder Contents
 
 ### OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
-- [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear side-by-side comparison of **ALL OpenDrobo 5N (`4.2.1`) custom `.tdf` releases** (each tier in its own folder with **Immortal PMU `v123` + SuperCompatible** included!):
+- [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear side-by-side comparison of **ALL OpenDrobo 5N (`4.2.1`) custom `.tdf` releases** (each tier in its own folder with **Immortal PMU `v124` + SuperCompatible** included!):
   - **[`v3/` Hardened + Boot Cylon + UPS + 17-LED + SSH](custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐** — ✅ **LIVE-VERIFIED (`2026-12-08`)!** Includes `drobo_5n_421_v3_hardened_immortal_supercompat.tdf` (confirmed booting Cylon + SSH + loading a Drobo 5D pack to solid GREEN!) alongside classic `v3`.
   - **[`v2/` 17-LED + Dropbear SSH + `vxsh`](custom-firmware/5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md)** · **[`v1/` 1-Byte `CmdID 51` Unlock](custom-firmware/5N-ODP-CF-IMMORTAL_PMU/README.md)** · **[`stock/` Stock `4.2.1` + Immortal PMU + SuperCompatible](custom-firmware/5N-ODP-CF-IMMORTAL_PMU/README.md)** — each folder contains its matching Immortal + SuperCompatible `.tdf`!
-  - **[`pmu/` Stock `4.2.1` + Immortal PMU `v123` Only](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED!** Pure stock `4.2.1` + Layer 1 `App_Immortal_v123` only (no other changes).
+  - **[`pmu/` Stock `4.2.1` + Immortal PMU `v124` Only](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED!** Pure stock `4.2.1` + Layer 1 `App_Immortal_v124` only (no other changes).
   - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, NAS/DAS compatibility matrix & custom CLI builder flags (`--preserve-dis` / `--allow-migrate`).
 
 ### Hardware, OS, Lifetime Stats & Recovery Docs

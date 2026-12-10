@@ -52,7 +52,7 @@ Using our 10-second countdown flasher (`msp430_sbw_flash.py`) while manually hol
 
 ## 3. Related Guides & Tools
 
-- [**Stock `4.2.3` + Immortal PMU `.tdf` Software Updater (`../pmu/README.md`)**](../pmu/README.md) 🛡️ — Pre-built `stock_5D_423_immortal_pmu_v123.tdf` + plain-English tradeoffs & walkthrough!
+- [**Stock `4.2.3` + Immortal PMU `.tdf` Software Updater (`../pmu/README.md`)**](../pmu/README.md) 🛡️ — Pre-built `stock_5D_423_immortal_pmu_v124.tdf` + plain-English tradeoffs & walkthrough!
 - [**Shared Armada XP `MSP430F2252` PMU Hub (`devices/pmu/armada-xp-msp430f2252/`)**](../../pmu/armada-xp-msp430f2252/README.md) · [**4-Layer Immortal PMU Options**](../../pmu/armada-xp-msp430f2252/immortal-pmu.md)
 - [**Photo-Illustrated `SBW` Pinout, Blue Jumper & `MSP-FET430UIF` Wiring (`devices/drobo-5n2/hardware-recovery/`)**](../../drobo-5n2/hardware-recovery/README.md) 🔥
 - [**Unified PMU Reflash Guide (`../../drobo-5n/pmu-recovery.md`)**](../../drobo-5n/pmu-recovery.md) · [**MSP430 Death Analysis (`../../drobo-5n/pmu-battery-and-death-analysis.md`)**](../../drobo-5n/pmu-battery-and-death-analysis.md)

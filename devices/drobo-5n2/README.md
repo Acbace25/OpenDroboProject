@@ -15,7 +15,7 @@
   - Extracted all `636` S-Records of `Pmu_DVT_Firmware` directly from a genuine Drobo 5N2 DOM's `vxWorks` (`Baymax_VIP`) and proved **`0 / 10,144` byte differences (`100.000%` byte-identical!)** vs. Drobo 5N/5D [`PMU_Full_v307a.txt`](../drobo-5n/firmware/pmu/PMU_Full_v307a.txt)!
   - **Caught Self-Re-Corruption Live & Achieved Full Dashboard Resurrection (`2026-12-07`):** Caught stock `App_v122` re-corrupting `7` fresh bytes (`0xF12C`, `0xF58A`, `0xF788`, `0xFB02` CRC table + `Info C` aborted at byte 52) after a battery-less power-pull; after a verified clean reflash (`5N2_verify` `OK`) and clean boot, **Drobo 5N2 (`DRA171802300677`) booted 100% into official Drobo Dashboard over Ethernet!**
 - ✅ **4-FOR-4 CLEAN SWEEP — BOTH `5N2 #1` (`DRA171802300677`) & `5N2 #2` (`DRA171402300425`) REVIVED & LIVE-VERIFIED ON IMMORTAL PMU `4.2.2` (`2026-12-07`–`2026-12-08`)!**
-  - Both dead 5N2 boards proved `0 / 6,110` Failsafe diffs vs. dead `5N #1` (`0xF32C = 0x0000` + aborted `Info C`), were revived cleanly into official Drobo Dashboard, and are now permanently immunized with **`App_Immortal_v123`** on known-good **`4.2.2`**!
+  - Both dead 5N2 boards proved `0 / 6,110` Failsafe diffs vs. dead `5N #1` (`0xF32C = 0x0000` + aborted `Info C`), were revived cleanly into official Drobo Dashboard, and are now permanently immunized with **`App_Immortal_v124`** on known-good **`4.2.2`**!
 - ⏳ **Next Milestone for Drobo 5N2:** Capture live **Drobo 5N2 (`2/19` NAS)** BeyondRAID disk-pack dumps to extend our hardware-verified recovery engine beyond 5N & 5D!
 
 ---
@@ -23,10 +23,10 @@
 ## OpenDrobo Custom Firmwares & PMU Protection (Start Here!)
 
 - [**OpenDrobo Custom Firmware Hub (`custom-firmware/`)**](custom-firmware/README.md) ⭐ — Clear comparison of **ALL OpenDrobo 5N2 (`4.2.2`) `.tdf` packages** (never `4.3.0`/`4.3.1`!):
-  - **[`v2/` SSH + `vxsh` + `CmdID 51` + Immortal PMU `v123` + SuperCompatible](custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐** — Ready-to-flash `drobo_5n2_422_v2_ssh_immortal_supercompat.tdf`! Adds persistent Dropbear SSH + `vxsh` so you can browse even **Drobo 5D (`NTFS`)** packs in Windows File Explorer (`R:\`) straight from your 5N2!
-  - **[`stock/` Stock `4.2.2` + Immortal PMU `v123` + SuperCompatible](custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md)** — Minimalist stock base + Immortal PMU + SuperCompatible `--preserve-dis`.
+  - **[`v2/` SSH + `vxsh` + `CmdID 51` + Immortal PMU `v124` + SuperCompatible](custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐** — Ready-to-flash `drobo_5n2_422_v2_ssh_immortal_supercompat.tdf`! Adds persistent Dropbear SSH + `vxsh` so you can browse even **Drobo 5D (`NTFS`)** packs in Windows File Explorer (`R:\`) straight from your 5N2!
+  - **[`stock/` Stock `4.2.2` + Immortal PMU `v124` + SuperCompatible](custom-firmware/5N2-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md)** — Minimalist stock base + Immortal PMU + SuperCompatible `--preserve-dis`.
   - **[Complete SuperCompatible Cross-Model & Explorer Bridge Guide](../../docs/guides/supercompatible-cross-model-guide.md) 🔥** — Step-by-step `5N ↔ 5N2 ↔ 5D` guides & live proof!
-  - **[`pmu/` Stock `4.2.2` + Immortal PMU `v123`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pure stock `4.2.2` + Layer 1 `App_Immortal_v123` only.
+  - **[`pmu/` Stock `4.2.2` + Immortal PMU `v124`](pmu/README.md) 🛡️** — ✅ **LIVE-VERIFIED ON BOTH 5N2 UNITS!** Pure stock `4.2.2` + Layer 1 `App_Immortal_v124` only.
   - **[`supercompatible/` Technical Guide](supercompatible/README.md) 🧪** — Exact ARM32 patch offsets, compatibility matrix & custom CLI builder flags.
 
 ## Hardware Recovery & Technical Docs

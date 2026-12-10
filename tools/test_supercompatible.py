@@ -31,7 +31,7 @@ class TestSuperCompatiblePatcher(unittest.TestCase):
         cases = [
             (
                 "Drobo 5N 4.2.1",
-                REPO_ROOT / "devices/drobo-5n/pmu/stock_5N_421_immortal_pmu_v123.tdf",
+                REPO_ROOT / "devices/drobo-5n/pmu/stock_5N_421_immortal_pmu_v124.tdf",
                 "RTPI",
                 0x09042C,
                 0x08C650,
@@ -39,7 +39,7 @@ class TestSuperCompatiblePatcher(unittest.TestCase):
             ),
             (
                 "Drobo 5N2 4.2.2",
-                REPO_ROOT / "devices/drobo-5n2/pmu/stock_5N2_422_immortal_pmu_v123.tdf",
+                REPO_ROOT / "devices/drobo-5n2/pmu/stock_5N2_422_immortal_pmu_v124.tdf",
                 "RTPI",
                 0x09048C,
                 0x08C698,
@@ -47,7 +47,7 @@ class TestSuperCompatiblePatcher(unittest.TestCase):
             ),
             (
                 "Drobo 5D 4.2.3",
-                REPO_ROOT / "devices/drobo-5d/pmu/stock_5D_423_immortal_pmu_v123.tdf",
+                REPO_ROOT / "devices/drobo-5d/pmu/stock_5D_423_immortal_pmu_v124.tdf",
                 "VXIM",
                 0x399150,
                 0x3A2674,
@@ -74,11 +74,11 @@ class TestSuperCompatiblePatcher(unittest.TestCase):
                 self.assertEqual(struct.unpack_from("<I", blob, u_off)[0], patch_supercompatible.MOV_R7_1)
                 self.assertEqual(struct.unpack_from("<I", blob, p_off)[0], p_word)
 
-                # Confirm Immortal PMU v123 payload survived stacking untouched (16-bit S1 record for Info D 0x1000 ver=0x007B)!
-                self.assertTrue(b"S11310007B000200F0E5" in out_bytes)
+                # Confirm Immortal PMU v124 payload survived stacking untouched (16-bit S1 record for Info D 0x1000 ver=0x007C)!
+                self.assertTrue(b"S11310007C000200F0E5" in out_bytes)
 
     def test_allow_migrate_leaves_dis_upgrade_branch_untouched(self) -> None:
-        src = REPO_ROOT / "devices/drobo-5d/pmu/stock_5D_423_immortal_pmu_v123.tdf"
+        src = REPO_ROOT / "devices/drobo-5d/pmu/stock_5D_423_immortal_pmu_v124.tdf"
         if not src.exists():
             self.skipTest("5D Immortal PMU .tdf not present")
         with tempfile.TemporaryDirectory() as td:

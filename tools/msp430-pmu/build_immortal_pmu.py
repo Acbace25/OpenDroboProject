@@ -9,13 +9,20 @@ official `PMU_Full_v307a.txt` (`App_v122` + `Failsafe_v3`):
     (Flash Erase @ 0xF77C) and Syscall 10 (Flash Write @ 0xF800) so ZERO
     instructions anywhere in all 16 KiB can ever unlock `FCTL3`! (Spy-Bi-Wire
     only; disables in-band UART2 reflashing / Trap B permanently.)
-  - Layer 3 (`--power-on stay-off|auto`): Configures `initInfoCDefaults` byte 0
-    (`0xDC98`): `0x0080` = stay off when 12 V AC is applied until rear power
-    button is pressed; `0x0000` = auto-boot immediately when 12 V AC is applied.
-  - Version (`--version 122|123`): `122` (0x007A) matches stock `vxWorks` so
-    stock firmware never tries to reprogram it; `123` (0x007B) triggers
+  - Layer 3 (`--power-on stay-off|auto`): Patches BOTH `initInfoCDefaults` byte 0
+    (`0xDC98`) AND the cold-boot power-on check (`0xD9D8..0xD9E3`) so behavior
+    is 100% deterministic even when pre-existing Flash `Info C` (`0x1040`) was
+    frozen at `0x00` ("was running") before an in-band `.tdf` upgrade:
+      * `stay-off` (default): `0xD9DA` `JL` -> `NOP`, `0xD9E0` `BIS #1, &0x0206`
+        -> `NOP; NOP` (guarantees Drobo STAYS OFF when 12 V AC is applied until
+        the rear power button is pressed, regardless of frozen Flash `Info C`!).
+      * `auto`: `0xD9DA` `JL` -> `NOP` (always falls through to `BIS #1, &0x0206`
+        so Drobo auto-boots immediately when 12 V AC is applied).
+  - Version (`--version 122|124`): `122` (0x007A) matches stock `vxWorks` so
+    stock firmware never tries to reprogram it; `124` (0x007C) triggers
     automatic one-time in-band UART2 upgrades from a patched `.tdf` (`sendPmuVerCmd`)
-    while preventing stock `4.2.x` from ever downgrading it (`123 >= 122`).
+    — upgrading BOTH stock `v122` AND earlier `v123` units — while preventing
+    stock `4.2.x` from ever downgrading it (`124 >= 122`).
 
 SAFETY: Never emits Info Segment A (`0x10C0`..`0x10FF`) or Info Segment C
 (`0x1040`..`0x107F`) so TI factory DCO calibration (`0x10F8`..`0x10FF`) is
@@ -43,6 +50,7 @@ DEFAULT_STOCK_TXT = (
 ADDR_APP_VERSION = 0x1000         # uint16 LE in Info Segment D (stock = 0x007A = 122)
 ADDR_UART_V_VERSION = 0xC7C2      # Immediate operand of `BIS #0x007A, R13` in UART 'V' command!
 ADDR_WRITE_INFO_C = 0xDD78        # App_v122 writeInfoC() — ONLY flash-write caller in App!
+ADDR_COLD_BOOT_CHECK = 0xD9D8     # Cold-boot power-on check (called once at 0xC1CC on AC plug-in)
 ADDR_INFO_C_DEF_BYTE0 = 0xDC98    # Immediate operand of `MOV.B #0x0080, 0x0000(R12)` in initInfoCDefaults
 ADDR_APP_CRC = 0xE7FE             # uint16 LE CRC-16/XMODEM(InfoD + 0xC000..0xE7FD)
 ADDR_FS_SYSCALL9_ERASE = 0xF77C   # Failsafe_v3 Flash Segment Erase
@@ -52,6 +60,7 @@ ADDR_FS_CRC = 0xFFDE              # uint16 LE CRC-16/XMODEM(InfoB + 0xE800..0xFF
 # Expected stock bytes before patching (strict sanity guards!)
 EXPECTED_UART_V_OP = bytes.fromhex("3DD07A00")                   # BIS #0x007A, R13 at 0xC7C0..0xC7C3
 EXPECTED_WRITE_INFO_C = bytes.fromhex("0A120A4C0C930220")        # PUSH R10; MOV R12,R10; CMP #0,R12; JNZ +2
+EXPECTED_COLD_BOOT_CHECK = bytes.fromhex("4E9304387ED0800092D30602")  # CMP.B #0,R14; JL +4; BIS.B #0x80,R14; BIS #1,&0x0206
 EXPECTED_INFO_C_DEF_OP = bytes.fromhex("FC4080000000")           # MOV.B #0x0080, 0x0000(R12) at 0xDC96..0xDC9B
 EXPECTED_FS_ERASE = bytes.fromhex("32C2034392530C02")            # DINT; NOP; INC &0x020C
 EXPECTED_FS_WRITE = bytes.fromhex("32C2034392530C02")            # DINT; NOP; INC &0x020C
@@ -59,6 +68,11 @@ EXPECTED_FS_WRITE = bytes.fromhex("32C2034392530C02")            # DINT; NOP; IN
 # Replacement MSP430 machine code (Drobo PIC call convention: ADD #4, 0(SP); RET)
 PATCH_WRITE_INFO_C_NOP = bytes.fromhex("0C43A15200003041")       # MOV #0, R12; ADD #4, 0(SP); RET (8 B)
 PATCH_FS_VOID_NOP = bytes.fromhex("A15200003041")                # ADD #4, 0(SP); RET (6 B)
+# Cold-boot Layer 3 machine-code overrides (100% independent of frozen Flash Info C!):
+#   stay-off: CMP.B #0,R14; NOP; BIS.B #0x80,R14; NOP; NOP -> ALWAYS sets stay-off in RAM & NEVER sets &0x0206 |= 1
+#   auto:     CMP.B #0,R14; NOP; BIS.B #0x80,R14; BIS #1,&0x0206 -> ALWAYS sets &0x0206 |= 1 on AC plug-in
+PATCH_COLD_BOOT_STAY_OFF = bytes.fromhex("4E9303437ED0800003430343")
+PATCH_COLD_BOOT_AUTO_ON = bytes.fromhex("4E9303437ED0800092D30602")
 
 
 def crc16_pmu(buf: bytes) -> int:
@@ -124,6 +138,8 @@ def build_immortal_memory(
         raise ValueError("Stock sanity check failed at UART 'V' command (0xC7C0)")
     if _get_bytes(mem, ADDR_WRITE_INFO_C, 8) != EXPECTED_WRITE_INFO_C:
         raise ValueError("Stock sanity check failed at writeInfoC (0xDD78)")
+    if _get_bytes(mem, ADDR_COLD_BOOT_CHECK, len(EXPECTED_COLD_BOOT_CHECK)) != EXPECTED_COLD_BOOT_CHECK:
+        raise ValueError("Stock sanity check failed at cold-boot power-on check (0xD9D8)")
     if _get_bytes(mem, 0xDC96, 6) != EXPECTED_INFO_C_DEF_OP:
         raise ValueError("Stock sanity check failed at initInfoCDefaults (0xDC96)")
     if _get_bytes(mem, ADDR_FS_SYSCALL9_ERASE, 8) != EXPECTED_FS_ERASE:
@@ -144,13 +160,16 @@ def build_immortal_memory(
     # Layer 1: Neutralize App_v122 writeInfoC (0xDD78) -> MOV #0, R12; ADD #4, 0(SP); RET
     _put_bytes(mem, ADDR_WRITE_INFO_C, PATCH_WRITE_INFO_C_NOP)
 
-    # Layer 3: Power-on behavior when Info C is blank (initInfoCDefaults @ 0xDC98)
-    # 0x0080 = bit 7 set -> stay off until rear power button pressed
-    # 0x0000 = bit 7 clear -> boot init sets &0x0206 |= 1 (auto-boot on 12 V AC)
+    # Layer 3: Deterministic cold-boot power-on behavior on 12 V AC plug-in
+    # Patch BOTH initInfoCDefaults (0xDC98) AND the cold-boot check (0xD9D8..0xD9E3)
+    # so frozen pre-update Flash Info C (0x1040 = 0x00 "was running") can NEVER
+    # override the user's chosen power-on policy!
     def_byte0 = 0x0080 if power_on == "stay-off" else 0x0000
     _put_bytes(mem, ADDR_INFO_C_DEF_BYTE0, struct.pack("<H", def_byte0))
+    cold_patch = PATCH_COLD_BOOT_STAY_OFF if power_on == "stay-off" else PATCH_COLD_BOOT_AUTO_ON
+    _put_bytes(mem, ADDR_COLD_BOOT_CHECK, cold_patch)
 
-    # Optional App version bump (122 = 0x007A for SBW, 123 = 0x007B for no-solder .tdf auto-upgrade)
+    # Optional App version bump (122 = 0x007A for SBW, 124 = 0x007C for no-solder .tdf auto-upgrade)
     # CRITICAL: Update BOTH Info D (0x1000) AND the hardcoded UART 'V' command immediate at 0xC7C2!
     _put_bytes(mem, ADDR_APP_VERSION, struct.pack("<H", version))
     _put_bytes(mem, ADDR_UART_V_VERSION, struct.pack("<H", version))
@@ -243,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
         "--version",
         type=int,
         default=122,
-        help="App download version in Info D (122 = stock-silent for SBW; 123 = trigger auto-upgrade in patched .tdf)",
+        help="App download version in Info D (122 = stock-silent for SBW; 124 = trigger auto-upgrade in patched .tdf, superseding v123)",
     )
     ap.add_argument("--out-txt", type=Path, required=True, help="Output TI-TXT file path for TI UniFlash")
     ap.add_argument("--out-srec", type=Path, default=None, help="Optional output App-only S-Record (.srec) path")

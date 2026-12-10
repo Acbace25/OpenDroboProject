@@ -22,7 +22,7 @@ Unified hardware, forensic, and recovery hub for the **Texas Instruments `MSP430
 | **Pad 4** | Round pad (toward `J6`) | **`GND`** | `U30` **Pins 4 & 15** (`DVSS`/`AVSS`) | **Pin 9** (`GND`) |
 
 - **Adjacent 2-Pin Blue Isolation Jumper:** **MUST BE REMOVED** for Spy-Bi-Wire communication (otherwise `RST/SBWTDIO` is clamped to `0.01 V` and returns `err=5`). Removing it raises `RST/SBWTDIO` cleanly to `+2.88 V`!
-- **Drobo 5N (`4.2.1`) · Drobo 5N2 (`4.2.2`) · Drobo 5D (`4.2.3`):** ✅ **ALL 3 MODELS LIVE-VERIFIED** with **OpenDrobo Immortal PMU (`App_Immortal_v123`)** via standard Drobo Dashboard `.tdf` updates (`2026-12-07` — ~5 minutes reboot to Dashboard, ZERO soldering for already-working Drobos!):
+- **Drobo 5N (`4.2.1`) · Drobo 5N2 (`4.2.2`) · Drobo 5D (`4.2.3`):** ✅ **ALL 3 MODELS LIVE-VERIFIED** with **OpenDrobo Immortal PMU (`App_Immortal_v124`)** via standard Drobo Dashboard `.tdf` updates (`2026-12-07` — ~5 minutes reboot to Dashboard, ZERO soldering for already-working Drobos!):
   - [5N `.tdf` Guide](../../drobo-5n/pmu/README.md) · [5N2 `.tdf` Guide](../../drobo-5n2/pmu/README.md) · [5D `.tdf` Guide](../../drobo-5d/pmu/README.md)
 - **Full Wiring Photos & Windows 11 `msp430tools.inf` Driver Guide:** See [`devices/drobo-5n2/hardware-recovery/README.md`](../../drobo-5n2/hardware-recovery/README.md).
 
@@ -34,14 +34,14 @@ Dumping **four completely independent bricked motherboards** strictly read-only 
 
 | Bricked Board | Original App | `Info C` (`0x1040`) Brownout Abort | `0xF32C` (`validateAppCRC`) | Other `1 → 0` Corruptions in Failsafe | Live Revival & Immortal PMU Result |
 |---|---|---|---|---|---|
-| **Drobo 5N2 #1** (`DRA171802300677`) | `App_v120` (intact) | **2 / 64 B** (`00 E0 FF...`) | **`00 00`** (was `B2 90`) | None (`0/6,110` diffs vs `5N #1` & `5N2 #2`!) | ✅ **Revived + Live `4.2.2` Immortal PMU `v123`!** ([photos](../../drobo-5n2/hardware-recovery/README.md)) |
-| **Drobo 5N #1** (`DRA165101A00178`) | `App_v120` (intact) | **14 / 64 B** (`02 51 ... 00 00 FF...`) | **`00 00`** (was `B2 90`) | None (restores exact `0xEB52`!) | ✅ **Revived + Live `4.2.1` Immortal PMU `v123`!** ([photos](../../drobo-5n/hardware-recovery/README.md)) |
-| **Drobo 5D #1** (`DRB163401701003`) | `App_v122` (`0` diffs!) | **4 / 64 B** (`02 01 14 C4 FF...`) | **`00 00`** (was `B2 90`) | `0xF39E` (`82 4F→00 00`), `0xED10` (`1D→0D`) | ✅ **Revived Hands-Free + Live `4.2.3` Immortal PMU `v123`!** ([photos](../../drobo-5d/hardware-recovery/README.md)) |
+| **Drobo 5N2 #1** (`DRA171802300677`) | `App_v120` (intact) | **2 / 64 B** (`00 E0 FF...`) | **`00 00`** (was `B2 90`) | None (`0/6,110` diffs vs `5N #1` & `5N2 #2`!) | ✅ **Revived + Live `4.2.2` Immortal PMU `v124`!** ([photos](../../drobo-5n2/hardware-recovery/README.md)) |
+| **Drobo 5N #1** (`DRA165101A00178`) | `App_v120` (intact) | **14 / 64 B** (`02 51 ... 00 00 FF...`) | **`00 00`** (was `B2 90`) | None (restores exact `0xEB52`!) | ✅ **Revived + Live `4.2.1` Immortal PMU `v124`!** ([photos](../../drobo-5n/hardware-recovery/README.md)) |
+| **Drobo 5D #1** (`DRB163401701003`) | `App_v122` (`0` diffs!) | **4 / 64 B** (`02 01 14 C4 FF...`) | **`00 00`** (was `B2 90`) | `0xF39E` (`82 4F→00 00`), `0xED10` (`1D→0D`) | ✅ **Revived Hands-Free + Live `4.2.3` Immortal PMU `v124`!** ([photos](../../drobo-5d/hardware-recovery/README.md)) |
 | **Drobo 5N2 #2** (`DRA171402300425`, PCB `200-00067-001`) | `App_v120` (intact) | **2 / 64 B** (`00 40 FF...`) | **`00 00`** (was `B2 90`) | None (**`0 / 6,110` diffs** vs `5N #1` & `5N2 #1`!) | ✅ **Revived Hands-Free + Auto-Patched by 5N2 DOM + Manual `.tdf` Verified!** ([photos](../../drobo-5n2/hardware-recovery/README.md)) |
 
 > [!TIP]
 > **Bonus Discovery (`2026-12-08` — Pre-Patched DOM "Immortal PMU Magic Key"):**
-> When our freshly revived **Drobo 5N2 #2** (`PMU_Full_v307a.txt`, `App_v122`) booted with the eUSB DOM borrowed from **Drobo 5N2 #1** (which already held our patched `4.2.2` `vxWorks`), `vxWorks` **automatically detected `v122 < v123`, upgraded `5N2 #2`'s MSP430 PMU to `App_Immortal_v123` within ~10 seconds, and rebooted cleanly into Drobo Dashboard!** One pre-patched eUSB DOM can therefore auto-immunize multiple sister boards of the same model on first boot!
+> When our freshly revived **Drobo 5N2 #2** (`PMU_Full_v307a.txt`, `App_v122`) booted with the eUSB DOM borrowed from **Drobo 5N2 #1** (which already held our patched `4.2.2` `vxWorks`), `vxWorks` **automatically detected `v122 < v123`, upgraded `5N2 #2`'s MSP430 PMU to `App_Immortal_v124` within ~10 seconds, and rebooted cleanly into Drobo Dashboard!** One pre-patched eUSB DOM can therefore auto-immunize multiple sister boards of the same model on first boot!
 
 Plus **live observed self-re-corruption** on `5N2 #1`: power-cycling without a charged 18650 battery caused stock `App_v122` to abort `writeInfoC` at byte `52/64` and spray `7` fresh `1→0` corruptions into `Failsafe_v3` (`0xF12C`, `0xF58A`, `0xF788`, `0xFB02` CRC table)!
 
@@ -50,7 +50,7 @@ Plus **live observed self-re-corruption** on `5N2 #1`: power-cycling without a c
 ## 3. Recovery & Immortal PMU Guides for This Family
 
 - 🛡️ [**OpenDrobo "Immortal PMU" 4-Layer Firmware & Customizable Builder (`immortal-pmu.md`)**](immortal-pmu.md) — Make your `MSP430F2252` permanently unbrickable even with the 18650 battery removed!
-- 💿 [**No-Solder Stock `.tdf` Software Updater (`tdf-software-updater.md`)**](tdf-software-updater.md) — Patch known-good stock **`5N 4.2.1`**, **`5N2 4.2.2`**, and **`5D 4.2.3`** `.tdf` files so already-working Drobos can install Layer 1 (`App_Immortal_v123`) via official Drobo Dashboard!
+- 💿 [**No-Solder Stock `.tdf` Software Updater (`tdf-software-updater.md`)**](tdf-software-updater.md) — Patch known-good stock **`5N 4.2.1`**, **`5N2 4.2.2`**, and **`5D 4.2.3`** `.tdf` files so already-working Drobos can install Layer 1 (`App_Immortal_v124`) via official Drobo Dashboard!
 - 🔧 [**Hands-Free Countdown Spy-Bi-Wire Flasher (`tools/msp430-pmu/msp430_sbw_flash.py`)**](../../../tools/msp430-pmu/README.md) — Built-in 10-second audible countdown + automatic `AUTOMATIC_IF`/`SPYBIWIRE_IF` speed cycling + strict Info A protection + full read-back verification (ideal when holding probes on `U30` with both hands!).
 - 🔋 [**OEM Internal Battery Pack Catalog (`../oem-batteries.md`)**](../oem-batteries.md) — Exact photos & part numbers for genuine 5N/5D/5N2 (`668-00008-001` Panasonic `CGR18650 CH` & Samsung `INR18650-20Q`) and DroboPro (`55-002011-01` `7500 mAh`) packs!
 - 📚 **Deep-Dive References:**

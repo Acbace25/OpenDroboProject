@@ -4,7 +4,7 @@
 > **Built on known-good stock `4.2.3-8.130.114174` (NEVER `4.3.x`!).**
 > Because the Drobo 5D is a **USB 3.0 / Thunderbolt DAS** running **VxWorks only** (no Ethernet/Wi-Fi hardware and no Linux `LXFS` rootfs), it is already physically air-gapped from the internet and cannot phone home on its own — custom features patch `vxWorks` (`VXI2`) and `runesa.vxe` (`RTPI`) directly!
 >
-> *(Want **100% pure stock** `4.2.3` with ONLY Immortal PMU and zero SuperCompatible patch? Use [`../pmu/stock_5D_423_immortal_pmu_v123.tdf`](../pmu/README.md)!)*
+> *(Want **100% pure stock** `4.2.3` with ONLY Immortal PMU and zero SuperCompatible patch? Use [`../pmu/stock_5D_423_immortal_pmu_v124.tdf`](../pmu/README.md)!)*
 
 *(Folder & `.tdf` names use `+` instead of `&` for safe command-line usage across Windows PowerShell, `cmd`, Linux, and macOS.)*
 
@@ -12,7 +12,7 @@
 
 ## Choose Your Drobo 5D Build
 
-| Folder / `.tdf` Build | Immortal PMU `v123` | SuperCompatible (`--preserve-dis`) | Boot Cylon / LED Show | Status |
+| Folder / `.tdf` Build | Immortal PMU `v124` | SuperCompatible (`--preserve-dis`) | Boot Cylon / LED Show | Status |
 |---|:---:|:---:|:---:|---|
 | [**`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) ⭐ | ✅ | ✅ | *(pending UART0)* | ✅ **LIVE-VERIFIED** on Acbace25's Drobo 5D (`2026-12-09`) — loaded a **Drobo 5N2 (`2/19`)** pack straight to 3 solid green bays (`769.81 GB`)! |
 | [**`5D-ODP-CF-LED_SHOW_PAUSED/`**](5D-ODP-CF-LED_SHOW_PAUSED/README.md) | — | — | ⚠️ Paused | Technical post-mortem & roadmap for PC-relative 5D Boot Cylon LED show (paused pending `UART0` bench capture). |

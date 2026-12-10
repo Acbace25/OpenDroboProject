@@ -7,7 +7,7 @@ Physical reference catalog of **genuine OEM internal Li-ion backup battery packs
 > - Every OEM battery pack pictured below is now **9 to 13+ years old (`2013`–`2017`)**. Aged Li-ion cells develop high internal resistance (`ESR`) and/or open protection circuits, causing wall-power cutover voltage to collapse instantly.
 > - **CRITICAL:** On stock Armada XP firmware (`5N`, `5N2`, `5D`, `5D3`), **simply unplugging a dead 18650 does NOT stop the PMU from bricking itself** — `App_v120`/`App_v122` still calls `writeInfoC` (`0xDD78`) on power-down with zero hardware `SVSCTL` brownout supervisor!
 > - **The Permanent Safe Fix (Battery Removed):**
->   1. Install [**OpenDrobo Immortal PMU (`App_Immortal_v123`)**](armada-xp-msp430f2252/README.md) via our no-solder `.tdf` software update ([`5N`](../drobo-5n/pmu/README.md) · [`5N2`](../drobo-5n2/pmu/README.md) · [`5D`](../drobo-5d/pmu/README.md)) so the motherboard can **never** brick itself again, even with **no internal battery installed**.
+>   1. Install [**OpenDrobo Immortal PMU (`App_Immortal_v124`)**](armada-xp-msp430f2252/README.md) via our no-solder `.tdf` software update ([`5N`](../drobo-5n/pmu/README.md) · [`5N2`](../drobo-5n2/pmu/README.md) · [`5D`](../drobo-5d/pmu/README.md)) so the motherboard can **never** brick itself again, even with **no internal battery installed**.
 >   2. Safely remove and recycle the aged Li-ion pack (eliminating swelling/fire risk inside a hot chassis!).
 >   3. Use a standard **external AC UPS** (or clean Dashboard shutdown) to protect your BeyondRAID drives from sudden mid-write power loss.
 

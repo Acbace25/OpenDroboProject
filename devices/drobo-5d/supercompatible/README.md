@@ -40,12 +40,12 @@ Stock Drobo 5D (`4.2.3`) hardcodes `understandLayout()` to accept ONLY `0/23, 0/
 
 ## 3. How to Build Your Combined Immortal PMU + SuperCompatible 5D `.tdf`
 
-Stack **SuperCompatible** directly on top of our live-verified **Drobo 5D Immortal PMU (`v123`)** `.tdf` in one command:
+Stack **SuperCompatible** directly on top of our live-verified **Drobo 5D Immortal PMU (`v124`)** `.tdf` in one command:
 
 ```powershell
 # Safe default (--preserve-dis ON — never overwrites foreign DIS headers!):
 python tools/patch_supercompatible.py `
-    --input  devices/drobo-5d/pmu/stock_5D_423_immortal_pmu_v123.tdf `
+    --input  devices/drobo-5d/pmu/stock_5D_423_immortal_pmu_v124.tdf `
     --output stock_5D_423_immortal_supercompatible.tdf
 ```
 

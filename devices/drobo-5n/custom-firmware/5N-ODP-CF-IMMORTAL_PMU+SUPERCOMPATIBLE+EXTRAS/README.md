@@ -5,12 +5,12 @@
 | **Target Device** | **Drobo 5N ONLY** (NEVER flash onto a 5N2 or 5D!) |
 | **Base Firmware** | Stock `4.2.1-8.123.114095` |
 | **Firmware File** | [`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf) (`53,589,509 B`) |
-| **SHA-256** | `f2e0d14e3c86391524425e8e5eeae859686465ee28525c49399f886efa66e6d9` |
+| **SHA-256** | `4c334de5e1fa8c887ac863cacac265460925a40cd9c93a10ca383639c39ecd9f` |
 | **TDIH Integrity** | Verified OK (`tools/tdf_pack.py verify`) · JFFS2 EB `239` CRCs verified |
-| **Live Hardware Status** | ✅ **LIVE-VERIFIED** on Acbace25's Drobo 5N (`DRB144401A00550`): Boot Cylon, SSH + `vxsh`, Immortal PMU `v123`, loading **5D** pack (`R:\` Explorer mount!) AND loading **5N2** pack (`Y: Public` native SMB!). |
+| **Live Hardware Status** | ✅ **LIVE-VERIFIED** on Acbace25's Drobo 5N (`DRB144401A00550`): Boot Cylon, SSH + `vxsh`, Immortal PMU `v124`, loading **5D** pack (`R:\` Explorer mount!) AND loading **5N2** pack (`Y: Public` native SMB!). |
 
 ## Included Features
-1. **Immortal PMU (`v123`):** Permanently eliminates stock brownout `MSP430F2252` self-bricking.
+1. **Immortal PMU (`v124`):** Permanently eliminates stock brownout `MSP430F2252` self-bricking.
 2. **SuperCompatible (`--preserve-dis`):** Loads disk packs from **5N2** (native SMB!) and **5D** (browse read-only in Windows Explorer `R:\` via [`tools/drobo_5n_remote_mount.py`](../../../../tools/drobo_5n_remote_mount.py)!) non-destructively.
 3. **Full 17-LED Hardware Control + LAN `ESACommand` Unlock + 60-Second Boot Cylon Light Show** (`/usr/local/bin/opendrobo-boot-show.sh`; configurable persistently via `/var/opendrobo/boot_show.conf`).
 4. **Persistent Dropbear Admin SSH (`root` / `opendrobo`):**

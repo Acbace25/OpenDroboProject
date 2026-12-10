@@ -33,8 +33,9 @@ class TestImmortalPmuBuilder(unittest.TestCase):
         )
         # writeInfoC neutralized at 0xDD78
         self.assertEqual(bytes(mem[0xDD78 + i] for i in range(8)), self.mod.PATCH_WRITE_INFO_C_NOP)
-        # Layer 3 stay-off keeps 0xDC98 = 0x0080
+        # Layer 3 stay-off patches BOTH initInfoCDefaults (0xDC98=0x0080) AND cold-boot check (0xD9D8)
         self.assertEqual(struct.unpack("<H", bytes(mem[0xDC98 + i] for i in range(2)))[0], 0x0080)
+        self.assertEqual(bytes(mem[0xD9D8 + i] for i in range(12)), self.mod.PATCH_COLD_BOOT_STAY_OFF)
         # Stock Failsafe completely untouched (CRC stays 0xD5CB!)
         self.assertEqual(meta["failsafe_crc"], 0xD5CB)
         self.assertEqual(bytes(mem[0xF77C + i] for i in range(8)), self.mod.EXPECTED_FS_ERASE)
@@ -48,17 +49,18 @@ class TestImmortalPmuBuilder(unittest.TestCase):
 
     def test_full_lockdown_neutralizes_failsafe_erase_write_and_auto_boot_option(self) -> None:
         mem, meta = self.mod.build_immortal_memory(
-            self.stock, layer="full-lockdown", power_on="auto", version=123
+            self.stock, layer="full-lockdown", power_on="auto", version=124
         )
         # Layer 1 + Layer 2 both applied
         self.assertEqual(bytes(mem[0xDD78 + i] for i in range(8)), self.mod.PATCH_WRITE_INFO_C_NOP)
         self.assertEqual(bytes(mem[0xF77C + i] for i in range(6)), self.mod.PATCH_FS_VOID_NOP)
         self.assertEqual(bytes(mem[0xF800 + i] for i in range(6)), self.mod.PATCH_FS_VOID_NOP)
-        # Layer 3 auto-boot sets 0xDC98 = 0x0000
+        # Layer 3 auto-boot patches BOTH initInfoCDefaults (0xDC98=0x0000) AND cold-boot check (0xD9D8)
         self.assertEqual(struct.unpack("<H", bytes(mem[0xDC98 + i] for i in range(2)))[0], 0x0000)
-        # Version bumped to 123 (0x007B) in BOTH Info D (0x1000) AND UART 'V' cmd (0xC7C2)!
-        self.assertEqual(struct.unpack("<H", bytes(mem[0x1000 + i] for i in range(2)))[0], 123)
-        self.assertEqual(struct.unpack("<H", bytes(mem[0xC7C2 + i] for i in range(2)))[0], 123)
+        self.assertEqual(bytes(mem[0xD9D8 + i] for i in range(12)), self.mod.PATCH_COLD_BOOT_AUTO_ON)
+        # Version bumped to 124 (0x007C) in BOTH Info D (0x1000) AND UART 'V' cmd (0xC7C2)!
+        self.assertEqual(struct.unpack("<H", bytes(mem[0x1000 + i] for i in range(2)))[0], 124)
+        self.assertEqual(struct.unpack("<H", bytes(mem[0xC7C2 + i] for i in range(2)))[0], 124)
         # Both CRCs strictly valid
         recalc_app = self.mod.crc16_pmu(
             bytes(mem[0x1000 + i] for i in range(0x40)) + bytes(mem.get(0xC000 + i, 0xFF) for i in range(0x27FE))
@@ -138,13 +140,18 @@ class TestImmortalPmuBuilder(unittest.TestCase):
                 base = REPO_ROOT / rel
                 self.assertTrue(base.is_file(), f"Missing archived test TDF: {base}")
                 out = Path(tmp) / f"immortal_{base.name}"
-                res = pmod.patch_tdf_file(base, out, power_on="stay-off", version=123)
+                res = pmod.patch_tdf_file(base, out, power_on="stay-off")
                 self.assertEqual(res["model"], expected_model)
+                self.assertEqual(res["pmu"]["version"], 124)
                 self.assertEqual(res["out_size"], base.stat().st_size)
                 self.assertEqual(len(res["patched_movs"]), 3)
                 self.assertTrue(all(old_v == expected_old_ver for _, old_v in res["patched_movs"]))
-                # Verify UART 'V' command S-Record was ALSO patched to 7B00 (v123) so vxWorks never loops!
-                self.assertIn(b"S113C7C03DD07B007C400E002F4800123050B2F95F\x00", out.read_bytes())
+                out_bytes = out.read_bytes()
+                # Verify UART 'V' command S-Record was ALSO patched to 7C00 (v124) so vxWorks never loops!
+                self.assertIn(b"S113C7C03DD07C007C400E002F4800123050B2F95E\x00", out_bytes)
+                # Verify cold-boot check @ 0xD9D8..0xD9E3 was patched to guaranteed STAY-OFF (0343 + 03430343)!
+                self.assertIn(b"S113D9D030502C075E42D2024E9303437ED08000", out_bytes)
+                self.assertIn(b"S113D9E0034303435EB303289253F4026EC3C24E", out_bytes)
 
     def test_tdf_patcher_synthetic_family_b_msp430f2272_preserves_family_byte(self) -> None:
         patch_path = REPO_ROOT / "tools" / "msp430-pmu" / "patch_tdf_immortal_pmu.py"
@@ -155,7 +162,7 @@ class TestImmortalPmuBuilder(unittest.TestCase):
 
         # Build a minimal valid 32-bit LE ELF containing sendPmuVerCmd + Family B (hdr=4, v111=0x6F, fam=0x04) S1 records!
         app_start = 0x8000
-        crc_ptr = 0x804E
+        crc_ptr = 0x805E
         info_d = bytearray(b"\xff" * 64)
         struct.pack_into("<HHHHHH", info_d, 0, 111, 4, 0x8000, app_start, crc_ptr, crc_ptr)
         app = bytearray(b"\xff" * (crc_ptr - app_start))
@@ -165,6 +172,8 @@ class TestImmortalPmuBuilder(unittest.TestCase):
         app[0x10 : 0x10 + len(pmod.SIG_LAYER3_DEFAULT)] = pmod.SIG_LAYER3_DEFAULT
         # Place writeInfoC signature at 0x8020
         app[0x20 : 0x20 + len(pmod.SIG_WRITE_INFO_C)] = pmod.SIG_WRITE_INFO_C
+        # Place cold-boot power-on check signature at 0x8040
+        app[0x40 : 0x40 + len(pmod.SIG_COLD_BOOT_CHECK)] = pmod.SIG_COLD_BOOT_CHECK
         stock_crc = pmod.crc16_pmu(bytes(info_d) + bytes(app))
         app_full = bytes(app) + struct.pack("<H", stock_crc)
 

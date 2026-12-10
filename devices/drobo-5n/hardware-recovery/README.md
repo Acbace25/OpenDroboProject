@@ -15,7 +15,7 @@ A Drobo 5N suffering from the `MSP430F2252` brownout-corruption brick exhibits:
 - Rear fan **immediately spins at 100% full speed** on power-on and never slows down.
 - Front LEDs either stay **completely dark** or stick on **all-yellow** / endless restart loop.
 - No Ethernet link, no Drobo Dashboard detection, no drive spin-up (the Marvell Armada XP main CPU never receives its power-good release from the `MSP430F2252` PMU!).
-- **Why Drobo's own software update or pinhole reset can NEVER fix it:** The corruption hits `Failsafe_v3` (`0xE800`–`0xFFFF`, specifically `0xF32C = 0x0000` inside `validateAppCRC`), which runs **before** the main CPU powers on and is outside the `App` flash window (`0xC000`–`0xE7FF`). Only external Spy-Bi-Wire (`SBW`) reflashing can revive the board — and once revived, flashing our **Immortal PMU (`v123`) `.tdf`** prevents it from **ever** happening again!
+- **Why Drobo's own software update or pinhole reset can NEVER fix it:** The corruption hits `Failsafe_v3` (`0xE800`–`0xFFFF`, specifically `0xF32C = 0x0000` inside `validateAppCRC`), which runs **before** the main CPU powers on and is outside the `App` flash window (`0xC000`–`0xE7FF`). Only external Spy-Bi-Wire (`SBW`) reflashing can revive the board — and once revived, flashing our **Immortal PMU (`v124`) `.tdf`** prevents it from **ever** happening again!
 
 ---
 
@@ -110,10 +110,10 @@ py msp430_sbw_flash.py --image ..\..\devices\drobo-5n\firmware\pmu\PMU_Full_v307
 1. **Unplug 12 V power**, disconnect the 4 `SBW` leads, and **reinstall the 2-pin Blue Isolation Jumper**.
 2. Reconnect your **Apacer eUSB DOM** (see Section 6 if your DOM is missing or corrupt) and Ethernet cable, then plug in 12 V power.
 3. Wait ~60–90 seconds for the Drobo 5N to boot cleanly into Drobo Dashboard (**green power LED + bay 1 red** when diskless).
-4. **IMMEDIATELY make it permanent ("Immortal PMU `v123`")** via **Drobo Dashboard → Tools → Manual Update** using either:
-   - Pure stock `4.2.1` + Immortal PMU: [`../pmu/stock_5N_421_immortal_pmu_v123.tdf`](../pmu/stock_5N_421_immortal_pmu_v123.tdf), OR
+4. **IMMEDIATELY make it permanent ("Immortal PMU `v124`")** via **Drobo Dashboard → Tools → Manual Update** using either:
+   - Pure stock `4.2.1` + Immortal PMU: [`../pmu/stock_5N_421_immortal_pmu_v124.tdf`](../pmu/stock_5N_421_immortal_pmu_v124.tdf), OR
    - OpenDrobo Custom Firmware (Immortal PMU + 17-LED + Boot Cylon + optional SuperCompatible & SSH/Extras): [`../custom-firmware/README.md`](../custom-firmware/README.md)!
-   - **Never yank 12 V power before installing Immortal PMU `v123`** — stock `App_v122` will re-corrupt `Failsafe_v3` on brownout if the 18650 battery is removed or dead!
+   - **Never yank 12 V power before installing Immortal PMU `v124`** — stock `App_v122` will re-corrupt `Failsafe_v3` on brownout if the 18650 battery is removed or dead!
 
 ---
 

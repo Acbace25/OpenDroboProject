@@ -6,7 +6,7 @@
 
 > [!WARNING]
 > **EXPERIMENTAL — BYTE-VERIFIED & UNIT-TESTED (PENDING LIVE BENCH TEST):**
-> Now that our [**Immortal PMU (`App_Immortal_v123`)**](../pmu/README.md) protects your Drobo 5N motherboard from brownout bricking (and failed updates are simply a matter of copying stock `vxWorks`/`hdr` back to the eUSB DOM), **SuperCompatible** unlocks cross-model BeyondRAID disk-pack loading directly on your Drobo 5N!
+> Now that our [**Immortal PMU (`App_Immortal_v124`)**](../pmu/README.md) protects your Drobo 5N motherboard from brownout bricking (and failed updates are simply a matter of copying stock `vxWorks`/`hdr` back to the eUSB DOM), **SuperCompatible** unlocks cross-model BeyondRAID disk-pack loading directly on your Drobo 5N!
 > - **Always test first with non-critical drives** (or cloned `.img` backups).
 > - **Strongly recommended:** Enable **Drobo Dashboard Read-Only Mode (`Ctrl+Alt+Shift+R`)** before inserting a foreign disk pack so `ClusterScavenger` or relayouts cannot mutate your original drives!
 > - Provided **AS-IS** under GNU GPL-3.0 (no warranty / no liability).
@@ -38,17 +38,17 @@ Stock Drobo 5N (`4.2.1`) hardcodes an `understandLayout()` whitelist allowing ON
 
 ## 3. How to Build Your Combined Immortal PMU + SuperCompatible 5N `.tdf`
 
-Stack **SuperCompatible** directly on top of our live-verified **Immortal PMU (`v123`)** `.tdf` (or `v3 Hardened`!) in one command — zero conflicts because Immortal PMU patches `VXI2` (`vxWorks`) while SuperCompatible patches `RTPI` (`runesa.vxe`):
+Stack **SuperCompatible** directly on top of our live-verified **Immortal PMU (`v124`)** `.tdf` (or `v3 Hardened`!) in one command — zero conflicts because Immortal PMU patches `VXI2` (`vxWorks`) while SuperCompatible patches `RTPI` (`runesa.vxe`):
 
 ```powershell
 # Safe default (--preserve-dis ON — never overwrites foreign DIS headers!):
 python tools/patch_supercompatible.py `
-    --input  devices/drobo-5n/pmu/stock_5N_421_immortal_pmu_v123.tdf `
+    --input  devices/drobo-5n/pmu/stock_5N_421_immortal_pmu_v124.tdf `
     --output stock_5N_421_immortal_supercompatible.tdf
 
 # Optional: permanently migrate foreign NAS packs (e.g. 5N2 -> 5N) to 2/18:
 python tools/patch_supercompatible.py --allow-migrate `
-    --input  devices/drobo-5n/pmu/stock_5N_421_immortal_pmu_v123.tdf `
+    --input  devices/drobo-5n/pmu/stock_5N_421_immortal_pmu_v124.tdf `
     --output stock_5N_421_immortal_supercompatible_migrate.tdf
 ```
 

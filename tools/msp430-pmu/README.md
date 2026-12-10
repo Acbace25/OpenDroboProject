@@ -45,17 +45,17 @@ python tools/msp430-pmu/msp430_sbw_flash.py --image devices/drobo-5n/firmware/pm
 python tools/msp430-pmu/build_immortal_pmu.py --layer full-lockdown --power-on stay-off --version 122 --out-txt PMU_Immortal_Full_v122_StayOff.txt
 
 # Layer 1 App-Only v123 + Stay Off (TI-TXT + 636-line S-Record):
-python tools/msp430-pmu/build_immortal_pmu.py --layer app-only --power-on stay-off --version 123 --out-txt PMU_Immortal_App_v123.txt --out-srec App_Immortal_v123.srec
+python tools/msp430-pmu/build_immortal_pmu.py --layer app-only --power-on stay-off --version 123 --out-txt PMU_Immortal_App_v123.txt --out-srec App_Immortal_v124.srec
 ```
 
 ---
 
 ## 4. `patch_tdf_immortal_pmu.py` — Stock `4.2.x` `.tdf` Immortal PMU Patcher (`5N`, `5N2`, `5D`)
 
-Patches known-good stock **`5N 4.2.1`**, **`5N2 4.2.2`**, or **`5D 4.2.3`** `.tdf` firmware in-place (`Pmu_DVT_Firmware` + `sendPmuVerCmd` `0x78`/`0x7A` → `0x7B` `v123`, permanently blocking `4.3.0`/`4.3.1`!). See [**`tdf-software-updater.md`**](../../devices/pmu/armada-xp-msp430f2252/tdf-software-updater.md).
+Patches known-good stock **`5N 4.2.1`**, **`5N2 4.2.2`**, or **`5D 4.2.3`** `.tdf` firmware in-place (`Pmu_DVT_Firmware` + `sendPmuVerCmd` `0x78`/`0x7A` → `0x7C` `v123`, permanently blocking `4.3.0`/`4.3.1`!). See [**`tdf-software-updater.md`**](../../devices/pmu/armada-xp-msp430f2252/tdf-software-updater.md).
 
 ```powershell
-python tools/msp430-pmu/patch_tdf_immortal_pmu.py --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --power-on stay-off --out stock_5N_421_immortal_pmu_v123.tdf
+python tools/msp430-pmu/patch_tdf_immortal_pmu.py --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --power-on stay-off --out stock_5N_421_immortal_pmu_v124.tdf
 ```
 
 Automated offline unit tests: `python -m unittest tools/test_immortal_pmu.py` (`5/5` PASS).

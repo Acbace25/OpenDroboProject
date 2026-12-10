@@ -5,12 +5,12 @@
 | **Target Device** | **Drobo 5D ONLY** (NEVER flash onto a 5N or 5N2!) |
 | **Base Firmware** | Stock `4.2.3-8.130.114174` |
 | **Firmware File** | [`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf`](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf) (`20,188,476 B`) |
-| **SHA-256** | `5f9ab6ca3374ddf277faf150452f08c1bc2d711ddeb2ab1cf275ba5989aca6c5` |
+| **SHA-256** | `735e9eb7c349ffdb2e7c52ceace6a6e35d03438091b74a07c0ded015a2c6232e` |
 | **TDIH Integrity** | Verified OK (`tools/tdf_pack.py verify`) |
 | **Live Hardware Status** | ✅ **LIVE-VERIFIED (`2026-12-09`)** on Acbace25's Drobo 5D: booted cleanly, loaded a **Drobo 5N2 (`2/19`)** 3-drive + mSATA pack to 3 solid green bays (`769.81 GB Total`, `64 TB` LUN), and preserved `DIS` non-destructively so the same pack immediately booted back in a Drobo 5N with `Health: Good` + native SMB! |
 
 ## Included Features
-1. **Immortal PMU (`v123`):** Permanently disables stock brownout-fatal `Info C` flash writes on the `MSP430F2252` PMU so battery-less power cuts cannot brick the 5D motherboard.
+1. **Immortal PMU (`v124`):** Permanently disables stock brownout-fatal `Info C` flash writes on the `MSP430F2252` PMU so battery-less power cuts cannot brick the 5D motherboard.
 2. **SuperCompatible (`--preserve-dis`):** Removes BeyondRAID's artificial `DiskPackManager::understandLayout()` chassis-compatibility lockout while keeping `DIS` metadata untouched (`preserve_dis`), letting this Drobo 5D mount disk packs from **Drobo 5N**, **Drobo 5N2**, and other compatible BeyondRAID units over high-speed USB 3.0 / Thunderbolt!
 
 ## Reading a 5N / 5N2 (`ext4`) Pack on Windows via This 5D

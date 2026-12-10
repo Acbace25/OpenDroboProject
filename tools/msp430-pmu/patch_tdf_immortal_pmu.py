@@ -7,7 +7,7 @@ Zero-dependency Python 3 tool that patches ONLY the stock `vxWorks` segment
 ZERO relocation risk:
 
   Supported TI MSP430 Families (10 Models, Byte-Verified Against Official `.tdf`s):
-    - Family A (`MSP430F2252`, 16 KiB `0xC000..0xE7FE`, `hdr=2`, `v122 -> v123`):
+    - Family A (`MSP430F2252`, 16 KiB `0xC000..0xE7FE`, `hdr=2`, `v122 -> v124` [also upgrades `v123 -> v124`]):
         * Drobo 5N  (`4.2.1`, `VXI2`, live-proven!)
         * Drobo 5N2 (`4.2.2`, `VXI2`, live-proven!)
         * Drobo 5D  (`4.2.3`, `VXIM`, live-proven!)
@@ -25,9 +25,11 @@ How it works:
   2. Parses the embedded `Pmu_DVT_Firmware` Motorola S1-Record stream directly
      from `VXI2`/`VXIM` and verifies its stock CRC-16/XMODEM checksum first.
   3. Applies Layer 1 (`writeInfoC` -> `MOV #0, R12; ADD #4, 0(SP); RET`),
-     Layer 3 (`stay-off` `0x0080` or `auto` `0x0000`), version bump in BOTH
-     Info D (`0x1000`) and UART `'V'` command (`BIS #0xFFVV, R13`, preserving
-     the hardware family high byte!), and recalculates App CRC-16/XMODEM.
+     Layer 3 (`stay-off` or `auto` in BOTH `initInfoCDefaults` AND the cold-boot
+     power-on check `4E93 0438 7ED08000 92D30602` so frozen Flash `Info C` can
+     NEVER override the chosen AC plug-in policy!), version bump in BOTH Info D
+     (`0x1000`) and UART `'V'` command (`BIS #0xFFVV, R13`, preserving the
+     hardware family high byte!), and recalculates App CRC-16/XMODEM.
   4. Replaces ONLY the modified fixed-length `S113...` ASCII lines in-place
      inside `VXI2`/`VXIM` (zero length delta).
   5. Patches `sendPmuVerCmd()` `mov r3, #<old_ver>` -> `mov r3, #<new_ver>` so
@@ -54,6 +56,9 @@ for _p in (str(SCRIPT_DIR), str(TOOLS_DIR)):
 
 from build_immortal_pmu import (  # noqa: E402
     DEFAULT_STOCK_TXT,
+    EXPECTED_COLD_BOOT_CHECK,
+    PATCH_COLD_BOOT_AUTO_ON,
+    PATCH_COLD_BOOT_STAY_OFF,
     PATCH_WRITE_INFO_C_NOP,
     crc16_pmu,
 )
@@ -65,7 +70,10 @@ SUPPORTED_MODELS = ("5N", "5N2", "5D/Mini", "Marvin", "4D", "Gerty", "Kryten", "
 
 # Verified MSP430 machine-code signatures shared across ALL 10 models (Family A & Family B):
 SIG_WRITE_INFO_C = bytes.fromhex("0A120A4C0C9302203C43203C3E404010")
+SIG_WRITE_INFO_C_PATCHED = PATCH_WRITE_INFO_C_NOP + bytes.fromhex("3C43203C3E404010")
+SIG_COLD_BOOT_CHECK = EXPECTED_COLD_BOOT_CHECK  # 4E93 0438 7ED08000 92D30602
 SIG_LAYER3_DEFAULT = bytes.fromhex("FC4080000000CC43")
+SIG_LAYER3_DEFAULT_AUTO = bytes.fromhex("FC4000000000CC43")
 SIG_UART_V_PREFIX = bytes.fromhex("3DF000F03DD0")  # AND #0xF000, R13; BIS #imm16, R13
 
 
@@ -160,7 +168,14 @@ def patch_vxworks_immortal_pmu(
             f"Stock embedded MSP430 App CRC-16 mismatch (stored=0x{stored_crc:04X}, computed=0x{computed_crc:04X})"
         )
 
-    target_ver = (stock_ver + 1) if version is None else version
+    # Default target version:
+    # - App_v122 (5N/5N2/5D/5D3) and legacy Immortal v123 both upgrade to v124 (0x7C)
+    #   so already-patched v123 boards automatically receive the guaranteed cold-boot fix!
+    # - Mini (v120) -> v121, Family B (v111) -> v112.
+    if version is None:
+        target_ver = 124 if stock_ver in (122, 123) else (stock_ver + 1)
+    else:
+        target_ver = version
     if not (0 < target_ver <= 0xFF):
         raise ValueError(f"Target PMU version must be in 1..255, got {target_ver}")
     if target_ver <= stock_ver and version is not None and version != stock_ver:
@@ -169,12 +184,29 @@ def patch_vxworks_immortal_pmu(
     # 1. Locate & patch writeInfoC() (Layer 1: neutralize all runtime Info C flash writes)
     wic_pos = app_blob.find(SIG_WRITE_INFO_C)
     if wic_pos < 0:
+        wic_pos = app_blob.find(SIG_WRITE_INFO_C_PATCHED)
+    if wic_pos < 0:
         raise ValueError("Could not locate MSP430 writeInfoC() signature inside embedded PMU firmware")
     wic_addr = app_start + wic_pos
     app_blob[wic_pos : wic_pos + len(PATCH_WRITE_INFO_C_NOP)] = PATCH_WRITE_INFO_C_NOP
 
-    # 2. Locate & patch Layer 3 default power-on flag (MOV.B #0x0080 -> #0x0080 stay-off or #0x0000 auto)
+    # 2a. Locate & patch cold-boot power-on check (Layer 3 deterministic override — works
+    #     regardless of whether Flash Info C @ 0x1040 has a frozen pre-update 0x00 byte!)
+    cb_pos = app_blob.find(SIG_COLD_BOOT_CHECK)
+    if cb_pos < 0:
+        cb_pos = app_blob.find(PATCH_COLD_BOOT_STAY_OFF)
+    if cb_pos < 0:
+        cb_pos = app_blob.find(PATCH_COLD_BOOT_AUTO_ON)
+    if cb_pos < 0:
+        raise ValueError("Could not locate MSP430 cold-boot power-on check signature inside embedded PMU firmware")
+    cb_addr = app_start + cb_pos
+    cold_patch = PATCH_COLD_BOOT_STAY_OFF if power_on == "stay-off" else PATCH_COLD_BOOT_AUTO_ON
+    app_blob[cb_pos : cb_pos + len(cold_patch)] = cold_patch
+
+    # 2b. Locate & patch Layer 3 default power-on flag (MOV.B #0x0080 -> #0x0080 stay-off or #0x0000 auto)
     l3_pos = app_blob.find(SIG_LAYER3_DEFAULT)
+    if l3_pos < 0:
+        l3_pos = app_blob.find(SIG_LAYER3_DEFAULT_AUTO)
     if l3_pos < 0:
         raise ValueError("Could not locate MSP430 initInfoCDefaults Layer 3 signature inside embedded PMU firmware")
     l3_imm_addr = app_start + l3_pos + 2
@@ -235,8 +267,8 @@ def patch_vxworks_immortal_pmu(
     # On 5N/5N2 4.2.x stock vxWorks compares against 0x78 (120) even though embedded S-Rec is 0x7A (122).
     # On 5D/5D3 it compares against 0x7A (122); Mini against 0x78 (120); 5C/Gen3/8D/B810n/B810i against 0x6F (111).
     match_imm = {stock_ver & 0xFF}
-    if stock_ver == 122:
-        match_imm.add(0x78)
+    if stock_ver in (122, 123):
+        match_imm.update({0x78, 0x7A, 0x7B})
     patched_movs: list[tuple[int, int]] = []
     for rel in range(0, fn_sz, 4):
         w = struct.unpack_from("<I", buf, fn_off + rel)[0]
@@ -258,6 +290,7 @@ def patch_vxworks_immortal_pmu(
         "version": target_ver,
         "power_on": power_on,
         "write_info_c_addr": wic_addr,
+        "cold_boot_addr": cb_addr,
         "layer3_addr": l3_imm_addr,
         "uart_v_addr": uv_imm_addr,
         "uart_v_imm": new_uv_imm,
@@ -354,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         "--version",
         type=int,
         default=None,
-        help="Target PMU App version (default: stock + 1 -> 123 on 5N/5N2/5D/5D3, 121 on Mini, 112 on 5C/Gen3/8D/B810n/B810i)",
+        help="Target PMU App version (default: 124 on 5N/5N2/5D/5D3 [upgrades both stock v122 and legacy v123], 121 on Mini, 112 on 5C/Gen3/8D/B810n/B810i)",
     )
     args = ap.parse_args(argv)
 
@@ -366,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         f"(UART 'V'=0x{pmu['uart_v_imm']:04X}), power_on={pmu['power_on']}, App CRC=0x{pmu['app_crc']:04X}"
     )
     print(f"  writeInfoC   : neutralized @ 0x{pmu['write_info_c_addr']:04X} ({len(res['srec_offsets'])} S1 lines patched)")
+    print(f"  coldBootCheck: overridden  @ 0x{pmu['cold_boot_addr']:04X} (power_on={pmu['power_on']}, ignores frozen Flash Info C!)")
     print(f"  sendPmuVerCmd: patched {len(res['patched_movs'])}x mov r3 -> #0x{pmu['version']:02X} at {[hex(o) for o, _ in res['patched_movs']]}")
     print("  TDIH Header  : IEEE CRC-32 + imageKey=0x18812005 VERIFIED OK!")
     return 0

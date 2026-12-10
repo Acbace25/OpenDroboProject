@@ -162,15 +162,15 @@ Extracted directly from **Drobo 5N `4.2.1` `rootfs.jffs2`** (`/sbin/nasd`, `/sbi
 
 ---
 
-## 6. Live Bench Proof — Battery-Less Dirty Power-Cut Capture (`Drobo 5D 4.2.3` + `App_Immortal_v123`, `2026-12-08`)
+## 6. Live Bench Proof — Battery-Less Dirty Power-Cut Capture (`Drobo 5D 4.2.3` + `App_Immortal_v124`, `2026-12-08`)
 
-Because Acbace25's **Drobo 5D (`4.2.3`)** now runs our live-verified **OpenDrobo Immortal PMU (`App_Immortal_v123`)**, we were finally able to safely execute a **real battery-less mid-copy AC power pull** (with the 18650 battery completely removed!) and dump **every single storage component** (`3 × 500 GB HDD` + `250 GB Samsung 860 EVO mSATA` + `982 MiB` internal eUSB DOM) strictly read-only without rebooting the 5D first!
+Because Acbace25's **Drobo 5D (`4.2.3`)** now runs our live-verified **OpenDrobo Immortal PMU (`App_Immortal_v124`)**, we were finally able to safely execute a **real battery-less mid-copy AC power pull** (with the 18650 battery completely removed!) and dump **every single storage component** (`3 × 500 GB HDD` + `250 GB Samsung 860 EVO mSATA` + `982 MiB` internal eUSB DOM) strictly read-only without rebooting the 5D first!
 
 ### Exact Observed Hardware Behavior & Forensic Results
 
 | Component / Check | Observed Live Result | What It Proved |
 |---|---|---|
-| **Immortal PMU (`App_Immortal_v123`) Survival** | **ZERO PMU corruption!** Pulling 12 V mid-write with NO 18650 battery did NOT brick the board! | First live real-world battery-less mid-write AC pull on `App_Immortal_v123` — completely eliminates the classic `writeInfoC` brownout death! |
+| **Immortal PMU (`App_Immortal_v124`) Survival** | **ZERO PMU corruption!** Pulling 12 V mid-write with NO 18650 battery did NOT brick the board! | First live real-world battery-less mid-write AC pull on `App_Immortal_v124` — completely eliminates the classic `writeInfoC` brownout death! |
 | **Internal eUSB DOM (`/bd0/hibHdr`, `RebootReason`)** | `hibHdr`: `version=2, flags=0, 4 regions (J2/J1/J1TAGS/AMIT) all dirty=1, complete=0`, `hibLog = 0 B`, no `/bd0/J1` or `/bd0/J2` written. `RebootReason`: `"Unexpected reboot - possible OS crash..."` | Proved conclusively that **without a battery, `tHibernate` has 0 ms to dump DRAM to `/bd0`** — **confirming [`@ricotrevisan`](https://github.com/ricotrevisan)'s [PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3) `HibHdr.parse()` & `discover_hib_dir()` fail-closed guard live on physical 5D hardware!** |
 | **`J2IdentBlock` (`B10C`) at LBA `512` (All 4 Drives)** | **4 / 4 `crc_ok=True`!** Verified on `Hitachi HDS721050CLA362` (`LD #0`), `Samsung SSD 860 EVO` (`LD #1`), `ST500DM002` (`LD #2`), and `Hitachi HDP725050GLA360` (`LD #3`). | **Live 4-for-4 physical hardware confirmation of [`@ricotrevisan`](https://github.com/ricotrevisan)'s [PR #3](https://github.com/Acbace25/OpenDroboProject/pull/3) `J2IdentBlock.parse()` (`B10C` + `GetCRC`) across 3 HDDs + mSATA SSD!** |
 | **Baseline `/Recovery_Test` (`38` files, `3.88 GiB`)** | **Healthy (3 HDDs + mSATA): `38 / 38` — `100.000%` SHA-256 MATCH!**<br>**Degraded (Disk 2 dropped!): `38 / 38` — `100.000%` SHA-256 MATCH!** | BeyondRAID metadata (`DIS`, `RMMD`, `ZoneTabl` `ZIS seq=152`, `Zone 0`, `CATLooku`, `TI0Z-MA`) survived an instantaneous battery-less AC power pull **100% intact** — validating [`@ricotrevisan`](https://github.com/ricotrevisan)'s [PR #2](https://github.com/Acbace25/OpenDroboProject/pull/2) resilience path live! |
@@ -227,7 +227,7 @@ When you move drives from one Drobo into another (e.g., `Drobo 5N` → `Drobo 5N
 | **Firmware (`vxWorks`, `runesa.vxe`, `LxImage`, `LxFs`) & OpenDrobo `ODP-CF`** | — | ✅ **YES** | Internal Apacer eUSB DOM (`/bd0`) + onboard NOR/NAND flash (`mtd0..mtd4`) |
 | **Motherboard Serial Number (`ESAID`, e.g. `DRB144401A00550`) & MAC Addresses** | — | ✅ **YES** | Chassis U-Boot environment / NOR flash (`ENVY`) |
 | **LED Dimming Level, Night Mode, Read-Only Mode (`Ctrl+Alt+Shift+R`), `bootCount`, `EventLog`, `hibHdr`** | — | ✅ **YES** | Internal eUSB DOM (`/bd0/FlashConfigData`, `/bd0/bootCount`, `/bd0/eventLog`, `/bd0/hibHdr`) |
-| **`MSP430F2252` PMU Firmware (`App_Immortal_v123`) & Info A DCO Cal** | — | ✅ **YES** | Onboard `U30` `MSP430F2252` microcontroller flash (`0x1000`–`0xFFFF`) |
+| **`MSP430F2252` PMU Firmware (`App_Immortal_v124`) & Info A DCO Cal** | — | ✅ **YES** | Onboard `U30` `MSP430F2252` microcontroller flash (`0x1000`–`0xFFFF`) |
 | **OpenDrobo SSH Host Keys, `/var/dropbear/shadow.override`, `/var/opendrobo/*`, `/var/uuid`** | — | ✅ **YES** | Onboard flash `mtdblock1` mounted at `/var` (survives disk swaps & reboots!) |
 
 ---

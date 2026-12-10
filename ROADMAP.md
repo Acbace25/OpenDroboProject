@@ -9,7 +9,7 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because major miles
 
 ## ✅ Just Completed — 4-for-4 Dead Motherboard Rescue Clean Sweep & "Immortal PMU" Fix!
 
-> **4-FOR-4 CLEAN SWEEP (`2026-12-06`–`2026-12-08`):** ALL FOUR dead Drobo motherboards on Acbace25's bench (**`Drobo 5N #1`**, **`Drobo 5N2 #1`**, **`Drobo 5D #1`**, and **`Drobo 5N2 #2`** `DRA171402300425`) have been forensically dumped (**4-for-4 `0xF32C = 0x0000` + aborted `Info C`!**), resurrected back into official Drobo Dashboard, AND live-immunized with **OpenDrobo Immortal PMU (`App_Immortal_v123`)**! Also cataloged all OEM internal battery packs ([`devices/pmu/oem-batteries.md`](devices/pmu/oem-batteries.md)). See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md) & [**`devices/pmu/`**](devices/pmu/README.md).
+> **4-FOR-4 CLEAN SWEEP (`2026-12-06`–`2026-12-08`):** ALL FOUR dead Drobo motherboards on Acbace25's bench (**`Drobo 5N #1`**, **`Drobo 5N2 #1`**, **`Drobo 5D #1`**, and **`Drobo 5N2 #2`** `DRA171402300425`) have been forensically dumped (**4-for-4 `0xF32C = 0x0000` + aborted `Info C`!**), resurrected back into official Drobo Dashboard, AND live-immunized with **OpenDrobo Immortal PMU (`App_Immortal_v124`)**! Also cataloged all OEM internal battery packs ([`devices/pmu/oem-batteries.md`](devices/pmu/oem-batteries.md)). See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md) & [**`devices/pmu/`**](devices/pmu/README.md).
 
 ### 🔥 Active Bench Focus — `B800fs` Live Teardown, `DroboShare` Live Bench & Native `5N/5N2` NTFS Module
 - [x] **Phase 2.5 Live Battery-Less Dirty Power-Cut Capture on Immortal-PMU `Drobo 5D` ✅ COMPLETED (`2026-12-08`!):**

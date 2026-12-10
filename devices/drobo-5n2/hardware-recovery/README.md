@@ -170,8 +170,8 @@ To complete **4-for-4** across Acbace25's entire dead-motherboard bench (`5N #1`
 
 1. Flashed `PMU_Full_v307a.txt` with [`msp430_sbw_flash.py --delay 5`](../../../tools/msp430-pmu/msp430_sbw_flash.py) → **Attempt 1/10 (`AUTOMATIC_IF, SLOW`)**, **`16,512 / 16,512` bytes 100% verified**, `Info A` 100% untouched!
 2. Plugged in the eUSB DOM borrowed from **5N2 #1** (which already contained our patched `4.2.2` Immortal PMU `vxWorks`):
-   - **Booted on the very first try!** About 10 seconds into boot, it rebooted once cleanly — `vxWorks` automatically detected `App_v122 < v123`, upgraded `5N2 #2`'s PMU to **`App_Immortal_v123`** in-band, and came straight up with **Green Power LED + Bay 1 Red** into official Drobo Dashboard (`DRA171402300425`, `4.2.2-13.45.114559`)!
-3. Also ran a manual Drobo Dashboard update with [`stock_5N2_422_immortal_pmu_v123.tdf`](../pmu/stock_5N2_422_immortal_pmu_v123.tdf) to double-confirm — installed cleanly (`83%` → reboot → online in Drobo Dashboard)!
+   - **Booted on the very first try!** About 10 seconds into boot, it rebooted once cleanly — `vxWorks` automatically detected `App_v122 < v123`, upgraded `5N2 #2`'s PMU to **`App_Immortal_v124`** in-band, and came straight up with **Green Power LED + Bay 1 Red** into official Drobo Dashboard (`DRA171402300425`, `4.2.2-13.45.114559`)!
+3. Also ran a manual Drobo Dashboard update with [`stock_5N2_422_immortal_pmu_v124.tdf`](../pmu/stock_5N2_422_immortal_pmu_v124.tdf) to double-confirm — installed cleanly (`83%` → reboot → online in Drobo Dashboard)!
 
 ![Revived Drobo 5N2 #2 booted on bench with Green Power LED and Bay 1 Red](photos/revived_5n2_board2_bench_boot.jpg)
 

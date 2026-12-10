@@ -62,14 +62,14 @@ python tools/msp430-pmu/build_immortal_pmu.py `
 python tools/msp430-pmu/build_immortal_pmu.py `
   --layer app-only --power-on stay-off --version 123 `
   --out-txt PMU_Immortal_App_v123_StayOff.txt `
-  --out-srec App_Immortal_v123_StayOff.srec
+  --out-srec App_Immortal_v124_StayOff.srec
 ```
 
 ---
 
 ## 4. Machine-Code Proof: Can Working Drobos Patch the PMU via a Normal Drobo Dashboard `.tdf` Software Update? **YES!**
 
-Disassembling **`sysPmuInit`**, **`sendPmuVerCmd`**, **`pmuVerNeedsUpgrade`**, and **`pmuReprogram`** in unstripped Drobo `vxWorks` (`5N 4.2.1` @ `0x010AECF0`–`0x010AFF98`, `5D 4.2.3` @ `0x020AE8F8`–`0x020AFF88`, and `5N2` @ `0x010AEE98`) proves that **already-working Drobo 5N, 5N2, and 5D units CAN flash Layer 1 (`App_Immortal_v123`) purely through a standard Drobo Dashboard `.tdf` software update — ZERO disassembly, ZERO soldering, ZERO TI programmer!**
+Disassembling **`sysPmuInit`**, **`sendPmuVerCmd`**, **`pmuVerNeedsUpgrade`**, and **`pmuReprogram`** in unstripped Drobo `vxWorks` (`5N 4.2.1` @ `0x010AECF0`–`0x010AFF98`, `5D 4.2.3` @ `0x020AE8F8`–`0x020AFF88`, and `5N2` @ `0x010AEE98`) proves that **already-working Drobo 5N, 5N2, and 5D units CAN flash Layer 1 (`App_Immortal_v124`) purely through a standard Drobo Dashboard `.tdf` software update — ZERO disassembly, ZERO soldering, ZERO TI programmer!**
 
 ### Exact Mechanism Verified in `vxWorks` Disassembly
 1. On every boot, `sysPmuInit()` calls **`sendPmuVerCmd()`** (`0x020AEAC4` on 5D `4.2.3`).
@@ -81,7 +81,7 @@ Disassembling **`sysPmuInit`**, **`sendPmuVerCmd`**, **`pmuVerNeedsUpgrade`**, a
    ; Otherwise prints: "PMU needs to be updated to DVT version 1.0.0x007b\n"
    ```
 4. If `current < target` (e.g., stock **`122 < 123`**), `sendPmuVerCmd()` verifies DRAM doesn't need protection (`DramValidFlag` safety guard @ `0x020AECAC`), then calls **`pmuReprogram(1)`** (`0x020AFF88`) → **`pmuReprogramImage(Pmu_DVT_Firmware, 1)`** (`0x020AFB90`), which sends `'F'` to enter `Failsafe_v3`, streams all **`636` S-Record lines** of `Pmu_DVT_Firmware` over UART2 (`38400 8N1`), verifies CRC-16, and reboots cleanly!
-5. **Why It Never Downgrades Later:** Because `pmuVerNeedsUpgrade()` uses **`bge` (`>=`)**, even if the user later flashes stock official `4.2.1` or `4.2.3` back, stock `vxWorks` evaluates **`123 >= 122` → `"PMU is up to date"`** and **NEVER overwrites `App_Immortal_v123`!**
+5. **Why It Never Downgrades Later:** Because `pmuVerNeedsUpgrade()` uses **`bge` (`>=`)**, even if the user later flashes stock official `4.2.1` or `4.2.3` back, stock `vxWorks` evaluates **`123 >= 122` → `"PMU is up to date"`** and **NEVER overwrites `App_Immortal_v124`!**
 6. **Exact In-Place `.tdf` Patch Footprint (Zero Size/Relocation Change in `vxWorks`!):**
    - Replace just **3 fixed-length S-Record ASCII strings** inside `Pmu_DVT_Firmware` (`S1131000...` version `122→123`, `S113DD70...` `writeInfoC` → `RET 0`, and `S113E7F0...` recalculated App CRC-16 — plus optional `S113DC90...` if choosing `auto` power-on!).
    - Patch the three `mov r3, #0x7a` instructions in `sendPmuVerCmd()` → `mov r3, #0x7b` (`123`).

@@ -6,7 +6,7 @@
 
 > [!WARNING]
 > **EXPERIMENTAL — BYTE-VERIFIED & UNIT-TESTED (PENDING LIVE BENCH TEST):**
-> Stacked on top of our live-verified [**Drobo 5N2 Immortal PMU (`App_Immortal_v123`)**](../pmu/README.md), **SuperCompatible** unlocks cross-model BeyondRAID disk-pack loading directly on your Drobo 5N2!
+> Stacked on top of our live-verified [**Drobo 5N2 Immortal PMU (`App_Immortal_v124`)**](../pmu/README.md), **SuperCompatible** unlocks cross-model BeyondRAID disk-pack loading directly on your Drobo 5N2!
 > - **Always test first with non-critical drives** (or cloned `.img` backups).
 > - **Strongly recommended:** Enable **Drobo Dashboard Read-Only Mode (`Ctrl+Alt+Shift+R`)** before inserting a foreign disk pack.
 > - Provided **AS-IS** under GNU GPL-3.0 (no warranty / no liability).
@@ -41,7 +41,7 @@ Stock Drobo 5N2 (`4.2.2`) accepts `2/3..2/19` (FS / 5N / 5N2) but rejects newer 
 ```powershell
 # Safe default (--preserve-dis ON — never overwrites foreign DIS headers!):
 python tools/patch_supercompatible.py `
-    --input  devices/drobo-5n2/pmu/stock_5N2_422_immortal_pmu_v123.tdf `
+    --input  devices/drobo-5n2/pmu/stock_5N2_422_immortal_pmu_v124.tdf `
     --output stock_5N2_422_immortal_supercompatible.tdf
 ```
 
