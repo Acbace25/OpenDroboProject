@@ -28,8 +28,8 @@ Sourced from Daniel Parnell's DroboPro / DroboPro FS hardware work and Drobo FS 
 
 ---
 
-## 3. Queued Phase 3 Work (After Drobo 5D Verification)
+## 3. Queued Community Hardware Validation
 
-- [ ] Unpack `release.Drobo_pro1.tdf` (`1.2.3`) and inspect `VXIM` (`TD78200-A0`) & `LXFS` (`14 MiB`).
-- [ ] Document exact `DIS` version, `RMMD` region geometry, `ZoneTableEntry` stride, and `CAT` format vs. 5N/5D `DIS v19`.
+- [x] **Unpacked & analyzed `release.Drobo_pro1.tdf` (`1.2.3`)** — `VXIM` (`TD78200-A0`) & `LXFS` (`14.68 MiB`, `Linux 2.6.22.18`) documented in [`docs/stock-firmware-analysis/legacy-models-firmware-dossier.md`](../../docs/stock-firmware-analysis/legacy-models-firmware-dossier.md)!
+- [ ] Document exact `DIS` version, `RMMD` region geometry, `ZoneTableEntry` stride, and `CAT` format vs. 5N/5D `DIS v19` from a real DroboPro disk pack.
 - [ ] Test up to 8-bay stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`) in [`beyondraid/recovery/`](../../beyondraid/recovery/) on real DroboPro disk-pack dumps.

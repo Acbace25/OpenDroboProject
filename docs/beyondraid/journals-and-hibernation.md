@@ -194,7 +194,7 @@ For primary/backup `RMMD` generation selection, `ZoneTabl` (`ZIS`) multi-replica
 
 ---
 
-## 7. Pending Hardware-Capture Items (`TBD`)
+## 7. Hardware-Capture Validation Status
 
-- [ ] **Live dirty `J1`/`J1TAGS` and `J2` DOM capture** from a controlled mid-write AC power cut to cross-verify our disassembly-proven synthetic tests against real hibernated `/bd0/J1`, `/bd0/J1TAGS`, and `/bd0/J2` dumps.
-- [ ] **mSATA Accelerator Cache (`BFC-rmrh`) dirty-cache overlay** (`BFC::MetadataManager` in `runesa.vxe` + live dirty HDD+mSATA power-cut capture).
+- [x] **Live battery-less mid-write AC power-cut DOM & disk capture (`2026-12-08`):** Captured full `982 MiB` DOM (`/bd0/hibHdr` + `J1`/`J2`) + 3× HDDs + mSATA on Acbace25's Immortal-PMU Drobo 5D — live-verified `HibHdr.parse()`, `discover_hib_dir()` fail-closed guard, and **4/4 `J2IdentBlock` (`B10C` @ LBA `512`) CRCs** across HDDs + mSATA! See [`features-and-quirks.md §6`](features-and-quirks.md#6-live-bench-proof--battery-less-dirty-power-cut-capture-drobo-5d-423--app_immortal_v124-2026-12-08).
+- [x] **mSATA Accelerator Cache (`BFC-rmrh` / `BFC-Z0IT`) Proof (`2026-12-10`):** Disassembled all `1,777` `BFC` symbols in `runesa.vxe` ([`msata-bfc-cache.md`](msata-bfc-cache.md)), proving `BFC` is strictly read-accelerating / write-invalidated and never strands dirty user data exclusively on the mSATA SSD!

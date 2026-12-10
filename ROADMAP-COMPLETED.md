@@ -8,7 +8,26 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
-## Hardware Rescue & "Immortal PMU" Breakthrough (`v1.53`–`v1.54+`) ✅ 4-FOR-4 CLEAN SWEEP & WORLD-FIRST LIVE-VERIFIED
+## `v1.55`–`v1.56` Major Releases (`2026-12-08`–`2026-12-10`) ✅ COMPLETE & LIVE-PROVEN
+
+- [x] **Immortal PMU `v124` Guaranteed Stay-Off + 10-Model TI MSP430 Expansion (`5N` Live-Verified!):**
+  - Fixed the cold-boot check (`0xD9D8..0xD9E3`) so **all 10 repo `.tdf`s stay OFF when plugged into AC power** regardless of frozen Flash `Info C`, bumped to **`App_Immortal_v124` (`0x007C`)** for automatic `v123 → v124` upgrades, live-verified on physical `Drobo 5N`, and expanded both [`patch_tdf_immortal_pmu.py`](tools/msp430-pmu/patch_tdf_immortal_pmu.py) & [`patch_supercompatible.py`](tools/patch_supercompatible.py) across **all 10 TI MSP430 models** (Family A `MSP430F2252`: `5N`, `5N2`, `5D`, `5D3`, `Mini`; Family B `MSP430F2272`: `5C`/`Gen3`, `8D`, `B810n`, `B810i`).
+- [x] **WORLD-FIRST 6/6 Live-Proven "SuperCompatible" Cross-Chassis Disk-Pack Migration (`5N` ↔ `5N2` ↔ `5D`):**
+  - Live-verified `5D → 5N`, `5N2 → 5D`, `5N2 → 5N`, `5N → 5N2 → 5N` (preserving `2/18` via `--preserve-dis`), `5D → 5N2` (`R:\` Explorer mount via [`drobo_5n_remote_mount.py`](tools/drobo_5n_remote_mount.py)), plus non-SuperCompatible rejection control — documented in [`docs/guides/supercompatible-cross-model-guide.md`](docs/guides/supercompatible-cross-model-guide.md).
+- [x] **Feature-Based Hardened Custom Firmware Matrix (`*-ODP-CF-*`) & 5N2 `EB 239` SSH Fix:**
+  - Reorganized `5N`, `5N2`, and `5D` custom firmwares into clear feature-named folders (`IMMORTAL_PMU` no-SSH safe mode, `+SUPERCOMPATIBLE`, `+EXTRAS`) with mandatory Zero Phone-Home Hardening, UDP `4999` backdoor removal, full 17-LED control, and 60s Boot Cylon across all NAS tiers; fixed `5N2` JFFS2 `EB 239` SSH + `eth1` outer NIC and live-verified on physical `5N2`!
+- [x] **Battery-Less 5D Dirty Power-Cut Proof (`features-and-quirks.md §6`) & `BFC-rmrh` mSATA Cache Proof (`msata-bfc-cache.md`):**
+  - Live-verified battery-less mid-copy AC pull on Immortal-PMU `5D` (`0` PMU corruption, `38/38` baseline files `100%` SHA-256, live proof of `@ricotrevisan`'s PR #2/#3 `hibHdr` + 4/4 `J2IdentBlock` `B10C` CRCs, live torn `Zone 137` parity) and proved `BFC-rmrh` (`1,777` `runesa.vxe` symbols) never strands dirty user data on mSATA!
+- [x] **Complete Stock Firmware Security Audits (`docs/stock-firmware-analysis/` & `docs/DroboDR/`):**
+  - Published [**Telemetry & Phone-Home Audit**](docs/stock-firmware-analysis/telemetry-and-phone-home.md), [**Built-In Direct-to-SMTP Email Alerts RE**](docs/stock-firmware-analysis/email-alerts.md), [**Complete 52-App DroboApps Forensic Audit** (`nfs.tgz` Ring-0 RCE!)](docs/stock-firmware-analysis/drobo-companion-apps-and-drobolock.md), [**DroboDR (`rsyncd`) Full RE**](docs/DroboDR/README.md), [**Drobo B800fs `2.1.8` Static RE**](devices/drobo-b800fs/README.md), [**7-Model Legacy Firmware Dossier (17/17 total model coverage!)**](docs/stock-firmware-analysis/legacy-models-firmware-dossier.md), and [**DroboShare Full Static RE + `.tds` Packer**](devices/droboshare/reverse-engineering.md).
+- [x] **Native `HFS+`/`HFSX` & `exFAT` Readers + `OpenBeyondRAID v1` Stage 4C/4D R/W NBD & 250-Cycle Chaos Suite:**
+  - Shipped pure-Python [`hfsplus.py`](beyondraid/recovery/hfsplus.py) & [`exfat.py`](beyondraid/recovery/exfat.py), plus mountable R/W NBD server ([`nbd_rw.py`](beyondraid/open_beyondraid/nbd_rw.py)), crash-safe live `SDR ↔ DDR` relayout/rebuild/scrub, and 250-cycle sudden power-cut chaos suite ([`test_open_beyondraid_chaos.py`](beyondraid/tests/test_open_beyondraid_chaos.py)).
+- [x] **Web Dashboard `v2.0`, Auto-Built Android `.apk` (`v2.1`), Standalone HDD Sector Healer, Lifetime Stats & NAS Kernel Kit:**
+  - Upgraded [`dashboard/web/`](dashboard/web/README.md) (`v2.0` Fleet Switcher, DroboDR Generator, Lifetime Biography uploader), shipped automatic GitHub Actions Android `.apk` builds ([`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml), `v2.1` timeout fix!), [`hdd_sector_healer.py`](tools/hdd_sector_healer.py), [`drobo_lifetime_stats.py`](tools/drobo_lifetime_stats.py), and [`extract_nas_kernel_kit.py`](tools/extract_nas_kernel_kit.py).
+
+---
+
+## Hardware Rescue & "Immortal PMU" Breakthrough (`v1.53`–`v1.54`) ✅ 4-FOR-4 CLEAN SWEEP & WORLD-FIRST LIVE-VERIFIED
 
 - [x] **4-for-4 Dead Motherboard Forensic Proof & Full Dashboard Resurrections (`5N #1`, `5N2 #1`, `5D #1`, `5N2 #2`):**
   - Discovered the true **1×4 `MSP430F2252` Spy-Bi-Wire (`SBW`) header + mandatory 2-pin Blue Isolation Jumper** across `5N`, `5N2`, and `5D` (correcting `J18` = Armada XP JTAG) and proved **`0/10,144` byte-identical `App_v122` PMU firmware** across all 3 models.

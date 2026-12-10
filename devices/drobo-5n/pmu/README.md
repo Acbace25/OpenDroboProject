@@ -27,11 +27,11 @@
 **Daily operation is 100% identical to stock `4.2.1`** (BeyondRAID, SMB/AFP, fan speed curves, LED dimming, thermal protection, official Drobo Dashboard, rear power button). The only real tradeoffs are:
 
 1. **Lifetime cycle counters & custom UART PWM tweaks stay in RAM only:** Because the PMU never writes to `Info C` flash again, internal power-cycle counters and custom `FD`/`LD` UART tweaks reset to factory defaults if you completely unplug 12 V. Normal users never notice this.
-2. **One-time ~5-second power-stability window on first reboot:** Right after Drobo Dashboard installs this `.tdf` and reboots, `vxWorks` reflashes the MSP430 `App` segment over UART2 (~5 seconds). Keep 12 V power solid (ideally on a UPS!) during that first reboot. After it finishes, it **never flashes itself again** — even if you later flash official stock `4.2.1` back (`123 >= 120` → skipped!).
+2. **One-time ~5-second power-stability window on first reboot:** Right after Drobo Dashboard installs this `.tdf` and reboots, `vxWorks` reflashes the MSP430 `App` segment over UART2 (~5 seconds). Keep 12 V power solid (ideally on a UPS!) during that first reboot. After it finishes, it **never flashes itself again** — even if you later flash official stock `4.2.1` back (`124 >= 120` → skipped!).
 3. **Layer 1 (`App`) only — stock `Failsafe_v3` remains:** A `.tdf` software update can only update `App` (`0xC000`–`0xE7FF`). That already stops 100% of runtime brownout flash writes (`writeInfoC`), while full Layer 2 `Failsafe_v3` lockdown requires Spy-Bi-Wire (`MSP-FET430UIF`).
-4. **Stay-Off on cold 12 V plug-in (configurable):** This pre-built image uses **`stay-off`** (after a full wall-power unplug/outage, the 5N stays off until you press the rear power button). Want **`auto`** (auto-boot on AC return)? Rebuild in 2 seconds:
+4. **Guaranteed Stay-Off on cold 12 V plug-in (configurable):** This pre-built `v124` image patches `0xD9D8..0xD9E3` directly to **`stay-off`** (so after a full wall-power unplug/outage, the 5N stays off until you press the rear power button — even if Flash `Info C` was frozen at `0x00`!). Want **`auto`** (auto-boot on AC return)? Rebuild in 2 seconds:
    ```powershell
-   python tools/msp430-pmu/patch_tdf_immortal_pmu.py --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --power-on auto --out stock_5N_421_immortal_pmu_v123_auto.tdf
+   python tools/msp430-pmu/patch_tdf_immortal_pmu.py --base devices/drobo-5n/firmware/4.2.1/release.Drobo5N.4-2-1.tdf --power-on auto --out stock_5N_421_immortal_pmu_v124_auto.tdf
    ```
 5. **Protects the motherboard, NOT un-flushed HDD writes:** If you removed the aged 18650 battery, this prevents the **motherboard** from bricking — still use an **external UPS** (or clean Dashboard shutdown) to protect your BeyondRAID drives from sudden mid-write power cuts!
 

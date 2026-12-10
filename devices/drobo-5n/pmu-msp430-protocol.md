@@ -82,4 +82,4 @@ Provided directly by former Drobo Engineering Lead Douglas ([`logs/Messages from
 ## 4. Remaining Optional Deep-Dive
 
 - [ ] Test the `GPIO 40` power-button listener + `S\n` hardware `poweroff` hook live under mainline Debian 13 (see [`leds-and-i2c.md`](leds-and-i2c.md) and [`custom-linux/README.md`](custom-linux/README.md)).
-- [ ] Optional: disassemble `PMU_Full_v307a.srec` (MSP430 ISA) to map the raw `=`/`@`/`~` memory-offset helpers for low-level battery charger inspection.
+- [x] **Disassembled `PMU_Full_v307a.srec` (`App_v122` + `Failsafe_v3`, MSP430 ISA):** Mapped `writeInfoC` (`0xDD78`), cold-boot power-on check (`0xD9D8..0xD9E3`), `initInfoCDefaults` (`0xDC98`), UART `'V'` (`0xC7C2`), `Failsafe_v3` `validateAppCRC` (`0xF2E2`/`0xF32C`), and Syscalls 9/10 (`0xF77C`/`0xF800`) — powering our live-verified **OpenDrobo Immortal PMU (`v124`)** ([`devices/pmu/armada-xp-msp430f2252/immortal-pmu.md`](../pmu/armada-xp-msp430f2252/immortal-pmu.md))!

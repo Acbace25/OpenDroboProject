@@ -43,13 +43,13 @@ Extracting all `636` Motorola S-Record lines from Drobo 5D `4.2.3` `vxWorks` (`P
 
 Combined with our physical teardown & continuity confirmation that Drobo 5D `U30` is a **Texas Instruments `MSP430F2252`** (38-pin TSSOP) wired to the **1×4 unpopulated Spy-Bi-Wire (`SBW`) header + adjacent 2-pin Blue Isolation Jumper** beside `J6` (*correction: 14-pin `J18` is Armada XP JTAG, not MSP430 — see [`../../hardware-recovery/README.md`](../../hardware-recovery/README.md)!*):
 - **Removing/unplugging the 18650 battery is electrically identical to a dead/flat 18650!** Whenever AC drops or glitches during a reboot/shutdown, stock `App_v122` sees `AC_FAIL` + `BATT_LOW` (`0 V < 3.20 V`) and executes `batteryPanicShutdown` (`0xDB5E`) → `writeInfoC` (`0xDD78`) with **zero `SVSCTL` brownout protection**, erasing/writing MSP430 flash on dying capacitors and corrupting Info Segment D or `App_v122` into permanent **`Failsafe_v3` (`APP_CORRUPT`)** lockup!
-- **Active Rescue Bench (`TI MSP-FET430UIF` + `MSP-TS430DA38 Rev 1.3`):** See [**`pmu-battery-and-death-analysis.md`**](../../../drobo-5n/pmu-battery-and-death-analysis.md) and [**`pmu-recovery.md`**](../../../drobo-5n/pmu-recovery.md) for our active 4-board rescue plan (`1× 5D + 1× 5N + 2× 5N2`) and upcoming brownout-proof **"Immortal PMU"** patch!
+- **4-for-4 Rescue Complete & Immortal PMU `v124` Live:** This 5D board (plus `5N` & `2× 5N2`) has since been **revived back into official Drobo Dashboard**, immunized with **OpenDrobo Immortal PMU (`v124` guaranteed stay-off)**, and live-verified running [`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE`](../5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md)! See [**`pmu-battery-and-death-analysis.md`**](../../../drobo-5n/pmu-battery-and-death-analysis.md) and [**`devices/pmu/armada-xp-msp430f2252/`**](../../../pmu/armada-xp-msp430f2252/README.md).
 
 ---
 
-## 3. Planned 5D Custom FW `v3` Features (Resuming After PMU Rescue + UART0 Live Verification)
+## 3. Planned 5D Custom FW `v3` Features (Resuming Over Live UART0)
 
-Once our Drobo 5D motherboard is revived via `TI MSP-FET430UIF` and monitored live over UART0, we will finish and live-verify:
+Now that our Drobo 5D motherboard is revived and Immortal-PMU protected, when we wire UART0 for live boot monitoring we will finish and verify:
 1. **1-Byte USB 3.0 / Thunderbolt `SYSOP 0x0A` (`RunEsaCommand`) Unlock** (`runesa.vxe` `+0x139A93`, `0x1A → 0xEA`) — unlocks live VxWorks Console, MSP430/18650 telemetry, and Hardware Read-Only mode (`readonly on/off`) in OpenDrobo Web Dashboard (`drobo_das.py` support is already built & unit-tested!).
 2. **All 17 Front-Panel LEDs** (`ledtest bays <hex14>` + `esaRegisterDeviceIoctl` `GPIO 26` Activity LED hook) — unlocks full 17-LED Studio over USB 3.0 / Thunderbolt!
 3. **PC-Relative Native ARM32 60s Boot Speed-5 Cylon (`tODShow`)** — rewritten with 100% position-independent PC-relative addressing so it works cleanly at `0xCF101000` (or any VxWorks RTP load base)!

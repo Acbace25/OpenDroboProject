@@ -88,4 +88,4 @@ Static inspection of Drobo Dashboard `3.5.0` (`DDService.exe`, C++ RTTI & string
 ## 7. Complete `<CmdID>` Table, SCSI Mode Pages & Phase 5 Roadmap
 
 - [x] **Decoded All 104 `<CmdID>` Values (`0..103`), All 21 SCSI Mode Page `0x3A` (`0x7A`) Subpages, All 29 `ESA_SYSOPID` Operations, `Ctrl+Alt+Shift+R` Read-Only Mode, All 52 DroboApps, and the UDP 4999 Built-In SSH Recovery Trigger!** See the full reference in [**`droboapps-and-dashboard-catalog.md`**](droboapps-and-dashboard-catalog.md).
-- [ ] Implement a full open-source Dashboard CLI/UI under `dashboard/` covering both LAN (`TCP 5000–5001`) and USB/Thunderbolt SCSI Mode Pages (`0x5A`/`0x55`/`0xEA`)!
+- [x] **Implemented full open-source Dashboard apps under [`dashboard/`](../../dashboard/README.md)!** Zero-dependency **Web Dashboard `v2.0`** ([`dashboard/web/`](../../dashboard/web/README.md)) covering BOTH LAN (`TCP 5000–5001`) and USB/Thunderbolt SCSI Mode Pages (`0x5A`/`0x55`/`0xEA`) + Multi-Drobo Fleet Switcher + DroboDR Generator + Lifetime Stats, plus native **Android App `v2.1`** ([`dashboard/android/`](../../dashboard/android/README.md)) with auto-built GitHub Releases `.apk`!
