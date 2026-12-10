@@ -5,7 +5,7 @@
 | **Target Device** | **Drobo 5N ONLY** (NEVER flash onto a 5N2 or 5D!) |
 | **Base Firmware** | Stock `4.2.1-8.123.114095` |
 | **Firmware File** | [`5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf) (`53,589,509 B`) |
-| **SHA-256** | `7d06839cf74ef8f34a59f1f3908ae0adc92be3112f9398c1647fa194b663e538` |
+| **SHA-256** | `f2e0d14e3c86391524425e8e5eeae859686465ee28525c49399f886efa66e6d9` |
 | **TDIH Integrity** | Verified OK (`tools/tdf_pack.py verify`) · JFFS2 EB `239` CRCs verified |
 | **Live Hardware Status** | ✅ **LIVE-VERIFIED** on Acbace25's Drobo 5N (`DRB144401A00550`): Boot Cylon, SSH + `vxsh`, Immortal PMU `v123`, loading **5D** pack (`R:\` Explorer mount!) AND loading **5N2** pack (`Y: Public` native SMB!). |
 

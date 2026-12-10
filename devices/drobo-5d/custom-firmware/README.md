@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **Built on known-good stock `4.2.3-8.130.114174` (NEVER `4.3.x`!).**
-> Because the Drobo 5D is a **USB 3.0 / Thunderbolt DAS** running **VxWorks only** (no Linux `LXFS` rootfs), there is no SSH/Samba layer — custom features patch `vxWorks` (`VXI2`) and `runesa.vxe` (`RTPI`) directly!
+> Because the Drobo 5D is a **USB 3.0 / Thunderbolt DAS** running **VxWorks only** (no Ethernet/Wi-Fi hardware and no Linux `LXFS` rootfs), it is already physically air-gapped from the internet and cannot phone home on its own — custom features patch `vxWorks` (`VXI2`) and `runesa.vxe` (`RTPI`) directly!
 >
 > *(Want **100% pure stock** `4.2.3` with ONLY Immortal PMU and zero SuperCompatible patch? Use [`../pmu/stock_5D_423_immortal_pmu_v123.tdf`](../pmu/README.md)!)*
 
