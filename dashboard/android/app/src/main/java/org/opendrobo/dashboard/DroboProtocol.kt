@@ -99,7 +99,7 @@ data class FramePacket(
  * Direct LAN UDP 5002 + TCP 5000 + TCP 5001 (`DRINETTM` / `DRINASD`) client for Drobo 5N / 5N2.
  * Mirrors the live-hardware-verified OpenDroboProject Python implementation (`drobo5n_leds.py`).
  */
-class DroboSession(private val host: String, private val timeoutMs: Int = 6000) : AutoCloseable {
+class DroboSession(private val host: String, private val timeoutMs: Int = 8000) : AutoCloseable {
     private var notifySock: Socket? = null
     private var cmdSock: Socket? = null
     var esaid: String = ""
@@ -116,33 +116,64 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
         if (localIp != null) {
             runCatching { ns.bind(InetSocketAddress(localIp, 0)) }
         }
-        ns.connect(InetSocketAddress(host, 5000), timeoutMs)
+        try {
+            ns.connect(InetSocketAddress(host, 5000), timeoutMs)
+        } catch (e: Exception) {
+            throw RuntimeException("TCP 5000 notify connect failed: ${e.message}", e)
+        }
         notifySock = ns
         val nIn = DataInputStream(ns.getInputStream())
-        repeat(6) {
-            val fr = readFrame(nIn)
-            val txt = String(fr.payload, Charsets.UTF_8)
-            if (txt.contains("<ESATMUpdate>")) {
-                lastUpdateXml = txt
-                esaid = extractTag(txt, "mSerial")
-                return@repeat
+        try {
+            for (attempt in 0 until 6) {
+                val fr = readFrame(nIn)
+                val txt = String(fr.payload, Charsets.UTF_8)
+                if (txt.contains("<ESATMUpdate>")) {
+                    lastUpdateXml = txt
+                    esaid = extractTag(txt, "mSerial")
+                    break
+                }
             }
+        } catch (e: Exception) {
+            throw RuntimeException("TCP 5000 waiting for <ESATMUpdate>: ${e.message}", e)
         }
 
-        val cs = Socket()
-        cs.soTimeout = timeoutMs
-        if (localIp != null) {
-            runCatching { cs.bind(InetSocketAddress(localIp, 0)) }
+        // Open TCP 5001 command channel (if Drobo hasn't registered our UDP 5002 yet, re-announce once and retry)
+        var cs = Socket()
+        var connected5001 = false
+        var lastErr: Exception? = null
+        for (tryIdx in 0 until 2) {
+            cs = Socket()
+            cs.soTimeout = timeoutMs
+            if (localIp != null) {
+                runCatching { cs.bind(InetSocketAddress(localIp, 0)) }
+            }
+            try {
+                cs.connect(InetSocketAddress(host, 5001), timeoutMs)
+                connected5001 = true
+                break
+            } catch (e: Exception) {
+                lastErr = e
+                runCatching { cs.close() }
+                if (tryIdx == 0) {
+                    sendDiscovery(localIp, host)
+                }
+            }
         }
-        cs.connect(InetSocketAddress(host, 5001), timeoutMs)
+        if (!connected5001) {
+            throw RuntimeException("TCP 5001 command connect failed: ${lastErr?.message}", lastErr)
+        }
         cmdSock = cs
         cs.getOutputStream().write(buildLoginFrame(esaid))
         cs.getOutputStream().flush()
 
         val cIn = DataInputStream(cs.getInputStream())
-        repeat(4) {
-            val fr = readFrame(cIn)
-            if (fr.cmd == 0x87) return@repeat
+        try {
+            for (attempt in 0 until 4) {
+                val fr = readFrame(cIn)
+                if (fr.cmd == 0x87) break
+            }
+        } catch (e: Exception) {
+            throw RuntimeException("TCP 5001 login ACK (0x87): ${e.message}", e)
         }
     }
 
@@ -151,7 +182,7 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
         cs.getOutputStream().write(buildTmCmdFrame(cmdId, innerXml, esaid))
         cs.getOutputStream().flush()
         val cIn = DataInputStream(cs.getInputStream())
-        repeat(6) {
+        for (attempt in 0 until 6) {
             val fr = readFrame(cIn)
             if (fr.cmd == 0x8A && fr.payload.isNotEmpty()) {
                 return String(fr.payload, Charsets.UTF_8).trimEnd('\u0000')
@@ -252,11 +283,13 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
                 val capFree = extractTag(xml, "mFreeCapacityProtected").toLongOrNull() ?: 0L
                 val slots = parseSlots(xml)
 
-                val sysReply = unescapeXml(session.sendTmCmd(61))
+                val sysReply = runCatching { unescapeXml(session.sendTmCmd(61)) }.getOrDefault("")
                 val uptimeSec = Regex("<UpTime>\\s*(\\d+)\\s*</UpTime>").find(sysReply)?.groupValues?.get(1)?.toLongOrNull()
                 val uptimeStr = uptimeSec?.let { fmtUptime(it) } ?: "?"
 
-                val ledmanReply = session.sendTmCmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
+                val ledmanReply = runCatching {
+                    session.sendTmCmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
+                }.getOrDefault("")
                 val cmd51Ok = ledmanReply.contains("LEDMan") || ledmanReply.contains("showLEDCommandHandler") || ledmanReply.contains("<Result>0</Result>")
 
                 var v2Bays = false
@@ -269,15 +302,15 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
                 var fan: Int? = null
 
                 if (cmd51Ok) {
-                    val (b, a, v3) = session.detectV2()
+                    val (b, a, v3) = runCatching { session.detectV2() }.getOrDefault(Triple(false, false, false))
                     v2Bays = b
                     v2Act = a
                     isV3 = v3
-                    val battTxt = session.sendEsaCommand("showBattState")
+                    val battTxt = runCatching { session.sendEsaCommand("showBattState") }.getOrDefault("")
                     acMv = Regex("AC\\s+rail\\s*=\\s*(\\d+)\\s*mV", RegexOption.IGNORE_CASE).find(battTxt)?.groupValues?.get(1)?.toIntOrNull()
                     battMv = Regex("battery\\s*=\\s*(\\d+)\\s*mV", RegexOption.IGNORE_CASE).find(battTxt)?.groupValues?.get(1)?.toIntOrNull()
 
-                    val tempTxt = session.sendEsaCommand("showPMUTemps")
+                    val tempTxt = runCatching { session.sendEsaCommand("showPMUTemps") }.getOrDefault("")
                     cpuC = Regex("CPU\\s+Core\\s+Temp\\s*=\\s*(-?\\d+)\\s*C", RegexOption.IGNORE_CASE).find(tempTxt)?.groupValues?.get(1)?.toIntOrNull()
                     pmuC = Regex("PMU\\s+Core\\s+Temp\\s*=\\s*(-?\\d+)\\s*C", RegexOption.IGNORE_CASE).find(tempTxt)?.groupValues?.get(1)?.toIntOrNull()
                     fan = Regex("Fan\\s+speed\\s*=\\s*(\\d+)", RegexOption.IGNORE_CASE).find(tempTxt)?.groupValues?.get(1)?.toIntOrNull()
@@ -370,7 +403,8 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
         private fun resolveLocalIp(host: String): InetAddress? = runCatching {
             DatagramSocket().use { s ->
                 s.connect(InetAddress.getByName(host), 5002)
-                s.localAddress
+                val addr = s.localAddress
+                if (addr.isAnyLocalAddress || addr.isLoopbackAddress) null else addr
             }
         }.getOrNull()
 
@@ -386,16 +420,22 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 6000) 
                 if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.255" else "192.168.1.255"
             } ?: "192.168.1.255"
 
-            DatagramSocket().use { udp ->
-                udp.broadcast = true
-                repeat(3) {
+            // Bind UDP discovery to the exact Wi-Fi/LAN source IP used for TCP 5000/5001
+            val udp = if (localIp != null) {
+                runCatching { DatagramSocket(InetSocketAddress(localIp, 0)) }.getOrElse { DatagramSocket() }
+            } else {
+                DatagramSocket()
+            }
+            udp.use { sock ->
+                sock.broadcast = true
+                for (pulse in 0 until 4) {
                     for (dst in listOf("255.255.255.255", subnetBcast, host)) {
                         runCatching {
                             val addr = InetAddress.getByName(dst)
-                            udp.send(DatagramPacket(pkt, pkt.size, addr, 5002))
+                            sock.send(DatagramPacket(pkt, pkt.size, addr, 5002))
                         }
                     }
-                    Thread.sleep(150)
+                    Thread.sleep(200)
                 }
             }
         }
