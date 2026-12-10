@@ -34,7 +34,9 @@ if __package__ in (None, ""):
         sys.path.insert(0, _repo_root)
     __package__ = "beyondraid.recovery"
 
+from .exfat import ExFatVolume
 from .ext4 import Ext4Volume
+from .hfsplus import HfsPlusVolume
 from .ntfs import NtfsVolume
 
 _EPOCH_HTTP = formatdate(0, usegmt=True)
@@ -93,7 +95,7 @@ class ReadOnlyWebDavServer:
 
     def __init__(
         self,
-        volume: Ext4Volume | NtfsVolume,
+        volume: Ext4Volume | NtfsVolume | HfsPlusVolume | ExFatVolume,
         *,
         host: str = "127.0.0.1",
         port: int = 8089,

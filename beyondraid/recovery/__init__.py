@@ -1,7 +1,9 @@
 """Open-Drobo-Project: Read-only BeyondRAID on-disk parser and data recovery library."""
 
 from .crc import crc32_ieee, crc32_zero
+from .exfat import ExFatDirEntry, ExFatInode, ExFatVolume
 from .ext4 import Ext4DirEntry, Ext4Inode, Ext4Volume, GptPartition, parse_gpt
+from .hfsplus import HfsExtent, HfsPlusDirEntry, HfsPlusInode, HfsPlusVolume
 from .journal import (
     DiskIdentifier,
     HibDirDiscovery,
@@ -50,10 +52,17 @@ __all__ = [
     "DiskHandle",
     "DiskIdentifier",
     "DiskReadError",
+    "ExFatDirEntry",
+    "ExFatInode",
+    "ExFatVolume",
     "Ext4DirEntry",
     "Ext4Inode",
     "Ext4Volume",
     "GptPartition",
+    "HfsExtent",
+    "HfsPlusDirEntry",
+    "HfsPlusInode",
+    "HfsPlusVolume",
     "HibDirDiscovery",
     "HibHdr",
     "HibRegion",

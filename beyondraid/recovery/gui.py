@@ -151,7 +151,7 @@ class RecoveryGuiApp:
         self.drop_frame.pack(fill=tk.X, pady=(4, 0))
 
         # File browser frame
-        browser_frame = ttk.LabelFrame(self.root, text="3. Browse & Recover Files (ext4 / NTFS)", padding=8)
+        browser_frame = ttk.LabelFrame(self.root, text="3. Browse & Recover Files (ext4 / NTFS / HFS+ / exFAT)", padding=8)
         browser_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 6))
 
         cols = ("type", "size", "path")
@@ -429,7 +429,7 @@ class RecoveryGuiApp:
             pack = BeyondRaidPack(self.disk_paths, drop_lds=drop_lds)
             parts = parse_partitions(pack, lun_index=0)
             opened_kind = ""
-            vol: Ext4Volume | NtfsVolume | None = None
+            vol: Any = None
             for p in parts:
                 res = _try_open_fs(pack, p.start_byte, 0)
                 if res is not None:
@@ -437,7 +437,7 @@ class RecoveryGuiApp:
                     break
             if vol is None:
                 vol = _open_volume(pack, 0, None)
-                opened_kind = "NTFS" if isinstance(vol, NtfsVolume) else "ext4"
+                opened_kind = getattr(vol, "fs_type", "NTFS" if isinstance(vol, NtfsVolume) else "ext4")
         except Exception as exc:
             messagebox.showerror("Failed to Open Disk Pack", str(exc))
             self.status_var.set(f"Error: {exc}")

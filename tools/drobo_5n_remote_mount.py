@@ -50,7 +50,9 @@ _REPO_ROOT = _TOOLS_DIR.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from beyondraid.recovery.exfat import EXFAT_OEM_ID, ExFatVolume  # noqa: E402
 from beyondraid.recovery.ext4 import Ext4Volume  # noqa: E402
+from beyondraid.recovery.hfsplus import HFS_PLUS_SIG, HFS_WRAPPER_SIG, HFSX_SIG, HfsPlusVolume  # noqa: E402
 from beyondraid.recovery.models import SECTOR_BYTES  # noqa: E402
 from beyondraid.recovery.ntfs import NTFS_OEM_ID, NtfsVolume, parse_partitions  # noqa: E402
 from beyondraid.recovery.pack import BeyondRaidError  # noqa: E402
@@ -323,32 +325,43 @@ def discover_drobo_das_drives() -> list[dict[str, Any]]:
     return found_ps
 
 
-def open_remote_volume(reader: RemoteBlockReader) -> tuple[NtfsVolume | Ext4Volume, str]:
-    """Auto-detect NTFS or ext4 directly at offset 0 (e.g. `/dev/sda2`) or via GPT/MBR (`/dev/sda`)."""
-    head = reader.read_lun(0, 2048)
-    # 1. Direct NTFS partition (`/dev/sda2` on a 5D pack!)
+AnyRemoteVolume = NtfsVolume | Ext4Volume | HfsPlusVolume | ExFatVolume
+
+
+def _probe_fs_at(reader: RemoteBlockReader, offset: int, loc_label: str) -> tuple[AnyRemoteVolume, str] | None:
+    head = reader.read_lun(offset, 2048)
     if len(head) >= 512 and head[3:11] == NTFS_OEM_ID:
-        vol = NtfsVolume(reader, 0)  # type: ignore[arg-type]
-        return vol, f"NTFS (direct partition, label={vol.volume_label or 'unnamed'})"
+        vol = NtfsVolume(reader, offset)  # type: ignore[arg-type]
+        return vol, f"NTFS ({loc_label}, label={vol.volume_label or 'unnamed'})"
+    if len(head) >= 512 and head[3:11] == EXFAT_OEM_ID:
+        vol_x = ExFatVolume(reader, offset)  # type: ignore[arg-type]
+        return vol_x, f"exFAT ({loc_label}, label={vol_x.volume_label or 'unnamed'})"
+    if len(head) >= 1024 + 0x3A and int.from_bytes(head[1024 + 0x38 : 1024 + 0x3A], "little") == 0xEF53:
+        vol_e = Ext4Volume(reader, offset)  # type: ignore[arg-type]
+        return vol_e, f"ext4 ({loc_label}, label={vol_e.volume_label or 'unnamed'})"
+    if len(head) >= 1026 and head[1024:1026] in (HFS_PLUS_SIG, HFSX_SIG, HFS_WRAPPER_SIG):
+        try:
+            vol_h = HfsPlusVolume(reader, offset)  # type: ignore[arg-type]
+            return vol_h, f"{vol_h.fs_type} ({loc_label}, label={vol_h.volume_label or 'unnamed'})"
+        except BeyondRaidError:
+            pass
+    return None
 
-    # 2. Direct ext4 partition (`/dev/sda1` on a 5N/5N2 pack!)
-    if len(head) >= 1024 + 0x3A and int.from_bytes(head[1024 + 0x38:1024 + 0x3A], "little") == 0xEF53:
-        vol_e = Ext4Volume(reader, 0)  # type: ignore[arg-type]
-        return vol_e, f"ext4 (direct partition, label={vol_e.volume_label or 'unnamed'})"
 
-    # 3. Whole disk (`/dev/sda`) -> scan GPT/MBR partitions!
+def open_remote_volume(reader: RemoteBlockReader) -> tuple[AnyRemoteVolume, str]:
+    """Auto-detect NTFS, ext4, HFS+/HFSX, or exFAT at offset 0 or via GPT/MBR (`/dev/sda`)."""
+    direct = _probe_fs_at(reader, 0, "direct partition")
+    if direct is not None:
+        return direct
+
     parts = parse_partitions(reader)  # type: ignore[arg-type]
     for p in parts:
-        phead = reader.read_lun(p.start_byte, 2048)
-        if len(phead) >= 512 and phead[3:11] == NTFS_OEM_ID:
-            vol = NtfsVolume(reader, p.start_byte)  # type: ignore[arg-type]
-            return vol, f"NTFS (part #{p.index} @ LBA {p.first_lba}, label={vol.volume_label or 'unnamed'})"
-        if len(phead) >= 1024 + 0x3A and int.from_bytes(phead[1024 + 0x38:1024 + 0x3A], "little") == 0xEF53:
-            vol_e = Ext4Volume(reader, p.start_byte)  # type: ignore[arg-type]
-            return vol_e, f"ext4 (part #{p.index} @ LBA {p.first_lba}, label={vol_e.volume_label or 'unnamed'})"
+        found = _probe_fs_at(reader, p.start_byte, f"part #{p.index} @ LBA {p.first_lba}")
+        if found is not None:
+            return found
 
     raise BeyondRaidError(
-        "No NTFS or ext4 filesystem found! Try --device /dev/sda2 (5D NTFS) or --device /dev/sda (whole disk)."
+        "No NTFS, ext4, HFS+/HFSX, or exFAT filesystem found! Try --device /dev/sda2 (5D) or --device /dev/sda (whole disk)."
     )
 
 

@@ -14,7 +14,9 @@ if __package__ in (None, ""):
         sys.path.insert(0, _repo_root)
     __package__ = "beyondraid.recovery"
 
+from .exfat import ExFatVolume
 from .ext4 import Ext4Volume
+from .hfsplus import HfsPlusVolume
 from .journal import HibHdr, J1TagsTable, J2Journal, discover_hib_dir, verify_hib_region_crc
 from .models import SECTOR_BYTES, DisHeader, RmmdHeader
 from .ntfs import NtfsVolume, parse_partitions
@@ -101,12 +103,22 @@ def _fmt_size(n: int) -> str:
     return f"{n} B"
 
 
+AnyVolume = Ext4Volume | NtfsVolume | HfsPlusVolume | ExFatVolume
+
+
 def _try_open_fs(
     pack: BeyondRaidPack, start_byte: int, lun: int
-) -> tuple[str, Ext4Volume | NtfsVolume] | None:
-    for kind, cls in (("ext4", Ext4Volume), ("NTFS", NtfsVolume)):
+) -> tuple[str, AnyVolume] | None:
+    for kind, cls in (
+        ("ext4", Ext4Volume),
+        ("NTFS", NtfsVolume),
+        ("HFS+", HfsPlusVolume),
+        ("exFAT", ExFatVolume),
+    ):
         try:
-            return (kind, cls(pack, start_byte, lun_index=lun))
+            vol = cls(pack, start_byte, lun_index=lun)
+            label = getattr(vol, "fs_type", kind)
+            return (label, vol)
         except BeyondRaidError:
             pass
     return None
@@ -114,7 +126,7 @@ def _try_open_fs(
 
 def _open_volume(
     pack: BeyondRaidPack, lun: int, part_index: int | None
-) -> Ext4Volume | NtfsVolume:
+) -> AnyVolume:
     parts = parse_partitions(pack, lun_index=lun)
     if not parts:
         raise BeyondRaidError(f"No GPT/MBR partitions found on LUN {lun}")
@@ -128,7 +140,7 @@ def _open_volume(
         if opened is None:
             raise BeyondRaidError(
                 f"Partition {part_index} ({parts[part_index].name or parts[part_index].type_desc}) "
-                f"is neither ext4 nor NTFS (use `dump-lun` for HFS+/APFS/exFAT)"
+                f"is not a recognized ext4, NTFS, HFS+/HFSX, or exFAT volume (use `dump-lun` for APFS)"
             )
         return opened[1]
 
@@ -138,7 +150,7 @@ def _open_volume(
         if opened is not None:
             return opened[1]
     raise BeyondRaidError(
-        f"Found {len(parts)} partition(s) on LUN {lun}, but none contained a recognized ext4 or NTFS filesystem"
+        f"Found {len(parts)} partition(s) on LUN {lun}, but none contained a recognized ext4, NTFS, HFS+/HFSX, or exFAT filesystem"
     )
 
 
