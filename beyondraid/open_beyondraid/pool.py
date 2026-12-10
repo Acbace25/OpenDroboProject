@@ -1,4 +1,4 @@
-"""Clean-room Copy-on-Write mixed-size storage pool prototype (`OpenBeyondRAID v1` / `OBR1`).
+"""Clean-room Copy-on-Write mixed-size storage pool (`OpenBeyondRAID v1` / `OBR1`).
 
 Implements:
   - Bay-order-independent per-disk `OBR1DISK` headers (4 KiB) with `CRC32C`
@@ -7,16 +7,20 @@ Implements:
   - Per-block `CRC32C` bit-rot detection & automatic self-healing
   - SDR (`Mirror2` / `XOR`) and DDR (`Mirror3` / `GF(2^8)` Reed-Solomon `P+Q`)
   - Standard OS `TRIM`/`DISCARD` reclamation & online `add_disk()` expansion
+  - Stage 4C/4D: Byte-addressable virtual block device (`read_bytes`/`write_bytes`/`trim_bytes`),
+    crash-safe atomic live `relayout_redundancy()` (`SDR <-> DDR`), `rebuild_degraded()`,
+    `rebalance()`, and full-pool `scrub(repair=True)`!
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import struct
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .parity import crc32c, rs_encode_pq, rs_recover_pq
 
@@ -29,6 +33,10 @@ SB_SLOT_SIZE = 65536
 SB_SLOT_A_OFFSET = 0x1000
 SB_SLOT_B_OFFSET = SB_SLOT_A_OFFSET + SB_SLOT_SIZE
 DATA_ARENA_OFFSET = SB_SLOT_B_OFFSET + SB_SLOT_SIZE  # 0x21000
+
+
+class SimulatedPowerCutError(OSError):
+    """Raised by optional write fault-injection hooks to simulate sudden AC power loss."""
 
 
 def _pack_disk_header(
@@ -108,22 +116,25 @@ class _MemberDisk:
             raise OSError(f"Short chunk read on {self.path} chunk {chunk_idx}")
         return data
 
-    def write_chunk(self, chunk_idx: int, data: bytes) -> None:
+    def write_chunk(self, chunk_idx: int, data: bytes, *, fsync: bool = True) -> None:
         if len(data) != self.block_size:
             raise ValueError(f"Chunk must be exactly {self.block_size} B")
         with self.path.open("r+b") as f:
             f.seek(DATA_ARENA_OFFSET + chunk_idx * self.block_size)
             f.write(data)
             f.flush()
-            os.fsync(f.fileno())
+            if fsync:
+                os.fsync(f.fileno())
 
-    def write_superblock(self, generation: int, sb_bytes: bytes) -> None:
+    def write_superblock(self, generation: int, sb_bytes: bytes, *, fsync: bool = True, truncate_len: int | None = None) -> None:
         slot_off = SB_SLOT_A_OFFSET if (generation % 2 == 0) else SB_SLOT_B_OFFSET
+        payload = sb_bytes[:truncate_len] if truncate_len is not None else sb_bytes
         with self.path.open("r+b") as f:
             f.seek(slot_off)
-            f.write(sb_bytes)
+            f.write(payload)
             f.flush()
-            os.fsync(f.fileno())
+            if fsync:
+                os.fsync(f.fileno())
 
 
 class OpenBeyondRaidPool:
@@ -137,13 +148,21 @@ class OpenBeyondRaidPool:
         disks: dict[str, _MemberDisk],
         generation: int,
         state: dict[str, Any],
+        *,
+        fsync: bool = True,
+        write_hook: Callable[[str, str, int], int | None] | None = None,
     ):
         self.pool_uuid = pool_uuid
         self.block_size = block_size
-        self.redundancy = redundancy
+        self.redundancy = int(state.get("redundancy", redundancy))
         self.disks = disks  # disk_uuid -> _MemberDisk (present surviving disks)
         self.generation = generation
-        self.state = state  # {"disks": {uuid: total_chunks}, "stripes": {stripe_id: {...}}}
+        self.state = state  # {"disks": {uuid: total_chunks}, "stripes": {...}, "redundancy": 1|2, "virtual_size": int}
+        self.state.setdefault("redundancy", self.redundancy)
+        self.fsync = fsync
+        # Optional chaos-testing fault hook: write_hook(kind, disk_uuid, generation_or_chunk)
+        # May raise SimulatedPowerCutError (or return int truncate_len for torn superblock writes!)
+        self._write_hook = write_hook
 
     @classmethod
     def create(
@@ -152,6 +171,8 @@ class OpenBeyondRaidPool:
         *,
         redundancy: int = 1,
         block_size: int = 4096,
+        virtual_size: int | None = None,
+        fsync: bool = True,
     ) -> "OpenBeyondRaidPool":
         if redundancy not in (1, 2):
             raise ValueError("redundancy must be 1 (SDR) or 2 (DDR)")
@@ -175,17 +196,39 @@ class OpenBeyondRaidPool:
                 f.write(hdr)
                 f.write(b"\x00" * (SB_SLOT_SIZE * 2))
                 f.flush()
-                os.fsync(f.fileno())
+                if fsync:
+                    os.fsync(f.fileno())
             disks[du.hex] = _MemberDisk(p, du.hex, total_chunks, block_size)
             disk_meta[du.hex] = total_chunks
 
-        state: dict[str, Any] = {"disks": disk_meta, "stripes": {}}
-        pool = cls(pool_u.hex, block_size, redundancy, disks, 0, state)
+        usable = cls._calc_usable_chunks(list(disk_meta.values()), redundancy) * block_size
+        vsize = virtual_size if virtual_size is not None else max(usable, block_size * 16)
+        state: dict[str, Any] = {
+            "disks": disk_meta,
+            "stripes": {},
+            "redundancy": redundancy,
+            "virtual_size": vsize,
+        }
+        pool = cls(pool_u.hex, block_size, redundancy, disks, 0, state, fsync=fsync)
         pool._commit_superblock(0)
         return pool
 
+    @staticmethod
+    def _calc_usable_chunks(chunk_counts: list[int], redundancy: int) -> int:
+        """Drobo-style mixed-drive usable capacity: sum of all drives minus `redundancy` largest drives."""
+        if len(chunk_counts) <= redundancy:
+            return 0
+        ordered = sorted(chunk_counts)
+        return sum(ordered[: len(ordered) - redundancy])
+
     @classmethod
-    def open(cls, disk_paths: list[Path | str]) -> "OpenBeyondRaidPool":
+    def open(
+        cls,
+        disk_paths: list[Path | str],
+        *,
+        fsync: bool = True,
+        write_hook: Callable[[str, str, int], int | None] | None = None,
+    ) -> "OpenBeyondRaidPool":
         """Open pool in ANY bay order (even with 1-2 missing disks) using highest valid A/B CoW generation."""
         pool_uuid: str | None = None
         block_size = 0
@@ -219,7 +262,29 @@ class OpenBeyondRaidPool:
         if pool_uuid is None or best_state is None:
             raise ValueError("No valid OBR1 superblock found on provided disks")
 
-        return cls(pool_uuid, block_size, redundancy, disks, best_gen, best_state)
+        return cls(
+            pool_uuid,
+            block_size,
+            int(best_state.get("redundancy", redundancy)),
+            disks,
+            best_gen,
+            best_state,
+            fsync=fsync,
+            write_hook=write_hook,
+        )
+
+    @property
+    def virtual_size(self) -> int:
+        if "virtual_size" in self.state:
+            return int(self.state["virtual_size"])
+        return max(
+            self._calc_usable_chunks(list(self.state["disks"].values()), self.redundancy) * self.block_size,
+            self.block_size * 16,
+        )
+
+    def usable_capacity_bytes(self) -> int:
+        present_counts = [d.total_chunks for d in self.disks.values()]
+        return self._calc_usable_chunks(present_counts, self.redundancy) * self.block_size
 
     def _used_chunks_per_disk(self) -> dict[str, set[int]]:
         used: dict[str, set[int]] = {du: set() for du in self.state["disks"]}
@@ -228,28 +293,48 @@ class OpenBeyondRaidPool:
                 used.setdefault(col["disk"], set()).add(col["chunk"])
         return used
 
-    def _allocate_disks(self, count: int) -> list[tuple[str, int]]:
+    def _allocate_disks(
+        self,
+        count: int,
+        *,
+        extra_used: dict[str, set[int]] | None = None,
+    ) -> list[tuple[str, int]]:
         """Mixed-size free-space-weighted CoW allocator (never reuses currently committed chunks!)."""
         used = self._used_chunks_per_disk()
+        if extra_used:
+            for du, s in extra_used.items():
+                used.setdefault(du, set()).update(s)
         candidates: list[tuple[int, str, int]] = []
         for du, disk in self.disks.items():
             u = used.get(du, set())
             free_cnt = disk.total_chunks - len(u)
             if free_cnt <= 0:
                 continue
-            # Pick lowest free chunk index on this disk
             next_chunk = next(c for c in range(disk.total_chunks) if c not in u)
             candidates.append((free_cnt, du, next_chunk))
-        # Prioritize disks with MOST free space (naturally balances unequal mixed drive sizes!)
         candidates.sort(key=lambda item: (-item[0], item[1]))
         if len(candidates) < count:
             raise OSError(f"Not enough free disks/chunks to allocate {count} columns (have {len(candidates)})")
         return [(du, ch) for _, du, ch in candidates[:count]]
 
-    def _commit_superblock(self, new_gen: int) -> None:
-        sb_bytes = _pack_superblock(new_gen, self.state)
-        for disk in self.disks.values():
-            disk.write_superblock(new_gen, sb_bytes)
+    def _write_chunk_checked(self, du: str, chunk: int, data: bytes) -> None:
+        if self._write_hook is not None:
+            self._write_hook("chunk", du, chunk)
+        self.disks[du].write_chunk(chunk, data, fsync=self.fsync)
+
+    def _commit_superblock(self, new_gen: int, new_state: dict[str, Any] | None = None) -> None:
+        """Atomically write alternating A/B superblock; never mutates `self.state` until commit completes."""
+        target_state = self.state if new_state is None else new_state
+        sb_bytes = _pack_superblock(new_gen, target_state)
+        for du, disk in sorted(self.disks.items()):
+            trunc: int | None = None
+            if self._write_hook is not None:
+                trunc = self._write_hook("superblock", du, new_gen)
+            disk.write_superblock(new_gen, sb_bytes, fsync=self.fsync, truncate_len=trunc)
+            if trunc is not None:
+                raise SimulatedPowerCutError(f"Simulated torn superblock write ({trunc} B) on {du[:8]} gen {new_gen}")
+        self.state = target_state
+        self.redundancy = int(target_state.get("redundancy", self.redundancy))
         self.generation = new_gen
 
     def add_disk(self, disk_path: Path | str) -> str:
@@ -272,62 +357,71 @@ class OpenBeyondRaidPool:
             f.write(hdr)
             f.write(b"\x00" * (SB_SLOT_SIZE * 2))
             f.flush()
-            os.fsync(f.fileno())
+            if self.fsync:
+                os.fsync(f.fileno())
         self.disks[du.hex] = _MemberDisk(p, du.hex, total_chunks, self.block_size)
-        self.state["disks"][du.hex] = total_chunks
-        self._commit_superblock(self.generation + 1)
+        new_state = copy.deepcopy(self.state)
+        new_state["disks"][du.hex] = total_chunks
+        self._commit_superblock(self.generation + 1, new_state)
         return du.hex
 
-    def write_stripe(self, stripe_id: int, data_blocks: list[bytes]) -> dict[str, Any]:
-        """Copy-on-Write write of a logical stripe (1..K data blocks) with CRC32C + Mirror/XOR/RS P+Q."""
+    def _stage_stripe_chunks(
+        self,
+        data_blocks: list[bytes],
+        *,
+        redundancy: int | None = None,
+    ) -> dict[str, Any]:
+        """Write & fsync brand-new CoW data+parity chunks WITHOUT touching the committed superblock."""
+        red = self.redundancy if redundancy is None else redundancy
         k = len(data_blocks)
         if k == 0 or any(len(b) != self.block_size for b in data_blocks):
             raise ValueError(f"Each block must be exactly {self.block_size} B")
 
         if k == 1:
-            # Mirror2 (SDR) or Mirror3 (DDR)
-            copies = self.redundancy + 1
+            copies = red + 1
             alloc = self._allocate_disks(copies)
             c = crc32c(data_blocks[0])
             cols = []
             for du, ch in alloc:
-                self.disks[du].write_chunk(ch, data_blocks[0])
+                self._write_chunk_checked(du, ch, data_blocks[0])
                 cols.append({"role": "M", "disk": du, "chunk": ch, "crc": c})
             mode = f"Mirror{copies}"
-        elif self.redundancy == 1:
-            # XOR single-parity (K data + P)
+        elif red == 1:
             alloc = self._allocate_disks(k + 1)
             p_blk, _ = rs_encode_pq(data_blocks)
             cols = []
             for idx, blk in enumerate(data_blocks):
                 du, ch = alloc[idx]
-                self.disks[du].write_chunk(ch, blk)
+                self._write_chunk_checked(du, ch, blk)
                 cols.append({"role": f"D{idx}", "disk": du, "chunk": ch, "crc": crc32c(blk)})
             du_p, ch_p = alloc[k]
-            self.disks[du_p].write_chunk(ch_p, p_blk)
+            self._write_chunk_checked(du_p, ch_p, p_blk)
             cols.append({"role": "P", "disk": du_p, "chunk": ch_p, "crc": crc32c(p_blk)})
             mode = f"XOR{k + 1}"
         else:
-            # GF(2^8) Reed-Solomon dual-parity (K data + P + Q)
             alloc = self._allocate_disks(k + 2)
             p_blk, q_blk = rs_encode_pq(data_blocks)
             cols = []
             for idx, blk in enumerate(data_blocks):
                 du, ch = alloc[idx]
-                self.disks[du].write_chunk(ch, blk)
+                self._write_chunk_checked(du, ch, blk)
                 cols.append({"role": f"D{idx}", "disk": du, "chunk": ch, "crc": crc32c(blk)})
             du_p, ch_p = alloc[k]
-            self.disks[du_p].write_chunk(ch_p, p_blk)
+            self._write_chunk_checked(du_p, ch_p, p_blk)
             cols.append({"role": "P", "disk": du_p, "chunk": ch_p, "crc": crc32c(p_blk)})
             du_q, ch_q = alloc[k + 1]
-            self.disks[du_q].write_chunk(ch_q, q_blk)
+            self._write_chunk_checked(du_q, ch_q, q_blk)
             cols.append({"role": "Q", "disk": du_q, "chunk": ch_q, "crc": crc32c(q_blk)})
             mode = f"RS_PQ_{k + 2}"
 
-        # CoW atomic flip: commit new generation ONLY AFTER all data+parity chunks are fsynced!
-        entry = {"mode": mode, "k": k, "cols": cols}
-        self.state["stripes"][str(stripe_id)] = entry
-        self._commit_superblock(self.generation + 1)
+        return {"mode": mode, "k": k, "cols": cols}
+
+    def write_stripe(self, stripe_id: int, data_blocks: list[bytes]) -> dict[str, Any]:
+        """Copy-on-Write write of a logical stripe (1..K data blocks) with CRC32C + Mirror/XOR/RS P+Q."""
+        entry = self._stage_stripe_chunks(data_blocks)
+        new_state = copy.deepcopy(self.state)
+        new_state["stripes"][str(stripe_id)] = entry
+        self._commit_superblock(self.generation + 1, new_state)
         return entry
 
     def read_stripe(self, stripe_id: int) -> tuple[list[bytes], list[str]]:
@@ -378,7 +472,6 @@ class OpenBeyondRaidPool:
                 return [b for b in data_in if b is not None], notes
             if len(missing) > 1 or p_in is None:
                 raise OSError(f"Stripe {stripe_id}: too many missing/corrupt XOR columns")
-            # Reconstruct single missing block via XOR
             idx = missing[0]
             rec = bytearray(p_in)
             for i, b in enumerate(data_in):
@@ -402,6 +495,274 @@ class OpenBeyondRaidPool:
         key = str(stripe_id)
         if key not in self.state["stripes"]:
             return False
-        del self.state["stripes"][key]
-        self._commit_superblock(self.generation + 1)
+        new_state = copy.deepcopy(self.state)
+        del new_state["stripes"][key]
+        self._commit_superblock(self.generation + 1, new_state)
         return True
+
+    # ------------------------------------------------------------------
+    # Stage 4C/4D: Byte-Addressable Virtual Block Device (for R/W NBD!)
+    # ------------------------------------------------------------------
+
+    def _stripe_width_for_lba(self) -> int:
+        """Choose optimal data width K for single-block / NBD block writes (1 = Mirror, or max K)."""
+        # Each logical block (`block_size`) maps 1:1 to stripe_id = lba_block_index (k=1 Mirror2/Mirror3)
+        # OR multi-block stripes when callers use write_stripe() directly. Using k=1 per logical block
+        # gives zero write-amplification for random 4 KiB OS filesystem writes & instant TRIM!
+        return 1
+
+    def read_bytes(self, offset: int, length: int) -> bytes:
+        """Read arbitrary byte range `[offset, offset+length)` from the virtual block device."""
+        if offset < 0 or length < 0:
+            raise ValueError("offset and length must be non-negative")
+        if length == 0:
+            return b""
+        if offset + length > self.virtual_size:
+            raise OSError(f"Read beyond virtual_size ({offset + length} > {self.virtual_size})")
+
+        out = bytearray()
+        bs = self.block_size
+        pos = offset
+        end = offset + length
+        zero_blk = b"\x00" * bs
+        while pos < end:
+            blk_idx = pos // bs
+            in_blk = pos % bs
+            take = min(bs - in_blk, end - pos)
+            if str(blk_idx) in self.state["stripes"]:
+                blks, _notes = self.read_stripe(blk_idx)
+                blk_data = blks[0]
+            else:
+                blk_data = zero_blk
+            out.extend(blk_data[in_blk : in_blk + take])
+            pos += take
+        return bytes(out)
+
+    def write_bytes(self, offset: int, data: bytes) -> None:
+        """Atomically Copy-on-Write an arbitrary byte range `[offset, offset+len(data))`."""
+        if offset < 0:
+            raise ValueError("offset must be non-negative")
+        if not data:
+            return
+        if offset + len(data) > self.virtual_size:
+            raise OSError(f"Write beyond virtual_size ({offset + len(data)} > {self.virtual_size})")
+
+        bs = self.block_size
+        pos = offset
+        end = offset + len(data)
+        data_pos = 0
+        staged: dict[str, dict[str, Any]] = {}
+        extra_used: dict[str, set[int]] = {}
+
+        # Stage EVERY touched block onto brand-new CoW chunks first, then commit ONE atomic superblock!
+        while pos < end:
+            blk_idx = pos // bs
+            in_blk = pos % bs
+            take = min(bs - in_blk, end - pos)
+            piece = data[data_pos : data_pos + take]
+
+            if in_blk == 0 and take == bs:
+                full_blk = piece
+            else:
+                if str(blk_idx) in self.state["stripes"]:
+                    cur = bytearray(self.read_stripe(blk_idx)[0])
+                else:
+                    cur = bytearray(bs)
+                cur[in_blk : in_blk + take] = piece
+                full_blk = bytes(cur)
+
+            # Allocate fresh chunks disjoint from both committed AND already-staged chunks in this batch
+            copies = self.redundancy + 1
+            alloc = self._allocate_disks(copies, extra_used=extra_used)
+            c = crc32c(full_blk)
+            cols = []
+            for du, ch in alloc:
+                self._write_chunk_checked(du, ch, full_blk)
+                extra_used.setdefault(du, set()).add(ch)
+                cols.append({"role": "M", "disk": du, "chunk": ch, "crc": c})
+            staged[str(blk_idx)] = {"mode": f"Mirror{copies}", "k": 1, "cols": cols}
+
+            pos += take
+            data_pos += take
+
+        new_state = copy.deepcopy(self.state)
+        new_state["stripes"].update(staged)
+        self._commit_superblock(self.generation + 1, new_state)
+
+    def trim_bytes(self, offset: int, length: int) -> int:
+        """TRIM/DISCARD full blocks inside `[offset, offset+length)` (zeroing any partial edge blocks)."""
+        if offset < 0 or length <= 0:
+            return 0
+        if offset + length > self.virtual_size:
+            raise OSError(f"TRIM beyond virtual_size ({offset + length} > {self.virtual_size})")
+
+        bs = self.block_size
+        start_blk = (offset + bs - 1) // bs
+        end_blk = (offset + length) // bs
+        trimmed = 0
+        new_state = copy.deepcopy(self.state)
+        for blk_idx in range(start_blk, end_blk):
+            k = str(blk_idx)
+            if k in new_state["stripes"]:
+                del new_state["stripes"][k]
+                trimmed += 1
+        if trimmed:
+            self._commit_superblock(self.generation + 1, new_state)
+        return trimmed
+
+    def flush(self) -> None:
+        """Flush all member disks (all CoW commits already fsync when `self.fsync=True`)."""
+        if not self.fsync:
+            return
+        for disk in self.disks.values():
+            with disk.path.open("r+b") as f:
+                f.flush()
+                os.fsync(f.fileno())
+
+    # ------------------------------------------------------------------
+    # Stage 4C/4D: Crash-Safe Live Relayout, Rebuild, Rebalance & Scrub
+    # ------------------------------------------------------------------
+
+    def relayout_redundancy(self, target_redundancy: int) -> dict[str, int]:
+        """Crash-safe atomic live relayout between SDR (`1`) and DDR (`2`).
+
+        Each stripe is migrated via Copy-on-Write (new chunks written & fsynced BEFORE
+        the A/B superblock flips), so a sudden power cut at ANY step leaves every single
+        stripe 100% readable (either in its old mode or its new mode) with zero corruption!
+        """
+        if target_redundancy not in (1, 2):
+            raise ValueError("target_redundancy must be 1 (SDR) or 2 (DDR)")
+        if len(self.disks) < target_redundancy + 1:
+            raise OSError(f"Need at least {target_redundancy + 1} healthy disks for redundancy={target_redundancy}")
+
+        migrated = 0
+        skipped = 0
+        for key in sorted(self.state["stripes"].keys(), key=int):
+            entry = self.state["stripes"][key]
+            k = entry["k"]
+            want_mode = (
+                f"Mirror{target_redundancy + 1}"
+                if k == 1
+                else (f"XOR{k + 1}" if target_redundancy == 1 else f"RS_PQ_{k + 2}")
+            )
+            if entry["mode"] == want_mode:
+                skipped += 1
+                continue
+            if len(self.disks) < k + target_redundancy:
+                raise OSError(
+                    f"Stripe {key} (k={k}) requires at least {k + target_redundancy} healthy disks for redundancy={target_redundancy}"
+                )
+            data_blocks, _notes = self.read_stripe(int(key))
+            new_entry = self._stage_stripe_chunks(data_blocks, redundancy=target_redundancy)
+            new_state = copy.deepcopy(self.state)
+            new_state["stripes"][key] = new_entry
+            self._commit_superblock(self.generation + 1, new_state)
+            migrated += 1
+
+        if self.redundancy != target_redundancy:
+            new_state = copy.deepcopy(self.state)
+            new_state["redundancy"] = target_redundancy
+            self._commit_superblock(self.generation + 1, new_state)
+
+        return {"migrated": migrated, "skipped": skipped, "redundancy": self.redundancy}
+
+    def rebuild_degraded(self) -> dict[str, int]:
+        """Rebuild all stripes that have missing or bit-rotted columns onto healthy surviving disks (CoW!)."""
+        rebuilt = 0
+        healthy = 0
+        for key in sorted(self.state["stripes"].keys(), key=int):
+            entry = self.state["stripes"][key]
+            needs_rebuild = False
+            for col in entry["cols"]:
+                disk = self.disks.get(col["disk"])
+                if disk is None:
+                    needs_rebuild = True
+                    break
+                if crc32c(disk.read_chunk(col["chunk"])) != col["crc"]:
+                    needs_rebuild = True
+                    break
+            if not needs_rebuild:
+                healthy += 1
+                continue
+            data_blocks, _notes = self.read_stripe(int(key))
+            new_entry = self._stage_stripe_chunks(data_blocks, redundancy=self.redundancy)
+            new_state = copy.deepcopy(self.state)
+            new_state["stripes"][key] = new_entry
+            self._commit_superblock(self.generation + 1, new_state)
+            rebuilt += 1
+        return {"rebuilt": rebuilt, "healthy": healthy}
+
+    def rebalance(self) -> dict[str, int]:
+        """Crash-safe CoW rebalance across all present disks (e.g., after `add_disk()`)."""
+        moved = 0
+        for key in sorted(self.state["stripes"].keys(), key=int):
+            data_blocks, _notes = self.read_stripe(int(key))
+            new_entry = self._stage_stripe_chunks(data_blocks, redundancy=self.redundancy)
+            new_state = copy.deepcopy(self.state)
+            new_state["stripes"][key] = new_entry
+            self._commit_superblock(self.generation + 1, new_state)
+            moved += 1
+        return {"moved": moved}
+
+    def scrub(self, *, repair: bool = True) -> dict[str, int]:
+        """Verify CRC32C of every chunk across every stripe, optionally self-healing any bit-rot."""
+        stripes_checked = 0
+        chunks_checked = 0
+        bitrot_detected = 0
+        healed = 0
+        missing_cols = 0
+
+        for key in sorted(self.state["stripes"].keys(), key=int):
+            stripes_checked += 1
+            entry = self.state["stripes"][key]
+            corrupt_cols: list[dict[str, Any]] = []
+            for col in entry["cols"]:
+                chunks_checked += 1
+                disk = self.disks.get(col["disk"])
+                if disk is None:
+                    missing_cols += 1
+                    continue
+                if crc32c(disk.read_chunk(col["chunk"])) != col["crc"]:
+                    bitrot_detected += 1
+                    corrupt_cols.append(col)
+
+            if corrupt_cols and repair:
+                data_blocks, _notes = self.read_stripe(int(key))
+                k = entry["k"]
+                p_blk, q_blk = (rs_encode_pq(data_blocks) if k > 1 else (b"", b""))
+                for col in corrupt_cols:
+                    role = col["role"]
+                    if role == "M":
+                        good = data_blocks[0]
+                    elif role == "P":
+                        good = p_blk
+                    elif role == "Q":
+                        good = q_blk
+                    else:
+                        good = data_blocks[int(role[1:])]
+                    self._write_chunk_checked(col["disk"], col["chunk"], good)
+                    healed += 1
+
+        return {
+            "stripes_checked": stripes_checked,
+            "chunks_checked": chunks_checked,
+            "bitrot_detected": bitrot_detected,
+            "healed": healed,
+            "missing_cols": missing_cols,
+        }
+
+    def summary(self) -> dict[str, Any]:
+        used = self._used_chunks_per_disk()
+        return {
+            "pool_uuid": self.pool_uuid,
+            "generation": self.generation,
+            "redundancy": self.redundancy,
+            "redundancy_name": "DDR (Dual Disk Redundancy)" if self.redundancy == 2 else "SDR (Single Disk Redundancy)",
+            "block_size": self.block_size,
+            "virtual_size": self.virtual_size,
+            "usable_capacity": self.usable_capacity_bytes(),
+            "present_disks": len(self.disks),
+            "known_disks": len(self.state["disks"]),
+            "allocated_stripes": len(self.state["stripes"]),
+            "per_disk_used_chunks": {du[:8]: len(used.get(du, set())) for du in sorted(self.disks)},
+        }
