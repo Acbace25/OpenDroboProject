@@ -4,10 +4,9 @@
 Applies two surgical, 100% position-independent ARM32 patches inside `runesa.vxe`
 for known-good stock (or Immortal-PMU-patched!) Drobo `.tdf` firmware releases:
 
-  1. `DiskPackManager::understandLayout()` — Patches the final fallback
-     `movne r7, #0` (`0x13A07000`) -> `mov r7, #1` (`0xE3A07001`), allowing
-     the Drobo to accept BeyondRAID disk packs from OTHER Drobo models
-     (e.g. 5N <-> 5N2, 5D <-> Mini/5D3/5C/Gen3/8D, and cross-class 5N <-> 5D).
+  1. `DiskPackManager::understandLayout()` — Patches the layout-rejection check
+     so the Drobo accepts BeyondRAID disk packs from OTHER Drobo models
+     (e.g. 5N <-> 5N2 <-> 5D <-> 5D3 <-> 5C/Gen3 <-> 8D <-> Mini <-> B810n/B810i).
   2. `DiskPackManager::diskPackLoadStatus()` (`--preserve-dis`, DEFAULT ON!) —
      Patches the conditional `beq` (`0x0A......`) -> unconditional `b` (`0xEA......`)
      that guards `updating pack layout from ...` / `updateDis()`, so moving a
@@ -18,16 +17,22 @@ for known-good stock (or Immortal-PMU-patched!) Drobo `.tdf` firmware releases:
 SAFETY & COMPATIBILITY NOTES:
   - Both patches are 100% position-independent (ZERO literal pools, ZERO absolute
     addresses, ZERO VxWorks RTP `0xCF101000` relocation hazards!).
-  - Stacks cleanly on top of our live-verified Immortal PMU (`v123`) `.tdf`s
+  - Stacks cleanly on top of our live-verified Immortal PMU `.tdf`s
     (Immortal PMU patches `vxWorks`; SuperCompatible patches `runesa.vxe`).
   - Permanently blocks pulled/bad Drobo `4.3.0` & `4.3.1` firmware!
   - ALWAYS test on non-critical drives / cloned backups first, and use Drobo
     Dashboard Read-Only mode (`Ctrl+Alt+Shift+R`) when reading a foreign pack!
 
-Supported Targets (Byte-Verified Against Official `.tdf` Releases):
-  - Drobo 5N  (`4.2.1`): segment `RTPI` (`0x09042C`, `0x08C650`)
-  - Drobo 5N2 (`4.2.2`): segment `RTPI` (`0x09048C`, `0x08C698`)
-  - Drobo 5D  (`4.2.3`): segment `VXIM` (`0x399150`, `0x3A2674` inside embedded ROMFS `runesa.vxe`)
+Supported Targets (10 Models, Byte-Verified Against Official `.tdf` Releases):
+  - Drobo 5N       (`4.2.1`): segment `RTPI` (`0x09042C`, `0x08C650`) [LIVE-PROVEN]
+  - Drobo 5N2      (`4.2.2`): segment `RTPI` (`0x09048C`, `0x08C698`) [LIVE-PROVEN]
+  - Drobo 5D       (`4.2.3`): segment `VXIM` (`0x399150`, `0x3A2674`) [LIVE-PROVEN]
+  - Drobo 5D3      (`4.2.3`): segment `VXIM` (`0x3A9784`, `0x3A4D14`) [STATIC-VERIFIED]
+  - Drobo 5C/Gen3  (`4.2.3`): segment `VXIM` (`0x382CA4`, `0x387C04`) [STATIC-VERIFIED]
+  - Drobo 8D       (`4.2.3`): segment `VXIM` (`0x37EF18`, `0x37A46C`) [STATIC-VERIFIED]
+  - Drobo Mini     (`3.5.5`): segment `VXIM` (`0x356014`, `0x3631B0`) [STATIC-VERIFIED]
+  - Drobo B810n    (`4.2.2`): segment `RTPI` (`0x0905C4`, `0x0956CC`) [STATIC-VERIFIED]
+  - Drobo B810i    (`2.0.1`): segment `RTPI` (`0x085F8C`, `0x097D70`) [STATIC-VERIFIED]
 """
 
 from __future__ import annotations
@@ -47,7 +52,12 @@ import tdf_pack  # noqa: E402
 import tdf_unpack  # noqa: E402
 
 MOVNE_R7_0 = 0x13A07000
+MOVEQ_R7_1 = 0x03A07001
 MOV_R7_1 = 0xE3A07001
+
+MOVNE_R6_0 = 0x13A06000
+MOVEQ_R6_1 = 0x03A06001
+MOV_R6_1 = 0xE3A06001
 
 BLOCKED_VERSION_MARKERS = (
     b"4.3.0-8.124",
@@ -66,6 +76,8 @@ class SuperCompatTarget:
     segment_tag: str
     understand_off: int
     understand_orig: int
+    understand_next: int
+    understand_patched: int
     preserve_dis_off: int
     preserve_dis_orig: int
     preserve_dis_patched: int
@@ -78,6 +90,8 @@ TARGETS: tuple[SuperCompatTarget, ...] = (
         segment_tag="RTPI",
         understand_off=0x09042C,
         understand_orig=MOVNE_R7_0,
+        understand_next=MOVEQ_R7_1,
+        understand_patched=MOV_R7_1,
         preserve_dis_off=0x08C650,
         preserve_dis_orig=0x0A0000D1,
         preserve_dis_patched=0xEA0000D1,
@@ -88,6 +102,8 @@ TARGETS: tuple[SuperCompatTarget, ...] = (
         segment_tag="RTPI",
         understand_off=0x09048C,
         understand_orig=MOVNE_R7_0,
+        understand_next=MOVEQ_R7_1,
+        understand_patched=MOV_R7_1,
         preserve_dis_off=0x08C698,
         preserve_dis_orig=0x0A0000D1,
         preserve_dis_patched=0xEA0000D1,
@@ -98,9 +114,83 @@ TARGETS: tuple[SuperCompatTarget, ...] = (
         segment_tag="VXIM",
         understand_off=0x399150,
         understand_orig=MOVNE_R7_0,
+        understand_next=MOVEQ_R7_1,
+        understand_patched=MOV_R7_1,
         preserve_dis_off=0x3A2674,
         preserve_dis_orig=0x0A0000D2,
         preserve_dis_patched=0xEA0000D2,
+    ),
+    SuperCompatTarget(
+        name="Drobo 5D3 4.2.3",
+        model_prefix="Marvin",
+        segment_tag="VXIM",
+        understand_off=0x3A9784,
+        understand_orig=MOVNE_R7_0,
+        understand_next=MOVEQ_R7_1,
+        understand_patched=MOV_R7_1,
+        preserve_dis_off=0x3A4D14,
+        preserve_dis_orig=0x0A0000D2,
+        preserve_dis_patched=0xEA0000D2,
+    ),
+    SuperCompatTarget(
+        name="Drobo 5C / Gen3 4.2.3",
+        model_prefix="4D",
+        segment_tag="VXIM",
+        understand_off=0x382CA4,
+        understand_orig=MOVNE_R7_0,
+        understand_next=MOVEQ_R7_1,
+        understand_patched=MOV_R7_1,
+        preserve_dis_off=0x387C04,
+        preserve_dis_orig=0x0A0000D2,
+        preserve_dis_patched=0xEA0000D2,
+    ),
+    SuperCompatTarget(
+        name="Drobo 8D 4.2.3",
+        model_prefix="Gerty",
+        segment_tag="VXIM",
+        understand_off=0x37EF18,
+        understand_orig=MOVNE_R7_0,
+        understand_next=MOVEQ_R7_1,
+        understand_patched=MOV_R7_1,
+        preserve_dis_off=0x37A46C,
+        preserve_dis_orig=0x0A0000D2,
+        preserve_dis_patched=0xEA0000D2,
+    ),
+    SuperCompatTarget(
+        name="Drobo Mini 3.5.5",
+        model_prefix="5D/Mini",
+        segment_tag="VXIM",
+        understand_off=0x356014,
+        understand_orig=MOVNE_R6_0,
+        understand_next=MOVEQ_R6_1,
+        understand_patched=MOV_R6_1,
+        preserve_dis_off=0x3631B0,
+        preserve_dis_orig=0x0A0000D1,
+        preserve_dis_patched=0xEA0000D1,
+    ),
+    SuperCompatTarget(
+        name="Drobo B810n 4.2.2",
+        model_prefix="Kryten",
+        segment_tag="RTPI",
+        understand_off=0x0905C4,
+        understand_orig=0x0A000041,  # beq 0x000906d0 (returns r10=1)
+        understand_next=0xEB082FAA,  # bl getPlatformType
+        understand_patched=0xEA000041,  # b 0x000906d0 (unconditionally accept!)
+        preserve_dis_off=0x0956CC,
+        preserve_dis_orig=0x0A0000D1,
+        preserve_dis_patched=0xEA0000D1,
+    ),
+    SuperCompatTarget(
+        name="Drobo B810i 2.0.1",
+        model_prefix="Heatwave",
+        segment_tag="RTPI",
+        understand_off=0x085F8C,
+        understand_orig=0x0A000041,  # beq 0x00086098 (returns r10=1)
+        understand_next=0xEB087024,  # bl getPlatformType
+        understand_patched=0xEA000041,  # b 0x00086098 (unconditionally accept!)
+        preserve_dis_off=0x097D70,
+        preserve_dis_orig=0x0A0000D1,
+        preserve_dis_patched=0xEA0000D1,
     ),
 )
 
@@ -110,13 +200,13 @@ def _reject_pulled_firmware(tdf_path: Path, header_bytes: bytes) -> None:
     if "4-3-0" in name_l or "4-3-1" in name_l or "4.3.0" in name_l or "4.3.1" in name_l:
         raise ValueError(
             f"Refusing to patch pulled/bad 4.3.x firmware ({tdf_path.name}). "
-            "Use known-good 5N 4.2.1, 5N2 4.2.2, or 5D 4.2.3!"
+            "Use known-good 4.2.x (or Mini 3.5.5 / B810i 2.0.1) firmware!"
         )
     for marker in (b"4.3.0", b"4.3.1", b"4-3-0", b"4-3-1"):
         if marker in header_bytes:
             raise ValueError(
                 f"Refusing to patch pulled/bad 4.3.x firmware header ({marker.decode()}). "
-                "Use known-good 5N 4.2.1, 5N2 4.2.2, or 5D 4.2.3!"
+                "Use known-good 4.2.x (or Mini 3.5.5 / B810i 2.0.1) firmware!"
             )
 
 
@@ -136,12 +226,13 @@ def detect_target(tdf_data: bytes) -> tuple[SuperCompatTarget, int, bytes]:
             continue
         w_u, w_u_next = struct.unpack_from("<II", blob, target.understand_off)
         w_p = struct.unpack_from("<I", blob, target.preserve_dis_off)[0]
-        if w_u == target.understand_orig and w_u_next == 0x03A07001 and w_p == target.preserve_dis_orig:
+        if w_u == target.understand_orig and w_u_next == target.understand_next and w_p == target.preserve_dis_orig:
             return target, len(blob), blob
 
+    supported_list = ", ".join(t.name for t in TARGETS)
     raise ValueError(
-        "Could not match a verified SuperCompatible target (expected stock or Immortal-PMU "
-        "Drobo 5N 4.2.1, Drobo 5N2 4.2.2, or Drobo 5D 4.2.3 with unpatched understandLayout/diskPackLoadStatus)."
+        f"Could not match a verified SuperCompatible target (supported: {supported_list}) "
+        "with unpatched understandLayout/diskPackLoadStatus."
     )
 
 
@@ -165,8 +256,8 @@ def patch_supercompatible_tdf(
         seg_data = payload[rel_off : rel_off + size]
         if tag == target.segment_tag and not patched_once:
             patched_seg = bytearray(seg_data)
-            # Patch 1: DiskPackManager::understandLayout() -> mov r7, #1
-            struct.pack_into("<I", patched_seg, target.understand_off, MOV_R7_1)
+            # Patch 1: DiskPackManager::understandLayout() -> accept all BeyondRAID layouts
+            struct.pack_into("<I", patched_seg, target.understand_off, target.understand_patched)
             # Patch 2 (default ON): DiskPackManager::diskPackLoadStatus() -> skip DIS layout overwrite
             if preserve_dis:
                 struct.pack_into("<I", patched_seg, target.preserve_dis_off, target.preserve_dis_patched)
@@ -190,6 +281,7 @@ def patch_supercompatible_tdf(
         "target": target.name,
         "segment": target.segment_tag,
         "understand_off": target.understand_off,
+        "understand_patched": target.understand_patched,
         "preserve_dis": preserve_dis,
         "preserve_dis_off": target.preserve_dis_off if preserve_dis else None,
         "output_size": len(out_bytes),
@@ -199,9 +291,12 @@ def patch_supercompatible_tdf(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description='Build an OpenDrobo "SuperCompatible" cross-model disk-pack `.tdf` firmware.'
+        description=(
+            'Build an OpenDrobo "SuperCompatible" cross-model disk-pack `.tdf` firmware '
+            "(supports 5N, 5N2, 5D, 5D3, 5C/Gen3, 8D, Mini, B810n, B810i)."
+        )
     )
-    ap.add_argument("--input", "-i", required=True, type=Path, help="Input stock or Immortal-PMU .tdf (5N 4.2.1, 5N2 4.2.2, or 5D 4.2.3)")
+    ap.add_argument("--input", "-i", required=True, type=Path, help="Input stock or Immortal-PMU .tdf")
     ap.add_argument("--output", "-o", required=True, type=Path, help="Output SuperCompatible .tdf path")
     ap.add_argument(
         "--allow-migrate",
@@ -217,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"[OK] Built OpenDrobo SuperCompatible .tdf -> {args.output}")
     print(f"  Target            : {info['target']} (segment {info['segment']})")
-    print(f"  understandLayout  : +0x{info['understand_off']:06X} (movne r7, #0 -> mov r7, #1)")
+    print(f"  understandLayout  : +0x{info['understand_off']:06X} -> 0x{info['understand_patched']:08X}")
     if info["preserve_dis"]:
         print(f"  preserve-DIS mode : ENABLED  (+0x{info['preserve_dis_off']:06X} beq -> b; foreign DIS layout NEVER overwritten)")
     else:

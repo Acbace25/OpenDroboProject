@@ -92,6 +92,17 @@ class TestSuperCompatiblePatcher(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<I", blob, 0x399150)[0], patch_supercompatible.MOV_R7_1)
             self.assertEqual(struct.unpack_from("<I", blob, 0x3A2674)[0], 0x0A0000D2)
 
+    def test_all_nine_target_definitions_are_unique_and_well_formed(self) -> None:
+        self.assertEqual(len(patch_supercompatible.TARGETS), 9)
+        names = [t.name for t in patch_supercompatible.TARGETS]
+        self.assertEqual(len(names), len(set(names)))
+        for t in patch_supercompatible.TARGETS:
+            self.assertIn(t.segment_tag, ("RTPI", "VXIM"))
+            self.assertNotEqual(t.understand_orig, t.understand_patched)
+            # preserve_dis always turns beq (0x0A......) into unconditional b (0xEA......)
+            self.assertEqual(t.preserve_dis_orig >> 24, 0x0A)
+            self.assertEqual(t.preserve_dis_patched, (t.preserve_dis_orig & 0x00FFFFFF) | 0xEA000000)
+
 
 if __name__ == "__main__":
     unittest.main()

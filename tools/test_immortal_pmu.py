@@ -146,6 +146,65 @@ class TestImmortalPmuBuilder(unittest.TestCase):
                 # Verify UART 'V' command S-Record was ALSO patched to 7B00 (v123) so vxWorks never loops!
                 self.assertIn(b"S113C7C03DD07B007C400E002F4800123050B2F95F\x00", out.read_bytes())
 
+    def test_tdf_patcher_synthetic_family_b_msp430f2272_preserves_family_byte(self) -> None:
+        patch_path = REPO_ROOT / "tools" / "msp430-pmu" / "patch_tdf_immortal_pmu.py"
+        spec = importlib.util.spec_from_file_location("patch_tdf_immortal_pmu", patch_path)
+        assert spec and spec.loader
+        pmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pmod)
+
+        # Build a minimal valid 32-bit LE ELF containing sendPmuVerCmd + Family B (hdr=4, v111=0x6F, fam=0x04) S1 records!
+        app_start = 0x8000
+        crc_ptr = 0x804E
+        info_d = bytearray(b"\xff" * 64)
+        struct.pack_into("<HHHHHH", info_d, 0, 111, 4, 0x8000, app_start, crc_ptr, crc_ptr)
+        app = bytearray(b"\xff" * (crc_ptr - app_start))
+        # Place UART 'V' prefix + 0x046F (fam=0x04, ver=111) at 0x8000
+        app[0:8] = pmod.SIG_UART_V_PREFIX + struct.pack("<H", 0x046F)
+        # Place Layer 3 default at 0x8010
+        app[0x10 : 0x10 + len(pmod.SIG_LAYER3_DEFAULT)] = pmod.SIG_LAYER3_DEFAULT
+        # Place writeInfoC signature at 0x8020
+        app[0x20 : 0x20 + len(pmod.SIG_WRITE_INFO_C)] = pmod.SIG_WRITE_INFO_C
+        stock_crc = pmod.crc16_pmu(bytes(info_d) + bytes(app))
+        app_full = bytes(app) + struct.pack("<H", stock_crc)
+
+        srecs = bytearray()
+        for off in range(0, 64, 16):
+            srecs.extend(pmod._format_s1_line(0x1000 + off, bytes(info_d[off : off + 16])))
+        for off in range(0, len(app_full), 16):
+            srecs.extend(pmod._format_s1_line(app_start + off, app_full[off : off + 16]))
+
+        # Minimal ARM32 sendPmuVerCmd function with 3x `mov r3, #0x6F` (0xE3A0306F)
+        fn_code = struct.pack("<IIII", 0xE3A0306F, 0xE3A0306F, 0xE3A0306F, 0xE12FFF1E)
+        strtab = b"\x00sendPmuVerCmd\x00"
+        text_off = 52
+        data_off = text_off + len(fn_code)
+        strtab_off = data_off + len(srecs)
+        symtab_off = (strtab_off + len(strtab) + 3) & ~3
+        symtab = b"\x00" * 16 + struct.pack("<IIIBBH", 1, 0x1000, len(fn_code), 0x12, 0, 1)
+        shoff = symtab_off + len(symtab)
+        # Section headers: 0=NULL, 1=.text, 2=.strtab, 3=.symtab
+        shdrs = b"".join(
+            [
+                struct.pack("<IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                struct.pack("<IIIIIIIIII", 0, 1, 6, 0x1000, text_off, len(fn_code), 0, 0, 4, 0),
+                struct.pack("<IIIIIIIIII", 0, 3, 0, 0, strtab_off, len(strtab), 0, 0, 1, 0),
+                struct.pack("<IIIIIIIIII", 0, 2, 0, 0, symtab_off, len(symtab), 2, 1, 4, 16),
+            ]
+        )
+        ehdr = b"\x7fELF\x01\x01\x01" + b"\x00" * 9 + struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0x1000, 0, shoff, 0, 52, 0, 0, 40, 4, 0)
+        elf = ehdr + fn_code + bytes(srecs) + strtab + b"\x00" * (symtab_off - (strtab_off + len(strtab))) + symtab + shdrs
+
+        patched_elf, info = pmod.patch_vxworks_immortal_pmu(elf, power_on="auto")
+        pmu = info["pmu"]
+        self.assertEqual(pmu["hdr_type"], 4)
+        self.assertEqual(pmu["stock_version"], 111)
+        self.assertEqual(pmu["version"], 112)
+        self.assertEqual(pmu["uart_v_imm"], 0x0470)  # Family high byte 0x04 PRESERVED, version 0x6F -> 0x70!
+        self.assertEqual(len(info["patched_movs"]), 3)
+        self.assertEqual(struct.unpack_from("<I", patched_elf, text_off)[0], 0xE3A03070)
+        self.assertEqual(len(patched_elf), len(elf))
+
 
 if __name__ == "__main__":
     unittest.main()

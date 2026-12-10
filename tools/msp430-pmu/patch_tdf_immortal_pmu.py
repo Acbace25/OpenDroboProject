@@ -1,26 +1,39 @@
-"""Patch known-good stock Drobo 5N (4.2.1), 5N2 (4.2.2), or 5D (4.2.3) `.tdf`
-firmware with OpenDrobo's Layer 1 "Immortal PMU" (`App_Immortal_v123`).
+"""Patch known-good stock Drobo `.tdf` firmware with OpenDrobo's Layer 1
+"Immortal PMU" (brownout-proof `writeInfoC` neutralization) across ALL 10
+TI MSP430-based Drobo models!
 
 Zero-dependency Python 3 tool that patches ONLY the stock `vxWorks` segment
-(`VXI2` / `VXIM`) inside an official `4.2.x` `.tdf` container — ZERO ELF size
-change, ZERO relocation risk:
+(`VXI2` / `VXIM`) inside an official `.tdf` container — ZERO ELF size change,
+ZERO relocation risk:
 
+  Supported TI MSP430 Families (10 Models, Byte-Verified Against Official `.tdf`s):
+    - Family A (`MSP430F2252`, 16 KiB `0xC000..0xE7FE`, `hdr=2`, `v122 -> v123`):
+        * Drobo 5N  (`4.2.1`, `VXI2`, live-proven!)
+        * Drobo 5N2 (`4.2.2`, `VXI2`, live-proven!)
+        * Drobo 5D  (`4.2.3`, `VXIM`, live-proven!)
+        * Drobo 5D3 (`4.2.3`, `VXIM`, `'Marvin'`, byte-identical `App_v122`!)
+    - Family A-Mini (`MSP430F2252`, 16 KiB `0xC000..0xE7FE`, `hdr=2`, `v120 -> v121`):
+        * Drobo Mini (`3.5.5`, `VXIM`, `'5D/Mini'`, `writeInfoC @ 0xDCCE`)
+    - Family B (`MSP430F2272`, 32 KiB `0x8000..0xDFFE`, `hdr=4`, `v111 -> v112`):
+        * Drobo 5C / Gen3 (`4.2.3`, `VXIM`, `'4D'`, `writeInfoC @ 0x9D44`)
+        * Drobo 8D        (`4.2.3`, `VXIM`, `'Gerty'`, `writeInfoC @ 0x9C76`)
+        * Drobo B810n     (`4.2.2`, `VXI2`, `'Kryten'`, `writeInfoC @ 0x9C76`)
+        * Drobo B810i     (`2.0.1`, `VXI2`, `'Heatwave'`, `writeInfoC @ 0x9C76`)
+
+How it works:
   1. Permanently blocks pulled/dangerous `4.3.0` and `4.3.1` firmware bases.
-  2. Patches 3 (or 4) fixed-length ASCII Motorola S-Record strings inside
-     `Pmu_DVT_Firmware` (`App_v122` -> `App_Immortal_v123`):
-       - `S1131000...`: bumps App download version `122` (0x7A) -> `123` (0x7B)
-       - `S113DC90...`: Layer 3 power-on default (`stay-off` 0x0080 or `auto` 0x0000)
-       - `S113DD70...`: neutralizes `writeInfoC` (0xDD78) -> `MOV #0,R12; ADD #4,0(SP); RET`
-       - `S113E7F0...`: updates recalculated App CRC-16/XMODEM at `0xE7FE`
-  3. Patches the 3 `mov r3, #0x78` (5N / 5N2) or `mov r3, #0x7a` (5D) checks
-     inside `sendPmuVerCmd()` -> `mov r3, #0x7b` (`123`) so `vxWorks` upgrades
-     the MSP430 automatically on first reboot (and stock `4.2.x` `cmp 123, 122
-     -> bge` will NEVER downgrade it back!).
-  4. Repacks and IEEE CRC-32 / `imageKey = 0x18812005` verifies the output `.tdf`.
-
-WARNING: Experimental until live-verified on physical bench hardware! Always
-back up your internal eUSB DOM and data first, and ensure rock-solid 12 V / UPS
-power during the one-time 5-second UART2 S-Record flash on first reboot.
+  2. Parses the embedded `Pmu_DVT_Firmware` Motorola S1-Record stream directly
+     from `VXI2`/`VXIM` and verifies its stock CRC-16/XMODEM checksum first.
+  3. Applies Layer 1 (`writeInfoC` -> `MOV #0, R12; ADD #4, 0(SP); RET`),
+     Layer 3 (`stay-off` `0x0080` or `auto` `0x0000`), version bump in BOTH
+     Info D (`0x1000`) and UART `'V'` command (`BIS #0xFFVV, R13`, preserving
+     the hardware family high byte!), and recalculates App CRC-16/XMODEM.
+  4. Replaces ONLY the modified fixed-length `S113...` ASCII lines in-place
+     inside `VXI2`/`VXIM` (zero length delta).
+  5. Patches `sendPmuVerCmd()` `mov r3, #<old_ver>` -> `mov r3, #<new_ver>` so
+     `vxWorks` automatically upgrades the MSP430 once on first reboot and stock
+     firmware will never downgrade it back.
+  6. Repacks and IEEE CRC-32 / `imageKey = 0x18812005` verifies the output `.tdf`.
 
 License: GNU GPL-3.0 (OpenDroboProject)
 """
@@ -31,7 +44,6 @@ import argparse
 import re
 import struct
 import sys
-import zlib
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -42,21 +54,28 @@ for _p in (str(SCRIPT_DIR), str(TOOLS_DIR)):
 
 from build_immortal_pmu import (  # noqa: E402
     DEFAULT_STOCK_TXT,
-    build_immortal_memory,
-    format_app_srec,
-    parse_ti_txt,
+    PATCH_WRITE_INFO_C_NOP,
+    crc16_pmu,
 )
 
 IMAGE_KEY = 0x18812005
 TDIH_SIZE = 556
 
-STOCK_SREC_LINES = {
-    "1000": b"S11310007A000200F0E500C0FEE7FEE7F0E500002C\x00",
-    "C7C0": b"S113C7C03DD07A007C400E002F4800123050B2F960\x00",
-    "DC90": b"S113DC902F537E53FB23FC4080000000CC43010043\x00",
-    "DD70": b"S113DD706001A152000030410A120A4C0C930220A7\x00",
-    "E7F0": b"S113E7F0FFFFFFFFFFFFFFFFFFFFFFFFFFFFE976C4\x00",
-}
+SUPPORTED_MODELS = ("5N", "5N2", "5D/Mini", "Marvin", "4D", "Gerty", "Kryten", "Heatwave")
+
+# Verified MSP430 machine-code signatures shared across ALL 10 models (Family A & Family B):
+SIG_WRITE_INFO_C = bytes.fromhex("0A120A4C0C9302203C43203C3E404010")
+SIG_LAYER3_DEFAULT = bytes.fromhex("FC4080000000CC43")
+SIG_UART_V_PREFIX = bytes.fromhex("3DF000F03DD0")  # AND #0xF000, R13; BIS #imm16, R13
+
+
+def _format_s1_line(addr: int, data: bytes) -> bytes:
+    """Format a Motorola S1 record with NUL terminator (identical length to stock)."""
+    byte_count = len(data) + 3
+    hi = (addr >> 8) & 0xFF
+    lo = addr & 0xFF
+    cksum = (~(byte_count + hi + lo + sum(data))) & 0xFF
+    return f"S1{byte_count:02X}{addr:04X}{data.hex().upper()}{cksum:02X}".encode("ascii") + b"\x00"
 
 
 def _find_elf_symbol(elf: bytes, target_name: bytes) -> tuple[int, int]:
@@ -80,63 +99,173 @@ def _find_elf_symbol(elf: bytes, target_name: bytes) -> tuple[int, int]:
     raise ValueError(f"ELF symbol {target_name.decode('ascii', 'replace')!r} not found in vxWorks")
 
 
-def _extract_srec_map(srec_text: str) -> dict[str, bytes]:
-    out: dict[str, bytes] = {}
-    for line in srec_text.splitlines():
-        if line.startswith("S113"):
-            out[line[4:8]] = line.encode("ascii") + b"\x00"
-    return out
+def _parse_embedded_srecs(vxworks: bytes) -> tuple[dict[int, int], dict[int, tuple[int, bytes, int]]]:
+    """Extract all NUL-terminated S1 records from `Pmu_DVT_Firmware`.
+
+    Returns:
+        mem: address -> byte value
+        lines_by_addr: start_addr -> (file_offset, raw_line_with_nul, data_len)
+    """
+    mem: dict[int, int] = {}
+    lines_by_addr: dict[int, tuple[int, bytes, int]] = {}
+    for m in re.finditer(rb"S1[0-9A-F]{8,64}\x00", vxworks):
+        raw_line = m.group(0)
+        s = raw_line[:-1].decode("ascii")
+        cnt = int(s[2:4], 16)
+        data_len = cnt - 3
+        if len(s) != 4 + cnt * 2:
+            continue
+        addr = int(s[4:8], 16)
+        data = bytes.fromhex(s[8 : 8 + data_len * 2])
+        # Verify S-Record checksum
+        ck = int(s[-2:], 16)
+        exp = (~(cnt + ((addr >> 8) & 0xFF) + (addr & 0xFF) + sum(data))) & 0xFF
+        if ck != exp:
+            continue
+        lines_by_addr[addr] = (m.start(), raw_line, data_len)
+        for i, b in enumerate(data):
+            mem[addr + i] = b
+    if 0x1000 not in mem:
+        raise ValueError("No embedded MSP430 Pmu_DVT_Firmware S1 records (Info D @ 0x1000) found in vxWorks")
+    return mem, lines_by_addr
 
 
 def patch_vxworks_immortal_pmu(
     vxworks: bytes,
     *,
     power_on: str = "stay-off",
-    version: int = 123,
-    stock_pmu_txt: Path = DEFAULT_STOCK_TXT,
+    version: int | None = None,
+    stock_pmu_txt: Path = DEFAULT_STOCK_TXT,  # kept for backward API compatibility
 ) -> tuple[bytes, dict[str, object]]:
-    """Patch `Pmu_DVT_Firmware` + `sendPmuVerCmd()` in-place inside a `vxWorks` ELF."""
+    """Patch `Pmu_DVT_Firmware` + `sendPmuVerCmd()` in-place inside any supported `vxWorks` ELF."""
+    del stock_pmu_txt  # dynamically derived from the embedded S-Record image itself!
     if b"4.3.0" in vxworks or b"4.3.1" in vxworks:
         raise ValueError("BLOCKED: Refusing to patch pulled/unsafe Drobo 4.3.0 / 4.3.1 firmware! Use 4.2.x.")
+    if power_on not in ("stay-off", "auto"):
+        raise ValueError(f"Unsupported power_on mode: {power_on!r}")
 
-    stock_mem = parse_ti_txt(stock_pmu_txt)
-    immortal_mem, pmu_meta = build_immortal_memory(
-        stock_mem,
-        layer="app-only",
-        power_on=power_on,
-        version=version,
-    )
-    new_srec_map = _extract_srec_map(format_app_srec(immortal_mem))
+    mem, lines_by_addr = _parse_embedded_srecs(vxworks)
+    info_d = bytes(mem.get(0x1000 + i, 0xFF) for i in range(64))
+    stock_ver, hdr_type, entry, app_start, app_end, crc_ptr = struct.unpack_from("<HHHHHH", info_d, 0)
+    if hdr_type not in (2, 4) or app_start >= crc_ptr or crc_ptr > 0xFFFE:
+        raise ValueError(
+            f"Unexpected MSP430 Info D header: ver={stock_ver}, hdr={hdr_type}, range=0x{app_start:04X}..0x{crc_ptr:04X}"
+        )
 
+    app_blob = bytearray(mem.get(a, 0xFF) for a in range(app_start, crc_ptr))
+    stored_crc = mem[crc_ptr] | (mem[crc_ptr + 1] << 8)
+    computed_crc = crc16_pmu(info_d + bytes(app_blob))
+    if stored_crc != computed_crc:
+        raise ValueError(
+            f"Stock embedded MSP430 App CRC-16 mismatch (stored=0x{stored_crc:04X}, computed=0x{computed_crc:04X})"
+        )
+
+    target_ver = (stock_ver + 1) if version is None else version
+    if not (0 < target_ver <= 0xFF):
+        raise ValueError(f"Target PMU version must be in 1..255, got {target_ver}")
+    if target_ver <= stock_ver and version is not None and version != stock_ver:
+        raise ValueError(f"Target PMU version {target_ver} must be >= stock version {stock_ver}")
+
+    # 1. Locate & patch writeInfoC() (Layer 1: neutralize all runtime Info C flash writes)
+    wic_pos = app_blob.find(SIG_WRITE_INFO_C)
+    if wic_pos < 0:
+        raise ValueError("Could not locate MSP430 writeInfoC() signature inside embedded PMU firmware")
+    wic_addr = app_start + wic_pos
+    app_blob[wic_pos : wic_pos + len(PATCH_WRITE_INFO_C_NOP)] = PATCH_WRITE_INFO_C_NOP
+
+    # 2. Locate & patch Layer 3 default power-on flag (MOV.B #0x0080 -> #0x0080 stay-off or #0x0000 auto)
+    l3_pos = app_blob.find(SIG_LAYER3_DEFAULT)
+    if l3_pos < 0:
+        raise ValueError("Could not locate MSP430 initInfoCDefaults Layer 3 signature inside embedded PMU firmware")
+    l3_imm_addr = app_start + l3_pos + 2
+    l3_val = 0x0080 if power_on == "stay-off" else 0x0000
+    struct.pack_into("<H", app_blob, l3_pos + 2, l3_val)
+
+    # 3. Locate & patch UART 'V' command version immediate (preserves high family byte e.g. 0x00 / 0x03 / 0x04!)
+    uv_pos = app_blob.find(SIG_UART_V_PREFIX)
+    if uv_pos < 0:
+        raise ValueError("Could not locate MSP430 UART 'V' version reporting instruction (AND #0xF000,R13; BIS #imm,R13)")
+    uv_imm_off = uv_pos + len(SIG_UART_V_PREFIX)
+    uv_imm_addr = app_start + uv_imm_off
+    old_uv_imm = struct.unpack_from("<H", app_blob, uv_imm_off)[0]
+    if (old_uv_imm & 0xFF) != (stock_ver & 0xFF):
+        raise ValueError(
+            f"UART 'V' immediate 0x{old_uv_imm:04X} at 0x{uv_imm_addr:04X} does not match Info D ver 0x{stock_ver:02X}"
+        )
+    new_uv_imm = (old_uv_imm & 0xFF00) | (target_ver & 0xFF)
+    struct.pack_into("<H", app_blob, uv_imm_off, new_uv_imm)
+
+    # 4. Update Info D version at 0x1000 and recalculate App CRC-16/XMODEM at crc_ptr
+    new_info_d = bytearray(info_d)
+    struct.pack_into("<H", new_info_d, 0, target_ver)
+    new_crc = crc16_pmu(bytes(new_info_d) + bytes(app_blob))
+
+    # Write modified bytes back into a fresh address map
+    new_mem = dict(mem)
+    for i, b in enumerate(new_info_d):
+        new_mem[0x1000 + i] = b
+    for i, b in enumerate(app_blob):
+        new_mem[app_start + i] = b
+    new_mem[crc_ptr] = new_crc & 0xFF
+    new_mem[crc_ptr + 1] = (new_crc >> 8) & 0xFF
+
+    # 5. Re-encode ONLY the modified S1 lines in-place inside vxWorks (strict 1:1 byte-length match!)
     buf = bytearray(vxworks)
     replaced_srecs: dict[str, int] = {}
-    for key, old_line in STOCK_SREC_LINES.items():
-        new_line = new_srec_map[key]
-        if len(new_line) != len(old_line):
-            raise AssertionError(f"S-Record length mismatch for {key}: {len(old_line)} vs {len(new_line)}")
-        hits = [m.start() for m in re.finditer(re.escape(old_line), buf)]
-        if len(hits) != 1:
-            raise ValueError(f"Expected exactly 1 occurrence of stock S113{key} in vxWorks, found {len(hits)}")
-        pos = hits[0]
-        buf[pos : pos + len(new_line)] = new_line
-        replaced_srecs[key] = pos
+    for line_addr, (file_off, old_raw_line, dlen) in sorted(lines_by_addr.items()):
+        old_data = bytes(mem[line_addr + i] for i in range(dlen))
+        new_data = bytes(new_mem[line_addr + i] for i in range(dlen))
+        if new_data != old_data:
+            new_raw_line = _format_s1_line(line_addr, new_data)
+            if len(new_raw_line) != len(old_raw_line):
+                raise AssertionError(
+                    f"S1 line length mismatch at 0x{line_addr:04X}: {len(old_raw_line)} vs {len(new_raw_line)}"
+                )
+            if buf[file_off : file_off + len(old_raw_line)] != old_raw_line:
+                raise AssertionError(f"Unexpected S1 line content at file offset 0x{file_off:X}")
+            buf[file_off : file_off + len(new_raw_line)] = new_raw_line
+            replaced_srecs[f"{line_addr:04X}"] = file_off
 
-    # Patch the 3 `mov r3, #0x78` (5N / 5N2) or `mov r3, #0x7a` (5D) in sendPmuVerCmd() -> `mov r3, #<version>`
+    if not replaced_srecs:
+        raise RuntimeError("No S1 records were modified — patch failed!")
+
+    # 6. Patch `sendPmuVerCmd()` ARM32 `mov r3, #<stock_ver>` -> `mov r3, #<target_ver>`
     fn_off, fn_sz = _find_elf_symbol(vxworks, b"sendPmuVerCmd")
-    target_insn = struct.pack("<I", 0xE3A03000 | (version & 0xFF))
+    target_insn = struct.pack("<I", 0xE3A03000 | (target_ver & 0xFF))
+    # On 5N/5N2 4.2.x stock vxWorks compares against 0x78 (120) even though embedded S-Rec is 0x7A (122).
+    # On 5D/5D3 it compares against 0x7A (122); Mini against 0x78 (120); 5C/Gen3/8D/B810n/B810i against 0x6F (111).
+    match_imm = {stock_ver & 0xFF}
+    if stock_ver == 122:
+        match_imm.add(0x78)
     patched_movs: list[tuple[int, int]] = []
     for rel in range(0, fn_sz, 4):
         w = struct.unpack_from("<I", buf, fn_off + rel)[0]
-        if w in (0xE3A03078, 0xE3A0307A):
+        if (w & 0xFFFFFF00) == 0xE3A03000 and (w & 0xFF) in match_imm:
             buf[fn_off + rel : fn_off + rel + 4] = target_insn
             patched_movs.append((fn_off + rel, w & 0xFF))
 
-    if len(patched_movs) != 3:
+    if not (1 <= len(patched_movs) <= 4):
         raise ValueError(
-            f"Expected exactly 3 `mov r3, #0x78/#0x7a` instructions in sendPmuVerCmd, found {len(patched_movs)}"
+            f"Expected 1..4 `mov r3, #{sorted(hex(x) for x in match_imm)}` instructions in sendPmuVerCmd, found {len(patched_movs)}"
         )
 
     assert len(buf) == len(vxworks), "vxWorks size must remain strictly identical"
+    family = "MSP430F2252 (16 KiB, hdr=2)" if hdr_type == 2 else "MSP430F2272 (32 KiB, hdr=4)"
+    pmu_meta = {
+        "family": family,
+        "hdr_type": hdr_type,
+        "stock_version": stock_ver,
+        "version": target_ver,
+        "power_on": power_on,
+        "write_info_c_addr": wic_addr,
+        "layer3_addr": l3_imm_addr,
+        "uart_v_addr": uv_imm_addr,
+        "uart_v_imm": new_uv_imm,
+        "app_crc": new_crc,
+        "app_crc_addr": crc_ptr,
+        "entry": entry,
+        "range": (app_start, app_end),
+    }
     info = {
         "pmu": pmu_meta,
         "srec_offsets": replaced_srecs,
@@ -151,10 +280,10 @@ def patch_tdf_file(
     out_tdf: Path,
     *,
     power_on: str = "stay-off",
-    version: int = 123,
+    version: int | None = None,
     stock_pmu_txt: Path = DEFAULT_STOCK_TXT,
 ) -> dict[str, object]:
-    """Patch a stock 4.2.x Drobo 5N / 5N2 / 5D `.tdf` file and write verified output `.tdf`."""
+    """Patch any supported stock TI-MSP430 Drobo `.tdf` file and write verified output `.tdf`."""
     if re.search(r"4[-.]3[-.][01]", base_tdf.name):
         raise ValueError(f"BLOCKED: Refusing to patch pulled/unsafe 4.3.0/4.3.1 firmware: {base_tdf.name}")
 
@@ -164,8 +293,8 @@ def patch_tdf_file(
     hdr, segs = tdf_pack.parse_tdf(raw)
     payload = raw[tdf_pack.TDIH_HEADER_SIZE :]
     model = hdr[0x010:0x02C].split(b"\x00", 1)[0].decode("ascii", "replace")
-    if model not in ("5N", "5N2", "5D/Mini"):
-        raise ValueError(f"Unsupported TDIH model {model!r} (supported: 5N, 5N2, 5D/Mini)")
+    if model not in SUPPORTED_MODELS:
+        raise ValueError(f"Unsupported TDIH model {model!r} (supported: {', '.join(SUPPORTED_MODELS)})")
 
     vx_tag = ""
     vx_sz = 0
@@ -208,9 +337,12 @@ def patch_tdf_file(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Patch official 4.2.x Drobo 5N / 5N2 / 5D .tdf firmware with OpenDrobo Immortal PMU (v123)."
+        description=(
+            "Patch official Drobo .tdf firmware with OpenDrobo Immortal PMU "
+            "(supports 5N, 5N2, 5D, 5D3, Mini, 5C, Gen3, 8D, B810n, B810i)."
+        )
     )
-    ap.add_argument("--base", type=Path, required=True, help="Official stock 4.2.x .tdf file (5N 4.2.1 / 5N2 4.2.2 / 5D 4.2.3)")
+    ap.add_argument("--base", type=Path, required=True, help="Official stock .tdf file (blocks 4.3.0 / 4.3.1)")
     ap.add_argument("--out", type=Path, required=True, help="Output patched .tdf file")
     ap.add_argument(
         "--power-on",
@@ -221,16 +353,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--version",
         type=int,
-        default=123,
-        help="Target PMU App download version (default: 123 = 0x7B so stock 120/122 upgrades once & never downgrades)",
+        default=None,
+        help="Target PMU App version (default: stock + 1 -> 123 on 5N/5N2/5D/5D3, 121 on Mini, 112 on 5C/Gen3/8D/B810n/B810i)",
     )
     args = ap.parse_args(argv)
 
     res = patch_tdf_file(args.base, args.out, power_on=args.power_on, version=args.version)
     pmu = res["pmu"]
     print(f"[PASS] Patched {res['model']} ({res['vx_tag']}, {res['vx_size']:,} B) -> {args.out} ({res['out_size']:,} B)")
-    print(f"  Immortal PMU : Layer 1 App_v{pmu['version']} (0x{pmu['version']:04X}), power_on={pmu['power_on']}, App CRC=0x{pmu['app_crc']:04X}")
-    print(f"  sendPmuVerCmd: patched 3x mov r3 -> #0x{pmu['version']:02X} at {[hex(o) for o, _ in res['patched_movs']]}")
+    print(
+        f"  Immortal PMU : {pmu['family']} App_v{pmu['stock_version']} -> App_v{pmu['version']} "
+        f"(UART 'V'=0x{pmu['uart_v_imm']:04X}), power_on={pmu['power_on']}, App CRC=0x{pmu['app_crc']:04X}"
+    )
+    print(f"  writeInfoC   : neutralized @ 0x{pmu['write_info_c_addr']:04X} ({len(res['srec_offsets'])} S1 lines patched)")
+    print(f"  sendPmuVerCmd: patched {len(res['patched_movs'])}x mov r3 -> #0x{pmu['version']:02X} at {[hex(o) for o, _ in res['patched_movs']]}")
     print("  TDIH Header  : IEEE CRC-32 + imageKey=0x18812005 VERIFIED OK!")
     return 0
 

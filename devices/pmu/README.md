@@ -1,15 +1,26 @@
 # Drobo Power Management Units (`devices/pmu/`)
 
-Drobo's Power Management Unit (PMU) hardware and firmware are **shared across entire device families** rather than unique to a single model. This directory organizes all PMU silicon documentation, forensic post-mortems, Spy-Bi-Wire recovery tools, and OpenDrobo's **"Immortal PMU"** firmware by **hardware family** so owners immediately know which guides and images apply to their unit.
+Drobo's Power Management Unit (PMU) hardware and firmware are **shared across entire device families** rather than unique to a single model. Static firmware reverse engineering of **all 13 archived Drobo firmware lines** proved that **all 10 modern ARM32 Drobo models** share **two closely related TI MSP430 families** — and **ALL 10 suffer from the exact same `writeInfoC` brownout-death bug** (`0A 12 0A 4C 0C 93 02 20 3C 43 20 3C 3E 40 40 10` calling Failsafe Jump Table `&0x1084` to erase/rewrite Info Segment C at `0x1040` on every power transition)!
 
 ---
 
-## PMU Families Across Drobo Hardware
+## Complete TI MSP430 PMU Family Matrix (All Drobo Models)
 
-| Family Folder | PMU Silicon & Firmware | Verified Models | Other Models in Same Family *(Verify IC Markings Before Flashing!)* | Status |
-|---|---|---|---|---|
-| [**`armada-xp-msp430f2252/`**](armada-xp-msp430f2252/README.md) 🔥 | **Texas Instruments `MSP430F2252`** (38-pin TSSOP `DA`, `U30`), unified `PMU_Full_v307a.txt` (`App_v122` + `Failsafe_v3`) | **Drobo 5N** (`4.2.1`), **Drobo 5N2** (`4.2.2`/`4.3.1`), **Drobo 5D** (`4.2.3`) — all **`100.000%` byte-identical** (`0` diffs!) | **Drobo 5D3** (confirmed by former Drobo eng), plus potentially `5C`, `Gen3`, `8D`, `Mini`, `B810n`, `B810i` *(TBD — check `U30` markings on PCB!)* | ✅ **4-for-4 Clean Sweep (`5N #1`, `5N2 #1`, `5D #1`, `5N2 #2` ALL Revived & Live-Verified on Immortal PMU `v123`!)** |
-| **Legacy / Non-Armada-XP Models** *(Not MSP430F2252)* | Various legacy supervisors (non-`Pmu_DVT_Firmware`) | `Gen2`, `Drobo S`, `DroboPro`, `FS`, `B800fs`, `B800i`, `B1200i` | — | ❌ Do **NOT** use `MSP430F2252` firmware on these models! |
+| Family | PMU Silicon & Flash Map | Stock App & CRC-16/XMODEM | `writeInfoC` Bug Site | Supported Models | Status |
+|---|---|---|---|---|---|
+| [**Family A — `armada-xp-msp430f2252/`**](armada-xp-msp430f2252/README.md) 🔥 | **TI `MSP430F2252`** (16 KiB `0xC000..0xE7FE`, `hdr=2`) | `App_v122` (`0x007A`, CRC `0x76E9`) → Immortal **`v123`** (`0xAEBC`) | **`0xDD78`** (`S113DD70`) | **Drobo 5N** (`4.2.1`), **Drobo 5N2** (`4.2.2`), **Drobo 5D** (`4.2.3`), **Drobo 5D3** (`4.2.3`, `'Marvin'`) | ✅ **LIVE-PROVEN on 4 boards (`5N`, `5N2 x2`, `5D`) + 100% byte-identical on `5D3`!** |
+| **Family A-Mini (`MSP430F2252`)** | **TI `MSP430F2252`** (16 KiB `0xC000..0xE7FE`, `hdr=2`) | `App_v120` (`0x0078`, CRC `0xB003`) → Immortal **`v121`** (`0x19D7`) | **`0xDCCE`** (`S113DCC0`) | **Drobo Mini** (`3.5.5`, `'5D/Mini'`) | 🧪 **Static-verified & supported by `patch_tdf_immortal_pmu.py`** *(awaiting physical hardware test)* |
+| **Family B-4D (`MSP430F2272`)** | **TI `MSP430F2272`** (32 KiB `0x8000..0xDFFE`, `hdr=4`, UART `'V'` fam `0x03`) | `App_v111` (`0x006F`, CRC `0x1AB0`) → Immortal **`v112`** (`0x4692`) | **`0x9D44`** (`S1139D40`) | **Drobo 5C** (`4.2.3`), **Drobo Gen3** (`4.2.3`) *(byte-identical `'4D'` firmware!)* | 🧪 **Static-verified & supported by `patch_tdf_immortal_pmu.py`** *(awaiting physical hardware test)* |
+| **Family B-8Bay (`MSP430F2272`)** | **TI `MSP430F2272`** (32 KiB `0x8000..0xDFFE`, `hdr=4`, UART `'V'` fam `0x04`) | `App_v111` (`0x006F`, CRC `0x1716`) → Immortal **`v112`** (`0xE25D`) | **`0x9C76`** (`S1139C70`) | **Drobo 8D** (`4.2.3`, `'Gerty'`), **Drobo B810n** (`4.2.2`, `'Kryten'`), **Drobo B810i** (`2.0.1`, `'Heatwave'`) | 🧪 **Static-verified & supported by `patch_tdf_immortal_pmu.py`** *(awaiting physical hardware test)* |
+| **Legacy Pre-Armada Models** | Earlier MSP430 (`0xE000..0xF4F7` on B800fs) or non-MSP430 supervisors | Non-`Pmu_DVT_Firmware` | — | `Gen1`, `Gen2`, `Drobo S`, `DroboPro`, `FS`, `B800fs`, `B800i`, `B1200i` | ❌ **Do NOT use `MSP430F2252`/`F2272` images on legacy models!** |
+
+> [!TIP]
+> **One Command Patches ANY of the 10 Modern Models!**
+> Download your model's official known-good stock `.tdf` (never `4.3.0` / `4.3.1`!) and run:
+> ```bash
+> python tools/msp430-pmu/patch_tdf_immortal_pmu.py --base release.Drobo5D3.4-2-3.tdf --out 5D3_immortal_pmu.tdf
+> ```
+> The patcher automatically detects Family A (`v122→v123`), Family A-Mini (`v120→v121`), or Family B (`v111→v112`), preserves the hardware family ID byte in UART `'V'`, neutralizes `writeInfoC`, recalculates CRC-16/XMODEM, patches `sendPmuVerCmd`, and verifies the output `.tdf` IEEE CRC-32!
 
 ---
 
@@ -18,5 +29,5 @@ Drobo's Power Management Unit (PMU) hardware and firmware are **shared across en
 - [**Armada XP `MSP430F2252` Family Hub (`5N` / `5N2` / `5D` / `5D3`)**](armada-xp-msp430f2252/README.md) — Unified Spy-Bi-Wire pinout, Blue Isolation Jumper, **4-for-4 forensic proof**, and hands-free flasher!
 - [**OEM Internal Battery Pack Reference (`oem-batteries.md`)**](oem-batteries.md) 🔋 — Physical photos, part numbers (`668-00008-001`, `668-00009-001`, `55-002011-01`), cells (`Panasonic CGR18650 CH`, `Samsung INR18650-20Q`, `7500 mAh` 3-cell DroboPro pack), and safe battery-removal notes.
 - [**OpenDrobo "Immortal PMU" 4-Layer Firmware & Builder**](armada-xp-msp430f2252/immortal-pmu.md) 🛡️ — User-selectable brownout-proof PMU options (`app-only`, `full-lockdown`, `stay-off`/`auto`).
-- [**No-Solder Stock `.tdf` Immortal PMU Software Updater (`5N 4.2.1` / `5N2 4.2.2` / `5D 4.2.3`)**](armada-xp-msp430f2252/tdf-software-updater.md) — Live-verified across **4 physical boards / 3 models** (plus pre-patched DOM auto-patch discovery!).
+- [**No-Solder Stock `.tdf` Immortal PMU Software Updater (All 10 MSP430 Models)**](armada-xp-msp430f2252/tdf-software-updater.md) — Live-verified across **4 physical boards / 3 models** (`5N`, `5N2`, `5D`) and static-verified across `5D3`, `Mini`, `5C`, `Gen3`, `8D`, `B810n`, and `B810i`!
 - [**PMU CLI Tools (`tools/msp430-pmu/`)**](../../tools/msp430-pmu/README.md) — `msp430_sbw_dump.py`, `msp430_sbw_flash.py` (hands-free countdown!), `build_immortal_pmu.py`, and `patch_tdf_immortal_pmu.py`.
