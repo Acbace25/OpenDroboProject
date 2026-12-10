@@ -106,8 +106,13 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
 
     if cmd51 and v3_hardened:
         tier = "v3"
-        label = "OpenDrobo Custom v3 (Hardened + 17-LED + Boot Cylon + UPS/SSH)"
-        summary = "All 17 front-panel LEDs, 60s standalone Boot Speed-5 Cylon @ Full Brightness, Hardened Zero Phone-Home (no UDP 4999 / analytics), built-in UPS Auto-Shutdown, VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked!"
+        ssh_tag = " + SSH/UPS" if ssh_open else ""
+        label = f"OpenDrobo ODP-CF (Immortal PMU + Hardened + 17-LED + Boot Cylon{ssh_tag})"
+        summary = (
+            "All 17 front-panel LEDs (5 Bays + Activity + 10 Blue + Power + PWM), 60s standalone Boot Cylon, "
+            "Immortal PMU v123, Hardened Zero Phone-Home (dead Drobo/Analytics blocked & UDP 4999 removed), "
+            "VxWorks Console & live PMU/Battery telemetry unlocked!"
+        )
     elif cmd51 and v2_bays and v2_act:
         tier = "v2_full"
         label = "OpenDrobo Custom v2 (Full 17-LED + SSH)"
@@ -754,13 +759,17 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             lt = leds.extract_result_details(
                 _tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>").decode("utf-8", "replace")
             )
-            if "[v3]" in lt:
+            if "[ODP-CF" in lt:
                 caps["v3"] = True
                 caps["v2_bays"] = True
-                caps["v2_activity"] = "hex14" in lt
-            elif "[v2]" in lt:
+                caps["v2_activity"] = True
+            elif "[v3]" in lt:
+                caps["v3"] = True
                 caps["v2_bays"] = True
-                caps["v2_activity"] = "hex14" in lt
+                caps["v2_activity"] = ("hex14" in lt) or ("bays <hex" in lt)
+            elif "[v2]" in lt or "bays <hex" in lt:
+                caps["v2_bays"] = True
+                caps["v2_activity"] = ("hex14" in lt) or ("bays <hex" in lt)
 
             batt_txt = leds.extract_result_details(
                 _tmcmd(51, "<Params><ESACommand>showBattState</ESACommand></Params>").decode("utf-8", "replace")
@@ -1267,8 +1276,8 @@ class ShowController:
                         das_cli = drobo_das.DroboDasClient(host)
                         das_cli.open()
                         lt = das_cli.run_esa_command("ledtest")
-                        use_v2 = ("[v2]" in lt) or ("[v3]" in lt)
-                        use_act = "hex14" in lt
+                        use_v2 = ("[ODP-CF" in lt) or ("bays <hex" in lt) or ("[v2]" in lt) or ("[v3]" in lt)
+                        use_act = ("[ODP-CF" in lt) or ("hex14" in lt) or ("bays <hex" in lt)
                     else:
                         client = leds.DroboNetClient(host, timeout=6.0)
                         client.connect()

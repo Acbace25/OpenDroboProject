@@ -104,7 +104,9 @@ def overall_health(update: dict) -> str:
     for s in update.get("slots", []):
         label = disk_state_label(s["disk_state"], s["status"])
         if label in _ESCALATE:
-            bump(_ESCALATE[label]); reasons.append(f"slot {s['slot']} {label}")
+            slot_num = int(s["slot"])
+            bay_name = "mSATA SSD" if slot_num == 5 else f"Bay {slot_num + 1}"
+            bump(_ESCALATE[label]); reasons.append(f"{bay_name} {label}")
 
     total = update.get("cap_total", 0)
     used = update.get("cap_used", 0)

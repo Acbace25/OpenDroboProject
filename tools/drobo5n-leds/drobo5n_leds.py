@@ -2882,12 +2882,12 @@ def _apply_brightness_override(frames: list[LedFrame], fixed_brightness: int | N
 
 
 def detect_v2_bays_net(client: DroboNetClient) -> bool:
-    """Probe `ledtest` (0 args) via CmdID 51; returns True if v2 or v3 `ledtest bays <hex14>` is installed."""
+    """Probe `ledtest` (0 args) via CmdID 51; returns True if ODP-CF / v2 / v3 `ledtest bays` is installed."""
     if client.dry_run:
         return False
     resp = client.send_tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>")
     txt = extract_result_details(resp)
-    return ("[v2]" in txt) or ("[v3]" in txt)
+    return ("[ODP-CF" in txt) or ("bays <hex" in txt) or ("[v2]" in txt) or ("[v3]" in txt)
 
 
 def restore_stock_leds_net(client: DroboNetClient, restore_bays: bool = True) -> None:

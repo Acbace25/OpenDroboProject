@@ -180,7 +180,60 @@ Because Acbace25's **Drobo 5D (`4.2.3`)** now runs our live-verified **OpenDrobo
 
 ---
 
+## 7. "Data Protection: In Progress" (Flashing Yellow/Green Bays) & Why Factory Reset Cleared a Warning Drive
+
+When Drobo Dashboard displays **"Health: Warning — Data Protection: In progress"** and the drive bay LEDs alternate **flashing Yellow & Green**, BeyondRAID's **`LayoutManager` / `Relayout` engine** is actively reorganizing or re-protecting zones across your drives (`relayout_count > 0` in `ESAStatusInfo`, `mRebuildInProgress = REBUILDING`).
+
+### All 6 Reasons BeyondRAID Enters "Data Protection" (Including "Random" Brief Runs!)
+Even when you haven't pulled a drive, BeyondRAID can enter Data Protection spontaneously for any of these 6 reasons:
+1. **Drive Inserted, Removed, or Replaced:** Adding a drive triggers a **widening relayout** (e.g., `Mirrored → HStripe3` or `HStripe3 → HStripe4`), while removing/failing a drive triggers an urgent **rebuild** to evacuate regions onto surviving drives.
+2. **Single-Sector Read/Write Error (`ErrorPolicy` → `InitiateBackgroundPatch`):** As happened live on Acbace25's Seagate `ST500DM002` in Bay 3 (`Errors: 1`, `Warning`), the moment a drive returns a single SATA `UNC` or timeout error, BeyondRAID immediately marks that physical region bad (`BadRegionCount++`), evacuates its data into a healthy spare region (**causing a brief 1–5 minute "Data Protection" sweep!**), and queues the bad region for `RegionRepairScrubber`!
+3. **Enabling / Disabling Dual-Disk Redundancy (DDR):** Converts every zone between `Mirrored`/`HStripe*` (SDR) and `Mirrored3`/`DRStripe*` (DDR).
+4. **Tier Rebalancing / Defragmentation (`tDefrag`):** When free space drops or mixed-size drives fill unevenly, BeyondRAID shifts zones between upper mirror tiers and lower XOR tiers to keep maximum usable space available.
+5. **mSATA Hot Data Cache Added / Removed (`BFC`):** Adding or removing the underside mSATA SSD triggers a short metadata/cache synchronization pass.
+6. **Fresh Pack Initialization / First Format:** Immediately after a Factory Reset or fresh format, BeyondRAID allocates initial `Zone 0` / metadata mirrors and clears residual relayout work.
+
+### Why a "Warning" Drive Suddenly Shows "Good" Again After Factory Reset!
+> **Observed live (`2026-12-10`):** Acbace25's Seagate `ST500DM002` (`Z3TBMP30`) showed **`Bay 3 | Warning | Errors: 1`** on the 5N/5N2 pack — and right after Factory Resetting that disk pack in the Drobo 5D, it showed **`Bay 3 | Good | Errors: 0`**!
+- **Why?** BeyondRAID's per-drive health (`Warning` / `Healed` / `Failed`) and `Errors` counter (`BadRegionCount` + `ErrorPolicy` strike history) are **stored inside BeyondRAID's own on-disk metadata (`DIS` / `RMMD` / `ZoneTabl` / `Zone 0`), NOT pulled continuously from historical SMART logs**!
+- When you run **Erase & Factory Reset**, BeyondRAID wipes `DIS`, `RMMD`, and `ZoneTabl` and writes a brand-new clean disk pack — resetting `BadRegionCount = 0` and `Errors = 0`!
+- **IMPORTANT WARNING:** That does **NOT** mean a physically dying drive is magically cured — always check the drive's real hardware SMART attributes (`05 Reallocated`, `C5 Pending`, `C6 Uncorrectable`, `BB Reported Uncorrectable`) in CrystalDiskInfo / `smartctl` before trusting it with real data!
+
+---
+
+## 8. How BeyondRAID "Makes Up" a Disk Pack — Disk-Pack vs. Chassis Settings Storage Map
+
+When you move drives from one Drobo into another (e.g., `Drobo 5N` → `Drobo 5N2` → `Drobo 5D`), you immediately notice that the **Drobo's name (`Drobo5N` / `Drobo5N2`), shares, user accounts, and even DroboDR settings follow the drives** — while the **firmware version, serial number (`ESAID`), and PMU version stay with the physical chassis**!
+
+### How BeyondRAID Constructs a New Disk Pack (Factory Reset / First Boot)
+1. **Writes `DIS` (`LBA 0`, 16 KiB) + `RMMD` (`LBA 32..63`) on every drive:** Generates a brand-new random 128-bit **`Pack UUID`**, assigns each physical drive a Logical Disk ID (`LD #0, #1, #2...`), and stamps the host model's `(Major/Minor)` layout version (e.g. `0/34` for 5D, `2/18` for 5N, `2/19` for 5N2).
+2. **Creates `Zone 0` (Metadata Zone) & `ZoneTabl` (`ZIS`):** Allocates redundant mirrored copies of `ZoneTabl`, `InfoTabl` (`Z0IT` — including `TI0Z-MA` alignment on DAS or `BFC-Z0IT` for mSATA), and `CATLooku` (`CLT`).
+3. **Exports the `64 TiB` Thin-Provisioned SCSI LUN (`/dev/sda`) & Formats the Filesystem:**
+   - **On NAS (`5N` / `5N2`):** `nasd` creates a GPT table with **`/dev/sda1` (`64 TiB ext4`)** + **`/dev/sda2` (`4 GB` Linux Swap)**, formats `ext4`, mounts `/mnt/DroboFS`, and populates `/mnt/DroboFS/System/DNAS/configs/` (`admin.conf`, `shares.conf`, `network.conf`, `droboapps.conf`, `droboSync.conf`, `dpid`) + `/mnt/DroboFS/Shares/Public`!
+   - **On DAS (`5D` / `5D3` / `Mini`):** Exposes the blank `64 TiB` SCSI LUN over USB 3.0 / Thunderbolt so Windows/macOS formats GPT (`sda1` 16 MiB MSR + `sda2` NTFS, or HFS+/APFS).
+
+### Complete "Where Does Everything Live?" Map (Disk Pack vs. Chassis)
+
+| Setting / Data Item | Stored on **Disk Pack** (Moves With Drives!) | Stored on **Drobo Chassis** (Stays With Box!) | Exact Location |
+|---|:---:|:---:|---|
+| **BeyondRAID `Pack UUID`, Layout (`2/18`, `2/19`, `0/34`), `ZoneTabl`, `CAT` & All User Files** | ✅ **YES** | — | LBA `0` `DIS`, `RMMD`, `ZoneTabl`, `Zone 0`..`N` across all HDDs |
+| **Per-Drive `BadRegionCount` & `Warning`/`Healed` Strikes** | ✅ **YES** | — | BeyondRAID `RMMD` / `ZoneTabl` / `Zone 0` (wiped on Factory Reset!) |
+| **Drobo Device Name (`Drobo5N`, `Drobo5N2`, etc.)** | ✅ **YES** *(primary!)* | Cached fallback | **Both!** `ESASystemSettings` in BeyondRAID pack metadata (`Zone 0`) + `/mnt/DroboFS/System/DNAS/configs/network.conf` on NAS pack (chassis `/var/network/` only used when diskless!) |
+| **SMB/AFP Shares, Admin & User Passwords, Permissions, LDAP DB** | ✅ **YES** | — | `/mnt/DroboFS/System/DNAS/configs/{shares.conf,admin.conf,domain.conf}` + Samba/LDAP DB on `/mnt/DroboFS` |
+| **Installed DroboApps & DroboApps Enable Toggle** | ✅ **YES** | — | `/mnt/DroboFS/Shares/DroboApps/` + `/mnt/DroboFS/System/DNAS/configs/droboapps.conf` |
+| **DroboDR (`drobosync`) Mode, Target IP, Schedule & Secrets** | ✅ **YES** | — | `/mnt/DroboFS/System/DNAS/configs/droboSync.conf` + `/mnt/DroboFS/System/DroboSync/` |
+| **Email Alerts & Active Network Config (`network.conf` Static IP / Bonding)** | ✅ **YES** *(when pack mounted!)* | ✅ **Fallback when diskless** | `/mnt/DroboFS/System/DNAS/configs/network.conf` (pack) ↔ `/var/network/network.conf` on onboard flash `mtdblock1` (chassis!) |
+| **Dual-Disk Redundancy (DDR) & Spindle/Capacity Thresholds** | ✅ **YES** | — | BeyondRAID pack metadata (`Zone 0` / `DIS`) |
+| **Firmware (`vxWorks`, `runesa.vxe`, `LxImage`, `LxFs`) & OpenDrobo `ODP-CF`** | — | ✅ **YES** | Internal Apacer eUSB DOM (`/bd0`) + onboard NOR/NAND flash (`mtd0..mtd4`) |
+| **Motherboard Serial Number (`ESAID`, e.g. `DRB144401A00550`) & MAC Addresses** | — | ✅ **YES** | Chassis U-Boot environment / NOR flash (`ENVY`) |
+| **LED Dimming Level, Night Mode, Read-Only Mode (`Ctrl+Alt+Shift+R`), `bootCount`, `EventLog`, `hibHdr`** | — | ✅ **YES** | Internal eUSB DOM (`/bd0/FlashConfigData`, `/bd0/bootCount`, `/bd0/eventLog`, `/bd0/hibHdr`) |
+| **`MSP430F2252` PMU Firmware (`App_Immortal_v123`) & Info A DCO Cal** | — | ✅ **YES** | Onboard `U30` `MSP430F2252` microcontroller flash (`0x1000`–`0xFFFF`) |
+| **OpenDrobo SSH Host Keys, `/var/dropbear/shadow.override`, `/var/opendrobo/*`, `/var/uuid`** | — | ✅ **YES** | Onboard flash `mtdblock1` mounted at `/var` (survives disk swaps & reboots!) |
+
+---
+
 ## Related Links
+- [**Stock Firmware Telemetry & Security Audit (`docs/stock-firmware-analysis/`)**](../stock-firmware-analysis/README.md) · [**DroboDR Reverse Engineering (`docs/DroboDR/`)**](../DroboDR/README.md)
 - [**BeyondRAID Algorithms & Complete Math**](algorithms-and-math.md) · [**`J1`/`J2` Write Journals & `hibHdr`**](journals-and-hibernation.md)
 - [**Cross-Chassis Migration & `understandLayout()` Whitelists**](cross-chassis-and-migration.md)
 - [**OpenDrobo "Immortal PMU" Hub (`devices/pmu/`)**](../../devices/pmu/README.md) · [**OEM Battery Pack Reference**](../../devices/pmu/oem-batteries.md)
