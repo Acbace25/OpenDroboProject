@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenDrobo Web Dashboard v1.4 — Drobo 5N &amp; 5D Control Center</title>
+<title>OpenDrobo Web Dashboard v2.0 — Multi-Drobo Fleet Control Center</title>
 <style>
   :root {
     --bg: #070a10;
@@ -94,7 +94,13 @@
   .pulse { animation: pulse 1.6s infinite; }
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
 
-  /* Discovered LAN Bar & Toast */
+  /* Discovered LAN Bar, Multi-Drobo Fleet Bar & Toast */
+  #fleet-bar { display: flex; margin-top: 9px; padding: 7px 11px; border-radius: 10px; background: rgba(15,23,42,0.75); border: 1px solid var(--border); align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; }
+  .fleet-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; background: var(--card2); border: 1px solid var(--border); color: var(--text); font-size: 11.5px; cursor: pointer; }
+  .fleet-chip:hover { border-color: var(--blue); }
+  .fleet-chip.active { background: rgba(37,99,235,0.28); border-color: #60a5fa; color: #fff; }
+  .fleet-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0 2px; line-height: 1; }
+  .fleet-del:hover { color: #fca5a5; }
   #discover-bar { display: none; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(37,99,235,0.12); border: 1px solid rgba(56,189,248,0.35); align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
   #toast {
     margin: 12px 20px 0; padding: 9px 14px; border-radius: 10px; font-size: 12.5px;
@@ -274,8 +280,8 @@
     <div class="brand">
       <div class="brand-mark">OD</div>
       <div>
-        <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v1.4</span></h1>
-        <small>Self-Hosted Drobo 5N (LAN) &amp; Drobo 5D / DAS (USB 3.0 / Thunderbolt) Control Center • Zero Cloud</small>
+        <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v2.0</span></h1>
+        <small>Self-Hosted Multi-Drobo Fleet Control Center (5N / 5N2 / 5D / B800fs) • DroboDR • Lifetime Stats • Zero Cloud</small>
       </div>
       <span id="hdr-tier-pill" class="pill pill-stock">Not Connected</span>
     </div>
@@ -301,6 +307,11 @@
         <option value="30">Auto: 30s</option>
       </select>
     </div>
+  </div>
+  <div id="fleet-bar">
+    <span style="color:var(--muted);font-weight:700;">Fleet:</span>
+    <span id="fleet-chips" style="display:inline-flex;flex-wrap:wrap;gap:6px;"></span>
+    <button class="btn btn-sm" onclick="saveCurrentToFleet()" title="Pin the currently connected Drobo to your Multi-Drobo Fleet Switcher">+ Pin Current</button>
   </div>
   <div id="discover-bar"></div>
 </header>
@@ -395,6 +406,8 @@
       <button class="tab-btn" data-tab="diags" onclick="switchTab('diags')">Diagnostics &amp; Logs</button>
       <button class="tab-btn" data-tab="console" onclick="switchTab('console')"><span id="lock-console"></span>Console &amp; TMCmd</button>
       <button class="tab-btn" data-tab="firmware" onclick="switchTab('firmware')">SSH &amp; Firmware</button>
+      <button class="tab-btn" data-tab="drobodr" onclick="switchTab('drobodr')">DroboDR Sync</button>
+      <button class="tab-btn" data-tab="lifetime" onclick="switchTab('lifetime')">Lifetime Stats</button>
     </nav>
 
     <!-- TAB 1: OVERVIEW, STORAGE, DRIVES, SPARKLINES, NETWORK, SHARES, APPS -->
@@ -788,6 +801,82 @@
           </table>
         </div>
         <div id="verify-out" class="term" style="min-height:95px;margin-top:10px;display:none;color:#bae6fd;"></div>
+      </section>
+    </div>
+
+    <!-- TAB 7: DROBODR (RSYNCD) REPLICATION MANAGER -->
+    <div id="tab-drobodr" class="tab-pane">
+      <section class="card">
+        <h2>
+          <span>DroboDR (<code>rsync --daemon</code> TCP 873) Status &amp; Target Generator</span>
+          <button class="btn btn-sm btn-primary" onclick="probeDroboDr()">Probe Live DroboDR (Port 873 / SSH)</button>
+        </h2>
+        <div class="sub" style="margin-bottom:10px;">
+          OpenDrobo reverse engineering proved that <strong>DroboDR</strong> (5N2 / B810n) and <strong>DroboSync</strong> (B800fs) are <strong>100% standard <code>rsync --daemon</code> over TCP 873</strong> using modules <code>FSShares</code>, <code>FSHomeDir</code>, and <code>FSConfig</code> — and the exact same scripts are even hidden inside Drobo 5N firmware!
+        </div>
+        <div class="danger-inline">
+          <strong>Security Warning:</strong> Stock DroboDR transmits data in <strong>cleartext</strong> over TCP 873 (no TLS/SSH). Only replicate over a private LAN or wrap cross-site replication inside a <strong>WireGuard / Tailscale VPN</strong>.
+        </div>
+        <div id="dr-status-box" class="term" style="min-height:80px;margin-bottom:12px;color:#bae6fd;">Click "Probe Live DroboDR" to check TCP 873 &amp; SSH status on your connected Drobo NAS.</div>
+
+        <h3>Generate Non-Drobo Target Configuration (Linux / UnRAID / Synology / TrueNAS)</h3>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <label class="fld">Target Platform
+            <select id="dr-os" class="inp">
+              <option value="linux">Linux / Debian / Ubuntu / Raspberry Pi</option>
+              <option value="unraid">UnRAID Server</option>
+              <option value="synology">Synology DSM</option>
+              <option value="truenas">TrueNAS SCALE</option>
+            </select>
+          </label>
+          <label class="fld">Backup Root Path on Target
+            <input id="dr-path" class="inp" type="text" value="/srv/drobo-backup">
+          </label>
+          <label class="fld">DroboDR Sync Username
+            <input id="dr-user" class="inp" type="text" value="drobodr">
+          </label>
+          <label class="fld">DroboDR Sync Password
+            <input id="dr-pass" class="inp" type="text" value="ChangeMeStrongPass!">
+          </label>
+          <label class="fld">Allowed Source Subnet (CIDR)
+            <input id="dr-allow" class="inp" type="text" value="192.168.0.0/24">
+          </label>
+          <label class="fld">TCP Port (Default: 873)
+            <input id="dr-port" class="inp" type="number" value="873" min="1" max="65535">
+          </label>
+        </div>
+        <div class="row-wrap" style="margin-bottom:10px;">
+          <button class="btn btn-primary" onclick="generateDroboDrConfig()">Generate <code>rsyncd.conf</code> &amp; Setup Commands</button>
+          <button class="btn btn-sm" onclick="copyText(document.getElementById('dr-conf-out').textContent)">Copy rsyncd.conf</button>
+        </div>
+        <div id="dr-conf-out" class="term" style="min-height:140px;color:#a7f3d0;">Click "Generate rsyncd.conf" to build a ready-to-paste DroboDR-compatible target configuration.</div>
+      </section>
+    </div>
+
+    <!-- TAB 8: LIFETIME BIOGRAPHY & HEIRLOOM STATS -->
+    <div id="tab-lifetime" class="tab-pane">
+      <section class="card">
+        <h2>
+          <span>Drobo Lifetime Biography &amp; Heirloom Stats (100% Stock Compatible!)</span>
+          <div class="row-wrap">
+            <button class="btn btn-sm" onclick="loadDemoLifetimeStats()">Preview Demo Heirloom 5N</button>
+            <button id="btn-dl-life-md" class="btn btn-sm btn-primary" disabled onclick="downloadLifetimeMd()">Download Markdown (.md)</button>
+          </div>
+        </h2>
+        <div class="sub" style="margin-bottom:12px;">
+          Upload a standard official <strong>Drobo Dashboard → Help &amp; Support → Get Diagnostics <code>.zip</code></strong> (works on <strong>100% unmodified stock firmware</strong> with zero reboots!). OpenDrobo decrypts the v2 event logs locally on your PC and builds your unit's full lifetime biography.
+        </div>
+        <div class="row-wrap" style="margin-bottom:14px;">
+          <input id="life-zip-input" type="file" accept=".zip" class="inp" style="flex:1;min-width:220px;">
+          <button id="btn-life-analyze" class="btn btn-primary" onclick="uploadLifetimeZip()">Analyze Diagnostics .zip</button>
+        </div>
+        <div class="vitals-4" style="margin-bottom:12px;">
+          <div class="stat-box"><div class="stat-k">Unit &amp; Birthday</div><div class="stat-v" style="font-size:13px;" id="life-unit">—</div></div>
+          <div class="stat-box"><div class="stat-k">Logged Power-On Hours</div><div class="stat-v" style="font-size:13px;" id="life-poh">—</div></div>
+          <div class="stat-box"><div class="stat-k">Longest Uptime Streak</div><div class="stat-v" style="font-size:13px;" id="life-streak">—</div></div>
+          <div class="stat-box"><div class="stat-k">Drives / Rebuilds / Scrubs</div><div class="stat-v" style="font-size:13px;" id="life-maint">—</div></div>
+        </div>
+        <div id="life-summary-out" class="term" style="min-height:170px;color:#fde68a;">Select a Drobo Dashboard Diagnostics .zip above (or click "Preview Demo Heirloom 5N") to generate your Drobo's complete lifetime biography.</div>
       </section>
     </div>
   </main>
@@ -1863,6 +1952,7 @@ async function loadInfo() {
 
 window.addEventListener('DOMContentLoaded', async () => {
   initBlueStrip();
+  renderFleetBar();
   const savedHost = STATE.host;
   document.getElementById('host-input').value = savedHost;
   await loadInfo();
@@ -1870,6 +1960,161 @@ window.addEventListener('DOMContentLoaded', async () => {
   await connectHost('demo-v3');
   document.getElementById('host-input').value = savedHost;
 });
+
+/* ---------------- v2.0 Multi-Drobo Fleet Switcher ---------------- */
+function getFleet() {
+  try { return JSON.parse(localStorage.getItem('opendrobo_fleet_v2') || '[]'); }
+  catch (_) { return []; }
+}
+function setFleet(items) {
+  localStorage.setItem('opendrobo_fleet_v2', JSON.stringify(items));
+  renderFleetBar();
+}
+function renderFleetBar() {
+  const wrap = document.getElementById('fleet-chips');
+  if (!wrap) return;
+  const items = getFleet();
+  if (!items.length) {
+    wrap.innerHTML = '<span class="sub" style="font-size:11.5px;">No pinned Drobos yet — connect to any 5N, 5N2, or 5D and click "+ Pin Current" to switch across your fleet in 1 click.</span>';
+    return;
+  }
+  const cur = (document.getElementById('host-input')?.value || STATE.host || '').trim().toLowerCase();
+  wrap.innerHTML = items.map((d, idx) => {
+    const active = d.host.toLowerCase() === cur ? ' active' : '';
+    return `<span class="fleet-chip${active}" onclick="switchFleetHost(${idx})" title="Connect to ${esc(d.host)}">
+      <span>${esc(d.label || d.host)}</span>
+      <span style="opacity:.65;font-family:var(--mono);font-size:10.5px;">${esc(d.host)}</span>
+      <button class="fleet-del" onclick="event.stopPropagation();removeFleetHost(${idx})" title="Remove">×</button>
+    </span>`;
+  }).join('');
+}
+function saveCurrentToFleet() {
+  const host = (document.getElementById('host-input').value || STATE.host || '').trim();
+  if (!host) { toast('Enter or connect to a Drobo first!', 'err'); return; }
+  const st = STATE.status || {};
+  const label = st.name ? `${st.model || 'Drobo'} (${st.name})` : (st.model || host);
+  const items = getFleet().filter(x => x.host.toLowerCase() !== host.toLowerCase());
+  items.push({ host, label });
+  setFleet(items);
+  toast(`Pinned ${label} [${host}] to Multi-Drobo Fleet!`, 'ok');
+}
+function switchFleetHost(idx) {
+  const items = getFleet();
+  if (!items[idx]) return;
+  document.getElementById('host-input').value = items[idx].host;
+  connectHost(items[idx].host).then(renderFleetBar);
+}
+function removeFleetHost(idx) {
+  const items = getFleet();
+  items.splice(idx, 1);
+  setFleet(items);
+}
+
+/* ---------------- v2.0 DroboDR Sync Manager ---------------- */
+async function probeDroboDr() {
+  const host = (document.getElementById('host-input').value || STATE.host || 'demo').trim();
+  const box = document.getElementById('dr-status-box');
+  box.textContent = `Probing DroboDR (TCP 873 & SSH 22) on ${host}...`;
+  try {
+    const res = await apiPost('/api/drobodr/status', { host });
+    box.textContent =
+      `Target Host     : ${res.host}\n` +
+      `TCP 873 (rsync) : ${res.rsync_port_873_open ? 'OPEN (Listening)' : 'Closed / Not in Target mode'}\n` +
+      `TCP 22  (SSH)   : ${res.ssh_port_22_open ? 'OPEN' : 'Closed'}\n` +
+      `Summary         : ${res.note}\n\n` +
+      `Useful SSH Inspection Commands:\n  ` + (res.ssh_commands || []).join('\n  ');
+    toast('DroboDR probe complete.', 'ok');
+  } catch (e) {
+    box.textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  }
+}
+async function generateDroboDrConfig() {
+  const out = document.getElementById('dr-conf-out');
+  try {
+    const res = await apiPost('/api/drobodr/generate-config', {
+      target_os: document.getElementById('dr-os').value,
+      target_path: document.getElementById('dr-path').value,
+      username: document.getElementById('dr-user').value,
+      password: document.getElementById('dr-pass').value,
+      allowed_hosts: document.getElementById('dr-allow').value,
+      port: Number(document.getElementById('dr-port').value || 873),
+    });
+    out.textContent =
+      res.rsyncd_conf +
+      `\n# --- /etc/rsyncd.secrets (chmod 600) ---\n${res.secrets_file}\n` +
+      `\n# --- Target Setup (${res.target_os.toUpperCase()}) ---\n${res.setup_commands}\n` +
+      `\n# --- Manual Pull Command ---\n${res.manual_pull_cmd}\n`;
+    toast(`Generated DroboDR config for ${res.target_os.toUpperCase()}!`, 'ok');
+  } catch (e) {
+    out.textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  }
+}
+
+/* ---------------- v2.0 Lifetime Biography & Heirloom Stats ---------------- */
+let LAST_LIFETIME_MD = '';
+let LAST_LIFETIME_NAME = 'drobo_lifetime_biography.md';
+
+function renderLifetimeResult(res) {
+  const s = res.stats || {};
+  const ident = s.identity || {};
+  const tl = s.timeline || {};
+  const up = s.uptime || {};
+  const fr = s.failures_and_rebuilds || {};
+  const mt = s.maintenance || {};
+  const yrs = ((tl.calendar_days || 0) / 365.25).toFixed(2);
+  const poh = ((up.total_logged_secs || 0) / 3600).toFixed(1);
+  const streakD = ((up.longest_session_secs || 0) / 86400).toFixed(1);
+  document.getElementById('life-unit').textContent = `${ident.model || 'Drobo'} (${ident.serial || '?'}) • ${yrs} yrs`;
+  document.getElementById('life-poh').textContent = `${Number(poh).toLocaleString()} hrs (${(up.duty_cycle_pct || 0).toFixed(1)}% duty)`;
+  document.getElementById('life-streak').textContent = `${streakD} days continuous`;
+  document.getElementById('life-maint').textContent = `${(s.drives || []).length} drives • ${fr.rebuilds_completed || 0} rebuilds • ${mt.scrub_runs_completed || 0} scrubs`;
+  document.getElementById('life-summary-out').textContent = res.summary_text || '(empty summary)';
+  LAST_LIFETIME_MD = res.markdown || '';
+  LAST_LIFETIME_NAME = `${(ident.serial || 'drobo')}_lifetime_biography.md`;
+  document.getElementById('btn-dl-life-md').disabled = !LAST_LIFETIME_MD;
+}
+async function loadDemoLifetimeStats() {
+  try {
+    const res = await apiPost('/api/lifetime-stats', { demo: true });
+    renderLifetimeResult(res);
+    toast('Loaded Demo Heirloom 5N Lifetime Biography!', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function uploadLifetimeZip() {
+  const inp = document.getElementById('life-zip-input');
+  const file = inp.files && inp.files[0];
+  if (!file) { toast('Please pick a Drobo Dashboard Diagnostics .zip file first!', 'err'); return; }
+  const btn = document.getElementById('btn-life-analyze');
+  btn.disabled = true;
+  document.getElementById('life-summary-out').textContent = `Decrypting & analyzing ${file.name} (${fmtBytes(file.size)})...`;
+  try {
+    const b64 = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ''));
+      r.onerror = () => reject(new Error('Failed to read selected file'));
+      r.readAsDataURL(file);
+    });
+    const res = await apiPost('/api/lifetime-stats', { filename: file.name, zip_b64: b64 });
+    renderLifetimeResult(res);
+    toast(`Analyzed ${file.name} successfully!`, 'ok');
+  } catch (e) {
+    document.getElementById('life-summary-out').textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+function downloadLifetimeMd() {
+  if (!LAST_LIFETIME_MD) return;
+  const blob = new Blob([LAST_LIFETIME_MD], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = LAST_LIFETIME_NAME;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 </script>
 </body>
 </html>

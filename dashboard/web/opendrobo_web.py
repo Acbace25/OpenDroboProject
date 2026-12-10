@@ -26,6 +26,7 @@ WARNING: Use strictly on a private trusted home/lab LAN. Provided AS-IS under GP
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import html
 import ipaddress
@@ -35,6 +36,7 @@ import os
 import re
 import socket
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -1681,11 +1683,259 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         )
         return 200, res
 
+    if path == "/api/drobodr/generate-config":
+        return 200, generate_drobodr_config(
+            target_path=str(data.get("target_path", "/srv/drobo-backup")),
+            username=str(data.get("username", "drobodr")),
+            password=str(data.get("password", "ChangeMeStrongPass!")),
+            allowed_hosts=str(data.get("allowed_hosts", "192.168.0.0/24")),
+            port=int(data.get("port", 873)),
+            target_os=str(data.get("target_os", "linux")),
+        )
+
+    if path == "/api/drobodr/status":
+        return 200, probe_drobodr_status(host or "demo")
+
+    if path == "/api/lifetime-stats":
+        if data.get("demo"):
+            return 200, make_demo_lifetime_stats()
+        return 200, analyze_lifetime_zip_b64(
+            filename=str(data.get("filename", "diagnostics.zip")),
+            zip_b64=str(data.get("zip_b64", "")),
+        )
+
     return 404, {"ok": False, "error": f"Unknown API endpoint: {path}"}
 
 
+def generate_drobodr_config(
+    *,
+    target_path: str = "/srv/drobo-backup",
+    username: str = "drobodr",
+    password: str = "ChangeMeStrongPass!",
+    allowed_hosts: str = "192.168.0.0/24",
+    port: int = 873,
+    target_os: str = "linux",
+) -> dict[str, Any]:
+    """Generate a 100% protocol-compatible DroboDR (`rsync --daemon` TCP 873) target configuration."""
+    clean_base = target_path.strip().rstrip("/") or "/srv/drobo-backup"
+    clean_user = re.sub(r"[^A-Za-z0-9._-]", "", username.strip()) or "drobodr"
+    clean_hosts = allowed_hosts.strip() or "192.168.0.0/24"
+    port = max(1, min(65535, int(port)))
+
+    rsyncd_conf = "\n".join([
+        f"# OpenDrobo DroboDR-Compatible rsyncd.conf ({target_os.upper()} Target)",
+        "# Protocol: Standard unencrypted rsync daemon (TCP 873) — USE ONLY ON PRIVATE LAN / WIREGUARD VPN!",
+        f"port = {port}",
+        "uid = root",
+        "gid = root",
+        "use chroot = no",
+        "read only = no",
+        "list = no",
+        "secrets file = /etc/rsyncd.secrets",
+        f"hosts allow = {clean_hosts}",
+        "hosts deny = *",
+        "log file = /var/log/drobodr-rsyncd.log",
+        "",
+        "[FSShares]",
+        f"    path = {clean_base}/Shares",
+        "    comment = DroboDR Shares Mirror",
+        f"    auth users = {clean_user}",
+        "",
+        "[FSHomeDir]",
+        f"    path = {clean_base}/Home",
+        "    comment = DroboDR Home Directories",
+        f"    auth users = {clean_user}",
+        "",
+        "[FSConfig]",
+        f"    path = {clean_base}/Config",
+        "    comment = DroboDR Share/User XML Config",
+        f"    auth users = {clean_user}",
+        "",
+    ])
+    secrets_line = f"{clean_user}:{password}"
+    setup_cmds = {
+        "linux": (
+            f"sudo mkdir -p {clean_base}/Shares {clean_base}/Home {clean_base}/Config\n"
+            f"printf '%s\\n' '{secrets_line}' | sudo tee /etc/rsyncd.secrets >/dev/null && sudo chmod 600 /etc/rsyncd.secrets\n"
+            f"sudo rsync --daemon --config=/etc/rsyncd.conf --no-detach"
+        ),
+        "unraid": (
+            f"mkdir -p {clean_base}/Shares {clean_base}/Home {clean_base}/Config\n"
+            f"printf '%s\\n' '{secrets_line}' > /boot/config/drobodr.secrets && chmod 600 /boot/config/drobodr.secrets\n"
+            f"rsync --daemon --config=/boot/config/drobodr-rsyncd.conf"
+        ),
+        "synology": (
+            f"# On Synology DSM: Control Panel -> File Services -> rsync -> Enable rsync service (port {port})\n"
+            f"# Create shared folder '{clean_base}' and point DroboDR / manual rsync pull at it:\n"
+            f"rsync -avh --progress {clean_user}@<DROBO_IP>::FSShares {clean_base}/Shares/"
+        ),
+        "truenas": (
+            f"# On TrueNAS SCALE: Apps -> Install rsyncd app (or System -> Services -> Rsync) exposing\n"
+            f"# modules FSShares, FSHomeDir, FSConfig mapped to {clean_base}/{{Shares,Home,Config}}"
+        ),
+    }.get(target_os.lower(), "")
+
+    return {
+        "ok": True,
+        "target_os": target_os,
+        "port": port,
+        "rsyncd_conf": rsyncd_conf,
+        "secrets_file": secrets_line,
+        "setup_commands": setup_cmds,
+        "manual_pull_cmd": f"rsync -axXhh --delete --stats {clean_user}@<DROBO_IP>::FSShares {clean_base}/Shares/",
+        "security_note": (
+            "DroboDR runs cleartext rsyncd over TCP 873 with NO TLS/SSH encryption. "
+            "Never expose TCP 873 to the public internet — always wrap remote replication inside WireGuard or Tailscale!"
+        ),
+    }
+
+
+def probe_drobodr_status(host: str) -> dict[str, Any]:
+    """Probe DroboDR TCP 873 (rsync daemon) & SSH availability on a Drobo NAS."""
+    h = host.strip()
+    if h.lower().startswith("demo") or drobo_das.is_das_target(h):
+        is_das_t = drobo_das.is_das_target(h)
+        return {
+            "ok": True,
+            "host": h,
+            "supported": not is_das_t,
+            "rsync_port_873_open": False if is_das_t else True,
+            "ssh_port_22_open": False if is_das_t else True,
+            "note": (
+                "DroboDR is a NAS-only feature (5N2, B810n, B800fs DroboSync, plus hidden 5N parity via SSH)."
+                if is_das_t
+                else "[Demo] TCP 873 (rsyncd) and TCP 22 (OpenDrobo SSH) active! Works on 5N2, B810n, and even hidden on 5N!"
+            ),
+            "ssh_commands": [
+                "ps | grep rsync",
+                "cat /mnt/DroboFS/System/DroboDR/conf/rsync.conf",
+                "tail -n 40 /mnt/DroboFS/System/DroboDR/logs/rsync.log",
+            ],
+        }
+    rsync_open = leds.probe_tcp_port(h, 873, timeout=1.5)
+    ssh_open = leds.probe_tcp_port(h, 22, timeout=1.5)
+    return {
+        "ok": True,
+        "host": h,
+        "supported": True,
+        "rsync_port_873_open": rsync_open,
+        "ssh_port_22_open": ssh_open,
+        "note": (
+            f"DroboDR rsync daemon (TCP 873) is {'LISTENING (Target Mode active!)' if rsync_open else 'not listening (Disabled or Source-only mode)'}; "
+            f"SSH (TCP 22) is {'OPEN' if ssh_open else 'closed'}."
+        ),
+        "ssh_commands": [
+            f"ssh root@{h} \"ps | grep rsync\"",
+            f"ssh root@{h} \"cat /mnt/DroboFS/System/DroboDR/conf/rsync.conf\"",
+            f"ssh root@{h} \"tail -n 40 /mnt/DroboFS/System/DroboDR/logs/rsync.log\"",
+        ],
+    }
+
+
+def analyze_lifetime_zip_b64(*, filename: str, zip_b64: str) -> dict[str, Any]:
+    """Run `tools/drobo_lifetime_stats.py` on an uploaded stock Drobo Dashboard Diagnostics `.zip`."""
+    if not zip_b64:
+        raise ValueError("No Diagnostics .zip data provided.")
+    # Strip optional data URL prefix
+    if "," in zip_b64[:80]:
+        zip_b64 = zip_b64.split(",", 1)[1]
+    raw = base64.b64decode(zip_b64)
+    if len(raw) > 60 * 1024 * 1024:
+        raise ValueError("Diagnostics .zip exceeds 60 MiB upload limit.")
+    if raw[:2] != b"PK":
+        raise ValueError("Uploaded file is not a valid .zip archive (expected Drobo Dashboard Diagnostics .zip).")
+
+    import drobo_lifetime_stats as dls  # noqa: E402
+
+    with tempfile.TemporaryDirectory() as td:
+        zp = Path(td) / (Path(filename).name or "diagnostics.zip")
+        zp.write_bytes(raw)
+        diag_data = dls.collect_from_diag_zip(zp)
+        stats = dls.analyze_lifetime_stats(diag_data=diag_data)
+        summary_txt = dls.render_terminal_summary(stats)
+        md_txt = dls.render_markdown_report(stats)
+
+    return {
+        "ok": True,
+        "filename": filename,
+        "stats": stats,
+        "summary_text": summary_txt,
+        "markdown": md_txt,
+    }
+
+
+def make_demo_lifetime_stats() -> dict[str, Any]:
+    """Offline demo preview for the Lifetime Biography & Heirloom Stats tab."""
+    demo_stats = {
+        "identity": {
+            "model": "Drobo 5N (Demo Heirloom)",
+            "serial": "DRB144401A00550",
+            "current_firmware": "4.2.1-8.123.114095",
+        },
+        "timeline": {
+            "first_ts": 1441446000,
+            "last_ts": 1796740800,
+            "calendar_days": 4112.2,
+            "dom_boot_count": 207,
+            "logged_boots": 207,
+            "firmware_history": [
+                {"version": "3.1.1"},
+                {"version": "3.2.3"},
+                {"version": "3.5.14"},
+                {"version": "4.2.1"},
+            ],
+        },
+        "uptime": {
+            "total_logged_secs": 42173.7 * 3600,
+            "duty_cycle_pct": 42.7,
+            "sessions_tracked": 210,
+            "longest_session_secs": 5424.0 * 3600,
+            "longest_session_end_ts": 1751846400,
+        },
+        "drives": [f"Drive-{i}" for i in range(8)],
+        "failures_and_rebuilds": {
+            "rebuilds_completed": 10,
+            "expunged_or_failed_events": [1, 2, 3, 4],
+            "logical_disks_removed": list(range(9)),
+        },
+        "maintenance": {
+            "scrub_runs_completed": 121,
+            "total_userdata_zones_scrubbed": 157323,
+            "peak_scrub_mibs": 489.0,
+        },
+        "capacity": {
+            "peak_used_gib": 9.41 * 1024,
+            "peak_total_gib": 10.85 * 1024,
+            "lowest_free_pct": 0.0,
+        },
+        "power_and_crashes": {
+            "clean_shutdowns": 199,
+            "unexpected_reboots": 2,
+            "crashlog_files": [],
+        },
+    }
+    summary = (
+        "========================================================================\n"
+        "  OPENDROBO LIFETIME BIOGRAPHY & STATS -- Drobo 5N (DRB144401A00550)\n"
+        "========================================================================\n"
+        "  Birthday (1st Log): 2015-09-05 -> 2026-12-08 (11.26 yrs)\n"
+        "  Lifetime Boots    : 207\n"
+        "  Logged Power-On   : 42,173.7 hrs (1,757d 05h 39m, ~4.81 yrs)\n"
+        "  Longest Streak    : 5,424.0 hrs (226d 00h 00m, ~0.62 yrs)\n"
+        "  Rebuilds / Scrubs : 10 rebuilds, 121 scrubs (157,323 zones, peak 489 MiB/s)\n"
+        "========================================================================"
+    )
+    return {
+        "ok": True,
+        "filename": "demo_heirloom_5n.zip",
+        "stats": demo_stats,
+        "summary_text": summary,
+        "markdown": f"# OpenDrobo Demo Lifetime Biography\n\n```\n{summary}\n```\n",
+    }
+
+
 class OpenDroboHandler(BaseHTTPRequestHandler):
-    server_version = "OpenDroboWeb/1.2"
+    server_version = "OpenDroboWeb/2.0"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         if os.environ.get("OPENDROBO_WEB_VERBOSE"):
@@ -1708,7 +1958,7 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "app": "OpenDrobo Web Dashboard",
-                    "version": "1.2",
+                    "version": "2.0",
                     "presets": [
                         {"id": name, "description": desc}
                         for name, desc in leds.PRESET_DESCRIPTIONS.items()
