@@ -12,8 +12,8 @@ android {
         applicationId = "org.opendrobo.dashboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("opendroboVersionCode") as String?)?.toIntOrNull() ?: 3
-        versionName = (project.findProperty("opendroboVersionName") as String?) ?: "2.1"
+        versionCode = (project.findProperty("opendroboVersionCode") as String?)?.toIntOrNull() ?: 4
+        versionName = (project.findProperty("opendroboVersionName") as String?) ?: "2.2"
     }
 
     buildTypes {

@@ -35,18 +35,23 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
 
 ---
 
-## Quick Start on Windows (1 Click or 1 Command)
+## Quick Start — Windows, macOS, Linux & Docker
 
-- **Double-click:** [`launch_windows.bat`](./launch_windows.bat)
-- **Or from PowerShell / Terminal:**
-  ```powershell
-  # Local PC browser only (auto-opens http://127.0.0.1:8085):
-  py dashboard/web/opendrobo_web.py
+- **Windows (1 click):** Double-click [`launch_windows.bat`](./launch_windows.bat) *(Right-click → Run as administrator for local USB/TB Drobo 5D DAS SCSI!)*
+- **macOS (1 click, Apple Silicon & Intel):** Double-click [`launch_macos.command`](./launch_macos.command) *(first time: right-click → Open)* or download `OpenDrobo-Web-Dashboard-macos-arm64.zip` from GitHub Releases!
+- **PowerShell / Terminal (Windows, macOS, Linux):**
+  ```bash
+  # Local browser only (auto-opens http://127.0.0.1:8085):
+  python3 dashboard/web/opendrobo_web.py
 
-  # Also allow your Android/iOS phone on the same private home Wi-Fi to open it!
-  py dashboard/web/opendrobo_web.py --lan --port 8085
+  # Also allow your Android/iOS phone (or Android App 5D Relay Mode!) on private home Wi-Fi:
+  python3 dashboard/web/opendrobo_web.py --lan --port 8085
   ```
-- Use the **Demo Modes…** switcher in the header (**Demo: Custom v2**, **Demo: Custom v1**, **Demo: Stock Official FW**) to preview every tab and test feature gating offline with zero hardware connected!
+- **Docker (Linux / UnRAID / Synology / Homelab 24/7):** Uses [`Dockerfile`](./Dockerfile) + [`docker-compose.yml`](./docker-compose.yml) (minimal `python:3.12-alpine`, zero `pip install`, `network_mode: host` for UDP 5002 discovery):
+  ```bash
+  docker compose -f dashboard/web/docker-compose.yml up -d --build
+  ```
+- Use the **Demo Modes…** switcher in the header (**Demo: Custom v2**, **Demo: Custom v1**, **Demo: Stock Official FW**, **Demo: Drobo 5D DAS**) to preview every tab and test feature gating offline with zero hardware connected!
 
 ---
 

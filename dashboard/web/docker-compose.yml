@@ -1,0 +1,24 @@
+# OpenDrobo Web Dashboard v2.0 — Docker Compose
+# Start from repository root:
+#   docker compose -f dashboard/web/docker-compose.yml up -d --build
+#
+# Note: `network_mode: host` (Linux) allows UDP 5002 discovery + direct TCP 5000/5001
+# communication with Drobo 5N / 5N2 / B800fs units on your private LAN.
+# On Docker Desktop for macOS/Windows, comment out `network_mode: host` and uncomment `ports:`
+# (or run `launch_macos.command` / `launch_windows.bat` natively — zero Docker needed!).
+
+services:
+  opendrobo-dashboard:
+    build:
+      context: ../..
+      dockerfile: dashboard/web/Dockerfile
+    container_name: opendrobo-dashboard
+    restart: unless-stopped
+    network_mode: host
+    # ports:
+    #   - "8085:8085"
+    environment:
+      - OPENDROBO_PORT=8085
+    read_only: true
+    tmpfs:
+      - /tmp

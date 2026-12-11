@@ -298,20 +298,23 @@ def scan_live_beyondraid_disks(max_win_drives: int = 32) -> LiveScanReport:
             notes.append("Run with `sudo` (or add user to the `disk` group) to scan raw `/dev/sd*` devices.")
 
     elif os_name == "Darwin":
-        for idx in range(32):
-            dev = f"/dev/rdisk{idx}"
-            if not Path(dev).exists():
-                continue
+        from .macos_mount import iter_macos_physical_disks
+
+        for dev, sz, hw_model, proto in iter_macos_physical_disks():
             scanned += 1
             try:
-                # Best-effort probe; size may require diskutil
-                disk = _probe_device_read_only(dev, 1 << 45, "", "")
+                disk = _probe_device_read_only(dev, sz, hw_model, proto)
                 if disk is not None:
                     found.append(disk)
             except PermissionError:
-                perm_errors.append(f"Permission denied reading {dev} (run with sudo)")
+                perm_errors.append(f"Permission denied reading {dev} (run with sudo or recover_macos.command)")
             except OSError:
                 continue
+        if perm_errors and not found:
+            notes.append(
+                "Run with `sudo` (or double-click `recover_macos.command`) to scan raw `/dev/rdisk*` devices. "
+                "If macOS reports Resource Busy on an auto-mounted disk, run `diskutil unmountDisk /dev/diskN` (never click Initialize!)."
+            )
     else:
         notes.append(f"Live raw disk auto-discovery is not implemented on {os_name}; pass disk paths explicitly.")
 

@@ -1,11 +1,14 @@
 package org.opendrobo.dashboard
 
+import org.json.JSONObject
 import java.io.DataInputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.TimeZone
@@ -102,14 +105,27 @@ data class FramePacket(
 class DroboSession(private val host: String, private val timeoutMs: Int = 8000) : AutoCloseable {
     private var notifySock: Socket? = null
     private var cmdSock: Socket? = null
+    private var relayBaseUrl: String? = null
+    private var relayTarget: String = ""
     var esaid: String = ""
         private set
     var lastUpdateXml: String = ""
         private set
 
+    private val isRelay: Boolean
+        get() = relayBaseUrl != null
+
     fun connect() {
-        val localIp = resolveLocalIp(host)
-        sendDiscovery(localIp, host)
+        val clean = host.trim()
+        if (isRelayHost(clean)) {
+            val (base, target) = resolveRelayTarget(clean, timeoutMs)
+            relayBaseUrl = base
+            relayTarget = target
+            return
+        }
+
+        val localIp = resolveLocalIp(clean)
+        sendDiscovery(localIp, clean)
 
         val ns = Socket()
         ns.soTimeout = timeoutMs
@@ -117,7 +133,7 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
             runCatching { ns.bind(InetSocketAddress(localIp, 0)) }
         }
         try {
-            ns.connect(InetSocketAddress(host, 5000), timeoutMs)
+            ns.connect(InetSocketAddress(clean, 5000), timeoutMs)
         } catch (e: Exception) {
             throw RuntimeException("TCP 5000 notify connect failed: ${e.message}", e)
         }
@@ -148,14 +164,14 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
                 runCatching { cs.bind(InetSocketAddress(localIp, 0)) }
             }
             try {
-                cs.connect(InetSocketAddress(host, 5001), timeoutMs)
+                cs.connect(InetSocketAddress(clean, 5001), timeoutMs)
                 connected5001 = true
                 break
             } catch (e: Exception) {
                 lastErr = e
                 runCatching { cs.close() }
                 if (tryIdx == 0) {
-                    sendDiscovery(localIp, host)
+                    sendDiscovery(localIp, clean)
                 }
             }
         }
@@ -178,6 +194,25 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
     }
 
     fun sendTmCmd(cmdId: Int, innerXml: String = ""): String {
+        if (isRelay) {
+            val base = relayBaseUrl ?: error("Relay not connected")
+            val action = when (cmdId) {
+                26 -> "identify"
+                76 -> "night_mode"
+                82 -> "sync_time"
+                22 -> "standby"
+                21 -> "reboot"
+                23 -> "shutdown"
+                else -> null
+            }
+            if (action != null) {
+                val body = JSONObject().put("host", relayTarget).put("action", action)
+                if (cmdId == 26) body.put("value", 10)
+                val resp = relayPostJson("$base/api/action", body, timeoutMs)
+                return resp.optString("message", "OK")
+            }
+            return ""
+        }
         val cs = cmdSock ?: error("Not connected")
         cs.getOutputStream().write(buildTmCmdFrame(cmdId, innerXml, esaid))
         cs.getOutputStream().flush()
@@ -192,6 +227,12 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
     }
 
     fun sendEsaCommand(command: String): String {
+        if (isRelay) {
+            val base = relayBaseUrl ?: error("Relay not connected")
+            val body = JSONObject().put("host", relayTarget).put("command", command)
+            val resp = relayPostJson("$base/api/vxcmd", body, timeoutMs)
+            return resp.optString("output", resp.optString("error", ""))
+        }
         val escaped = command
             .replace("&", "&amp;")
             .replace("<", "&lt;")
@@ -209,12 +250,26 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
     }
 
     fun syncTime(): String {
+        if (isRelay) {
+            return sendTmCmd(82)
+        }
         val nowSec = System.currentTimeMillis() / 1000L
         val gmtMin = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000
         return sendTmCmd(82, "<Params><Time>$nowSec</Time><GMTOffset>$gmtMin</GMTOffset></Params>")
     }
 
     fun restoreStockLeds(restoreBays: Boolean) {
+        if (isRelay) {
+            val base = relayBaseUrl ?: return
+            runCatching {
+                relayPostJson(
+                    "$base/api/action",
+                    JSONObject().put("host", relayTarget).put("action", "restore"),
+                    timeoutMs,
+                )
+            }
+            return
+        }
         sendEsaCommand("ledseq capacity stop")
         sendEsaCommand("ledseq power stop")
         sendEsaCommand("ledLevel 50")
@@ -256,8 +311,123 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
             true
         }.getOrDefault(false)
 
+        fun isRelayHost(host: String): Boolean {
+            val h = host.trim().lowercase()
+            return h.startsWith("http://") || h.startsWith("https://")
+        }
+
+        private fun relayPostJson(urlStr: String, body: JSONObject, timeoutMs: Int = 8000): JSONObject {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            return try {
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "{}"
+                val obj = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+                if (conn.responseCode !in 200..299 || !obj.optBoolean("ok", true)) {
+                    val err = obj.optString("error", "HTTP ${conn.responseCode}")
+                    throw RuntimeException("Relay error: $err")
+                }
+                obj
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        private fun resolveRelayTarget(relaySpec: String, timeoutMs: Int = 8000): Pair<String, String> {
+            val idx = relaySpec.indexOf('#')
+            val base = (if (idx >= 0) relaySpec.substring(0, idx) else relaySpec).trimEnd('/')
+            val explicitTarget = if (idx >= 0) relaySpec.substring(idx + 1).trim() else ""
+            if (explicitTarget.isNotEmpty() && !explicitTarget.equals("das", ignoreCase = true)) {
+                return Pair(base, explicitTarget)
+            }
+            // Auto-discover first USB/Thunderbolt Drobo 5D DAS attached to the PC running opendrobo_web.py --lan!
+            val disc = relayPostJson("$base/api/discover-das", JSONObject(), timeoutMs)
+            val devs = disc.optJSONArray("devices")
+            if (devs != null && devs.length() > 0) {
+                val first = devs.getJSONObject(0)
+                val target = first.optString("path", first.optString("raw_path", "")).trim()
+                if (target.isNotEmpty()) {
+                    return Pair(base, target)
+                }
+            }
+            throw RuntimeException("No USB/Thunderbolt Drobo 5D found on Relay PC ($base). Start opendrobo_web.py --lan as Admin on your PC, or append #<NAS_IP>.")
+        }
+
+        private fun fetchStatusViaRelay(relaySpec: String, timeoutMs: Int = 8000): DroboStatus {
+            val (base, target) = resolveRelayTarget(relaySpec, timeoutMs)
+            val obj = relayPostJson("$base/api/status", JSONObject().put("host", target), timeoutMs)
+            val caps = obj.optJSONObject("capabilities") ?: JSONObject()
+            val batt = obj.optJSONObject("battery") ?: JSONObject()
+            val temps = obj.optJSONObject("temps") ?: JSONObject()
+            val slotsArr = obj.optJSONArray("slots")
+            val slots = mutableListOf<DriveSlot>()
+            if (slotsArr != null) {
+                for (i in 0 until slotsArr.length()) {
+                    val s = slotsArr.getJSONObject(i)
+                    slots += DriveSlot(
+                        slot = s.optString("slot", i.toString()).toIntOrNull() ?: i,
+                        health = s.optString("health", "Unknown"),
+                        make = s.optString("make", ""),
+                        capacityBytes = s.optLong("capacity", 0L),
+                        tempC = s.optString("temp_c", ""),
+                        errors = s.optString("errors", "0"),
+                    )
+                }
+            }
+            val bayColors = MutableList(5) { LedColor.OFF }
+            slots.take(5).forEachIndexed { idx, s ->
+                bayColors[idx] = when (s.health) {
+                    "Good", "Healed" -> LedColor.GREEN
+                    "Warning" -> LedColor.AMBER
+                    "Failed" -> LedColor.RED
+                    else -> LedColor.OFF
+                }
+            }
+            if (bayColors.all { it == LedColor.OFF }) bayColors[0] = LedColor.RED
+            val capTotal = obj.optLong("cap_total", 0L)
+            val capUsed = obj.optLong("cap_used", 0L)
+            val capFree = obj.optLong("cap_free", 0L)
+            val blueCount = if (capTotal > 0L) ((capUsed * 10L) / capTotal).toInt().coerceIn(0, 10) else 0
+            val blueMask = if (blueCount > 0) ((1 shl blueCount) - 1) else 0
+            val modelRaw = obj.optString("model", "Drobo 5D")
+            val transport = obj.optString("transport", "das").uppercase()
+            return DroboStatus(
+                host = "$base#$target",
+                isDemo = obj.optBoolean("demo", false),
+                model = "$modelRaw (Relay $transport)",
+                name = obj.optString("name", "Drobo"),
+                serial = obj.optString("serial", "").uppercase(),
+                firmware = obj.optString("firmware", "?"),
+                uptime = obj.optString("uptime", "?"),
+                capTotal = capTotal,
+                capUsed = capUsed,
+                capFree = capFree,
+                cmd51Unlocked = caps.optBoolean("cmd51", false),
+                v2BaysUnlocked = caps.optBoolean("v2_bays", false),
+                v2ActivityUnlocked = caps.optBoolean("v2_activity", false),
+                v3Hardened = caps.optBoolean("v3", false),
+                sshOpen = caps.optBoolean("ssh_open", false),
+                acMv = if (batt.has("ac_mv") && !batt.isNull("ac_mv")) batt.optInt("ac_mv") else null,
+                batteryMv = if (batt.has("battery_mv") && !batt.isNull("battery_mv")) batt.optInt("battery_mv") else null,
+                cpuTempC = if (temps.has("cpu_c") && !temps.isNull("cpu_c")) temps.optInt("cpu_c") else null,
+                pmuTempC = if (temps.has("pmu_c") && !temps.isNull("pmu_c")) temps.optInt("pmu_c") else null,
+                fanSpeed = if (temps.has("fan_speed") && !temps.isNull("fan_speed")) temps.optInt("fan_speed") else null,
+                slots = slots,
+                panel = LedFrame(blueMask, bayColors, LedColor.GREEN, false, 25, label = "Relay ($transport)"),
+            )
+        }
+
         fun fetchStatus(host: String): DroboStatus {
             val cleanHost = host.trim()
+            if (isRelayHost(cleanHost)) {
+                return fetchStatusViaRelay(cleanHost)
+            }
             if (cleanHost.equals("demo-stock", ignoreCase = true)) {
                 return demoStatus(FirmwareTier.STOCK)
             }

@@ -594,6 +594,7 @@ def _cmd_mount(args: argparse.Namespace) -> int:
     import time
 
     from .live_disks import format_live_scan_report, scan_live_beyondraid_disks
+    from .macos_mount import mount_macos_webdav, unmount_macos_webdav
     from .nbd import ReadOnlyNbdServer
     from .webdav_mount import ReadOnlyWebDavServer
 
@@ -640,7 +641,14 @@ def _cmd_mount(args: argparse.Namespace) -> int:
             part_slice = (p.start_byte, p.size_bytes)
         try:
             vol = _open_volume(pack, args.lun, args.partition)
-            fs_kind = "NTFS" if isinstance(vol, NtfsVolume) else "ext4"
+            if isinstance(vol, NtfsVolume):
+                fs_kind = "NTFS"
+            elif isinstance(vol, HfsPlusVolume):
+                fs_kind = vol.fs_type
+            elif isinstance(vol, ExFatVolume):
+                fs_kind = "exFAT"
+            else:
+                fs_kind = "ext4"
         except BeyondRaidError:
             vol = None
 
@@ -648,13 +656,14 @@ def _cmd_mount(args: argparse.Namespace) -> int:
         want_webdav = mode in ("auto", "webdav", "both") and vol is not None
         if mode == "webdav" and vol is None:
             raise BeyondRaidError(
-                "WebDAV virtual drive requires a recognized ext4 or NTFS volume. "
-                "Use `--mode nbd` to expose HFS+/APFS/exFAT/raw LUNs as a read-only block device!"
+                "WebDAV virtual drive requires a recognized ext4, NTFS, HFS+/HFSX, or exFAT volume. "
+                "Use `--mode nbd` to expose APFS/raw LUNs as a read-only block device!"
             )
 
         nbd_srv: ReadOnlyNbdServer | None = None
         dav_srv: ReadOnlyWebDavServer | None = None
         mapped_drive = ""
+        macos_mount_point = ""
 
         try:
             if want_nbd:
@@ -695,11 +704,23 @@ def _cmd_mount(args: argparse.Namespace) -> int:
                 print(f"  Degraded simulation: dropped LD(s) {args.drop_ld}")
 
             if dav_srv is not None:
-                print(f"\n  [Option 1 — Zero-Driver Virtual Drive (ext4 & NTFS on ANY OS!)]")
+                print(f"\n  [Option 1 — Zero-Driver Virtual Drive (ext4 / NTFS / HFS+ / exFAT on ANY OS!)]")
                 print(f"    Browser / WebDAV URL : {dav_srv.url}")
                 print(f"    Windows Explorer     : net use R: {dav_srv.url}")
-                print(f"    macOS Finder         : Cmd+K -> {dav_srv.url}")
+                print(f"    macOS Finder         : mount_webdav -i -o rdonly {dav_srv.url.rstrip('/')} /Volumes/OpenDrobo")
                 print(f"    Linux                : gio mount dav://{args.host}:{dav_srv.bound_port}/")
+
+                if platform.system() == "Darwin" and getattr(args, "mount_point", "auto").lower() != "none":
+                    req_mp = None if getattr(args, "mount_point", "auto").lower() in ("", "auto") else args.mount_point
+                    ok_mac, mp_used, mac_msg = mount_macos_webdav(dav_srv.url, req_mp, open_finder=True)
+                    if ok_mac:
+                        macos_mount_point = mp_used
+                        print(f"\n  [OK] {mac_msg}")
+                    else:
+                        print(
+                            f"\n  [NOTE] macOS auto-mount failed ({mac_msg}).\n"
+                            f"         In Finder press Cmd+K and connect to: {dav_srv.url}"
+                        )
 
                 if args.drive and platform.system() == "Windows":
                     drv = normalize_drive_letter(args.drive)
@@ -758,6 +779,8 @@ def _cmd_mount(args: argparse.Namespace) -> int:
         finally:
             if mapped_drive:
                 unmap_windows_drive(mapped_drive)
+            if macos_mount_point:
+                unmount_macos_webdav(macos_mount_point)
                 print(f"Unmounted Windows drive {mapped_drive}")
             if dav_srv is not None:
                 dav_srv.stop()
@@ -1037,6 +1060,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--drive",
         default="",
         help="Windows only: auto-map read-only drive letter via WebDAV (e.g. --drive R:)",
+    )
+    p_mnt.add_argument(
+        "--mount-point",
+        default="auto",
+        help="macOS only: auto-mount Finder WebDAV directory (default: auto -> /Volumes/OpenDrobo, or 'none' to disable)",
     )
     p_mnt.add_argument(
         "--partition-only",

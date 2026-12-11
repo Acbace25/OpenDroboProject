@@ -1,6 +1,6 @@
-# Plug-and-Play External Caddy Recovery Launchers (Windows & Linux — Stage 4A)
+# Plug-and-Play External Caddy Recovery Launchers (Windows, macOS & Linux — Stage 4A)
 
-If your Drobo chassis died (dead power supply, dead MSP430 PMU, dead board), you can pull your drives out, plug them into any **multi-bay USB/eSATA hard drive caddy or PC SATA ports** (in **any bay order**!), and read your files **strictly read-only** on **Windows** or **Linux** — **no working Drobo required!**
+If your Drobo chassis died (dead power supply, dead MSP430 PMU, dead board), you can pull your drives out, plug them into any **multi-bay USB/eSATA hard drive caddy or PC SATA ports** (in **any bay order**!), and read your files **strictly read-only** on **Windows**, **macOS (Apple Silicon & Intel)**, or **Linux** — **no working Drobo required!**
 
 > [!WARNING]
 > **CRITICAL SAFETY RULES BEFORE PLUGGING IN DROBO DRIVES:**
@@ -70,11 +70,32 @@ sudo mount -o ro,noload /dev/nbd0p1 /mnt/drobo
 
 ---
 
+## 3. macOS Quick Start (`recover_macos.command` / `recover_macos.sh`) 🍎
+
+Works natively on **Apple Silicon (M1 / M2 / M3 / M4) AND Intel Macs** — **ZERO kernel extensions, ZERO macFUSE, ZERO third-party drivers!** Mounts **ext4, NTFS, HFS+/HFSX, and exFAT** BeyondRAID packs straight into **macOS Finder** (`/Volumes/OpenDrobo`) via macOS's built-in `mount_webdav -i -o rdonly`!
+
+1. Plug your surviving Drobo drives into a USB/Thunderbolt caddy (**if macOS pops up "The disk you attached was not readable by this computer", ALWAYS click Ignore — NEVER click Initialize!**) — or use a folder of cloned `.img` files (no `sudo` needed!).
+2. **Double-click [`recover_macos.command`](./recover_macos.command)** (first time: right-click → **Open**) — or run in Terminal:
+   ```bash
+   # Interactive menu (live caddy Finder mount, offline .img Finder mount, Desktop GUI, Web Dashboard):
+   bash beyondraid/recovery/launchers/recover_macos.sh
+
+   # Direct offline .img folder mount straight into macOS Finder (no sudo needed!):
+   bash beyondraid/recovery/launchers/recover_macos.sh --folder ~/DroboDump
+
+   # Direct live USB/SATA caddy scan & Finder mount (Apple Silicon & Intel):
+   sudo python3 -m beyondraid.recovery live-scan
+   sudo python3 -m beyondraid.recovery mount --live-disks --mode webdav
+   ```
+3. Press **`Ctrl+C`** when finished — OpenDrobo automatically runs `diskutil unmount` cleanly!
+
+---
+
 ## Architecture (Stage 4A Modules)
 
 | Module | Purpose |
 |---|---|
-| [`../live_disks.py`](../live_disks.py) | Cross-platform strictly read-only physical caddy scanner (`\\.\PhysicalDriveN` on Windows, `/dev/sd*`/`nvme*` on Linux, `/dev/rdisk*` on macOS) with `LBA 0` & `LBA 8` `DIS` detection and `Pack UUID` grouping. |
+| [`../live_disks.py`](../live_disks.py) | Cross-platform strictly read-only physical caddy scanner (`\\.\PhysicalDriveN` on Windows, `/dev/sd*`/`nvme*` on Linux, `diskutil list -plist physical` → `/dev/rdisk*` on macOS) with `LBA 0` & `LBA 8` `DIS` detection and `Pack UUID` grouping. |
 | [`../nbd.py`](../nbd.py) | Pure-Python RFC-compliant Read-Only NBD fixed-newstyle server (`NBD_OPT_GO`, `NBD_FLAG_READ_ONLY`, rejects all writes/trims with `NBD_EPERM`). |
-| [`../webdav_mount.py`](../webdav_mount.py) & [`../win_mount.py`](../win_mount.py) | Pure-Python RFC 4918 Read-Only WebDAV Virtual Drive server (`PROPFIND`, `OPTIONS`, `GET`/`HEAD` with `Range: 206`, Win32 attributes, rejects all write verbs with `403 Forbidden`) + Windows UAC split-token `runas /trustlevel:0x20000` & `WebClient` auto-start helpers for zero-driver Windows `R:\` / macOS / browser access. |
+| [`../webdav_mount.py`](../webdav_mount.py), [`../win_mount.py`](../win_mount.py) & [`../macos_mount.py`](../macos_mount.py) | Pure-Python RFC 4918 Read-Only WebDAV Virtual Drive server (`ext4`/`NTFS`/`HFS+`/`exFAT`, rejects all write verbs with `403 Forbidden`) + Windows `R:\` (`WebClient`/UAC) & macOS Finder (`/Volumes/OpenDrobo` via `mount_webdav -i -o rdonly`) auto-mount helpers! |
 | [`../gui.py`](../gui.py) | Desktop Tkinter GUI with **Scan Plugged-In Caddy (Live)** and **Mount Virtual Drive (4A)** buttons built in! |

@@ -14,6 +14,8 @@ A **native Kotlin + Jetpack Compose (Material 3) Android app** (Android 8.0+ / A
 - **Automatic Firmware Tier Detection & Feature Gating (`FirmwareTier`):**
   - Detects **Stock Official Firmware (`STOCK`)**, **OpenDrobo Custom `v1`**, **Custom `v2` (5-Bay)**, and **Custom `v2` (Full 17-LED + SSH)**.
   - Displays a color-coded firmware tier badge in the top bar and strictly locks/disables custom LED painting, the 17-LED Studio, Battery/PMU telemetry, and VxWorks Console when connected to **Stock Official Firmware** — while keeping live Monitoring, Drive Bays, Blink Identify, Night Mode, and **Sync Clock (`CmdID 82`)** working on Stock!
+- **LAN Relay Mode (`v2.2`, Control USB/Thunderbolt Drobo 5D From Your Phone!):**
+  - Tap **`5D Relay`** (or enter `http://<PC_IP>:8085`) to connect through a PC running `opendrobo_web.py --lan` — automatically discovers your USB/Thunderbolt **Drobo 5D** (or append `#<NAS_IP>` for any LAN unit) and lets you monitor bays/capacity, Blink, Night Mode, Sync Clock, and run console commands from Android!
 - **Interactive Dark Material 3 UI (`MainActivity.kt`):**
   - **Live Visual Drobo 5N Front Panel:** Tap any of the 5 vertical drive bays (`v2`), 10 blue LEDs (`v1+`), Power LED (`v1+`), or Activity LED `⇌` (`v2 Full`) to paint custom colors directly!
   - **Status Tab:** Detected firmware tier, Model, Serial, Firmware, Uptime, AC/Battery Voltage (`showBattState` with red low-battery alert), CPU/PMU/Fan temps (`showPMUTemps`), capability badges, and Drive Bays list.
@@ -42,4 +44,4 @@ Every push to `main` and every tagged release automatically builds a **ready-to-
 4. Connect your Android phone via USB (with USB Debugging enabled) and click **Run ▶** — or choose **Build → Build Bundle(s) / APK(s) → Build APK(s)** to produce `app/build/outputs/apk/debug/app-debug.apk`.
 5. Make sure your phone is connected to the **same private Wi-Fi subnet** as your Drobo 5N, enter your Drobo 5N IP (e.g. `192.168.0.112`), and tap **Connect**!
 
-> **Build Verification Status (`v2.1`):** Compiled and published automatically on every push & tagged release via GitHub Actions (`JDK 17` + `Gradle 8.9` + `Android SDK 35`). `v2.1` fixes the Kotlin `return@repeat` `Read timed out` connection bug and binds UDP `5002` discovery directly to the Wi-Fi IP used for TCP `5000`/`5001`. Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.
+> **Build Verification Status (`v2.2`):** Compiled and published automatically on every push & tagged release via GitHub Actions (`JDK 17` + `Gradle 8.9` + `Android SDK 35`). `v2.1` fixed the Kotlin `return@repeat` `Read timed out` connection bug + Wi-Fi UDP 5002 binding; **`v2.2`** adds **LAN Relay Mode** (`http://<PC_IP>:8085`) to monitor & control USB/Thunderbolt Drobo 5D units remotely via OpenDrobo Web Dashboard! Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.

@@ -177,7 +177,7 @@ fun OpenDroboApp() {
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
-                    label = { Text("Drobo 5N IP") },
+                    label = { Text("Drobo IP or PC Relay (http://PC:8085)") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -205,6 +205,11 @@ fun OpenDroboApp() {
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                OutlinedButton(onClick = {
+                    stopShow(restore = false)
+                    host = "http://192.168.0.10:8085"
+                    bannerMsg = "LAN Relay Mode: replace 192.168.0.10 with your PC IP running `opendrobo_web.py --lan` to control USB/TB Drobo 5D!"
+                }) { Text("5D Relay") }
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
                     status = DroboSession.demoStatus(FirmwareTier.V3_HARDENED)

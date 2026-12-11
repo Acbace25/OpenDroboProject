@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest ]
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
         python-version: [ "3.11", "3.13" ]
 
     steps:
@@ -37,6 +37,10 @@ jobs:
       - name: Run repository hygiene & Markdown link audit
         run: python tools/ci_audit.py
 
-      - name: Verify Linux launcher bash syntax
-        if: runner.os == 'Linux'
-        run: bash -n beyondraid/recovery/launchers/recover_linux.sh
+      - name: Verify Linux & macOS launcher bash syntax
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          bash -n beyondraid/recovery/launchers/recover_linux.sh
+          bash -n beyondraid/recovery/launchers/recover_macos.sh
+          bash -n beyondraid/recovery/launchers/recover_macos.command
+          bash -n dashboard/web/launch_macos.command

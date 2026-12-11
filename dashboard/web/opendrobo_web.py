@@ -2033,7 +2033,7 @@ def main(argv: list[str] | None = None) -> int:
     actual_port = srv.server_address[1]
     local_url = f"http://127.0.0.1:{actual_port}"
     print("=" * 70)
-    print("  OpenDrobo Web Dashboard (v1.2 — Full-Featured Local Control Center)")
+    print("  OpenDrobo Web Dashboard (v2.0 — Multi-Drobo Fleet, DroboDR & Lifetime Stats)")
     print("=" * 70)
     print(f"  Local URL : {local_url}")
     if bind_addr == "0.0.0.0":

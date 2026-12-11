@@ -57,7 +57,7 @@ from beyondraid.recovery.models import SECTOR_BYTES  # noqa: E402
 from beyondraid.recovery.ntfs import NTFS_OEM_ID, NtfsVolume, parse_partitions  # noqa: E402
 from beyondraid.recovery.pack import BeyondRaidError  # noqa: E402
 from beyondraid.recovery.webdav_mount import ReadOnlyWebDavServer  # noqa: E402
-from beyondraid.recovery import win_mount  # noqa: E402
+from beyondraid.recovery import macos_mount, win_mount  # noqa: E402
 
 READY_MARKER = b"READY_OPENDROBO_BLK\n"
 DEFAULT_BLOCK_SIZE = 65536  # 64 KiB -> 64 TiB fits inside 32-bit block index!
@@ -98,13 +98,18 @@ class RemoteBlockReader:
     def open(self) -> None:
         if self.local_file is not None:
             raw_path = str(self.local_file)
-            is_raw_win = raw_path.startswith("\\\\.\\") or raw_path.startswith("//./")
+            is_raw_dev = raw_path.startswith("\\\\.\\") or raw_path.startswith("//./") or raw_path.startswith("/dev/rdisk")
             try:
-                # Windows raw \\.\PhysicalDriveN requires unbuffered sector-aligned reads
-                self._fh = open(raw_path, "rb", buffering=0 if is_raw_win else -1)
+                # Windows raw \\.\PhysicalDriveN and macOS /dev/rdiskN require unbuffered sector-aligned reads
+                self._fh = open(raw_path, "rb", buffering=0 if is_raw_dev else -1)
             except PermissionError as exc:
+                hint = (
+                    "Run with `sudo` on macOS/Linux"
+                    if platform.system() != "Windows"
+                    else "Right-click PowerShell -> 'Run as administrator'"
+                )
                 raise PermissionError(
-                    f"Access denied opening {raw_path!r}. Right-click PowerShell -> 'Run as administrator' "
+                    f"Access denied opening {raw_path!r}. {hint} "
                     "to read a raw Drobo 5D USB/Thunderbolt disk!"
                 ) from exc
             return
@@ -292,6 +297,10 @@ def discover_drobo_das_drives() -> list[dict[str, Any]]:
     except Exception:
         pass
 
+    # macOS native diskutil discovery for USB/Thunderbolt Drobo DAS units
+    if platform.system() == "Darwin":
+        return macos_mount.discover_macos_drobo_das_drives()
+
     # Fallback: PowerShell WMI (only if drobo_das module is unavailable)
     if platform.system() != "Windows":
         return []
@@ -427,9 +436,10 @@ def main(argv: list[str] | None = None) -> int:
     p_ex.add_argument("remote_path", help="File or folder path inside the pack (e.g. /Recovery_Test or /Public)")
     p_ex.add_argument("dest", type=Path, help="Local destination file or folder path")
 
-    p_mt = sub.add_parser("mount", help="Mount read-only as a Windows Explorer drive letter (R:\\) + Browser!")
+    p_mt = sub.add_parser("mount", help="Mount read-only in Windows Explorer (R:\\), macOS Finder (/Volumes/OpenDrobo), + Browser!")
     _add_common(p_mt)
     p_mt.add_argument("--drive", type=str, default="R:", help="Windows drive letter (default: R:, or 'none' for browser-only)")
+    p_mt.add_argument("--mount-point", type=str, default="auto", help="macOS Finder mount path (default: auto -> /Volumes/OpenDrobo, or 'none')")
     p_mt.add_argument("--http-port", type=int, default=8089, help="Localhost WebDAV/HTTP port (default: 8089)")
     p_mt.add_argument("--no-browser", action="store_true", help="Do not auto-open browser tab")
 
@@ -494,6 +504,7 @@ def main(argv: list[str] | None = None) -> int:
             srv = ReadOnlyWebDavServer(vol, host="127.0.0.1", port=args.http_port, volume_label=label, log_cb=print)
             srv.start()
             mapped_drive: str | None = None
+            macos_mp: str | None = None
             try:
                 if platform.system() == "Windows" and args.drive.lower() != "none":
                     dl = win_mount.normalize_drive_letter(args.drive)
@@ -510,9 +521,17 @@ def main(argv: list[str] | None = None) -> int:
                                 pass
                     else:
                         print(f"(Tip: start Windows 'WebClient' service or run as Admin to map {dl}; browser works immediately!)")
+                elif platform.system() == "Darwin" and args.mount_point.lower() != "none":
+                    req_mp = None if args.mount_point.lower() in ("", "auto") else args.mount_point
+                    ok_mac, mp_used, mac_msg = macos_mount.mount_macos_webdav(srv.url, req_mp, open_finder=True)
+                    print(mac_msg)
+                    if ok_mac:
+                        macos_mp = mp_used
                 print(f"\n>>> Browse in Browser (no 50 MB limit for videos!): {srv.url}")
                 if mapped_drive:
                     print(f">>> Browse in Windows File Explorer (Read-Only):   {mapped_drive}\\")
+                if macos_mp:
+                    print(f">>> Browse in macOS Finder (Read-Only):            {macos_mp}")
                 print(">>> Press Ctrl+C when done to cleanly unmount and disconnect.\n")
                 if not args.no_browser:
                     webbrowser.open(srv.url)
@@ -523,6 +542,8 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 if mapped_drive and platform.system() == "Windows":
                     win_mount.unmap_windows_drive(mapped_drive)
+                if macos_mp and platform.system() == "Darwin":
+                    macos_mount.unmount_macos_webdav(macos_mp)
                 srv.stop()
             return 0
 

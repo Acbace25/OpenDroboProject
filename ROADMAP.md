@@ -36,14 +36,14 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 
 ## 3. OpenDrobo Dashboards & `OpenBeyondRAID` Future Enhancements
 
-- [ ] **Android App (`dashboard/android/`) Next Enhancements (`v2.1` Auto-Built `.apk` Already Live!):**
-  - Validate `v2.1` live on physical `5N` & `5N2`, and add **LAN Relay Mode** (optional connection to a PC running OpenDrobo Web Dashboard so Android can also monitor & control a USB/Thunderbolt Drobo 5D remotely!).
-- [ ] **Web Dashboard (`dashboard/web/`) Packaging:**
-  - Add optional **macOS `.app`** and **Docker container** packaging alongside our existing GitHub Releases Windows `.exe` and Linux binaries.
+- [ ] **macOS Live Hardware Validation (Apple Silicon / Intel):**
+  - Native macOS support is now **built & CI-tested on `macos-latest`** (`diskutil` physical discovery in `live_disks.py`, zero-driver Finder `mount_webdav` in `macos_mount.py`, `recover_macos.command` / `recover_macos.sh`, `launch_macos.command`, `drobo_5n_remote_mount.py` macOS support, and automated macOS `.app` builds in `release.yml`!). Next: verify live on a physical Mac with USB/Thunderbolt Drobo drives and explore optional `IOKit` `SCSITaskUserClient` passthrough for live 5D SCSI telemetry on macOS.
+- [ ] **Android App (`dashboard/android/`) Live Bench Polish (`v2.2` Auto-Built `.apk` + 5D LAN Relay Mode Already Live!):**
+  - Live-verify `v2.2` direct Wi-Fi (`5N`/`5N2`) and `5D Relay` (`http://<PC_IP>:8085`) on physical Android hardware, and optionally add a Fleet Switcher tab inside the Android UI.
 - [ ] **`OpenBeyondRAID v1` (`beyondraid/open_beyondraid/`) Optional Performance Backend:**
   - Optional Rust / Linux `ublk` native backend for multi-gigabit throughput on top of our completed, chaos-tested pure-Python Stage 4C/4D R/W NBD engine.
 - [ ] **BeyondRAID `PQStripe*` Reed-Solomon `Q` Parity Solver (If Ever Seen on Real Hardware):**
-  - Normal reads and 1-disk `P` XOR are implemented; add 2-disk `PQStripe` Galois-Field `Q` reconstruction if a real Drobo dump (e.g. B800fs / 8D / B1200i) ever emits `PQStripe` zones.
+  - Normal reads and 1-disk `P` XOR are implemented (`runesa.vxe` on 5N/5D only implements `DRStripe` RDP `XOR2DWindow`); add 2-disk `PQStripe` Galois-Field `Q` reconstruction if a real Drobo dump (e.g. B800fs / 8D / B1200i) ever emits `PQStripe` zones.
 
 ---
 
