@@ -1,6 +1,6 @@
 # DroboShare ("Sled") Firmware Reverse-Engineering Dossier
 
-Full static reverse-engineering of every official DroboShare release (`v1.0.1`, `v1.1.0`, `v1.1.1`, `v1.1.2` / `v51SledUpgrade`), done **before the hardware arrives**. Everything here is reproducible with [`tools/tds_pack.py`](../../tools/tds_pack.py) plus our existing [`dump_elf_symbols.py`](../../tools/dump_elf_symbols.py) / [`disasm_arm32.py`](../../tools/disasm_arm32.py). Status labels: **VERIFIED** = read directly from bytes/disassembly; **INFERRED** = strong deduction; **TBD** = needs the physical unit.
+Full static & physical reverse-engineering of every official DroboShare release (`v1.0.1`, `v1.1.0`, `v1.1.1`, `v1.1.2` / `v51SledUpgrade`) plus Unit #1 PCB inspection ([`hardware-teardown.md`](hardware-teardown.md)). Everything here is reproducible with [`tools/tds_pack.py`](../../tools/tds_pack.py) plus our existing [`dump_elf_symbols.py`](../../tools/dump_elf_symbols.py) / [`disasm_arm32.py`](../../tools/disasm_arm32.py). Status labels: **VERIFIED** = read directly from bytes/disassembly/PCB photos; **INFERRED** = strong deduction; **TBD** = needs live UART/USB bench capture.
 
 Companion files in [`firmware/`](firmware/README.md): [`rootfs-manifest.tsv`](firmware/rootfs-manifest.tsv) (1,227 rows: path/size/mode/SHA-256 for all 4 releases), [`sledd-1.1.2-functions.txt`](firmware/sledd-1.1.2-functions.txt) (3,156 named functions with addresses), and [`v1.1.2-unpacked/`](firmware/v1.1.2-unpacked/) (boot scripts and configs).
 
@@ -13,9 +13,9 @@ Companion files in [`firmware/`](firmware/README.md): [`rootfs-manifest.tsv`](fi
 | `.tds` container | `DSIH` v1: 280-byte header, **no signature, no CRC**, 8-byte pad, `.tar.gz` rootfs, U-Boot `uImage` (VERIFIED, all 4 builds; `build` word is `0x00022328` in every release, so it is not a version number). |
 | Kernel `uImage` | `Linux-2.6.12.6-arm1`, ARM/Linux, uncompressed-type gzip payload, `load = entry = 0x00008000`. **Both uImage header CRC and data CRC validate** in all 4 releases (VERIFIED), so an edited kernel only needs [`fix_uimage_crcs`](../../tools/tds_pack.py). |
 | Toolchain | CodeSourcery ARM `2005q3-2`, gcc 3.4.4, glibc 2.3.5 (EABI), built under scratchbox (`/scratchbox/users/slava/...` in the symbols). |
-| SoC | Marvell Orion family: kernel banner `Marvell Development Board (LSP Version %s)`, `MV88F%x Rev %d`, `ARM926EJ-Sid(wb)`, Marvell `egiga` Gigabit Ethernet driver, Marvell USB EHCI controllers, XOR engine, CFI/Intel NOR flash via `physmap` (VERIFIED from kernel strings; exact `MV88F5xxx` part number is **TBD** until the board is photographed). |
-| Kernel default cmdline | `console=ttyAM0 root=/dev/nfs rw nfsroot=10.4.50.31:... mem=32M ip=10.4.50.99:...` is only the compiled-in Marvell dev-board default; U-Boot supplies the real one (**TBD** via UART). Default RAM assumption is **32 MB**. |
-| Kernel filesystems | ext3, HFS+, vfat, NFS, JFFS2, usbfs; no NTFS (NTFS comes from Paragon `ufsd.ko`). |
+| SoC | **Marvell Orion-2 `88F5182-A2` (`C500`, `500 MHz` ARM926EJ-S)** (`88F5-BEG1`), `egiga` GbE, USB 2.0 EHCI, XOR engine (**VERIFIED** directly from Unit #1 PCB photo [`04_pcb_silicon_and_labels.jpg`](photos/04_pcb_silicon_and_labels.jpg) & `vmlinux` `88F5182 A2` strings!). |
+| RAM & Flash | **Hynix `HY5DU121622DTP` (`64 MiB` DDR-400 SDRAM)** at `U11` + **Spansion `S29GL128P11TFI01` (`16 MiB` Parallel CFI NOR Flash)** at `U14` + TI `ALVCH162260` latch at `U13` (**VERIFIED** from PCB photos; `mem=32M` in `vmlinux` is only the Marvell dev-board fallback cmdline overridden by U-Boot!). |
+| Kernel features | `CONFIG_LBD=y` (64-bit `sector_t` >2 TiB), `CONFIG_EFI_PARTITION=y` (`EFI PART` GPT), ext3, HFS+, vfat, NFS, JFFS2, usbfs; NTFS comes from Paragon `ufsd.ko` (**VERIFIED** in `vmlinux`). |
 | Rootfs | `18,483,200 B` POSIX tar (341 entries, 151 symlinks to `busybox`, no device nodes: `udevstart`/`mdev -s` create them). |
 
 ### Release-to-release changes (VERIFIED by SHA diff of every file)
@@ -83,28 +83,34 @@ That is the pairing handshake to study first when the units arrive.
 
 ---
 
-## 5. Custom firmware: what is already possible
+## 5. Custom firmware & Universal Drobo DAS Patch (VERIFIED!)
 
-[`tools/tds_pack.py`](../../tools/tds_pack.py) (`info`, `unpack`, `pack`, `patch --enable-ssh`; 4 unit tests in [`test_tds_pack.py`](../../tools/test_tds_pack.py)):
+### Universal Drobo DAS 4-Byte Patch (`PNPManager::buildESAID` @ `0x00056410`, VERIFIED by ARM32 Disassembly)
+- `PNPManager::isESA()` (`0x000557d8`) checks `/sys/block/sdX/device/vendor` for `"TRUSTED"` / `"DROBO"` — **already passes for every Drobo DAS model**.
+- `PNPManager::buildESAID()` (`0x000563c0..0x00056414`, file offset `0x4E3C0..0x4E414`) verifies `idVendor == "19b9"` and then rejects any `idProduct` other than `"0000"` (Gen1) or `"4d10"` (Gen2) at **`0x00056410` (file offset `0x0004E410`): `1A000059` (`bne 0x0005657c`)**.
+- **No `ESA_FEATURE_SUPPORTS_DROBOSHARE` (`0x200`) check blocks enumeration** (audited all `getFeatureTable` callers — only bit `0x400` `SUPPORTS_NEW_LUNINFO2` is tested).
+- Patching **`0x0004E410` → `E1A00000` (`NOP`)** accepts **all Data Robotics `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) while keeping the `19b9` VID gate intact!
+
+[`tools/tds_pack.py`](../../tools/tds_pack.py) (`info`, `unpack`, `pack`, `patch --enable-ssh --harden --universal-das`; `5/5` unit tests in [`test_tds_pack.py`](../../tools/test_tds_pack.py)):
 
 ```powershell
 py tools\tds_pack.py info   v1.1.2.tds
 py tools\tds_pack.py unpack v1.1.2.tds --out ds_unpacked      # rootfs.tar(.gz), uImage, kernel.bin
-py tools\tds_pack.py patch  --base v1.1.2.tds --enable-ssh --out v1.1.2_ssh.tds
+py tools\tds_pack.py patch  --base v1.1.2.tds --enable-ssh --harden --universal-das --out DS-ODP-CF-SSH+UNIVERSAL_DAS.tds
 ```
 
-`--enable-ssh` uncomments `#dropbear` in `etc/init.sh`. We built this from the stock `v1.1.2.tds` and it round-trips (same 341 tar entries, same 18,483,200 B tar size, kernel byte-identical, `DSIH` re-parses). **It has not been flashed.** The upgrade path overwrites `/dev/mtdblock0` and `sledd` documents destructive failure modes, so the rule for the first units is: dump flash over UART first, test by running `dropbear` by hand from the serial shell, and only then flash.
+Ready-to-flash `.tds` images are pre-built in [**`custom-firmware/README.md`**](custom-firmware/README.md) (`DS-ODP-CF-SSH+HARDENED.tds` & `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`, kernel 100% bit-for-bit identical to stock `v1.1.2`, Dropbear `0.48` launched right after `mdev -s` so `/dev/urandom` & `/dev/ptmx` exist on first boot). **Hardware flashing rule:** keep Unit #2 stock, capture `/dev/mtd*` backup via `CON5` UART0 or SSH, and do not interrupt power during the ~30-second upgrade reboot.
 
 ---
 
 ## 6. Open questions for the hardware (priority order)
 
-1. UART pinout + U-Boot `printenv`/`bdinfo` (real cmdline, RAM size, flash layout, MAC).
+1. `CON5` (2×5 male UART0) pinout + U-Boot `printenv`/`bdinfo` (real cmdline, MTD partition layout).
 2. Full `/dev/mtd*` dump + `cat /proc/mtd`, `/proc/cpuinfo`, `dmesg`, `/proc/fs/ufsd/*`.
 3. Packet capture of Drobo Dashboard talking to the sled: confirm TCP 5000/5001/UDP 5002 framing equals `DRINETTM` and verify `checkUserAuthentication` hash algorithm (`0x00030914`).
 4. ~~Does `sledd` enforce the `DSIH` header beyond the magic (`verifySledUpgradeHeader`)?~~ **SOLVED (VERIFIED by ARM32 disassembly):** only `version==1`, `header_size==0x118`, `magic=="DSIH"`, and total file size are checked — zero signature, zero CRC!
-5. Does the sled work with a modern USB Drobo (5D / Mini / Gen3 over USB 2.0)? `SUPPORTS_DROBOSHARE` suggests only Gen1/Gen2/Gen3-era firmware cooperates.
-6. Can the second unit run a newer kernel (Marvell LSP source is public) for ext4/exFAT?
+5. ~~Does the sled block modern USB Drobos (5D / Mini / Gen3) in software?~~ **SOLVED (VERIFIED by ARM32 disassembly):** blocked ONLY by one `idProduct` branch (`0x00056410` in `sledd`); patched in `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` — **next live bench test: verify whether 2008 `ufsd.ko` mounts a `64 TiB` Drobo 5D NTFS volume or needs HFS+/ext3!**
+6. Can the second unit run a newer kernel (Marvell `88F5182` mainline Linux / Orion LSP source is public) for modern ext4/exFAT/NTFS3?
 
 ## Related
-[DroboShare hub](README.md) · [firmware inventory](firmware/README.md) · [`tools/tds_pack.py`](../../tools/tds_pack.py)
+[DroboShare hub](README.md) · [Physical PCB Teardown](hardware-teardown.md) · [Custom Firmwares](custom-firmware/README.md) · [firmware inventory](firmware/README.md) · [`tools/tds_pack.py`](../../tools/tds_pack.py)

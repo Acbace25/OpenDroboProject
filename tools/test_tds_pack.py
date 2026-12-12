@@ -77,6 +77,39 @@ class TestTdsPack(unittest.TestCase):
         self.assertFalse(tp.uimage_info(bytes(k))["dcrc_ok"])
         self.assertTrue(tp.uimage_info(tp.fix_uimage_crcs(bytes(k)))["dcrc_ok"])
 
+    def test_md5_crypt_and_universal_das_and_harden_patches(self) -> None:
+        # Canonical glibc/FreeBSD $1$ MD5-crypt test vectors
+        self.assertEqual(tp.md5_crypt("password", "12345678"), "$1$12345678$o2n/JiO/h5VviOInWJ4OQ/")
+        self.assertEqual(tp.md5_crypt("123", "12345678"), "$1$12345678$tRy4cXc3kmcfRZVj4iFXr/")
+        fake_sledd = bytearray(b"\x00" * (tp.SLEDD_PID_PATCH_OFF + 32))
+        fake_sledd[tp.SLEDD_PID_SIG_OFF : tp.SLEDD_PID_SIG_OFF + 16] = tp.SLEDD_PID_EXPECTED
+        tar = _tar(
+            {
+                "etc/init.sh": b"#!/bin/sh\n#dropbear\nexec /bin/sh\n",
+                "etc/passwd": b"root:$1$$old:0:0:root:/root:/bin/sh\nuser::500:500:User:/home/user:/bin/sh\n",
+                "usr/sbin/sledd": bytes(fake_sledd),
+            }
+        )
+        raw = tp.build_tds(gzip.compress(tar, 9, mtime=0), _uimage(b"KERNEL" * 100))
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "base.tds"
+            out = Path(td) / "custom.tds"
+            src.write_bytes(raw)
+            rc = tp.main(["patch", "--base", str(src), "--out", str(out), "--enable-ssh", "--universal-das", "--harden"])
+            self.assertEqual(rc, 0)
+            t2 = tp.parse_tds(out.read_bytes())
+            tf = tarfile.open(fileobj=io.BytesIO(tp.rootfs_tar(t2)), mode="r:")
+            patched_sledd = tf.extractfile("usr/sbin/sledd").read()
+            self.assertEqual(
+                patched_sledd[tp.SLEDD_PID_PATCH_OFF : tp.SLEDD_PID_PATCH_OFF + 4],
+                tp.ARM32_NOP,
+            )
+            pw = tf.extractfile("etc/passwd").read().decode("latin-1")
+            self.assertIn("user:!:500:500:", pw)
+            self.assertIn(tp.md5_crypt("opendrobo", "odp2026a"), pw)
+            self.assertIn(b"127.0.0.1       drobo.com", tf.extractfile("etc/hosts").read())
+            self.assertIn(b"OPENDROBO_UNIVERSAL_DAS=1", tf.extractfile("etc/opendrobo-release").read())
+
 
 if __name__ == "__main__":
     unittest.main()

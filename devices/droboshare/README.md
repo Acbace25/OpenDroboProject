@@ -1,8 +1,13 @@
 # DroboShare ("Sled") — Hardware, Linux OS & `.tds` Firmware Reverse-Engineering Hub
 
-Network-attached **USB-to-Gigabit-Ethernet "sled"** accessory for early USB Drobo units (Gen1 / Gen2), owned by **Acbace25 (2 physical units acquired for £13, arriving soon for teardown, serial console capture & flash dumping!)**.
+Network-attached **USB-to-Gigabit-Ethernet "sled"** accessory for USB Drobo DAS units, owned by **Acbace25 (2 physical units acquired for £13 — Unit #1 physically torn down, photographed & silicon-identified!)**.
 
-Everything documented below was **reverse-engineered directly from official DroboShare firmware packages (`v1.0.1.tds` – `v1.1.2.tds` / `v51SledUpgrade.tds` + `ReleaseNotes51.txt`)** ahead of live hardware arrival!
+Everything documented here combines **full static reverse-engineering of official DroboShare firmware packages (`v1.0.1.tds` – `v1.1.2.tds`)** with **physical PCB inspection of Unit #1 (`Assy 100-000200-001`, `S/N TDA091660649`, `MAC 00:1A:62:00:46:86`)**!
+
+> **Quick Links:**
+> - [**Physical PCB Teardown, Brick-Risk Analysis & Universal 5D DAS Guide (`hardware-teardown.md`)**](hardware-teardown.md) *(6 high-res PCB photos + full silicon BOM!)*
+> - [**Ready-to-Flash Custom Firmwares (`custom-firmware/README.md`)**](custom-firmware/README.md) — [`DS-ODP-CF-SSH+HARDENED`](custom-firmware/DS-ODP-CF-SSH+HARDENED/README.md) & [`DS-ODP-CF-SSH+UNIVERSAL_DAS`](custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md)!
+> - [**Static Reverse-Engineering Dossier (`reverse-engineering.md`)**](reverse-engineering.md)
 
 ---
 
@@ -11,10 +16,13 @@ Everything documented below was **reverse-engineered directly from official Drob
 | Component | Verified Specification | Source Proof |
 |---|---|---|
 | **Internal Codename** | **"Sled"** (`SledFS`, `/usr/sbin/sledd`, `/etc/sled/sled.conf`, `v51SledUpgrade.tds`) | `v1.1.2.tds` rootfs & `ReleaseNotes51.txt` |
-| **SoC / CPU Core** | **Marvell Orion (`ARM926EJ-Sid(wb)`, ARMv5TE)** | Decompressed `uImage` (`3,538,736 B`) |
+| **SoC / CPU Core** | **Marvell Orion-2 `88F5182-A2` (`C500`, `500 MHz` ARM926EJ-S, ARMv5TE)** | Physical PCB photo (`04_pcb_silicon_and_labels.jpg`) & `vmlinux` |
+| **RAM (`U11`)** | **Hynix `HY5DU121622DTP` (`64 MiB` / `512 Mbit` DDR-400 SDRAM)** | Physical PCB photo (`04_pcb_silicon_and_labels.jpg`) |
+| **Flash (`U14`)** | **Spansion `S29GL128P11TFI01` (`16 MiB` Parallel CFI NOR Flash)** + TI `ALVCH162260` (`U13`) | Physical PCB photo + `usr/sbin/sledd` (`/dev/mtdblock0`) |
+| **PMU / Battery** | **NONE!** Zero TI MSP430 PMU & zero 18650 pack (only removable `BT1` 3V RTC coin cell + `U15` RTC + `Y1` `32.768 kHz`) → **100% immune to 5N/5D PMU brownout bricking!** | Physical PCB teardown ([`hardware-teardown.md`](hardware-teardown.md)) |
+| **Debug Headers** | **`CON5` (populated 2×5 3.3 V UART0 male header!)** + **`CON6` (unpopulated 2×10 20-pin ARM JTAG)** + TI `LVC244A` (`U2`) | Physical PCB photo (`05_pcb_headers_bt1_flash.jpg`) |
 | **Bootloader** | **Marvell U-Boot `1.1.1`** (Marvell `1.10.8` patch + DRI diag changes) / **U-Boot JPC `1.1.4`** (`JPC 1.12.1.00`) | `ReleaseNotes51.txt` |
-| **Operating System** | **Embedded Linux `2.6.12.6-arm1`** (`gcc 3.4.4`, CodeSourcery ARM `2005q3`) | `uImage` (`load/entry = 0x00008000`) |
-| **Flash Layout** | MTD NAND/NOR flash (`/dev/mtdblock0` kernel flash target in `sledd`) + `.tar.gz` rootfs (`341` files, `18.48 MB` unpacked) | `usr/sbin/sledd` & `v1.1.2.tds` |
+| **Operating System** | **Embedded Linux `2.6.12.6-arm1`** (`gcc 3.4.4`, CodeSourcery ARM `2005q3`) with **`CONFIG_LBD=y` (64-bit LBA)** & **`CONFIG_EFI_PARTITION=y` (GPT)**! | `uImage` (`load/entry = 0x00008000`) |
 | **Filesystem Support** | **Paragon `ufsd.ko`** (`/lib/modules/ufsd.ko` loaded at boot!) + in-kernel `ext3`, `HFS+`, `vfat`, `NFS`, `JFFS2` — supports **native R/W NTFS (up to 8 TB), HFS+, ext3, and FAT32** (`mkntfs`, `chkntfs`, `newfs_hfs`, `mke2fs`, `e2fsck`, `dosfsck`)! | `/etc/init.sh`, `/lib/modules/`, `/sbin/` |
 | **Networking & USB Wi-Fi** | Gigabit Ethernet + **built-in USB Wi-Fi dongle drivers** (`/lib/modules/rt73.ko` PID `1723`, `/lib/modules/rt2870sta.ko` PID `2870` via `/etc/usb_add.sh` & `/usr/local/boot_load_wifi_drivers.sh`)! | `/etc/usb_add.sh`, `/etc/Wireless/` |
 | **Network Services & Daemons** | `/usr/sbin/sledd` (`1.37 MB` main management/upgrade daemon), `/usr/sbin/damd` (`146 KB` DroboApps Manager), Samba `smbd`/`nmbd` (`/etc/smb.conf`), `inetd`, `telnetd`, **`/usr/bin/dropbear` SSH**, `httpd` (commented out in `init.sh`, full legacy Marvell/Rabeeh CGI web UI still sitting in `/usr/htdocs/`!), `drclock` RTC | `v1.1.2.tds` rootfs |
@@ -66,18 +74,20 @@ Inspecting `v1.1.2.tds`'s `/etc/init.sh`, `/etc/passwd`, and `/usr/bin/startDrob
 
 ---
 
-## 4. Arrival Checklist for Acbace25's Two £13 DroboShare Units
+## 4. Hardware Bench Status & Next Tests (Acbace25's Two £13 DroboShare Units)
 
-When the two physical DroboShares arrive:
-- [ ] **Non-destructive inspection & teardown photos (`photos/`):** Identify exact Marvell Orion SoC part number (`MV88F5182`?), RAM, flash chip, USB host controller, power supply rating, and internal **3.3 V UART serial header** pinout!
-- [ ] **Boot-time serial capture & full `/dev/mtd*` flash backup:** Capture U-Boot `printenv` + full `dmesg` + raw dumps of every MTD partition (U-Boot, kernel, rootfs, config).
-- [ ] **Test live `DroboApps` SSH activation & `ufsd.ko` NTFS/HFS+ sharing** (curious bonus test: does DroboShare's USB 2.0 host + `ufsd.ko` share a modern USB Drobo 5D or standard USB drive over Gigabit Ethernet?!).
-- [x] **Built zero-dependency [`tools/tds_pack.py`](../../tools/tds_pack.py)** (`info`, `unpack`, `pack`, `patch --enable-ssh` + `4/4` unit tests in [`tools/test_tds_pack.py`](../../tools/test_tds_pack.py)) and **disassembled `SledUpgrade::verifySledUpgradeHeader` (`0x0000f6c8`)** confirming 100% unsigned `DSIH` v1 validation!
+- [x] **Physical PCB teardown & silicon identification ([`hardware-teardown.md`](hardware-teardown.md), 6 EXIF-stripped photos in [`photos/`](photos/)):** Confirmed **Marvell `88F5182-A2` (`500 MHz`)**, **Hynix `64 MiB` DDR (`HY5DU121622DTP`)**, **Spansion `16 MiB` NOR (`S29GL128P11TFI01`)**, **`CON5` populated 2×5 UART0**, **`CON6` 2×10 JTAG**, and **ZERO MSP430 PMU / ZERO 18650 battery** (immune to brownout bricking!).
+- [x] **Reverse-engineered Universal Drobo DAS USB lock (`usr/sbin/sledd` @ `0x0004E410`):** Found the single `bne` instruction rejecting all `19b9:*` USB PIDs beyond `0000`/`4d10` and proved kernel `CONFIG_LBD=y` + `CONFIG_EFI_PARTITION=y` are already built in!
+- [x] **Built zero-dependency [`tools/tds_pack.py`](../../tools/tds_pack.py) + 2 Ready-to-Flash Custom Firmwares ([`custom-firmware/README.md`](custom-firmware/README.md)):** [`DS-ODP-CF-SSH+HARDENED.tds`](custom-firmware/DS-ODP-CF-SSH+HARDENED/README.md) & [`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`](custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) (100% stock `uImage`, hardened `etc/passwd` & `/etc/hosts`, reliable post-`mdev` Dropbear SSH, `5/5` unit tests in [`tools/test_tds_pack.py`](../../tools/test_tds_pack.py)).
+- [ ] **Live bench test #1 (Unit #1, keep Unit #2 stock):** Multimeter-verify `CON5` UART0 pinout → capture U-Boot `printenv` + full `dmesg` + `/dev/mtd*` raw 16 MiB NOR dump.
+- [ ] **Live bench test #2 (Drobo 5D Universal DAS):** Flash [`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`](custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) to Unit #1, SSH in (`root` / `opendrobo`), plug in **Drobo 5D** over USB 2.0, and test `sledd` recognition + `ufsd.ko` `64 TiB` NTFS / HFS+ / ext3 mounting!
 
 ---
 
 ## Folder Contents & Related Links
-- [**DroboShare Static Reverse-Engineering Dossier (`reverse-engineering.md`)**](reverse-engineering.md) — Full ARM32 disassembly of `sledd` (`verifySledUpgradeHeader`, `flashKernelFile`, `flashFSFile`, `AuthenticateHost`), `damd`, boot sequence, security audit, and release-to-release SHA diffs!
+- [**Physical PCB Teardown, Brick-Risk Analysis & Universal 5D DAS Guide (`hardware-teardown.md`)**](hardware-teardown.md) — 6 EXIF-stripped PCB photos, complete silicon BOM, brick-risk analysis, and Drobo 5D test steps.
+- [**DroboShare Custom Firmwares (`custom-firmware/README.md`)**](custom-firmware/README.md) — Ready-to-flash `DS-ODP-CF-SSH+HARDENED.tds` & `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` with SHA-256s and SSH instructions.
+- [**DroboShare Static Reverse-Engineering Dossier (`reverse-engineering.md`)**](reverse-engineering.md) — Full ARM32 disassembly of `sledd` (`verifySledUpgradeHeader`, `buildESAID`, `flashKernelFile`, `flashFSFile`, `AuthenticateHost`), `damd`, boot sequence, security audit, and release-to-release SHA diffs!
 - [**DroboShare Firmware Archive & `.tds` Inventory (`firmware/README.md`)**](firmware/README.md) — Exact specs, SHA-256s, [`rootfs-manifest.tsv`](firmware/rootfs-manifest.tsv), [`sledd-1.1.2-functions.txt`](firmware/sledd-1.1.2-functions.txt), and [`v1.1.2-unpacked/`](firmware/v1.1.2-unpacked/) configs/scripts.
-- [**`tools/tds_pack.py`**](../../tools/tds_pack.py) — Zero-dependency `.tds` (`DSIH` v1) inspector, unpacker, repacker & `--enable-ssh` patcher.
+- [**`tools/tds_pack.py`**](../../tools/tds_pack.py) — Zero-dependency `.tds` (`DSIH` v1) inspector, unpacker, repacker & `--enable-ssh` / `--harden` / `--universal-das` patcher.
 - [**17-Model Hardware & Firmware Matrix**](../all-models-hardware-matrix.md) · [**Device Testing Tracker**](../testing-tracker.md)

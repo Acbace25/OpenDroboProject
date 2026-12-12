@@ -13,9 +13,9 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 - [ ] **Drobo B800fs / ProFS (`Fugitoid`, 8-Bay NAS — Static RE `FW 2.1.8` Done, Hardware Next!):**
   - Capture live 6- to 8-bay BeyondRAID disk packs (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, and check whether `PQStripe*` Reed-Solomon `Q` is ever emitted on real hardware!).
   - Validate Stage 4A plug-and-play caddy recovery on 6–8 bays, complete physical teardown & PCB photography, capture dual UART logs, and build hardened B800fs custom `.tdf` firmware.
-- [ ] **DroboShare ("Sled" ×2 Units — Static RE & `.tds` Packer Done, Hardware Next!):**
-  - Complete non-destructive physical teardown & PCB photos ([`devices/droboshare/README.md`](devices/droboshare/README.md)).
-  - Capture 3.3 V UART boot log (`115200 8N1`), dump `/dev/mtd*` flash backup, and live-test our SSH-enabled `.tds` built with [`tools/tds_pack.py`](tools/tds_pack.py).
+- [ ] **DroboShare ("Sled" ×2 Units — Teardown, Brick Analysis & Universal DAS Custom `.tds` Complete; Live Bench Next!):**
+  - ✅ Physical PCB teardown & 6 EXIF-stripped photos complete ([`devices/droboshare/hardware-teardown.md`](devices/droboshare/hardware-teardown.md) — `88F5182-A2`, `64 MiB` DDR, `16 MiB` NOR, zero MSP430 PMU!) + ready-to-flash [`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`](devices/droboshare/custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) (`sledd` `0x4E410` `19b9:*` unlock!).
+  - Capture `CON5` 3.3 V UART0 boot log (`115200 8N1`), dump `/dev/mtd*` 16 MiB NOR backup on Unit #1 (keep Unit #2 stock), and live-test Drobo 5D USB 2.0 + `ufsd.ko` mounting on `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`!
 - [ ] **Drobo 5N (`Shockwave`) Teardown & PCB Photo Guide (`devices/drobo-5n/photos/`):**
   - Complete step-by-step disassembly, internal battery removal, eUSB DOM access, `JP3`/`J3` UART, and 1×4 `SBW` + Blue Jumper macro photos matching our Drobo 5D teardown standard ([`devices/drobo-5d/teardown-guide.md`](devices/drobo-5d/teardown-guide.md)).
 - [ ] **Drobo 5D (`4.2.3`) PC-Relative 17-LED Custom Firmware Rewrite Over UART0 *(⏸️ Paused — Board Revived & `5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE` Already Live!)*:**
