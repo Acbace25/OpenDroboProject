@@ -64,6 +64,8 @@ class TestOpenBeyondRaidV1(unittest.TestCase):
                 out_rs, _ = reopened.read_stripe(1)
                 self.assertEqual(out_m, payload_mirror)
                 self.assertEqual(out_rs, payload_rs)
+                reopened.close()
+            pool.close()
 
     def test_silent_bit_rot_detection_and_automatic_self_healing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -85,6 +87,8 @@ class TestOpenBeyondRaidV1(unittest.TestCase):
             healed, notes = reopened.read_stripe(10)
             self.assertEqual(healed, payload)
             self.assertEqual(sum(1 for n in notes if "BIT-ROT" in n), 2)
+            reopened.close()
+            pool.close()
 
     def test_cow_superblock_torn_write_rollback_trim_and_online_add_disk(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -127,6 +131,8 @@ class TestOpenBeyondRaidV1(unittest.TestCase):
             # Now can write a 4-column XOR4 stripe across all 4 mixed disks!
             e4 = rolled.write_stripe(99, [b"1" * 4096, b"2" * 4096, b"3" * 4096])
             self.assertEqual(e4["mode"], "XOR4")
+            rolled.close()
+            pool.close()
 
 
 if __name__ == "__main__":

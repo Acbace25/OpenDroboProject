@@ -129,6 +129,7 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
                     elif op == "trim":
                         if str(blk_id) not in reopened.state["stripes"]:
                             committed.pop(blk_id, None)
+                    reopened.close()
 
                 # Verify 100% SHA-256 integrity of EVERY committed block after reboot!
                 verified = OpenBeyondRaidPool.open(disks, fsync=False)
@@ -139,7 +140,9 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
                         hashlib.sha256(expected).hexdigest(),
                         f"Integrity failure on cycle {cycle} block {bid}!",
                     )
+                verified.close()
 
+            pool.close()
             self.assertGreater(crashes_injected, 80)
             self.assertGreater(clean_commits, 100)
 
@@ -166,6 +169,7 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
             degraded2 = OpenBeyondRaidPool.open(disks[:2], fsync=False)
             got0, _ = degraded2.read_stripe(0)
             self.assertEqual(got0, [b0, b1])
+            degraded2.close()
 
             # Inject silent bit-rot onto disk 0's first data chunk of stripe 0, then heal via scrub!
             col0 = pool.state["stripes"]["0"]["cols"][0]
@@ -195,6 +199,8 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
             self.assertEqual(res_dn["redundancy"], 1)
             self.assertEqual(deg.read_stripe(0)[0], [b0, b1])
             self.assertEqual(deg.read_stripe(1)[0], [b2])
+            deg.close()
+            pool.close()
 
     def test_nbd_rw_fixed_newstyle_protocol_roundtrip(self) -> None:
         """Full in-memory NBD fixed-newstyle handshake + WRITE + unaligned RMW + READ + FLUSH + TRIM + ZEROES."""
@@ -282,6 +288,7 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
             ro_srv.handle_stream(io.BytesIO(bytes(ro_in)), ro_out)
             # Last 16 bytes must be NBD_EPERM reply for handle 201!
             self.assertEqual(struct.unpack(">IIQ", ro_out.getvalue()[-16:]), (NBD_SIMPLE_REPLY_MAGIC, NBD_EPERM, 201))
+            pool.close()
 
     def test_cli_create_inspect_relayout_scrub(self) -> None:
         with tempfile.TemporaryDirectory() as td:
