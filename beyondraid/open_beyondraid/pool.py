@@ -434,18 +434,6 @@ class OpenBeyondRaidPool:
         cols = entry["cols"]
         notes: list[str] = []
 
-        if entry["mode"].startswith("Mirror"):
-            for col in cols:
-                disk = self.disks.get(col["disk"])
-                if disk is None:
-                    notes.append(f"missing disk {col['disk'][:8]}")
-                    continue
-                raw = disk.read_chunk(col["chunk"])
-                if crc32c(raw) == col["crc"]:
-                    return [raw], notes
-                notes.append(f"BIT-ROT detected on {col['disk'][:8]} chunk {col['chunk']} -> healed from mirror!")
-            raise OSError(f"Stripe {stripe_id}: no intact mirror copy survived")
-
         data_in: list[bytes | None] = [None] * k
         p_in: bytes | None = None
         q_in: bytes | None = None
@@ -455,16 +443,25 @@ class OpenBeyondRaidPool:
             if disk is None:
                 notes.append(f"missing {role} ({col['disk'][:8]})")
                 continue
-            raw = disk.read_chunk(col["chunk"])
-            if crc32c(raw) != col["crc"]:
-                notes.append(f"BIT-ROT detected on {role} ({col['disk'][:8]}) -> regenerating via parity!")
+            try:
+                raw = disk.read_chunk(col["chunk"])
+            except (OSError, EOFError, ValueError) as exc:
+                notes.append(f"read error on {role} ({col['disk'][:8]}) chunk {col['chunk']}: {exc}")
                 continue
+            if crc32c(raw) != col["crc"]:
+                notes.append(f"BIT-ROT detected on {role} ({col['disk'][:8]}) chunk {col['chunk']}")
+                continue
+            if role == "M":
+                return [raw], notes
             if role == "P":
                 p_in = raw
             elif role == "Q":
                 q_in = raw
             else:
                 data_in[int(role[1:])] = raw
+
+        if entry["mode"].startswith("Mirror"):
+            raise OSError(f"Stripe {stripe_id}: no intact mirror copy survived")
 
         if entry["mode"].startswith("XOR"):
             missing = [i for i, b in enumerate(data_in) if b is None]
@@ -484,7 +481,10 @@ class OpenBeyondRaidPool:
             return [b for b in data_in if b is not None], notes
 
         # GF(2^8) RS P+Q recovery (survives any 1 or 2 missing/bit-rot columns!)
-        recovered, _, _ = rs_recover_pq(data_in, p_in, q_in)
+        try:
+            recovered, _, _ = rs_recover_pq(data_in, p_in, q_in)
+        except ValueError as exc:
+            raise OSError(f"Stripe {stripe_id}: RS recovery failed: {exc}") from exc
         for idx, blk in enumerate(recovered):
             if crc32c(blk) != cols[idx]["crc"]:
                 raise OSError(f"Stripe {stripe_id}: reconstructed RS block D{idx} failed CRC32C!")
@@ -511,6 +511,14 @@ class OpenBeyondRaidPool:
         # gives zero write-amplification for random 4 KiB OS filesystem writes & instant TRIM!
         return 1
 
+    def _check_no_multiblock_overlap(self, offset: int, end: int) -> None:
+        bs = self.block_size
+        # A request starting inside a wide stripe must not see its tail as a hole.
+        for key, entry in self.state["stripes"].items():
+            k = entry["k"]
+            if k != 1 and int(key) * bs < end and offset < (int(key) + k) * bs:
+                raise ValueError(f"Byte I/O cannot address multi-block stripe {key} (k={k})")
+
     def read_bytes(self, offset: int, length: int) -> bytes:
         """Read arbitrary byte range `[offset, offset+length)` from the virtual block device."""
         if offset < 0 or length < 0:
@@ -524,6 +532,7 @@ class OpenBeyondRaidPool:
         bs = self.block_size
         pos = offset
         end = offset + length
+        self._check_no_multiblock_overlap(offset, end)
         zero_blk = b"\x00" * bs
         while pos < end:
             blk_idx = pos // bs
@@ -550,6 +559,7 @@ class OpenBeyondRaidPool:
         bs = self.block_size
         pos = offset
         end = offset + len(data)
+        self._check_no_multiblock_overlap(offset, end)
         data_pos = 0
         staged: dict[str, dict[str, Any]] = {}
         extra_used: dict[str, set[int]] = {}
@@ -565,7 +575,8 @@ class OpenBeyondRaidPool:
                 full_blk = piece
             else:
                 if str(blk_idx) in self.state["stripes"]:
-                    cur = bytearray(self.read_stripe(blk_idx)[0])
+                    blocks, _ = self.read_stripe(blk_idx)
+                    cur = bytearray(blocks[0])
                 else:
                     cur = bytearray(bs)
                 cur[in_blk : in_blk + take] = piece
@@ -590,15 +601,17 @@ class OpenBeyondRaidPool:
         self._commit_superblock(self.generation + 1, new_state)
 
     def trim_bytes(self, offset: int, length: int) -> int:
-        """TRIM/DISCARD full blocks inside `[offset, offset+length)` (zeroing any partial edge blocks)."""
+        """TRIM/DISCARD full blocks inside `[offset, offset+length)`; leave partial edges intact."""
         if offset < 0 or length <= 0:
             return 0
         if offset + length > self.virtual_size:
             raise OSError(f"TRIM beyond virtual_size ({offset + length} > {self.virtual_size})")
 
         bs = self.block_size
+        end = offset + length
+        self._check_no_multiblock_overlap(offset, end)
         start_blk = (offset + bs - 1) // bs
-        end_blk = (offset + length) // bs
+        end_blk = end // bs
         trimmed = 0
         new_state = copy.deepcopy(self.state)
         for blk_idx in range(start_blk, end_blk):
@@ -611,13 +624,18 @@ class OpenBeyondRaidPool:
         return trimmed
 
     def flush(self) -> None:
-        """Flush all member disks (all CoW commits already fsync when `self.fsync=True`)."""
-        if not self.fsync:
-            return
+        """An explicit durability barrier applies even with per-write fsync disabled."""
+        first_error = None
         for disk in self.disks.values():
-            with disk.path.open("r+b") as f:
-                f.flush()
-                os.fsync(f.fileno())
+            try:
+                with disk.path.open("r+b") as f:
+                    os.fsync(f.fileno())
+            except OSError as exc:
+                # A failed member must not prevent syncing the surviving copies.
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
 
     # ------------------------------------------------------------------
     # Stage 4C/4D: Crash-Safe Live Relayout, Rebuild, Rebalance & Scrub
@@ -678,7 +696,12 @@ class OpenBeyondRaidPool:
                 if disk is None:
                     needs_rebuild = True
                     break
-                if crc32c(disk.read_chunk(col["chunk"])) != col["crc"]:
+                try:
+                    raw = disk.read_chunk(col["chunk"])
+                except (OSError, EOFError, ValueError):
+                    needs_rebuild = True
+                    break
+                if crc32c(raw) != col["crc"]:
                     needs_rebuild = True
                     break
             if not needs_rebuild:
@@ -709,6 +732,7 @@ class OpenBeyondRaidPool:
         stripes_checked = 0
         chunks_checked = 0
         bitrot_detected = 0
+        read_errors = 0
         healed = 0
         missing_cols = 0
 
@@ -722,7 +746,13 @@ class OpenBeyondRaidPool:
                 if disk is None:
                     missing_cols += 1
                     continue
-                if crc32c(disk.read_chunk(col["chunk"])) != col["crc"]:
+                try:
+                    raw = disk.read_chunk(col["chunk"])
+                except (OSError, EOFError, ValueError):
+                    read_errors += 1
+                    corrupt_cols.append(col)
+                    continue
+                if crc32c(raw) != col["crc"]:
                     bitrot_detected += 1
                     corrupt_cols.append(col)
 
@@ -740,6 +770,8 @@ class OpenBeyondRaidPool:
                         good = q_blk
                     else:
                         good = data_blocks[int(role[1:])]
+                    if crc32c(good) != col["crc"]:
+                        raise OSError(f"Stripe {key}: reconstructed {role} failed CRC32C!")
                     self._write_chunk_checked(col["disk"], col["chunk"], good)
                     healed += 1
 
@@ -747,6 +779,7 @@ class OpenBeyondRaidPool:
             "stripes_checked": stripes_checked,
             "chunks_checked": chunks_checked,
             "bitrot_detected": bitrot_detected,
+            "read_errors": read_errors,
             "healed": healed,
             "missing_cols": missing_cols,
         }

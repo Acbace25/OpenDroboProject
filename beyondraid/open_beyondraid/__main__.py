@@ -100,8 +100,8 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(0.5)
         except KeyboardInterrupt:
             print("\nStopping NBD server and flushing pool...")
+        finally:
             srv.stop()
-            pool.flush()
         return 0
 
     return 1
