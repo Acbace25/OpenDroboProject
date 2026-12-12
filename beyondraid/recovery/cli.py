@@ -218,6 +218,13 @@ def _report_pack_warnings(pack: BeyondRaidPack) -> None:
         print(f"WARNING: {w}", file=sys.stderr)
 
 
+def _report_volume_warnings(vol: AnyVolume | None) -> None:
+    if vol is None:
+        return
+    for w in getattr(vol, "warnings", ()):
+        print(f"WARNING: {w}", file=sys.stderr)
+
+
 def _report_read_errors(pack: BeyondRaidPack) -> None:
     if pack.disk_read_errors == 0 and pack.unrecoverable_sectors == 0:
         return
@@ -320,8 +327,9 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                         kind, vol = opened
                         extra = (
                             f" | {kind} label={vol.volume_label!r} "
-                            f"id={vol.volume_uuid} bs={vol.block_size}"
+                            f"id={getattr(vol, 'volume_uuid', None) or '-'} bs={vol.block_size}"
                         )
+                        _report_volume_warnings(vol)
                     print(
                         f"    Part {p.index} [{p.scheme}]: LBA {p.first_lba}..{p.last_lba} "
                         f"({_fmt_size(p.size_bytes)}) name={p.name!r}{extra}"
@@ -398,20 +406,23 @@ def _cmd_ls(args: argparse.Namespace) -> int:
     with _open_pack(args.disks, args) as pack:
         _report_pack_warnings(pack)
         vol = _open_volume(pack, args.lun, args.partition)
-        if args.recursive:
-            for path, ino in vol.walk(args.path):
-                kind = "DIR " if ino.is_dir else ("LINK" if ino.is_symlink else "FILE")
-                print(f"  [{kind}] {ino.size:14,d}  {path}")
-        else:
-            ino = vol.resolve_path(args.path)
-            if ino.is_dir:
-                for ent in sorted(vol.read_dir(ino.ino), key=lambda e: e.name):
-                    c = vol.read_inode(ent.ino)
-                    kind = "DIR " if c.is_dir else ("LINK" if c.is_symlink else "FILE")
-                    print(f"  [{kind}] {c.size:14,d}  {ent.name}")
+        try:
+            if args.recursive:
+                for path, ino in vol.walk(args.path):
+                    kind = "DIR " if ino.is_dir else ("LINK" if ino.is_symlink else "FILE")
+                    print(f"  [{kind}] {ino.size:14,d}  {path}")
             else:
-                print(f"  [FILE] {ino.size:14,d}  {args.path}")
-        _report_read_errors(pack)
+                ino = vol.resolve_path(args.path)
+                if ino.is_dir:
+                    for ent in sorted(vol.read_dir(ino.ino), key=lambda e: e.name):
+                        c = vol.read_inode(ent.ino)
+                        kind = "DIR " if c.is_dir else ("LINK" if c.is_symlink else "FILE")
+                        print(f"  [{kind}] {c.size:14,d}  {ent.name}")
+                else:
+                    print(f"  [FILE] {ino.size:14,d}  {args.path}")
+        finally:
+            _report_volume_warnings(vol)
+            _report_read_errors(pack)
     return 0
 
 
@@ -426,9 +437,12 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 pct = (100.0 * done / total) if total else 100.0
                 print(f"  ... {path}: {_fmt_size(done)} / {_fmt_size(total)} ({pct:.1f}%)", flush=True)
 
-        files, total_bytes = vol.extract_path(args.remote_path, dest, progress_cb=_prog)
-        print(f"Extracted {files} file(s), {total_bytes:,} bytes ({_fmt_size(total_bytes)}) -> {dest}")
-        _report_read_errors(pack)
+        try:
+            files, total_bytes = vol.extract_path(args.remote_path, dest, progress_cb=_prog)
+            print(f"Extracted {files} file(s), {total_bytes:,} bytes ({_fmt_size(total_bytes)}) -> {dest}")
+        finally:
+            _report_volume_warnings(vol)
+            _report_read_errors(pack)
     return 0
 
 
@@ -436,18 +450,21 @@ def _cmd_hash(args: argparse.Namespace) -> int:
     with _open_pack(args.disks, args) as pack:
         _report_pack_warnings(pack)
         vol = _open_volume(pack, args.lun, args.partition)
-        target = vol.resolve_path(args.remote_path)
-        if target.is_file:
-            digest = vol.sha256_file(target)
-            print(f"{digest}  {target.size:14,d}  {args.remote_path}")
-        elif target.is_dir:
-            for path, ino in vol.walk(args.remote_path):
-                if ino.is_file:
-                    digest = vol.sha256_file(ino)
-                    print(f"{digest}  {ino.size:14,d}  {path}")
-        else:
-            raise BeyondRaidError(f"Unsupported inode type at {args.remote_path!r}")
-        _report_read_errors(pack)
+        try:
+            target = vol.resolve_path(args.remote_path)
+            if target.is_file:
+                digest = vol.sha256_file(target)
+                print(f"{digest}  {target.size:14,d}  {args.remote_path}")
+            elif target.is_dir:
+                for path, ino in vol.walk(args.remote_path):
+                    if ino.is_file:
+                        digest = vol.sha256_file(ino)
+                        print(f"{digest}  {ino.size:14,d}  {path}")
+            else:
+                raise BeyondRaidError(f"Unsupported inode type at {args.remote_path!r}")
+        finally:
+            _report_volume_warnings(vol)
+            _report_read_errors(pack)
     return 0
 
 
@@ -632,7 +649,7 @@ def _cmd_mount(args: argparse.Namespace) -> int:
     with _open_pack(disk_paths, args) as pack:
         _report_pack_warnings(pack)
         parts = parse_partitions(pack, lun_index=args.lun)
-        vol: Ext4Volume | NtfsVolume | None = None
+        vol: AnyVolume | None = None
         fs_kind = ""
         part_slice: tuple[int, int] | None = None
         if args.partition is not None and 0 <= args.partition < len(parts):
@@ -640,7 +657,8 @@ def _cmd_mount(args: argparse.Namespace) -> int:
             part_slice = (p.start_byte, p.size_bytes)
         try:
             vol = _open_volume(pack, args.lun, args.partition)
-            fs_kind = "NTFS" if isinstance(vol, NtfsVolume) else "ext4"
+            fs_kind = getattr(vol, "fs_type", "NTFS" if isinstance(vol, NtfsVolume) else "ext4")
+            _report_volume_warnings(vol)
         except BeyondRaidError:
             vol = None
 
@@ -648,8 +666,8 @@ def _cmd_mount(args: argparse.Namespace) -> int:
         want_webdav = mode in ("auto", "webdav", "both") and vol is not None
         if mode == "webdav" and vol is None:
             raise BeyondRaidError(
-                "WebDAV virtual drive requires a recognized ext4 or NTFS volume. "
-                "Use `--mode nbd` to expose HFS+/APFS/exFAT/raw LUNs as a read-only block device!"
+                "WebDAV virtual drive requires a recognized ext4, NTFS, HFS+/HFSX, or exFAT volume. "
+                "Use `--mode nbd` to expose APFS or raw LUNs as a read-only block device!"
             )
 
         nbd_srv: ReadOnlyNbdServer | None = None
@@ -690,12 +708,12 @@ def _cmd_mount(args: argparse.Namespace) -> int:
             if vol is not None:
                 print(f"  Volume : {fs_kind} (label={vol.volume_label!r}, bs={vol.block_size})")
             else:
-                print("  Volume : Raw LUN (HFS+/APFS/exFAT — use NBD block mount below)")
+                print("  Volume : Raw LUN (use NBD block mount below)")
             if args.drop_ld:
                 print(f"  Degraded simulation: dropped LD(s) {args.drop_ld}")
 
             if dav_srv is not None:
-                print(f"\n  [Option 1 — Zero-Driver Virtual Drive (ext4 & NTFS on ANY OS!)]")
+                print(f"\n  [Option 1 — Zero-Driver Virtual Drive ({fs_kind} via WebDAV)]")
                 print(f"    Browser / WebDAV URL : {dav_srv.url}")
                 print(f"    Windows Explorer     : net use R: {dav_srv.url}")
                 print(f"    macOS Finder         : Cmd+K -> {dav_srv.url}")
@@ -725,10 +743,10 @@ def _cmd_mount(args: argparse.Namespace) -> int:
 
             if nbd_srv is not None:
                 print(f"\n  [Option 2 — Raw Read-Only Block Device (NBD TCP {args.host}:{nbd_srv.bound_port})]")
-                print("    Linux (ext4/NTFS/HFS+/exFAT):")
+                print("    Linux (ext4/NTFS/HFS+/HFSX/exFAT):")
                 print("      sudo modprobe nbd max_part=16")
                 print(f"      sudo nbd-client {args.host} {nbd_srv.bound_port} /dev/nbd0 -r -N drobo")
-                print("      sudo mkdir -p /mnt/drobo && sudo mount -o ro,noload /dev/nbd0p1 /mnt/drobo")
+                print("      sudo mkdir -p /mnt/drobo && sudo mount -o ro,noload /dev/nbd0p1 /mnt/drobo  # or -o ro if noload is unsupported")
                 print("    Windows (with Cloudbase WNBD driver):")
                 print(f"      wnbd-client map OpenDrobo {args.host} --port {nbd_srv.bound_port} --read-only")
 
@@ -919,7 +937,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--partition",
         type=int,
         default=None,
-        help="GPT/MBR partition index (default: auto-detect first ext4 or NTFS partition, skipping Windows MSR)",
+        help="GPT/MBR partition index (default: auto-detect first supported partition, skipping Windows MSR)",
     )
     zis_group = common.add_mutually_exclusive_group()
     zis_group.add_argument(
@@ -986,7 +1004,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="beyondraid-recover",
-        description="Open-Drobo-Project read-only BeyondRAID inspector & data recovery CLI (ext4 & NTFS)",
+        description="Open-Drobo-Project read-only BeyondRAID inspector & data recovery CLI (ext4, NTFS, HFS+/HFSX, exFAT)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1046,7 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mnt.add_argument("disks", nargs="*", help="Raw disk image paths (omit when using --live-disks)")
     p_mnt.set_defaults(func=_cmd_mount)
 
-    p_ins = sub.add_parser("inspect", parents=[common], help="Inspect pack metadata, disks, LUNs, partitions, and ext4/NTFS")
+    p_ins = sub.add_parser("inspect", parents=[common], help="Inspect pack metadata, disks, LUNs, partitions, and filesystems")
     p_ins.add_argument("disks", nargs="+", help="Raw disk image paths (in any order)")
     p_ins.set_defaults(func=_cmd_inspect)
 
@@ -1060,19 +1078,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ev.set_defaults(func=_cmd_eventlog)
 
-    p_ls = sub.add_parser("ls", parents=[common], help="List files inside an ext4 or NTFS partition")
+    p_ls = sub.add_parser("ls", parents=[common], help="List files inside a supported partition")
     p_ls.add_argument("-p", "--path", default="/", help="Directory path inside volume (default: /)")
     p_ls.add_argument("-r", "--recursive", action="store_true", help="List recursively")
     p_ls.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ls.set_defaults(func=_cmd_ls)
 
-    p_ex = sub.add_parser("extract", parents=[common], help="Extract a file or directory from ext4 or NTFS")
+    p_ex = sub.add_parser("extract", parents=[common], help="Extract a file or directory from a supported partition")
     p_ex.add_argument("--remote-path", required=True, help="File or directory path inside volume")
     p_ex.add_argument("-o", "--output", required=True, help="Local destination directory")
     p_ex.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ex.set_defaults(func=_cmd_extract)
 
-    p_ha = sub.add_parser("hash", parents=[common], help="Stream-compute SHA-256 of ext4 or NTFS file(s)")
+    p_ha = sub.add_parser("hash", parents=[common], help="Stream-compute SHA-256 of file(s) on a supported partition")
     p_ha.add_argument("--remote-path", required=True, help="File or directory path inside volume")
     p_ha.add_argument("disks", nargs="+", help="Raw disk image paths")
     p_ha.set_defaults(func=_cmd_hash)
