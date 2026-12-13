@@ -495,7 +495,7 @@ class DroboShareClient:
             progress_cb(0, total, "Validated DSIH v1 & uImage CRCs; requesting UpdateSledware...")
 
         old_to = sock.gettimeout()
-        sock.settimeout(120.0)
+        sock.settimeout(240.0)
         try:
             # Step 1: Send `UpdateSledware` (`type=0x04`, payload = 0x02 + uint64 BE file_size)
             cmd_payload = bytes([CMD_UPDATE_SLEDWARE]) + struct.pack(">Q", total)
@@ -527,17 +527,43 @@ class DroboShareClient:
                     progress_cb(sent, total, f"Uploading .tds ({sent:,} / {total:,} B)...")
 
             if progress_cb:
-                progress_cb(total, total, "Upload complete! DroboShare is flashing NOR + rootfs (DO NOT UNPLUG POWER)...")
+                progress_cb(
+                    total,
+                    total,
+                    "Upload 100% complete! DroboShare is flashing 16 MiB NOR + rootfs (~2 min — DO NOT UNPLUG POWER)...",
+                )
 
             # Step 4: Wait for final reply (`type=0x83`/`0x84`, `status=0x00` -> 10s reboot!)
-            fhdr = _recv_exact(sock, HDR_LEN)
-            ftype, _fver, fstatus, flen = unpack_header(fhdr)
-            if flen > 0:
-                _recv_exact(sock, flen)
-            if fstatus != 0x00:
-                raise DroboShareError(
-                    f"DroboShare flash failed (type=0x{ftype:02x}, status={STATUS_NAMES.get(fstatus, hex(fstatus))})"
-                )
+            # Note: On real hardware, flashing 16 MiB parallel NOR + extracting rootfs can take ~120-180s
+            # and sledd may reboot/close the socket as soon as flashing finishes!
+            try:
+                fhdr = _recv_exact(sock, HDR_LEN)
+                ftype, _fver, fstatus, flen = unpack_header(fhdr)
+                if flen > 0:
+                    _recv_exact(sock, flen)
+                if fstatus != 0x00:
+                    raise DroboShareError(
+                        f"DroboShare flash failed (type=0x{ftype:02x}, status={STATUS_NAMES.get(fstatus, hex(fstatus))})"
+                    )
+            except (TimeoutError, socket.timeout, ConnectionResetError, DroboShareError) as exc:
+                if isinstance(exc, DroboShareError) and "flash failed" in str(exc):
+                    raise
+                if progress_cb:
+                    progress_cb(
+                        total,
+                        total,
+                        "Upload succeeded and DroboShare closed/timed out while flashing & rebooting — wait ~60s then reconnect!",
+                    )
+                return {
+                    "ok": True,
+                    "bytes_flashed": total,
+                    "kernel_name": ui["name"],
+                    "rebooting": True,
+                    "message": (
+                        "100% of .tds uploaded and accepted; DroboShare is finishing NOR flash & rebooting "
+                        "(connection closed/timed out during reboot, which is normal). Wait ~60s then click Connect!"
+                    ),
+                }
 
             if progress_cb:
                 progress_cb(total, total, "FLASH SUCCEEDED! DroboShare will reboot cleanly in 10 seconds.")

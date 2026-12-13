@@ -291,13 +291,13 @@
       <button id="btn-connect" class="btn btn-primary" onclick="connectHost()">Connect</button>
       <button id="btn-scan" class="btn" onclick="scanLan()" title="Scan local /24 subnet for Drobo NAS devices on TCP 5000">Scan LAN (5N)</button>
       <button id="btn-scan-das" class="btn" onclick="scanDas()" title="Scan locally attached USB 3.0 / Thunderbolt Drobo DAS drives (5D, 5D3, Mini, 5C)">Scan USB/TB (5D/DAS)</button>
-      <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview NAS Stock/v1/v2/v3 or Drobo 5D USB/TB DAS offline">
+      <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview NAS Stock/ODP-CF, Drobo 5D USB/TB DAS, or DroboShare offline">
         <option value="">Demo Modes…</option>
-        <option value="demo-v3">Demo: 5N Custom v3 (Hardened + Boot Cylon + UPS/SSH)</option>
-        <option value="demo">Demo: 5N Custom v2 (Full 17-LED + SSH)</option>
-        <option value="demo-v1">Demo: 5N Custom v1 (Blue/Power + PMU)</option>
+        <option value="demo-v3">Demo: 5N ODP-CF (Immortal PMU + SuperCompatible + Extras)</option>
+        <option value="demo">Demo: 5N ODP-CF (17-LED + SSH)</option>
+        <option value="demo-v1">Demo: 5N ODP-CF (Lab-Mode / PMU Only)</option>
         <option value="demo-stock">Demo: 5N Stock Official FW (Locked)</option>
-        <option value="das://demo-5d-v3">Demo: Drobo 5D Custom v3 (17-LED + USB/TB Console + 60s Cylon)</option>
+        <option value="das://demo-5d-v3">Demo: Drobo 5D ODP-CF (Immortal PMU + SuperCompatible + 17-LED)</option>
         <option value="das://demo-5d">Demo: Drobo 5D Stock Official FW (USB 3.0 / TB DAS)</option>
         <option value="demo-droboshare">Demo: DroboShare ("Sled" — Native .tds OTA Flasher)</option>
       </select>
@@ -374,10 +374,10 @@
         <span id="fw-short-badge" class="pill pill-stock">—</span>
       </h2>
       <div style="font-family:var(--mono);font-size:12px;color:#cbd5e1;" id="fw-version-line">FW: —</div>
-      <p class="sub" id="fw-summary" style="margin:6px 0 8px;">Connect to detect Stock Official Firmware vs OpenDrobo Custom v1 / v2 / v3.</p>
+      <p class="sub" id="fw-summary" style="margin:6px 0 8px;">Connect to detect Stock Official Firmware vs OpenDrobo Custom FW (<code>*-ODP-CF-*</code>).</p>
       <div class="feat-list" id="feat-checklist"></div>
       <div id="fw-upgrade-cta" style="display:none;margin-top:10px;">
-        <button class="btn btn-warn btn-sm" style="width:100%;justify-content:center;" onclick="switchTab('firmware')">Build Custom FW v3 (.tdf) to Unlock →</button>
+        <button class="btn btn-warn btn-sm" style="width:100%;justify-content:center;" onclick="switchTab('firmware')">Open Custom FW Builder (.tdf) →</button>
       </div>
     </section>
 
@@ -387,7 +387,7 @@
         <span id="batt-pill" class="pill pill-stock">—</span>
       </h2>
       <div id="pmu-lock-note" class="lock-banner" style="margin-bottom:8px;">
-        <div><strong>🔒 Stock FW:</strong> Live AC rail, internal Li-Ion battery voltage &amp; PMU sensor probes require Custom FW v1 or v2.</div>
+        <div><strong>🔒 Stock FW:</strong> Live AC rail, internal Li-Ion battery voltage &amp; PMU sensor probes require OpenDrobo Custom FW (<code>*-ODP-CF-*</code>).</div>
       </div>
       <div class="mini-grid">
         <div class="stat-box"><div class="stat-k">AC Power Rail</div><div class="stat-v" id="val-ac">—</div></div>
@@ -521,7 +521,7 @@
           <strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong>
           Stock Drobo 5N firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode, and Stock Dimming (<code>CmdID 8</code>) still work below!
         </div>
-        <button id="studio-lock-cta" class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v3 →</button>
+        <button id="studio-lock-cta" class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Open Custom FW (.tdf) →</button>
       </div>
       <div id="studio-partial-banner" class="lock-banner"></div>
 
@@ -557,7 +557,7 @@
       <section class="card">
         <h2><span>Interactive 17-LED Quick Painter</span><span class="sub">Click LEDs on the left panel or use quick fills</span></h2>
         <div class="row-wrap" style="margin-bottom:8px;">
-          <span class="sub" style="min-width:110px;">5 Drive Bays (v2):</span>
+          <span class="sub" style="min-width:110px;">5 Drive Bays (ODP-CF):</span>
           <button class="btn btn-sm gate-bays" onclick="quickBays(['green','green','green','green','green'])">All Green</button>
           <button class="btn btn-sm gate-bays" onclick="quickBays(['amber','amber','amber','amber','amber'])">All Amber</button>
           <button class="btn btn-sm gate-bays" onclick="quickBays(['red','red','red','red','red'])">All Red</button>
@@ -565,7 +565,7 @@
           <button class="btn btn-sm gate-bays" onclick="quickBays(['off','off','off','off','off'])">All Off</button>
         </div>
         <div class="row-wrap" style="margin-bottom:8px;">
-          <span class="sub" style="min-width:110px;">10 Blue Bar (v1+):</span>
+          <span class="sub" style="min-width:110px;">10 Blue Bar (ODP-CF):</span>
           <button class="btn btn-sm gate-cmd51" onclick="quickBlue(0)">0%</button>
           <button class="btn btn-sm gate-cmd51" onclick="quickBlue(0x007)">30%</button>
           <button class="btn btn-sm gate-cmd51" onclick="quickBlue(0x01F)">50%</button>
@@ -579,7 +579,7 @@
           <button class="btn btn-sm gate-cmd51" onclick="setPowerColor('amber')">Power Amber</button>
           <button class="btn btn-sm gate-cmd51" onclick="setPowerColor('red')">Power Red</button>
           <button class="btn btn-sm gate-cmd51" onclick="setPowerColor('off')">Power Off</button>
-          <button id="btn-toggle-act" class="btn btn-sm gate-act" onclick="toggleActivity()">Toggle Activity ⇌ (v2 Full)</button>
+          <button id="btn-toggle-act" class="btn btn-sm gate-act" onclick="toggleActivity()">Toggle Activity ⇌ (17-LED)</button>
         </div>
         <button id="btn-apply-paint" class="btn btn-primary gate-cmd51" onclick="applyPaintedLeds()">Apply Painted Front-Panel LEDs to Drobo</button>
       </section>
@@ -590,7 +590,7 @@
       <div class="two-col">
         <section class="card">
           <h2><span>Front Panel &amp; Clock (Stock+)</span><span class="pill pill-v2f">Works on All FW</span></h2>
-          <p class="sub">Direct LAN TCP 5001 commands verified on Stock Official, Custom v1, and Custom v2 firmware.</p>
+          <p class="sub">Direct LAN TCP 5001 commands verified on Stock Official and OpenDrobo Custom FW (<code>*-ODP-CF-*</code>).</p>
           <div class="row-wrap" style="margin-top:10px;">
             <button class="btn" onclick="runAction('identify', 5)">Blink 5s</button>
             <button class="btn" onclick="runAction('identify', 10)">Blink 10s</button>
@@ -618,7 +618,7 @@
 
       <div class="two-col">
         <section class="card">
-          <h2><span>Hardware Read-Only Mode</span><span id="ro-gate-pill" class="pill pill-v1">v1 / v2 Only</span></h2>
+          <h2><span>Hardware Read-Only Mode</span><span id="ro-gate-pill" class="pill pill-v1">ODP-CF Only</span></h2>
           <p class="sub">Locks BeyondRAID writes on CPU 0 (<code>readonly on/off</code>) — ideal for forensic stability. On Stock FW, use Drobo Dashboard <code>Ctrl+Alt+Shift+R</code>.</p>
           <div class="row-wrap" style="margin-top:10px;">
             <button class="btn btn-warn gate-cmd51" onclick="runAction('readonly_on')">Enable Read-Only (readonly on)</button>
@@ -628,7 +628,7 @@
 
         <section class="card">
           <h2><span>Full Diagnostics Bundle Export</span><span class="pill pill-v2f">JSON Report</span></h2>
-          <p class="sub">Exports live vitals, drive bays, shares, DroboApps, capabilities, and (on v1/v2) SMART &amp; PMU diagnostics into one local JSON file.</p>
+          <p class="sub">Exports live vitals, drive bays, shares, DroboApps, capabilities, and (on ODP-CF) SMART &amp; PMU diagnostics into one local JSON file.</p>
           <div class="row-wrap" style="margin-top:10px;">
             <button class="btn btn-primary" onclick="exportBundle()">Download Diagnostics Bundle (.json)</button>
             <button class="btn" onclick="runAction('wake_ssh')">Send Stock Boot wake-ssh (UDP 4999)</button>
@@ -650,9 +650,9 @@
       </section>
 
       <section class="card">
-        <h2><span>Hardware &amp; S.M.A.R.T. Diagnostics (VxWorks CPU 0)</span><span id="diag-gate-pill" class="pill pill-v1">v1 / v2 Only</span></h2>
+        <h2><span>Hardware &amp; S.M.A.R.T. Diagnostics (VxWorks CPU 0)</span><span id="diag-gate-pill" class="pill pill-v1">ODP-CF Only</span></h2>
         <div id="diags-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Locked on Stock FW:</strong> Direct CPU 0 battery, thermal history, slot &amp; S.M.A.R.T. commands require OpenDrobo Custom FW v1 or v2.</div>
+          <div><strong>🔒 Locked on Stock FW:</strong> Direct CPU 0 battery, thermal history, slot &amp; S.M.A.R.T. commands require OpenDrobo Custom FW (<code>*-ODP-CF-*</code>).</div>
         </div>
         <div class="row-wrap">
           <button class="btn btn-sm gate-cmd51" onclick="runDiagVx('showBattState')">showBattState</button>
@@ -685,10 +685,10 @@
     <!-- TAB 5: INTERACTIVE VXWORKS CONSOLE & RAW <TMCmd> EXPLORER -->
     <div id="tab-console" class="tab-pane">
       <section class="card">
-        <h2><span>Interactive VxWorks Console (<code>CmdID 51</code> / <code>runesa.vxe</code>)</span><span id="con-gate-pill" class="pill pill-v1">v1 / v2 / v3 Only</span></h2>
+        <h2><span>Interactive VxWorks Console (<code>CmdID 51</code> / <code>runesa.vxe</code>)</span><span id="con-gate-pill" class="pill pill-v1">ODP-CF Only</span></h2>
         <div id="console-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Locked on Stock FW:</strong> Stock firmware blocks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>). Flash Custom FW v3 (4.2.1 base) to unlock all 276 VxWorks commands over LAN — or use the Raw <code>&lt;TMCmd&gt;</code> Explorer below for stock commands!</div>
-          <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Build Custom FW v3 →</button>
+          <div><strong>🔒 Locked on Stock FW:</strong> Stock firmware blocks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>). Flash <strong>OpenDrobo Custom FW (<code>*-ODP-CF-IMMORTAL_PMU+...</code>)</strong> to unlock all 276 VxWorks commands over LAN — or use the Raw <code>&lt;TMCmd&gt;</code> Explorer below for stock commands!</div>
+          <button class="btn btn-warn btn-sm" onclick="switchTab('firmware')">Open Custom FW (.tdf) →</button>
         </div>
         <div class="row-wrap" style="margin-bottom:8px;">
           <input id="vx-input" class="inp gate-cmd51" style="flex:1;font-family:var(--mono);" type="text" placeholder="Enter VxWorks command (Up/Down for history), e.g. showBattState" onkeydown="handleVxKey(event)">
@@ -737,13 +737,13 @@
         <div id="ds-live-meta" class="sub" style="margin-bottom:10px;font-family:var(--mono);color:#bae6fd;">Connect to a DroboShare IP (e.g. 192.168.0.3) or pick "Demo: DroboShare" to populate live Sled telemetry.</div>
         <div class="code-copy"><span id="ds-ssh-cmd">ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa root@192.168.0.3</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ds-ssh-cmd').textContent)">Copy</button></div>
         <div class="form-grid" style="margin-top:10px;">
-          <label class="fld">Ready-to-Flash OpenDrobo DroboShare Firmware (<code>.tds</code>)
+          <label class="fld">Ready-to-Flash DroboShare Custom Firmware (.tds)
             <select id="ds-tds-select" class="inp">
               <option value="devices/droboshare/custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/DS-ODP-CF-SSH+UNIVERSAL_DAS.tds">DS-ODP-CF-SSH+UNIVERSAL_DAS.tds (Universal 5D/5D3/5C/Mini/Gen3 DAS + SSH + Hardened)</option>
               <option value="devices/droboshare/custom-firmware/DS-ODP-CF-SSH+HARDENED/DS-ODP-CF-SSH+HARDENED.tds">DS-ODP-CF-SSH+HARDENED.tds (Stock sledd + Persistent SSH + Hardened)</option>
             </select>
           </label>
-          <label class="fld">Or Upload Any Local <code>.tds</code> File (Optional Override)
+          <label class="fld">Or Upload Any Local .tds File (Optional Override)
             <input id="ds-tds-file" class="inp" type="file" accept=".tds">
           </label>
         </div>
@@ -754,27 +754,27 @@
         <div id="ds-ota-out" class="term" style="min-height:80px;margin-top:10px;color:#bae6fd;">Ready — validates DSIH v1 header + Linux uImage CRCs locally before streaming a single byte to /dev/shm/sledware.tds. NEVER unplug power during the ~30s flash &amp; reboot!</div>
       </section>
 
-      <section class="card">
+      <section id="nas-ssh-card" class="card">
         <h2><span>Persistent Linux Admin SSH (CPU 1), <code>vxsh</code> (CPU 0) &amp; UPS Shutdown</span><span id="ssh-state-pill" class="pill pill-stock">TCP 22 Closed</span></h2>
         <div id="ssh-lock-banner" class="lock-banner" style="margin-bottom:10px;">
-          <div><strong>🔒 Persistent Admin SSH Not Detected on TCP 22:</strong> Stock Official FW and Custom FW v1 do not keep Dropbear SSH open after boot. Build &amp; flash <strong>Custom FW v3 (4.2.1 base — Hardened + 17-LED + Boot Cylon + SSH/UPS)</strong> below — or use <code>wake-ssh</code> during the 10-second boot window on stock FW!</div>
+          <div><strong>🔒 Persistent Admin SSH Not Detected on TCP 22:</strong> Stock Official FW and base <code>*-ODP-CF-IMMORTAL_PMU</code> images do not keep Dropbear SSH open after boot. Flash <strong><code>*-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS</code></strong> — or use <code>wake-ssh</code> during the 10-second boot window on stock FW!</div>
         </div>
-        <p class="sub">With Custom FW v2 or v3 flashed, connect directly from Windows PowerShell, macOS, Linux, UnRAID, NUT, or Termux on Android:</p>
+        <p class="sub">With <code>+EXTRAS</code> flashed, connect directly from Windows PowerShell, macOS, Linux, UnRAID, NUT, or Termux on Android:</p>
         <div class="code-copy"><span id="ssh-cmd-login">ssh root@192.168.0.112</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-login').textContent)">Copy</button></div>
         <div class="code-copy"><span>vxsh   # Jump from Linux (CPU 1) straight into VxWorks runesa.vxe (CPU 0)</span><button class="btn btn-sm" onclick="copyText('vxsh')">Copy</button></div>
-        <div class="code-copy"><span id="ssh-cmd-poweroff">ssh root@192.168.0.112 /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (v3)</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-poweroff').textContent.split('   #')[0])">Copy</button></div>
-        <div class="code-copy"><span>/usr/local/bin/opendrobo-boot-show.sh now   # Run 60s Speed-5 Boot Cylon immediately (v3)</span><button class="btn btn-sm" onclick="copyText('/usr/local/bin/opendrobo-boot-show.sh now')">Copy</button></div>
-        <div class="code-copy"><span>cat /tmp/opendrobo-boot-show.log   # Inspect boot-time Cylon status &amp; timing log (v3)</span><button class="btn btn-sm" onclick="copyText('cat /tmp/opendrobo-boot-show.log')">Copy</button></div>
+        <div class="code-copy"><span id="ssh-cmd-poweroff">ssh root@192.168.0.112 /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ssh-cmd-poweroff').textContent.split('   #')[0])">Copy</button></div>
+        <div class="code-copy"><span>/usr/local/bin/opendrobo-boot-show.sh now   # Run 60s Speed-5 Boot Cylon immediately</span><button class="btn btn-sm" onclick="copyText('/usr/local/bin/opendrobo-boot-show.sh now')">Copy</button></div>
+        <div class="code-copy"><span>cat /tmp/opendrobo-boot-show.log   # Inspect boot-time Cylon status &amp; timing log</span><button class="btn btn-sm" onclick="copyText('cat /tmp/opendrobo-boot-show.log')">Copy</button></div>
         <div class="code-copy"><span>passwd &amp;&amp; cp /etc/shadow /var/dropbear/shadow.override   # Change root password persistently</span><button class="btn btn-sm" onclick="copyText('passwd && cp /etc/shadow /var/dropbear/shadow.override')">Copy</button></div>
       </section>
 
-      <section class="card">
-        <h2><span>Offline Custom Firmware <code>.tdf</code> Builder (<code>v1</code>, <code>v2</code> &amp; <code>v3 Hardened</code>)</span><span class="pill pill-warn">Local Build Only — Never Auto-Flashes</span></h2>
+      <section id="tdf-builder-card" class="card">
+        <h2><span>Offline Custom Firmware <code>.tdf</code> Builder (<code>*-ODP-CF-*</code>)</span><span class="pill pill-warn">Local Build Only — Never Auto-Flashes</span></h2>
         <div class="danger-inline">
-          <strong>⛔ Firmware 4.3.0 &amp; 4.3.1 Are Permanently Blocked:</strong> Drobo pulled releases <code>4.3.0</code> and <code>4.3.1</code> as verified bad firmware across 5N, 5N2 &amp; B810n! NEVER install or build custom images on <code>4.3.x</code> — <strong>always use known-good Drobo 5N <code>4.2.1</code></strong>.
+          <strong>⛔ Firmware 4.3.0 &amp; 4.3.1 Are Permanently Blocked:</strong> Drobo pulled releases <code>4.3.0</code> and <code>4.3.1</code> as verified bad firmware across 5N, 5N2 &amp; B810n! NEVER install or build custom images on <code>4.3.x</code> — <strong>always use known-good Drobo 5N <code>4.2.1</code> / 5N2 <code>4.2.2</code> / 5D <code>4.2.3</code></strong>.
         </div>
         <div style="background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.28);border-radius:10px;padding:9px 12px;margin-bottom:10px;font-size:12px;color:#bbf7d0;">
-          <strong>✓ 100% Compatible with Official Drobo Dashboard:</strong> Both OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (<code>v1</code> / <code>v2</code> / <code>v3</code>) run cleanly side-by-side with the official Drobo Dashboard app without breaking or replacing it.
+          <strong>✓ 100% Compatible with Official Drobo Dashboard:</strong> Both OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (<code>*-ODP-CF-*</code>) run cleanly side-by-side with the official Drobo Dashboard app without breaking or replacing it.
         </div>
         <p class="sub" style="margin-bottom:10px;">
           Select any of the <strong>17 Drobo device models</strong> (auto-selected when connected!) to inspect &amp; verify official stock firmware CRCs (repo + local <code>DroboApps_Full</code> archive), or build patched custom <code>.tdf</code> images for live-verified models into <code>dashboard/web/builds/</code>.
@@ -783,7 +783,7 @@
         <div class="form-grid">
           <label class="fld">Target Drobo Device (17 Models — Auto-Selected)
             <select id="bld-device" class="inp" onchange="onSelectDevice(this.value)">
-              <option value="5n">Drobo 5N (NAS • 5 Bays — Custom v1/v2/v3 Ready)</option>
+              <option value="5n">Drobo 5N (NAS • 5 Bays — ODP-CF Ready)</option>
             </select>
           </label>
           <label class="fld">Base Official Firmware (Known-Good Only)
@@ -791,21 +791,21 @@
               <option value="4.2.1">Drobo 5N 4.2.1 (Recommended — Last Known-Good Live-Verified Release)</option>
             </select>
           </label>
-          <label class="fld">Custom Firmware Variant (Drobo 5N)
+          <label class="fld">Custom Firmware Feature Bundle (Drobo 5N)
             <select id="bld-var" class="inp" onchange="toggleBuildFields()">
-              <option value="v3" selected>Custom FW v3 (Recommended — All 17 LEDs + 60s Boot Cylon @ Full + Hardened Zero Phone-Home + UPS/SSH)</option>
-              <option value="v2">Custom FW v2 (All 17 LEDs: 5 Bays + Activity ⇌ + 10 Blue + Persistent Admin SSH)</option>
-              <option value="v1">Custom FW v1 (1-Byte CmdID 51 Lab-Mode Only, No SSH)</option>
+              <option value="v3" selected>5N-ODP-CF-IMMORTAL_PMU+EXTRAS (Recommended — All 17 LEDs + 60s Boot Cylon + Hardened Zero Phone-Home + UPS/SSH)</option>
+              <option value="v2">5N-ODP-CF-17LED+SSH (All 17 LEDs: 5 Bays + Activity ⇌ + 10 Blue + Persistent Admin SSH)</option>
+              <option value="v1">5N-ODP-CF-LAB_MODE (Minimal 1-Byte CmdID 51 Lab-Mode Only, No SSH)</option>
             </select>
           </label>
-          <label class="fld">Initial root SSH Password (v2 / v3)
+          <label class="fld">Initial root SSH Password (+EXTRAS / +SSH)
             <input id="bld-pass" class="inp" type="text" value="opendrobo" placeholder="opendrobo">
           </label>
-          <label class="fld">Boot-Time Speed-5 Cylon Duration (secs, v3)
+          <label class="fld">Boot-Time Speed-5 Cylon Duration (secs)
             <input id="bld-cylon-secs" class="inp" type="number" min="5" max="600" value="60">
           </label>
           <div style="display:flex;flex-direction:column;justify-content:flex-end;gap:6px;">
-            <label class="check-fld"><input id="bld-cylon" type="checkbox" checked onchange="toggleBuildFields()"> Boot-Time Speed-5 Cylon @ Full Brightness (v3 — no PC needed!)</label>
+            <label class="check-fld"><input id="bld-cylon" type="checkbox" checked onchange="toggleBuildFields()"> Boot-Time Speed-5 Cylon @ Full Brightness (no PC needed!)</label>
             <label class="check-fld"><input id="bld-ssh" type="checkbox" checked onchange="toggleBuildFields()"> Include Persistent Dropbear Admin SSH + <code>vxsh</code></label>
           </div>
         </div>
@@ -1068,17 +1068,27 @@ function applyFeatureGates(st) {
   hdrPill.className = tierPillClass(fw.tier);
   hdrPill.textContent = (fw.is_custom ? '✓ ' : (isDas ? '🔌 ' : '🔒 ')) + fw.label;
 
+  const isDs = st.transport === 'droboshare';
   const shortBadge = document.getElementById('fw-short-badge');
   shortBadge.className = tierPillClass(fw.tier);
-  shortBadge.textContent = fw.tier === 'das_v3' ? '5D v3' : (isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'v3 HARDENED' : fw.tier.toUpperCase().replace('_', ' ')));
+  shortBadge.textContent = isDs
+    ? (fw.is_custom ? 'DS-ODP-CF' : 'DROBOSHARE')
+    : (fw.tier === 'das_v3' ? '5D ODP-CF' : (isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'ODP-CF' : fw.tier.toUpperCase().replace('_', ' '))));
 
-  document.getElementById('panel-card-title').textContent = isDas ? 'Live Drobo 5D / DAS Panel' : 'Live Drobo 5N Panel';
-  document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${isDas ? (fw.is_custom ? '5D Custom v3 SCSI 0xEA' : 'Direct-Attached SCSI 0x3A') : (fw.is_custom ? 'Custom Patched' : 'Stock Official')})`;
+  document.getElementById('panel-card-title').textContent = isDs
+    ? 'Live DroboShare Panel'
+    : (isDas ? 'Live Drobo 5D / DAS Panel' : `Live ${st.model || 'Drobo NAS'} Panel`);
+  document.getElementById('fw-version-line').textContent = `FW: ${st.firmware} (${isDas ? (fw.is_custom ? '5D ODP-CF SCSI 0xEA' : 'Direct-Attached SCSI 0x3A') : (fw.is_custom ? 'OpenDrobo Custom FW' : 'Stock Official')})`;
   document.getElementById('fw-summary').textContent = fw.summary || '';
-  document.getElementById('fw-upgrade-cta').style.display = (fw.tier === 'v3' || fw.tier === 'das_v3') ? 'none' : 'block';
+  const modelKey = String(st.model || '').toUpperCase();
+  const supportsTdfBuilder = !isDs && (modelKey.includes('5N') || modelKey.includes('5D'));
+  document.getElementById('fw-upgrade-cta').style.display = (supportsTdfBuilder && !fw.is_custom && fw.tier !== 'v3' && fw.tier !== 'das_v3') ? 'block' : 'none';
+  const nasSshCard = document.getElementById('nas-ssh-card');
+  const tdfBuilderCard = document.getElementById('tdf-builder-card');
+  if (nasSshCard) nasSshCard.style.display = isDs ? 'none' : '';
+  if (tdfBuilderCard) tdfBuilderCard.style.display = isDs ? 'none' : '';
 
   // Feature checklist
-  const isDs = st.transport === 'droboshare';
   const rows = isDs
     ? [
         ['Native DroboShare Discovery & Config', true, 'Built-in'],
@@ -1092,20 +1102,20 @@ function applyFeatureGates(st) {
         ['USB/TB Vitals, Bays & Capacity (0x3A)', true, 'DAS SCSI'],
         ['Blink, Night, Dim, Clock & Power (0xEA)', true, 'DAS SCSI'],
         ['User Event Log & Raw Mode Page 0x3A', true, 'DAS SCSI'],
-        ['All 17 LEDs & 60s Boot Cylon (SYSOP 0x0A)', Boolean(f.led_shows_basic && f.led_bays && f.led_activity), 'Needs 5D v3'],
-        ['VxWorks USB/TB Console & PMU/18650 Telemetry', Boolean(f.vxworks_console && f.pmu_telemetry), 'Needs 5D v3'],
-        ['Hardware Read-Only CLI (readonly on/off)', Boolean(f.readonly_cli), 'Needs 5D v3'],
+        ['All 17 LEDs & 60s Boot Cylon (SYSOP 0x0A)', Boolean(f.led_shows_basic && f.led_bays && f.led_activity), 'Needs 5D ODP-CF'],
+        ['VxWorks USB/TB Console & PMU/18650 Telemetry', Boolean(f.vxworks_console && f.pmu_telemetry), 'Needs 5D ODP-CF'],
+        ['Hardware Read-Only CLI (readonly on/off)', Boolean(f.readonly_cli), 'Needs 5D ODP-CF'],
         ['SMB Shares, DroboApps & Linux SSH', false, 'NAS Only'],
       ]
     : [
         ['Monitoring, Drives, Shares & Power', true, 'Stock+'],
-        ['10 Blue + Power + PWM Light Shows', Boolean(f.led_shows_basic), 'Needs v1+'],
-        ['All 5 Drive Bay LED Control', Boolean(f.led_bays), 'Needs v2+'],
-        ['17th Activity LED (⇌ GPIO 26)', Boolean(f.led_activity), 'Needs v2/v3'],
-        ['Hardened Zero Phone-Home, Boot Cylon & UPS', Boolean(f.v3_hardened), 'Needs v3'],
-        ['Live Battery & PMU Telemetry', Boolean(f.pmu_telemetry), 'Needs v1+'],
-        ['VxWorks Console & Read-Only CLI', Boolean(f.vxworks_console), 'Needs v1+'],
-        ['Persistent Admin SSH (TCP 22)', Boolean(f.admin_ssh), 'Needs v2/v3'],
+        ['10 Blue + Power + PWM Light Shows', Boolean(f.led_shows_basic), 'Needs ODP-CF'],
+        ['All 5 Drive Bay LED Control', Boolean(f.led_bays), 'Needs ODP-CF'],
+        ['17th Activity LED (⇌ GPIO 26)', Boolean(f.led_activity), 'Needs ODP-CF'],
+        ['Immortal PMU v124, Hardened Zero Phone-Home & Boot Cylon', Boolean(f.v3_hardened), 'Needs ODP-CF'],
+        ['Live Battery & PMU Telemetry', Boolean(f.pmu_telemetry), 'Needs ODP-CF'],
+        ['VxWorks Console & Read-Only CLI', Boolean(f.vxworks_console), 'Needs ODP-CF'],
+        ['Persistent Admin SSH (TCP 22)', Boolean(f.admin_ssh), 'Needs +EXTRAS'],
       ];
   document.getElementById('feat-checklist').innerHTML = rows.map(([name, ok, req]) =>
     `<div class="feat-row"><span>${esc(name)}</span><span class="${ok ? 'feat-ok' : 'feat-lock'}">${ok ? '✓ Unlocked' : '🔒 ' + req}</span></div>`
@@ -1131,11 +1141,11 @@ function applyFeatureGates(st) {
   const studioCta = document.getElementById('studio-lock-cta');
   if (studioMsg && studioCta) {
     if (isDas) {
-      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Drobo 5D / DAS (Stock Firmware):</strong> Stock 5D firmware blocks SCSI <code>0xEA SysOp 0x0A</code> (<code>RunESACommand</code>) behind <code>InLabMode()</code>. Build &amp; flash <strong>OpenDrobo 5D Custom FW v3</strong> in the Firmware tab to unlock all 17 LEDs, 60s Boot Speed-5 Cylon, and live USB/TB VxWorks Console! (Always back up your internal eUSB DOM first.)';
-      studioCta.style.display = '';
+      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Drobo 5D / DAS (Stock Firmware):</strong> Stock 5D firmware blocks SCSI <code>0xEA SysOp 0x0A</code> (<code>RunESACommand</code>) behind <code>InLabMode()</code>. Flash <strong><code>5D-ODP-CF-*</code></strong> to unlock live USB/TB VxWorks Console &amp; SuperCompatible disk-pack reading! (Always back up your internal eUSB DOM first.)';
+      studioCta.style.display = supportsTdfBuilder ? '' : 'none';
     } else {
-      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong> Stock Drobo 5N firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode &amp; Stock Dimming still work below!';
-      studioCta.style.display = '';
+      studioMsg.innerHTML = '<strong>🔒 17-LED Studio Locked on Stock Official Firmware:</strong> Stock Drobo 5N/5N2 firmware blocks VxWorks <code>CmdID 51</code> (<code>eCmdRunESACommand</code>), so custom light shows, per-LED painting, and PWM overdrive cannot run on stock firmware. Stock Blink Identify, Night Mode &amp; Stock Dimming still work below!';
+      studioCta.style.display = supportsTdfBuilder ? '' : 'none';
     }
   }
   document.getElementById('diags-lock-banner').classList.toggle('show', !f.vxworks_console);

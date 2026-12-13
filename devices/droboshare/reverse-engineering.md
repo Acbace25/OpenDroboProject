@@ -144,4 +144,17 @@ Ready-to-flash `.tds` images are pre-built in [**`custom-firmware/README.md`**](
 6. Can the second unit run a newer kernel (Marvell `88F5182` mainline Linux / Orion LSP source is public) for modern ext4/exFAT/NTFS3?
 
 ## Related
-[DroboShare hub](README.md) · [Physical PCB Teardown](hardware-teardown.md) · [Custom Firmwares](custom-firmware/README.md) · [firmware inventory](firmware/README.md) · [`tools/tds_pack.py`](../../tools/tds_pack.py)
+---
+
+## 9. Live OTA Hardware Verification & Ghidra 12.2 C-Decompiled Proof (2026-12-13)
+
+- **World-first live OpenDrobo OTA flash (`Unit #1`, `S/N TDA091660649`, `192.168.0.3`):** Flashed `DS-ODP-CF-SSH+HARDENED.tds` directly from OpenDrobo Web Dashboard over `DRINETTM` TCP `5001` (`UpdateFirmware 0x02`) with zero legacy Dashboard 1.6.8 needed! The unit wrote the 16 MiB Spansion NOR flash (~125 seconds), rebooted cleanly, and brought up persistent Dropbear `0.48` SSH on TCP `22` (`diffie-hellman-group1-sha1` + `ssh-rsa`).
+- **Full Ghidra 12.2 C-decompiled verification** (see full C analysis in [**Ghidra 12.2 Full C Decompilation Dossier**](../../docs/research/ghidra-decompilation-dossier.md)):
+  - `PNPManager::isESA()` (`0x000557d8`) matches SCSI vendor `"DROBO"` / `"TRUSTED"` — Drobo 5D passes natively.
+  - `PNPManager::buildESAID()` (`0x00055e2c`) enforces `idVendor == "19b9"` and `(idProduct == "0000" || idProduct == "4d10")` — **100% C-verifying our 4-byte `NOP` at file offset `0x4e410`** (`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`).
+  - `LinuxSupportThread::findPartitionPath()` (`0x00073f0c`) reads 64-bit sector counts and selects the first partition `>= 2,000,000,000` sectors (~1.024 TB), automatically skipping GPT's tiny `sda1` (MSR) and selecting `sda2` (64 TiB NTFS).
+  - `LinuxSupportThread::mountPartition()` (`0x00074b8c`) supports `ext3`, `vfat`, `hfsplus`, and `ntfs` (via Paragon `ufsd.ko`), and calls `isMountReadOnly()` — **if NTFS is dirty (mounted read-only), `sledd` automatically unmounts it!**
+  - `vmlinux.bin` (`2.6.22.18`) is verified to have both **`EFI PART` (GPT)** and **`READ CAPACITY(16)` (`CONFIG_LBD=y` > 2 TiB)** compiled in.
+  - `SledCommandThread::AuthenticateHost()` (`0x00015ebc`) & `checkUserAuthentication()` (`0x00030914`) implement `DRINETTM` `0x84` CHAP as uppercase hex `MD5(username || password || 128_byte_urandom_challenge)`.
+
+[DroboShare hub](README.md) · [Physical PCB Teardown](hardware-teardown.md) · [Custom Firmwares](custom-firmware/README.md) · [firmware inventory](firmware/README.md) · [Ghidra C Dossier](../../docs/research/ghidra-decompilation-dossier.md) · [`tools/tds_pack.py`](../../tools/tds_pack.py)

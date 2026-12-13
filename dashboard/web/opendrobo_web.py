@@ -113,25 +113,25 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
         label = f"OpenDrobo ODP-CF (Immortal PMU + Hardened + 17-LED + Boot Cylon{ssh_tag})"
         summary = (
             "All 17 front-panel LEDs (5 Bays + Activity + 10 Blue + Power + PWM), 60s standalone Boot Cylon, "
-            "Immortal PMU v123, Hardened Zero Phone-Home (dead Drobo/Analytics blocked & UDP 4999 removed), "
+            "Immortal PMU v124 (stay-off on cold AC), Hardened Zero Phone-Home (dead Drobo/Analytics blocked & UDP 4999 removed), "
             "VxWorks Console & live PMU/Battery telemetry unlocked!"
         )
     elif cmd51 and v2_bays and v2_act:
         tier = "v2_full"
-        label = "OpenDrobo Custom v2 (Full 17-LED + SSH)"
-        summary = "All 17 front-panel LEDs (5 Bays + Activity ⇌ + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked! Upgrade to Custom FW v3 (4.2.1 base) for Hardening, 60s Boot Cylon & built-in UPS Auto-Shutdown."
+        label = "OpenDrobo ODP-CF (17-LED + SSH)"
+        summary = "All 17 front-panel LEDs (5 Bays + Activity + 10 Blue + Power + PWM), VxWorks Console, live PMU/Battery telemetry & Admin SSH unlocked! Upgrade to the latest *-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS build for Immortal PMU v124, Hardening & 60s Boot Cylon."
     elif cmd51 and v2_bays:
         tier = "v2_bays"
-        label = "OpenDrobo Custom v2 (5-Bay LEDs + SSH)"
-        summary = "5 Drive Bays + 10 Blue + Power + PWM, VxWorks Console & Admin SSH unlocked. Flash Custom FW v3 (4.2.1 base) to also animate the Activity LED (⇌), block dead Drobo telemetry, and add 60s Boot Cylon + UPS support."
+        label = "OpenDrobo ODP-CF (5-Bay LEDs + SSH)"
+        summary = "5 Drive Bays + 10 Blue + Power + PWM, VxWorks Console & Admin SSH unlocked. Flash *-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS to add Immortal PMU v124, Activity LED animation, Zero Phone-Home hardening, 60s Boot Cylon & UPS support."
     elif cmd51:
         tier = "v1"
-        label = "OpenDrobo Custom v1 (CmdID 51 Unlock)"
-        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to Custom FW v3 (4.2.1 base) for all 17 LEDs, 60s Boot Cylon, Zero Phone-Home Hardening & persistent Admin SSH."
+        label = "OpenDrobo ODP-CF (Lab-Mode / CmdID 51)"
+        summary = "10 Blue LEDs + Power + PWM, VxWorks Console & live PMU/Battery telemetry unlocked. Upgrade to *-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS for Immortal PMU v124, all 17 LEDs, 60s Boot Cylon, Zero Phone-Home Hardening & persistent Admin SSH."
     else:
         tier = "stock"
         label = "Stock Official Firmware"
-        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW v3 (4.2.1 base) to unlock 17-LED Studio, 60s Boot Cylon, Zero Phone-Home Hardening, UPS/SSH & Battery/PMU telemetry."
+        summary = "Stock Drobo firmware detected. Live monitoring, Drive Bays, Shares, DroboApps, Blink Identify, Night Mode, Clock Sync & Power actions work! Flash OpenDrobo Custom FW (*-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS) to unlock Immortal PMU v124, 17-LED Studio, 60s Boot Cylon, Zero Phone-Home Hardening, UPS/SSH & Battery/PMU telemetry."
 
     features = {
         "stock_vitals": True,
@@ -910,7 +910,7 @@ def _list_droboshare_tds_images() -> list[dict[str, Any]]:
     base_dir = _REPO_ROOT / "devices" / "droboshare" / "custom-firmware"
     if not base_dir.is_dir():
         return out
-    for p in sorted(base_dir.rglob("*.tds")):
+    for p in sorted(base_dir.rglob("*.tds"), key=lambda x: (0 if "UNIVERSAL_DAS" in x.name.upper() else 1, x.name)):
         rel = str(p.relative_to(_REPO_ROOT)).replace("\\", "/")
         is_univ = "UNIVERSAL_DAS" in p.name.upper()
         out.append(
