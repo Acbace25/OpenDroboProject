@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import random
+import socket
 import struct
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from beyondraid.open_beyondraid import (
     OpenBeyondRaidPool,
@@ -18,18 +23,28 @@ from beyondraid.open_beyondraid import (
 from beyondraid.open_beyondraid.__main__ import main as obr_cli_main
 from beyondraid.open_beyondraid.nbd_rw import (
     IHAVEOPT,
+    MAX_IO_CHUNK,
     NBD_CMD_DISC,
+    NBD_CMD_FLAG_FUA,
+    NBD_CMD_FLAG_NO_HOLE,
     NBD_CMD_FLUSH,
     NBD_CMD_READ,
     NBD_CMD_TRIM,
     NBD_CMD_WRITE,
     NBD_CMD_WRITE_ZEROES,
+    NBD_EINVAL,
+    NBD_EIO,
+    NBD_ENOSPC,
     NBD_EPERM,
     NBD_FLAG_NO_ZEROES,
     NBD_OK,
+    NBD_OPT_ABORT,
+    NBD_OPT_EXPORT_NAME,
     NBD_OPT_GO,
+    NBD_OPT_INFO,
     NBD_OPT_LIST,
     NBD_REP_ACK,
+    NBD_REP_ERR_INVALID,
     NBD_REP_INFO,
     NBD_REP_MAGIC,
     NBD_REP_SERVER,
@@ -189,7 +204,12 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
             surviving = [disks[0], disks[1], disks[2], disk4]
             deg = OpenBeyondRaidPool.open(surviving, fsync=False)
             reb = deg.rebuild_degraded()
-            self.assertGreaterEqual(reb["rebuilt"] + reb["healthy"], 2)
+            self.assertGreater(reb["rebuilt"], 0)
+            self.assertEqual(reb["rebuilt"] + reb["healthy"], 2)
+            deg = OpenBeyondRaidPool.open(surviving, fsync=False)
+            self.assertEqual(deg.read_stripe(0), ([b0, b1], []))
+            self.assertEqual(deg.read_stripe(1), ([b2], []))
+            self.assertEqual(deg.scrub(repair=False)["missing_cols"], 0)
             # Downgrade DDR -> SDR cleanly
             res_dn = deg.relayout_redundancy(1)
             self.assertEqual(res_dn["redundancy"], 1)
@@ -291,6 +311,253 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
             self.assertEqual(obr_cli_main(["inspect", *s_disks]), 0)
             self.assertEqual(obr_cli_main(["relayout", "--redundancy", "2", *s_disks]), 0)
             self.assertEqual(obr_cli_main(["scrub", *s_disks]), 0)
+
+
+def _option(opt: int, data: bytes = b"") -> bytes:
+    return struct.pack(">QII", IHAVEOPT, opt, len(data)) + data
+
+
+def _request(cmd: int, handle: int, offset: int = 0, length: int = 0, flags: int = 0) -> bytes:
+    return struct.pack(">IHHQQI", NBD_REQUEST_MAGIC, flags, cmd, handle, offset, length)
+
+
+class TestNbdHardening(unittest.TestCase):
+    client_flags = struct.pack(">I", 1 | NBD_FLAG_NO_ZEROES)
+    handshake = client_flags + _option(NBD_OPT_EXPORT_NAME, b"obr1")
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.disks = _make_mixed_disks(Path(tmp.name), [512, 640, 768])
+        self.pool = OpenBeyondRaidPool.create(self.disks, virtual_size=1024 * 1024, fsync=False)
+        self.server = ReadWriteNbdServer(self.pool, port=0)
+
+    def assert_replies(self, requests: bytes, *errors: int) -> None:
+        out = io.BytesIO()
+        self.server.handle_stream(io.BytesIO(self.handshake + requests + _request(NBD_CMD_DISC, 0)), out)
+        replies = out.getvalue()[28:]  # greeting + EXPORT_NAME with NO_ZEROES
+        self.assertEqual(list(struct.iter_unpack(">IIQ", replies)), [
+            (NBD_SIMPLE_REPLY_MAGIC, err, i) for i, err in enumerate(errors, 1)
+        ])
+
+    def test_allocated_rmw_and_zeroes_no_hole(self) -> None:
+        bs = self.pool.block_size
+        expected = bytearray(b"A" * (3 * bs))
+        self.pool.write_bytes(0, bytes(expected))
+        self.assert_replies(
+            _request(NBD_CMD_WRITE, 1, 7, 5) + b"hello"
+            + _request(NBD_CMD_WRITE_ZEROES, 2, bs - 3, 9)
+            + _request(NBD_CMD_WRITE_ZEROES, 3, 2 * bs, bs, flags=NBD_CMD_FLAG_NO_HOLE),
+            NBD_OK, NBD_OK, NBD_OK,
+        )
+        expected[7:12] = b"hello"
+        expected[bs - 3:bs + 6] = bytes(9)
+        expected[2 * bs:] = bytes(bs)
+        reopened = OpenBeyondRaidPool.open(self.disks, fsync=False)
+        self.assertEqual(reopened.read_bytes(0, len(expected)), expected)
+        self.assertEqual(reopened.read_stripe(2), ([bytes(bs)], []))
+
+    def test_metadata_exhaustion_keeps_connection_open(self) -> None:
+        # Enough physical chunks for 400 mirrors, but not enough room for their JSON.
+        pool = OpenBeyondRaidPool.create(self.disks, block_size=512, virtual_size=512 * 400, fsync=False)
+        self.server = ReadWriteNbdServer(pool)
+        payload = bytes(400 * 512)
+        self.assert_replies(
+            _request(NBD_CMD_WRITE, 1, 0, len(payload)) + payload
+            + _request(NBD_CMD_WRITE_ZEROES, 2, 0, len(payload), flags=NBD_CMD_FLAG_NO_HOLE)
+            + _request(NBD_CMD_WRITE, 3, 0, 1) + b"Z",
+            NBD_ENOSPC, NBD_ENOSPC, NBD_OK,
+        )
+        self.assertEqual(pool.generation, 1)
+        self.assertEqual(pool.read_bytes(0, 1), b"Z")
+
+    def test_media_and_capacity_errors(self) -> None:
+        with (
+            patch.object(self.pool, "trim_bytes", side_effect=OSError(errno.EIO, "media")),
+            patch.object(self.pool, "write_bytes", side_effect=OSError(errno.ENOSPC, "full")),
+        ):
+            self.assert_replies(
+                _request(NBD_CMD_TRIM, 1, 0, 4096)
+                + _request(NBD_CMD_WRITE, 2, 0, 4) + b"test"
+                + _request(NBD_CMD_WRITE_ZEROES, 3, 1, 10),
+                NBD_EIO, NBD_ENOSPC, NBD_ENOSPC,
+            )
+
+    def test_bounds_flags_and_oversized_write(self) -> None:
+        size = self.pool.virtual_size
+        self.assert_replies(
+            _request(NBD_CMD_WRITE, 1, 0, 4, flags=NBD_CMD_FLAG_FUA) + b"test"
+            + _request(NBD_CMD_TRIM, 2, 0, 4096, flags=NBD_CMD_FLAG_NO_HOLE)
+            + _request(NBD_CMD_WRITE_ZEROES, 3, 0, 4096, flags=NBD_CMD_FLAG_FUA)
+            + _request(NBD_CMD_WRITE, 4, size - 1, 4) + b"test"
+            + _request(NBD_CMD_TRIM, 5, size, 1)
+            + _request(NBD_CMD_WRITE_ZEROES, 6, size, 1)
+            + _request(NBD_CMD_WRITE_ZEROES, 7, 0, MAX_IO_CHUNK + 1)
+            + _request(NBD_CMD_FLUSH, 8),
+            NBD_EINVAL, NBD_EINVAL, NBD_EINVAL,
+            NBD_ENOSPC, NBD_EINVAL, NBD_ENOSPC,
+            NBD_EINVAL, NBD_OK,
+        )
+        # The server must reject and close on this header alone, without waiting for a payload.
+        self.assert_replies(_request(NBD_CMD_WRITE, 1, 0, MAX_IO_CHUNK + 1), NBD_EINVAL)
+        self.assertEqual(self.pool.generation, 0)
+
+    def test_large_trim_exceeding_max_io_chunk_and_malformed_disc(self) -> None:
+        # TRIM carries no payload; Linux mkfs/fstrim sends discards well above 16 MiB.
+        large_size = 32 * 1024 * 1024
+        pool = OpenBeyondRaidPool.create(self.disks, virtual_size=large_size, fsync=False)
+        pool.write_bytes(0, b"A" * pool.block_size)
+        pool.write_bytes(20 * 1024 * 1024, b"B" * pool.block_size)
+        self.server = ReadWriteNbdServer(pool, port=0)
+        self.assert_replies(_request(NBD_CMD_TRIM, 1, 0, large_size), NBD_OK)
+        self.assertEqual(pool.state["stripes"], {})
+
+        # NBD_CMD_DISC must never send a reply, even with non-zero flags/offset/length.
+        out = io.BytesIO()
+        self.server.handle_stream(
+            io.BytesIO(self.handshake + _request(NBD_CMD_DISC, 99, offset=1, length=2, flags=3)),
+            out,
+        )
+        self.assertEqual(len(out.getvalue()), 28)
+
+    def test_no_hole_write_zeroes_reserves_cow_overwrite_headroom(self) -> None:
+        # 2-disk Mirror2 pool with 4 chunks/disk: NO_HOLE on all 4 blocks leaves 0 CoW shadow chunks -> ENOSPC.
+        with tempfile.TemporaryDirectory() as td:
+            bs = 4096
+            small_disks = _make_mixed_disks(Path(td), [132 + 16, 132 + 16])  # 132 KiB header/SB + 4 * 4 KiB chunks
+            pool = OpenBeyondRaidPool.create(small_disks, redundancy=1, block_size=bs, virtual_size=4 * bs, fsync=False)
+            self.assertEqual(min(d.total_chunks for d in pool.disks.values()), 4)
+            self.server = ReadWriteNbdServer(pool, port=0)
+            self.assert_replies(
+                _request(NBD_CMD_WRITE_ZEROES, 1, 0, 4 * bs, flags=NBD_CMD_FLAG_NO_HOLE)
+                + _request(NBD_CMD_WRITE_ZEROES, 2, 0, 2 * bs, flags=NBD_CMD_FLAG_NO_HOLE)
+                + _request(NBD_CMD_WRITE, 3, 0, 2 * bs) + (b"X" * (2 * bs))
+                + _request(NBD_CMD_WRITE, 4, 2 * bs, bs) + (b"Y" * bs),
+                NBD_ENOSPC, NBD_OK, NBD_OK, NBD_ENOSPC,
+            )
+            self.assertEqual(pool.read_bytes(0, 2 * bs), b"X" * (2 * bs))
+
+    def test_flush_preserves_durable_checkpoint_slot_when_fsync_false(self) -> None:
+        # Even when pool.fsync=False, writable NBD enforces data-before-superblock fsync ordering
+        # on every mutation so a newer superblock can never hit disk before its data chunks.
+        with patch("beyondraid.open_beyondraid.pool.os.fsync") as fsync_spy:
+            self.assert_replies(
+                _request(NBD_CMD_WRITE, 1, 0, 4) + b"AAAA"
+                + _request(NBD_CMD_FLUSH, 2)
+                + _request(NBD_CMD_WRITE, 3, 4096, 4) + b"BBBB"
+                + _request(NBD_CMD_WRITE, 4, 8192, 4) + b"CCCC",
+                NBD_OK, NBD_OK, NBD_OK, NBD_OK,
+            )
+            # Each of 3 writes fsyncs chunks (2) + superblocks (3) = 5, plus FLUSH (3) + DISC (3) = 21.
+            self.assertGreaterEqual(fsync_spy.call_count, 3 * (2 + len(self.disks)) + 2 * len(self.disks))
+            self.assertFalse(self.pool.fsync)  # Original pool attribute restored.
+
+    def test_concurrent_stop_serializes_until_final_flush_completes(self) -> None:
+        flush_entered = threading.Event()
+        release_flush = threading.Event()
+        flush_finished = threading.Event()
+
+        def slow_flush() -> None:
+            flush_entered.set()
+            release_flush.wait(timeout=3.0)
+            flush_finished.set()
+
+        with patch.object(self.pool, "flush", side_effect=slow_flush):
+            self.server.start()
+            errors: list[Exception] = []
+            second_returned_after_flush = []
+
+            def caller1() -> None:
+                try:
+                    self.server.stop()
+                except Exception as exc:  # pragma: no cover
+                    errors.append(exc)
+
+            def caller2() -> None:
+                try:
+                    self.server.stop()
+                    second_returned_after_flush.append(flush_finished.is_set())
+                except Exception as exc:  # pragma: no cover
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=caller1)
+            t1.start()
+            self.assertTrue(flush_entered.wait(timeout=3.0))
+            t2 = threading.Thread(target=caller2)
+            t2.start()
+            time.sleep(0.05)
+            self.assertTrue(t2.is_alive())  # Second stop() must block until final flush finishes.
+            release_flush.set()
+            t1.join(timeout=3.0)
+            t2.join(timeout=3.0)
+            self.assertEqual(errors, [])
+            self.assertEqual(second_returned_after_flush, [True])
+
+    def test_readonly_server_skips_flush_on_stop_and_disc(self) -> None:
+        ro = ReadWriteNbdServer(self.pool, port=0, read_only=True)
+        with patch.object(self.pool, "flush", side_effect=PermissionError("read-only")):
+            out = io.BytesIO()
+            ro.handle_stream(io.BytesIO(self.handshake + _request(NBD_CMD_FLUSH, 1) + _request(NBD_CMD_DISC, 2)), out)
+            self.assertEqual(struct.unpack(">IIQ", out.getvalue()[28:]), (NBD_SIMPLE_REPLY_MAGIC, NBD_OK, 1))
+            ro.start()
+            ro.stop()
+
+    def test_invalid_options_do_not_enter_transmission(self) -> None:
+        name = struct.pack(">I", 4) + b"obr1"
+        invalid = [
+            (NBD_OPT_GO, name + struct.pack(">H", 1)),  # missing info ID
+            (NBD_OPT_INFO, name + struct.pack(">HH", 0, 3)),  # extra info ID
+            (NBD_OPT_GO, struct.pack(">I", 5) + b"obr1" + bytes(2)),
+            (NBD_OPT_LIST, b"!"), (NBD_OPT_ABORT, b"!"),
+        ]
+        options = b"".join(_option(opt, data) for opt, data in invalid)
+        options += _option(NBD_OPT_INFO, name + struct.pack(">HH", 1, 3)) + _option(NBD_OPT_ABORT)
+        out = io.BytesIO()
+        self.server.handle_stream(io.BytesIO(self.client_flags + options), out)
+        out.seek(18)
+        for opt, _ in invalid:
+            self.assertEqual(struct.unpack(">QIII", out.read(20)), (NBD_REP_MAGIC, opt, NBD_REP_ERR_INVALID, 0))
+        for _ in range(3):
+            magic, opt, reply, length = struct.unpack(">QIII", out.read(20))
+            self.assertEqual((magic, opt, reply), (NBD_REP_MAGIC, NBD_OPT_INFO, NBD_REP_INFO))
+            out.read(length)
+        for opt in (NBD_OPT_INFO, NBD_OPT_ABORT):
+            self.assertEqual(struct.unpack(">QIII", out.read(20)), (NBD_REP_MAGIC, opt, NBD_REP_ACK, 0))
+
+    def test_flush_syncs_all_members_without_per_write_fsync(self) -> None:
+        with patch("beyondraid.open_beyondraid.pool.os.fsync") as fsync:
+            self.assert_replies(_request(NBD_CMD_FLUSH, 1), NBD_OK)
+            # Both the explicit barrier and disconnect flush every member.
+            self.assertEqual(fsync.call_count, 2 * len(self.disks))
+            fsync.reset_mock()
+            fsync.side_effect = [OSError(errno.EIO, "media")] + [None] * (2 * len(self.disks) - 1)
+            self.assert_replies(_request(NBD_CMD_FLUSH, 1), NBD_EIO)
+            self.assertEqual(fsync.call_count, 2 * len(self.disks))
+
+    def test_stop_joins_active_worker_before_final_flush(self) -> None:
+        workers = []
+        flushes = []
+        handle_stream = self.server.handle_stream
+
+        def track_worker(rfile, wfile):
+            workers.append(threading.current_thread())
+            handle_stream(rfile, wfile)
+
+        def record_flush():
+            flushes.append([worker.is_alive() for worker in workers])
+
+        with patch.object(self.server, "handle_stream", track_worker), patch.object(self.pool, "flush", record_flush):
+            port = self.server.start()
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
+                try:
+                    # Leave the worker blocked waiting for the rest of a WRITE payload.
+                    client.sendall(self.handshake + _request(NBD_CMD_WRITE, 1, 0, 4) + b"X")
+                    with client.makefile("rb") as stream:
+                        self.assertEqual(len(stream.read(28)), 28)
+                finally:
+                    self.server.stop()
+                self.assertEqual(flushes, [[False]])
+                self.assertEqual(self.pool.generation, 0)
 
 
 if __name__ == "__main__":
