@@ -37,6 +37,10 @@ CAT_FOLDER_THREAD = 0x0003
 CAT_FILE_THREAD = 0x0004
 
 
+class _MissingForkCoverageError(BeyondRaidError):
+    """Internal error for missing logical fork coverage in B-Tree leaf reads."""
+
+
 @dataclass(frozen=True)
 class HfsExtent:
     start_block: int
@@ -118,16 +122,21 @@ class HfsPlusVolume:
         if self.block_size == 0 or (self.block_size & (self.block_size - 1)) != 0:
             raise BeyondRaidError(f"Invalid HFS+ block size: {self.block_size}")
 
+        # FinderInfo words 6 and 7 hold the optional 64-bit volume ID.
+        volume_id = struct.unpack_from(">Q", hdr, 104)[0]
+        self.volume_uuid = f"{volume_id:016X}" if volume_id else None
+        self.warnings: list[str] = []
         self.extents_size, self.extents_blocks, self.extents_fork = _parse_fork_data(hdr, 192)
         self.catalog_size, self.catalog_blocks, self.catalog_fork = _parse_fork_data(hdr, 272)
 
-        # Parse B-Tree headers for Catalog (CNID 4) and Extents Overflow (CNID 3)
-        self._cat_hdr = self._parse_btree_header(self.catalog_fork, self.catalog_size)
+        # The Catalog itself may need extents from the Extents Overflow tree.
         self._ext_hdr = (
             self._parse_btree_header(self.extents_fork, self.extents_size)
             if self.extents_size > 0 and self.extents_fork
             else None
         )
+        self.catalog_fork = self._expand_fork(CNID_CATALOG_FILE, self.catalog_fork, self.catalog_size)
+        self._cat_hdr = self._parse_btree_header(self.catalog_fork, self.catalog_size)
         # HFSX keyCompareType: 0xCF = case-folding (insensitive), 0xBC = binary (case-sensitive)
         self.case_sensitive = self.is_hfsx and (self._cat_hdr["key_compare_type"] == 0xBC)
 
@@ -145,9 +154,8 @@ class HfsPlusVolume:
     def _read_fork_slice(
         self, extents: tuple[HfsExtent, ...], logical_size: int, offset: int, length: int
     ) -> bytes:
-        if offset >= logical_size or length <= 0:
-            return b""
-        want = min(length, logical_size - offset)
+        if offset + length > logical_size:
+            raise BeyondRaidError("HFS+ B-Tree node exceeds fork size")
         out = bytearray()
         cur_off = 0
         for ext in extents:
@@ -156,23 +164,25 @@ class HfsPlusVolume:
             if ext_end <= offset:
                 cur_off = ext_end
                 continue
-            if cur_off >= offset + want:
+            if cur_off >= offset + length:
                 break
             rel_start = max(0, offset - cur_off)
-            take = min(ext_bytes - rel_start, want - len(out))
+            take = min(ext_bytes - rel_start, length - len(out))
+            if ext.start_block + ext.block_count > self.total_blocks:
+                raise BeyondRaidError(
+                    f"HFS+ B-Tree extent ({ext.start_block}+{ext.block_count}) exceeds volume bounds ({self.total_blocks})"
+                )
             phys_off = self.part_off + ext.start_block * self.block_size + rel_start
             out.extend(self.pack.read_lun(phys_off, take, lun_index=self.lun_index))
             cur_off = ext_end
-            if len(out) >= want:
+            if len(out) == length:
                 break
-        if len(out) < want:
-            out.extend(b"\x00" * (want - len(out)))
+        if len(out) != length:
+            raise _MissingForkCoverageError("Truncated HFS+ B-Tree node or missing extent")
         return bytes(out)
 
     def _parse_btree_header(self, extents: tuple[HfsExtent, ...], logical_size: int) -> dict[str, int]:
         head = self._read_fork_slice(extents, logical_size, 0, 512)
-        if len(head) < 120:
-            raise BeyondRaidError("HFS+ B-Tree header node truncated")
         _flink, _blink, kind, _height, _num_rec, _res = struct.unpack_from(">IIBBHH", head, 0)
         if kind != BT_NODE_HEADER:
             raise BeyondRaidError(f"Expected HFS+ B-Tree header node (kind=1), got {kind}")
@@ -187,9 +197,18 @@ class HfsPlusVolume:
             max_key_len,
             total_nodes,
         ) = struct.unpack_from(">HIIIIHHI", head, 14)
-        key_compare_type = head[14 + 34] if len(head) > 48 else 0xCF
+        key_compare_type = head[14 + 37]
         if node_size < 512 or (node_size & (node_size - 1)) != 0:
             raise BeyondRaidError(f"Invalid HFS+ B-Tree node size: {node_size}")
+        if not total_nodes or total_nodes * node_size > logical_size:
+            raise BeyondRaidError("Invalid HFS+ B-Tree node count for fork size")
+        if first_leaf >= total_nodes or last_leaf >= total_nodes:
+            raise BeyondRaidError("Invalid HFS+ B-Tree leaf node bounds")
+        if first_leaf == 0:
+            if leaf_records != 0 or last_leaf != 0 or root_node != 0:
+                raise BeyondRaidError("Inconsistent empty HFS+ B-Tree header")
+        elif last_leaf == 0:
+            raise BeyondRaidError("Invalid HFS+ B-Tree last_leaf=0 for non-empty tree")
         return {
             "tree_depth": tree_depth,
             "root_node": root_node,
@@ -207,27 +226,48 @@ class HfsPlusVolume:
     ) -> Iterator[bytes]:
         node_size = hdr["node_size"]
         cur = hdr["first_leaf"]
+        last_leaf = hdr["last_leaf"]
+        last_seen = 0
         visited: set[int] = set()
-        while cur != 0 and cur not in visited and len(visited) <= max(hdr["total_nodes"], 1):
+        while cur:
+            if cur >= hdr["total_nodes"] or cur in visited:
+                self.warnings.append(f"HFS+ B-Tree leaf walk stopped at invalid/cyclic node {cur}")
+                break
             visited.add(cur)
-            node = self._read_fork_slice(extents, logical_size, cur * node_size, node_size)
-            if len(node) < 14:
+            try:
+                node = self._read_fork_slice(extents, logical_size, cur * node_size, node_size)
+            except _MissingForkCoverageError as exc:
+                self.warnings.append(f"HFS+ B-Tree leaf walk stopped at unreadable node {cur}: {exc}")
                 break
             flink, _blink, kind, _height, num_rec, _res = struct.unpack_from(">IIBBHH", node, 0)
-            if kind == BT_NODE_LEAF and num_rec > 0:
-                # Record offsets are stored as uint16 BE at the end of the node in reverse order
-                offsets: list[int] = []
-                for i in range(num_rec + 1):
-                    pos = node_size - 2 * (i + 1)
-                    if pos < 14:
-                        break
-                    offsets.append(struct.unpack_from(">H", node, pos)[0])
-                for i in range(min(num_rec, len(offsets) - 1)):
-                    rec_start = offsets[i]
-                    rec_end = offsets[i + 1]
-                    if 14 <= rec_start < rec_end <= node_size:
-                        yield node[rec_start:rec_end]
+            if kind != BT_NODE_LEAF:
+                self.warnings.append(f"Expected HFS+ B-Tree leaf at node {cur}, got kind {kind}")
+                break
+            # The reverse offset table includes a final free-space offset.
+            table_start = node_size - 2 * (num_rec + 1)
+            if table_start < 14:
+                self.warnings.append(f"Invalid HFS+ B-Tree record count ({num_rec}) at node {cur}")
+                break
+            last_seen = cur
+            start = struct.unpack_from(">H", node, node_size - 2)[0]
+            for i in range(num_rec):
+                end = struct.unpack_from(">H", node, node_size - 2 * (i + 2))[0]
+                if not 14 <= start < end <= table_start:
+                    self.warnings.append(f"Invalid HFS+ B-Tree record bounds at node {cur} record {i}")
+                    break
+                yield node[start:end]
+                start = end
+            if last_leaf != 0 and cur == last_leaf:
+                if flink != 0:
+                    self.warnings.append(
+                        f"HFS+ B-Tree last_leaf {cur} has non-zero flink {flink}; stopping at last_leaf"
+                    )
+                break
             cur = flink
+        if last_leaf != 0 and last_seen != last_leaf:
+            self.warnings.append(
+                f"HFS+ B-Tree leaf chain ended at node {last_seen} before header last_leaf {last_leaf}; tree may be incomplete"
+            )
 
     def _load_catalog(self) -> None:
         if self._catalog_loaded:
@@ -235,31 +275,33 @@ class HfsPlusVolume:
         self._catalog_loaded = True
         for rec in self._iter_btree_leaf_records(self.catalog_fork, self.catalog_size, self._cat_hdr):
             if len(rec) < 8:
+                self.warnings.append("Skipped truncated HFS+ Catalog key")
                 continue
-            key_len = struct.unpack_from(">H", rec, 0)[0]
-            if key_len < 6 or 2 + key_len + 2 > len(rec):
-                continue
-            parent_id = struct.unpack_from(">I", rec, 2)[0]
-            name_chars = struct.unpack_from(">H", rec, 6)[0]
-            name_bytes = rec[8 : 8 + name_chars * 2]
-            name = name_bytes.decode("utf-16-be", errors="replace").replace(":", "/")
+            key_len, parent_id, name_chars = struct.unpack_from(">HIH", rec, 0)
             data_off = 2 + key_len
-            if data_off % 2 != 0:
-                data_off += 1
-            if data_off + 2 > len(rec):
+            if key_len != 6 + name_chars * 2 or data_off + 2 > len(rec):
+                self.warnings.append("Skipped invalid HFS+ Catalog key length")
                 continue
+            name = rec[8:data_off].decode("utf-16-be", errors="replace").replace(":", "/")
             rec_type = struct.unpack_from(">H", rec, data_off)[0]
 
-            if rec_type == CAT_FOLDER_THREAD and parent_id == CNID_ROOT_FOLDER:
-                # Root folder thread holds the volume name!
-                if data_off + 10 <= len(rec):
-                    t_chars = struct.unpack_from(">H", rec, data_off + 8)[0]
-                    t_bytes = rec[data_off + 10 : data_off + 10 + t_chars * 2]
-                    if t_bytes:
-                        self.volume_label = t_bytes.decode("utf-16-be", errors="replace")
-            elif rec_type == CAT_FOLDER_REC and data_off + 88 <= len(rec):
+            if rec_type in (CAT_FOLDER_THREAD, CAT_FILE_THREAD):
+                if data_off + 10 > len(rec):
+                    self.warnings.append("Skipped truncated HFS+ Catalog thread")
+                    continue
+                t_chars = struct.unpack_from(">H", rec, data_off + 8)[0]
+                end = data_off + 10 + t_chars * 2
+                if end > len(rec):
+                    self.warnings.append("Skipped truncated HFS+ Catalog thread name")
+                    continue
+                if rec_type == CAT_FOLDER_THREAD and parent_id == CNID_ROOT_FOLDER:
+                    self.volume_label = rec[data_off + 10 : end].decode("utf-16-be", errors="replace")
+            elif rec_type == CAT_FOLDER_REC:
+                if data_off + 88 > len(rec):
+                    self.warnings.append("Skipped truncated HFS+ Catalog folder record")
+                    continue
                 folder_id = struct.unpack_from(">I", rec, data_off + 8)[0]
-                file_mode = struct.unpack_from(">H", rec, data_off + 48)[0]
+                file_mode = struct.unpack_from(">H", rec, data_off + 42)[0]
                 inode = HfsPlusInode(
                     ino=folder_id,
                     parent_ino=parent_id,
@@ -276,9 +318,12 @@ class HfsPlusVolume:
                     self._children_by_parent.setdefault(parent_id, []).append(
                         HfsPlusDirEntry(ino=folder_id, name=name, is_dir=True)
                     )
-            elif rec_type == CAT_FILE_REC and data_off + 168 <= len(rec):
+            elif rec_type == CAT_FILE_REC:
+                if data_off + 248 > len(rec):
+                    self.warnings.append("Skipped truncated HFS+ Catalog file record")
+                    continue
                 file_id = struct.unpack_from(">I", rec, data_off + 8)[0]
-                file_mode = struct.unpack_from(">H", rec, data_off + 48)[0]
+                file_mode = struct.unpack_from(">H", rec, data_off + 42)[0]
                 is_symlink = (file_mode & 0xF000) == 0xA000
                 data_size, _total_blks, inline_exts = _parse_fork_data(rec, data_off + 88)
                 inode = HfsPlusInode(
@@ -319,27 +364,60 @@ class HfsPlusVolume:
         found: list[tuple[int, tuple[HfsExtent, ...]]] = []
         for rec in self._iter_btree_leaf_records(self.extents_fork, self.extents_size, self._ext_hdr):
             if len(rec) < 12 + 64:
+                self.warnings.append("Skipped truncated HFS+ Extents Overflow record")
                 continue
             key_len, fork_type, _pad, rec_fid, start_blk = struct.unpack_from(">HBBII", rec, 0)
-            if key_len < 10 or fork_type != 0x00 or rec_fid != file_id:
+            if key_len != 10:
+                self.warnings.append("Skipped invalid HFS+ Extents Overflow key length")
+                continue
+            if fork_type != 0x00 or rec_fid != file_id:
                 continue
             data_off = 2 + key_len
             exts: list[HfsExtent] = []
             for i in range(8):
                 sb, bc = struct.unpack_from(">II", rec, data_off + i * 8)
                 if bc > 0:
+                    if sb + bc > self.total_blocks:
+                        raise BeyondRaidError(
+                            f"HFS+ overflow extent ({sb}+{bc}) for CNID {file_id} exceeds volume bounds ({self.total_blocks})"
+                        )
                     exts.append(HfsExtent(start_block=sb, block_count=bc))
             found.append((start_blk, tuple(exts)))
         found.sort(key=lambda x: x[0])
         return found
 
-    def _all_extents_for_file(self, inode: HfsPlusInode) -> list[HfsExtent]:
-        exts = list(inode.inline_extents)
-        covered_bytes = sum(e.block_count for e in exts) * self.block_size
-        if covered_bytes < inode.size and self._ext_hdr is not None:
-            for _start_blk, ov_exts in self._get_overflow_extents(inode.ino):
-                exts.extend(ov_exts)
-        return exts
+    def _expand_fork(
+        self, file_id: int, inline: tuple[HfsExtent, ...], logical_size: int
+    ) -> tuple[HfsExtent, ...]:
+        for ext in inline:
+            if ext.start_block + ext.block_count > self.total_blocks:
+                raise BeyondRaidError(
+                    f"HFS+ extent ({ext.start_block}+{ext.block_count}) for CNID {file_id} exceeds volume bounds ({self.total_blocks})"
+                )
+        covered = sum(e.block_count for e in inline)
+        if covered * self.block_size >= logical_size:
+            return inline
+        extents = list(inline)
+        for start, overflow in self._get_overflow_extents(file_id):
+            if start != covered:
+                if file_id == CNID_CATALOG_FILE:
+                    self.warnings.append(f"Non-contiguous HFS+ Catalog overflow key at block {start} (expected {covered})")
+                    break
+                raise BeyondRaidError(f"Non-contiguous HFS+ overflow keys for CNID {file_id}")
+            extents.extend(overflow)
+            covered += sum(e.block_count for e in overflow)
+            if covered * self.block_size >= logical_size:
+                break
+        if covered * self.block_size < logical_size:
+            if file_id == CNID_CATALOG_FILE:
+                self.warnings.append(
+                    f"HFS+ Catalog extent coverage incomplete ({covered * self.block_size} B < {logical_size} B); catalog may be partial"
+                )
+            else:
+                raise BeyondRaidError(
+                    f"Incomplete HFS+ extent coverage for CNID {file_id} ({covered * self.block_size} B < {logical_size} B)"
+                )
+        return tuple(extents)
 
     # ------------------------------------------------------------------
     # Public Volume API (Matches Ext4Volume & NtfsVolume)
@@ -377,11 +455,14 @@ class HfsPlusVolume:
         self,
         inode: HfsPlusInode,
         chunk_size: int = 1024 * 1024,
+        *,
+        _extents: tuple[HfsExtent, ...] | None = None,
     ) -> Iterator[bytes]:
         if inode.size == 0:
             return
+        extents = _extents if _extents is not None else self._expand_fork(inode.ino, inode.inline_extents, inode.size)
         remaining = inode.size
-        for ext in self._all_extents_for_file(inode):
+        for ext in extents:
             if remaining <= 0:
                 break
             ext_bytes = min(ext.block_count * self.block_size, remaining)
@@ -449,11 +530,12 @@ class HfsPlusVolume:
         bytes_written = 0
 
         if target.is_file:
+            extents = self._expand_fork(target.ino, target.inline_extents, target.size) if target.size > 0 else ()
             dest_root.mkdir(parents=True, exist_ok=True)
             out_file = dest_root / posixpath.basename(norm)
             with out_file.open("wb") as f:
                 written = 0
-                for chunk in self.iter_file_chunks(target):
+                for chunk in self.iter_file_chunks(target, _extents=extents):
                     f.write(chunk)
                     written += len(chunk)
                     if progress_cb is not None:
@@ -470,10 +552,11 @@ class HfsPlusVolume:
             if inode.is_dir:
                 out_path.mkdir(parents=True, exist_ok=True)
             elif inode.is_file:
+                extents = self._expand_fork(inode.ino, inode.inline_extents, inode.size) if inode.size > 0 else ()
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 with out_path.open("wb") as f:
                     written = 0
-                    for chunk in self.iter_file_chunks(inode):
+                    for chunk in self.iter_file_chunks(inode, _extents=extents):
                         f.write(chunk)
                         written += len(chunk)
                         if progress_cb is not None:

@@ -37,6 +37,7 @@ class ExFatInode:
     is_file: bool
     is_symlink: bool
     size: int
+    valid_data_length: int
     first_cluster: int
     no_fat_chain: bool
     mode: int
@@ -76,6 +77,9 @@ class ExFatVolume:
             self.root_cluster,
         ) = struct.unpack_from("<IIIII", vbr, 80)
 
+        serial = struct.unpack_from("<I", vbr, 100)[0]
+        self.volume_uuid = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+        volume_flags = struct.unpack_from("<H", vbr, 106)[0]
         bps_shift, spc_shift, self.num_fats = struct.unpack_from("<BBB", vbr, 108)
         if not (9 <= bps_shift <= 12) or (bps_shift + spc_shift) > 25:
             raise BeyondRaidError(f"Invalid exFAT shift parameters: bps={bps_shift}, spc={spc_shift}")
@@ -84,10 +88,12 @@ class ExFatVolume:
         self.sectors_per_cluster = 1 << spc_shift
         self.cluster_size = self.sector_size * self.sectors_per_cluster
         self.block_size = self.cluster_size
-        self.fat_start_byte = self.part_off + self.fat_offset_sectors * self.sector_size
+        active_fat = (volume_flags & 1) if self.num_fats >= 2 else 0
+        fat_sector = self.fat_offset_sectors + active_fat * self.fat_length_sectors
+        self.fat_start_byte = self.part_off + fat_sector * self.sector_size
         self.heap_start_byte = self.part_off + self.cluster_heap_offset_sectors * self.sector_size
 
-        if self.root_cluster < 2:
+        if not 2 <= self.root_cluster < 2 + self.cluster_count:
             raise BeyondRaidError(f"Invalid exFAT root cluster: {self.root_cluster}")
 
         # Deterministic synthetic inode registry (ino 2 = root directory)
@@ -100,6 +106,7 @@ class ExFatVolume:
                 is_file=False,
                 is_symlink=False,
                 size=0,
+                valid_data_length=0,
                 first_cluster=self.root_cluster,
                 no_fat_chain=False,
                 mode=0o040755,
@@ -107,6 +114,7 @@ class ExFatVolume:
         }
         self._dir_cache: dict[int, list[ExFatDirEntry]] = {}
         self._fat_cache: dict[int, bytes] = {}
+        self.warnings: list[str] = []
         self.volume_label = ""
         # Prime root directory to extract volume label (0x83)
         self.read_dir(2)
@@ -207,6 +215,7 @@ class ExFatVolume:
                     continue
                 gen_flags = stream_rec[1]
                 name_len = stream_rec[3]
+                valid_data_length = struct.unpack_from("<Q", stream_rec, 8)[0]
                 first_cluster, data_len = struct.unpack_from("<IQ", stream_rec, 20)
                 no_fat_chain = bool(gen_flags & FLAG_NO_FAT_CHAIN)
 
@@ -215,8 +224,16 @@ class ExFatVolume:
                     fn_rec = raw[(idx + s_i) * 32 : (idx + s_i + 1) * 32]
                     if fn_rec[0] == ENTRY_FILE_NAME:
                         name_chunks.append(fn_rec[2:32])
-                full_name = b"".join(name_chunks).decode("utf-16-le", errors="replace")[:name_len]
+                # NameLength counts UTF-16 code units, not decoded characters.
+                name_bytes = b"".join(name_chunks)[: name_len * 2]
+                full_name = name_bytes.decode("utf-16-le", errors="replace")
                 idx += sec_count + 1
+
+                if valid_data_length > data_len:
+                    self.warnings.append(
+                        f"Skipped exFAT entry {full_name!r}: ValidDataLength {valid_data_length} exceeds DataLength {data_len}"
+                    )
+                    continue
 
                 if not full_name:
                     continue
@@ -229,6 +246,7 @@ class ExFatVolume:
                     is_file=not is_dir,
                     is_symlink=False,
                     size=data_len,
+                    valid_data_length=valid_data_length,
                     first_cluster=first_cluster,
                     no_fat_chain=no_fat_chain,
                     mode=0o040755 if is_dir else 0o100644,
@@ -262,30 +280,37 @@ class ExFatVolume:
         inode: ExFatInode,
         chunk_size: int = 1024 * 1024,
     ) -> Iterator[bytes]:
-        if inode.size == 0:
-            return
-        remaining = inode.size
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        remaining = inode.valid_data_length
         buf = bytearray()
-        for cluster in self._iter_clusters(inode.first_cluster, inode.size, inode.no_fat_chain):
-            if remaining <= 0:
-                break
-            take = min(self.cluster_size, remaining)
-            data = self.pack.read_lun(self._cluster_phys_offset(cluster), take, lun_index=self.lun_index)
-            remaining -= len(data)
-            if len(data) >= chunk_size and not buf:
-                yield data
-            else:
-                buf.extend(data)
-                if len(buf) >= chunk_size:
-                    yield bytes(buf)
-                    buf.clear()
+        if remaining > 0:
+            for cluster in self._iter_clusters(inode.first_cluster, remaining, inode.no_fat_chain):
+                if remaining <= 0:
+                    break
+                take = min(self.cluster_size, remaining)
+                data = self.pack.read_lun(self._cluster_phys_offset(cluster), take, lun_index=self.lun_index)
+                remaining -= len(data)
+                if len(data) >= chunk_size and not buf:
+                    for pos in range(0, len(data), chunk_size):
+                        yield data[pos : pos + chunk_size]
+                else:
+                    buf.extend(data)
+                    if len(buf) >= chunk_size:
+                        yield bytes(buf[:chunk_size])
+                        del buf[:chunk_size]
+                if remaining <= 0 or len(data) < take:
+                    break
         if buf:
             yield bytes(buf)
-        if remaining > 0:
-            while remaining > 0:
-                take = min(chunk_size, remaining)
-                yield b"\x00" * take
-                remaining -= take
+
+        # Never read uninitialized allocation past ValidDataLength. Preserve
+        # zero padding for any missing clusters in a short chain as well.
+        remaining += inode.size - inode.valid_data_length
+        while remaining > 0:
+            take = min(chunk_size, remaining)
+            yield bytes(take)
+            remaining -= take
 
     def read_file_bytes(self, inode: ExFatInode) -> bytes:
         return b"".join(self.iter_file_chunks(inode))
