@@ -390,7 +390,10 @@ class LinuxLauncherStaticTests(unittest.TestCase):
         self.assertIn("mount -o ro ", text)
 
 
-@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "recover_linux.sh tests require POSIX bash")
+@unittest.skipIf(
+    not sys.platform.startswith("linux") or shutil.which("bash") is None,
+    "recover_linux.sh runtime tests require Linux bash",
+)
 class LinuxLauncherOfflineTests(unittest.TestCase):
     def test_lf_line_endings_on_posix(self) -> None:
         self.assertNotIn(b"\r\n", LAUNCHER_PATH.read_bytes())
