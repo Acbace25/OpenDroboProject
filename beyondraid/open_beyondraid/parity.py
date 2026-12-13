@@ -58,6 +58,8 @@ def _gf_scale_bytes(data: bytes | bytearray, coeff: int) -> bytes:
 
 
 def xor_bytes(a: bytes | bytearray, b: bytes | bytearray) -> bytes:
+    if len(a) != len(b):
+        raise ValueError("XOR blocks must have identical length")
     return bytes(x ^ y for x, y in zip(a, b))
 
 
@@ -94,10 +96,12 @@ def rs_recover_pq(
     if total_missing > 2:
         raise ValueError(f"Cannot recover {total_missing} missing blocks (max 2 for P+Q)")
 
-    sample = next((b for b in data_blocks if b is not None), p_block or q_block)
-    if sample is None:
+    lengths = {len(b) for b in (*data_blocks, p_block, q_block) if b is not None}
+    if not lengths:
         raise ValueError("No surviving blocks provided")
-    n = len(sample)
+    if len(lengths) != 1:
+        raise ValueError("All surviving data and parity blocks must have identical length")
+    n = lengths.pop()
 
     out_d: list[bytes | None] = list(data_blocks)
 

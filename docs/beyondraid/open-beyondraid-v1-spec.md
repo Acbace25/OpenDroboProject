@@ -22,16 +22,22 @@
 
 ## 2. On-Disk Binary Layout (`OBR1`)
 
-Every member disk begins with a 4K-aligned fixed metadata prologue followed by an array of fixed-size physical chunks (`block_size`, default `64 KiB`):
+Every member disk begins with a 4K-aligned fixed metadata prologue followed by fixed-size physical chunks. Both the Python API and CLI default to `block_size = 4096` bytes (4 KiB). The 64 KiB superblock slot size is independent of the chunk size.
 
 | Byte Offset | Size | Structure | Description |
 |---:|---:|---|---|
 | `0x0000` | `4 KiB` | **Disk Header (`OBR1DISK`)** | Magic `b"OBR1DISK"`, format version (`1`), `pool_uuid` (16 B), `disk_uuid` (16 B), `block_size`, `total_chunks`, `redundancy` (`1`=SDR, `2`=DDR), `CRC32C`. |
-| `0x1000` | `64 KiB` | **CoW Superblock Slot A (`OBR1SB00`)** | Even generations (`gen = 0, 2, 4, ...`): JSON/binary CoW extent map + generation number + `CRC32C` checksum. |
-| `0x11000` | `64 KiB` | **CoW Superblock Slot B (`OBR1SB00`)** | Odd generations (`gen = 1, 3, 5, ...`): alternates with Slot A so an interrupted commit NEVER destroys the last good generation! |
+| `0x1000` | `64 KiB` | **CoW Superblock Slot A (`OBR1SB01`)** | Even generations (`gen = 0, 2, 4, ...`). |
+| `0x11000` | `64 KiB` | **CoW Superblock Slot B (`OBR1SB01`)** | Odd generations (`gen = 1, 3, 5, ...`). |
 | `0x21000+` | `N × block_size` | **Physical Chunk Arena** | Data, mirror, `P` (XOR), and `Q` (`GF(2^8)` RS) chunks addressed by `(disk_uuid, chunk_index)`. |
 
 ---
+
+### Superblock encoding and compatibility
+
+All integers are little-endian. New writers emit `OBR1SB01`: an 8-byte versioned magic, a 64-bit unsigned generation, a 32-bit unsigned JSON byte length `N`, `N` bytes of UTF-8 JSON, then a 32-bit **CRC32C over bytes `[0, 20 + N)`**. This covers the magic, generation, length and payload together. The checksum follows the payload so a header-only write cannot promote an old map, even when the new map is identical. The remaining slot bytes are zero padding, excluded from the checksum. `1 ≤ N ≤ 65512`.
+
+Readers also accept legacy `OBR1SB00`: the same first 20-byte field layout, then a 32-bit payload-only CRC32C, then the JSON. The magic selects exactly one checksum rule; a failed new checksum is not retried as legacy. In **both** formats, reject slots where `(generation & 1)` differs from the slot index (A = 0, B = 1). Legacy generation fields have no checksum protection. Each new commit upgrades the inactive slot without rewriting the previous one. Do not use legacy-only writers after upgrading: they cannot recognize the latest map.
 
 ## 3. Clean-Room Redundancy Geometries & Mixed-Size Allocation
 
@@ -52,4 +58,8 @@ For every logical block write (or stripe group), the allocator selects participa
 2. **Compute `CRC32C` & Parity:** Compute `CRC32C` for every data chunk and generate mirror / `P` / `Q` chunks.
 3. **Write & `fsync` Data/Parity Chunks First:** If power cuts here, the active superblock at generation `G` is completely untouched!
 4. **Write & `fsync` Inactive Superblock Slot (`(G + 1) % 2`):** Write generation `G + 1` with its own `CRC32C` to every available member disk.
-5. **Mount Recovery:** On `open()`, scan both Slot A and Slot B across all surviving disks, validate `CRC32C`, and select the **highest valid generation** whose chunks are readable (falling back cleanly to `G` if `G + 1` was torn mid-write!).
+5. **Mount Recovery:** Scan both slots on every supplied member. Select the highest valid generation and compare all maps at that generation as canonical JSON. Reject conflicting maps as split-brain, regardless of bay order. If no valid copy of `G + 1` exists, retain `G`. Chunk CRCs are checked on read.
+
+The file-backed writer holds non-blocking exclusive locks on the supplied members until `close()` or context exit. Use `with OpenBeyondRaidPool.open(...)` for strict exclusive ownership, and supply all available members when recovering. For compatibility, a same-thread recovery reopen of an unmanaged handle (e.g. a changed set of surviving members) can transfer ownership, closing the previous writer, or return a fenced inspection handle. It never grants a second write lease. Member locks cannot coordinate two disjoint sets of disks. If publication may have started when a commit fails, the handle is fenced: close and reopen before attempting further writes.
+
+A redundancy change stages all replacement stripes in free space, preserving the committed chunks, then publishes the entire map and target redundancy in one generation. Insufficient staging space leaves the old generation active. `summary()` reports the minimum remaining protection across active stripes based on present columns, separately from the configured redundancy. This is not a substitute for a media scrub.
