@@ -17,6 +17,25 @@ All custom firmwares below are built cleanly from the final official stock **Dro
 
 ---
 
+## How to Flash (NO Old Drobo Dashboard 1.6.8 Needed!)
+
+Official Drobo Dashboard `3.x` removed DroboShare support, and legacy `1.6.8` often fails on Windows 11 due to firewall rules & standalone discovery flags. **OpenDrobo flashes DroboShare natively over LAN (TCP 5000/5001 + UDP 5002 `flags=0x03`) with full pre-flight `DSIH` & `uImage` CRC verification:**
+
+### Option A — 1-Click via OpenDrobo Web Dashboard (Recommended!)
+1. Launch **OpenDrobo Web Dashboard** (`dashboard/web/launch_windows.bat` or `python dashboard/web/opendrobo_web.py`).
+2. Enter your DroboShare's IP (e.g., `192.168.0.3`) and click **Connect** (or click **Scan LAN**).
+3. Open the **SSH & Firmware** tab → select `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` (or `DS-ODP-CF-SSH+HARDENED.tds`) → click **OTA Flash Selected .tds to DroboShare**!
+4. Wait ~45 seconds for DroboShare to flash & auto-reboot (**do NOT unplug power**).
+
+### Option B — Direct CLI (`tools/droboshare_client.py`)
+```powershell
+# 1. Inspect live DroboShare serial, firmware & config
+py tools\droboshare_client.py info 192.168.0.3
+
+# 2. Validate & OTA-flash Universal DAS + SSH + Hardened firmware!
+py tools\droboshare_client.py flash 192.168.0.3 --tds devices\droboshare\custom-firmware\DS-ODP-CF-SSH+UNIVERSAL_DAS\DS-ODP-CF-SSH+UNIVERSAL_DAS.tds --yes
+```
+
 ## Important Safety Note Before Flashing
 
 > **Single-Slot Kernel Flash Warning:** `sledd`'s upgrade routine writes the kernel directly to `/dev/mtdblock0` with no A/B fallback slot. **Do not unplug power during the ~30-second upgrade reboot.** If you have a 3.3 V USB-TTL adapter, capture a backup via the populated **`CON5` 2×5 UART0 header** first (see [`hardware-teardown.md`](../hardware-teardown.md#4-complete-brick-risk-analysis-droboshare-vs-drobo-5n--5n2--5d)).

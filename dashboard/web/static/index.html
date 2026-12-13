@@ -299,6 +299,7 @@
         <option value="demo-stock">Demo: 5N Stock Official FW (Locked)</option>
         <option value="das://demo-5d-v3">Demo: Drobo 5D Custom v3 (17-LED + USB/TB Console + 60s Cylon)</option>
         <option value="das://demo-5d">Demo: Drobo 5D Stock Official FW (USB 3.0 / TB DAS)</option>
+        <option value="demo-droboshare">Demo: DroboShare ("Sled" — Native .tds OTA Flasher)</option>
       </select>
       <select id="refresh-select" class="inp" onchange="setAutoRefresh(this.value)" title="Auto-refresh status interval">
         <option value="0">Auto: Off</option>
@@ -726,8 +727,33 @@
       </section>
     </div>
 
-    <!-- TAB 6: ADMIN SSH & CUSTOM FIRMWARE (.TDF) BUILDER / VERIFIER -->
+    <!-- TAB 6: ADMIN SSH & CUSTOM FIRMWARE (.TDF / .TDS) BUILDER / FLASHER -->
     <div id="tab-firmware" class="tab-pane">
+      <section class="card" id="droboshare-ota-card" style="border-color:rgba(56,189,248,.45);">
+        <h2><span>DroboShare ("Sled") Native Control &amp; 1-Click <code>.tds</code> OTA Flasher</span><span id="ds-ota-pill" class="pill pill-v1">Binary DRINETTM v1</span></h2>
+        <p class="sub" style="margin-bottom:10px;">
+          Replaces legacy Drobo Dashboard 1.6.8! Speaks DroboShare's native binary <code>DRINETTM</code> protocol over LAN (UDP <code>5002</code> <code>flags=0x03</code> + TCP <code>5000</code>/<code>5001</code>) to inspect your Sled, sync its hardware RTC, and <strong>OTA-flash validated <code>.tds</code> custom firmware</strong> (<code>UpdateSledware 0x02</code>) with full pre-flight <code>DSIH</code> &amp; <code>uImage</code> CRC checks.
+        </p>
+        <div id="ds-live-meta" class="sub" style="margin-bottom:10px;font-family:var(--mono);color:#bae6fd;">Connect to a DroboShare IP (e.g. 192.168.0.3) or pick "Demo: DroboShare" to populate live Sled telemetry.</div>
+        <div class="code-copy"><span id="ds-ssh-cmd">ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa root@192.168.0.3</span><button class="btn btn-sm" onclick="copyText(document.getElementById('ds-ssh-cmd').textContent)">Copy</button></div>
+        <div class="form-grid" style="margin-top:10px;">
+          <label class="fld">Ready-to-Flash OpenDrobo DroboShare Firmware (<code>.tds</code>)
+            <select id="ds-tds-select" class="inp">
+              <option value="devices/droboshare/custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/DS-ODP-CF-SSH+UNIVERSAL_DAS.tds">DS-ODP-CF-SSH+UNIVERSAL_DAS.tds (Universal 5D/5D3/5C/Mini/Gen3 DAS + SSH + Hardened)</option>
+              <option value="devices/droboshare/custom-firmware/DS-ODP-CF-SSH+HARDENED/DS-ODP-CF-SSH+HARDENED.tds">DS-ODP-CF-SSH+HARDENED.tds (Stock sledd + Persistent SSH + Hardened)</option>
+            </select>
+          </label>
+          <label class="fld">Or Upload Any Local <code>.tds</code> File (Optional Override)
+            <input id="ds-tds-file" class="inp" type="file" accept=".tds">
+          </label>
+        </div>
+        <div class="row-wrap" style="margin-top:10px;">
+          <button class="btn btn-warn" id="btn-ds-flash" onclick="flashDroboShareTds()">⚡ OTA Flash Selected .tds to DroboShare</button>
+          <button class="btn btn-primary" onclick="syncDroboShareTime()">🕒 Sync DroboShare Clock / RTC</button>
+        </div>
+        <div id="ds-ota-out" class="term" style="min-height:80px;margin-top:10px;color:#bae6fd;">Ready — validates DSIH v1 header + Linux uImage CRCs locally before streaming a single byte to /dev/shm/sledware.tds. NEVER unplug power during the ~30s flash &amp; reboot!</div>
+      </section>
+
       <section class="card">
         <h2><span>Persistent Linux Admin SSH (CPU 1), <code>vxsh</code> (CPU 0) &amp; UPS Shutdown</span><span id="ssh-state-pill" class="pill pill-stock">TCP 22 Closed</span></h2>
         <div id="ssh-lock-banner" class="lock-banner" style="margin-bottom:10px;">
@@ -1052,7 +1078,16 @@ function applyFeatureGates(st) {
   document.getElementById('fw-upgrade-cta').style.display = (fw.tier === 'v3' || fw.tier === 'das_v3') ? 'none' : 'block';
 
   // Feature checklist
-  const rows = isDas
+  const isDs = st.transport === 'droboshare';
+  const rows = isDs
+    ? [
+        ['Native DroboShare Discovery & Config', true, 'Built-in'],
+        ['1-Click .tds OTA Firmware Flasher (TCP 5001)', true, 'Built-in'],
+        ['Hardware RTC Clock Sync (SetTime 0x11)', true, 'Built-in'],
+        ['Persistent Admin SSH (Dropbear 0.48)', Boolean(f.admin_ssh), 'Flash DS-ODP-CF'],
+        ['Universal Drobo DAS (5D / Mini / Gen3 / 5C)', Boolean(f.droboshare_universal_das), 'Flash UNIVERSAL_DAS'],
+      ]
+    : isDas
     ? [
         ['USB/TB Vitals, Bays & Capacity (0x3A)', true, 'DAS SCSI'],
         ['Blink, Night, Dim, Clock & Power (0xEA)', true, 'DAS SCSI'],
@@ -1140,7 +1175,25 @@ function applyFeatureGates(st) {
   sshPill.className = f.admin_ssh ? 'pill pill-v2f' : 'pill pill-lock';
   sshPill.textContent = f.admin_ssh ? '✓ TCP 22 OPEN' : '🔒 TCP 22 Closed';
   const sshHost = st.demo ? '192.168.0.112' : st.host;
-  document.getElementById('ssh-cmd-login').textContent = `ssh root@${sshHost}`;
+  document.getElementById('ssh-cmd-login').textContent = (st.transport === 'droboshare' && st.droboshare && st.droboshare.ssh_cmd)
+    ? st.droboshare.ssh_cmd
+    : `ssh root@${sshHost}`;
+  const dsMetaEl = document.getElementById('ds-live-meta');
+  const dsSshEl = document.getElementById('ds-ssh-cmd');
+  const dsPillEl = document.getElementById('ds-ota-pill');
+  if (st.transport === 'droboshare' && st.droboshare) {
+    const ds = st.droboshare;
+    if (dsMetaEl) dsMetaEl.textContent = `CONNECTED: DroboShare ${ds.serial || '?'} | ESAID: ${ds.esaid} | FW: ${ds.firmware} | Features: ${(ds.ds_feature_names || []).join(', ') || ds.ds_features} | SSH: ${ds.ssh_open ? 'OPEN' : 'closed'}`;
+    if (dsSshEl && ds.ssh_cmd) dsSshEl.textContent = ds.ssh_cmd;
+    if (dsPillEl) { dsPillEl.className = 'pill pill-v2f'; dsPillEl.textContent = `✓ Connected (${ds.serial || st.host})`; }
+    const sel = document.getElementById('ds-tds-select');
+    if (sel && Array.isArray(ds.tds_images) && ds.tds_images.length) {
+      sel.innerHTML = ds.tds_images.map(img => `<option value="${esc(img.rel_path)}">${esc(img.name)} — ${esc(img.desc)} (${fmtBytes(img.size)})</option>`).join('');
+    }
+  } else if (dsPillEl) {
+    dsPillEl.className = 'pill pill-v1';
+    dsPillEl.textContent = 'Binary DRINETTM v1';
+  }
   const pwrEl = document.getElementById('ssh-cmd-poweroff');
   if (pwrEl) pwrEl.textContent = `ssh root@${sshHost} /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (v3)`;
 }
@@ -1205,7 +1258,7 @@ function renderStatus(st) {
   const hp = document.getElementById('ov-health-pill');
   const hl = String(st.health || 'Connected');
   hp.textContent = hl;
-  hp.className = /good|ok|healthy|connected/i.test(hl) ? 'pill pill-v2f' : (/warn/i.test(hl) ? 'pill pill-warn' : 'pill pill-danger');
+  hp.className = /good|ok|healthy|connected|online/i.test(hl) ? 'pill pill-v2f' : (/warn/i.test(hl) ? 'pill pill-warn' : 'pill pill-danger');
 
   // Capacity
   const pct = Number(st.cap_pct || 0);
@@ -1673,6 +1726,61 @@ async function readDasModePage() {
   } catch (e) {
     out.textContent = `[ERROR] ${e.message}`;
     toast(e.message, e.locked ? 'locked' : 'err');
+  }
+}
+
+/* DroboShare Native OTA .tds Flasher & RTC Sync */
+async function syncDroboShareTime() {
+  const host = (STATE.host || document.getElementById('host-input').value || '').trim();
+  if (!host) return toast('Enter your DroboShare IP address first (e.g. 192.168.0.3).', 'locked');
+  const out = document.getElementById('ds-ota-out');
+  try {
+    const res = await apiPost('/api/droboshare/set-time', { host });
+    out.textContent = `[OK] ${res.message}`;
+    toast(res.message, 'ok');
+  } catch (e) {
+    out.textContent = `[ERROR] ${e.message}`;
+    toast(e.message, 'err');
+  }
+}
+
+async function flashDroboShareTds() {
+  const host = (STATE.host || document.getElementById('host-input').value || '').trim();
+  if (!host) return toast('Enter your DroboShare IP address first (e.g. 192.168.0.3).', 'locked');
+  const fileInput = document.getElementById('ds-tds-file');
+  const sel = document.getElementById('ds-tds-select');
+  const customFile = fileInput && fileInput.files && fileInput.files[0];
+  const label = customFile ? customFile.name : (sel ? sel.value.split('/').pop() : 'firmware.tds');
+  if (!confirm(`OTA-flash ${label} to DroboShare @ ${host}?\n\nSAFETY: DroboShare writes the kernel to single-slot /dev/mtdblock0. Do NOT unplug power during the ~30s flash & auto-reboot!`)) {
+    return;
+  }
+  const btn = document.getElementById('btn-ds-flash');
+  const out = document.getElementById('ds-ota-out');
+  btn.disabled = true;
+  out.textContent = `Validating DSIH v1 + uImage CRCs and streaming ${label} to DroboShare @ ${host}...\nDO NOT UNPLUG POWER!`;
+  try {
+    const body = { host, confirm: true };
+    if (customFile) {
+      const buf = await customFile.arrayBuffer();
+      let bin = '';
+      const bytes = new Uint8Array(buf);
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      body.filename = customFile.name;
+      body.tds_b64 = btoa(bin);
+    } else {
+      body.rel_path = sel.value;
+    }
+    const res = await apiPost('/api/droboshare/flash', body);
+    const lines = (res.log || []).join('\n');
+    out.textContent = `${lines ? lines + '\n' : ''}[OK] ${res.message}\nBytes flashed: ${fmtBytes(res.bytes_flashed || 0)} | Kernel: ${res.kernel_name || '?'}\nWait ~45s for DroboShare to reboot, then click Connect or SSH in (password: opendrobo)!`;
+    toast(res.message, 'ok');
+  } catch (e) {
+    out.textContent = `[ERROR] ${e.message}`;
+    toast(e.message, 'err');
+  } finally {
+    btn.disabled = false;
   }
 }
 

@@ -72,8 +72,39 @@ That is the pairing handshake to study first when the units arrive.
 
 ---
 
-## 4. Security observations (VERIFIED, relevant for hardening)
+## 4. Binary `DRINETTM` v1 Wire Protocol & Why Official Dashboard 3.x / 1.6.8 Fail (VERIFIED!)
 
+### Why Modern Official Drobo Dashboard (`3.x`) Cannot Work With DroboShare (Verified via REA!)
+Inspecting official `DDService.exe` (`3,202,584 B`, SHA-256 `4021205d...67eab68`) and `Drobo Dashboard.exe` (`8,362,016 B`, SHA-256 `8c72a4bd...0f2e3e8`) directly with **REA (`inspect_binary_hardening`)** + binary string scans proves:
+1. **Binary Sled protocol was completely removed from `DDService.exe` `3.x`** — zero `UpdateSledware`, `.tds`, `DSIH`, `netesafake#`, or `SledDiscovery` handlers exist (only legacy localized `StatusDroboShareAlert` error strings remain in `DDService.exe`). Therefore, official Drobo Dashboard `3.x` **cannot** be patched with a config flag to manage DroboShare — use **OpenDrobo Web Dashboard** or [`tools/droboshare_client.py`](../../tools/droboshare_client.py) instead!
+2. **Bonus REA Security Finding on Official `DDService.exe` (`ev_3d6aa49b...`):** Official `DDService.exe` (which runs as Windows `NT AUTHORITY\SYSTEM`) was linked with **`dynamic_base=disabled` (NO ASLR)**, **`nx_compat=disabled` (NO DEP/NX)**, and **`guard_cf=disabled` (NO CFG)**!
+3. **Why Legacy Drobo Dashboard `1.6.8` Still Fails to See Standalone DroboShare on Windows 11:**
+   - `SledDiscoveryAgent::run` (`0x17e54..0x181e4`) connects **inbound** from DroboShare to the PC's TCP port `5000`, which Windows 10/11 Firewall blocks by default!
+   - Even more critically, `SledNetAgent::run` (`0x0000d794..0x0000d83c`) checks **bit 1 (`0x02`) of the UDP `5002` announce flags** (`SledDiscoveryAgent::getHostFlags`): unless the client sends an 18-byte UDP `5002` announce with **`flags = 0x00000003`**, DroboShare **silently hides its standalone virtual ESAID (`netesafake#<serial>`)** when no USB Drobo DAS is plugged in!
+
+### Exact Binary `DRINETTM` v1 Wire Protocol (Verified by ARM32 Disassembly of `sledd`)
+1. **16-Byte `_NetTMHeader` (`PackHeader` @ `0x0006ea64`):**
+   - `[0..7]` = `"DRINETTM"`, `[8]` = `msg_type` (`0x07` Login, `0x04` Sled Cmd, `0x03` ESA Cmd; replies `0x87`/`0x84`/`0x83`), `[9]` = `0x01` (version), `[10]` = `status` (`0x00` OK, `0x01` Ready, `0x04` InvalidArg, `0x05` NoSuchESA), `[11]` = `0x00`, `[12..15]` = `payload_len` (`uint32` BE).
+2. **UDP `5002` Announce (`_NetClientInfo`, 18 bytes — `SledDiscoveryListener::run` @ `0x000171cc`):**
+   - `"DRINETTM"` (8 B) + `client_ipv4` (`>I`) + `client_port` (`>H`) + `flags` (`>I` = `0x00000003`!).
+3. **TCP `5000` Notification Push (`SledNetAgent::run` @ `0x0000d56c`):**
+   - Outbound TCP connection from PC → DroboShare `5000` creates a `SledSession` and immediately receives `0x1D83`-byte frames (`16 B` header + `7,539 B` `"ESAINFO\0"` struct with `esaid` `"netesafake#<serial>"` at `+0x0E`, `DS_FEATURE_*` `0xF4000000` at `+0x326`, firmware at `+0xEC6`, serial at `+0x12E9`).
+4. **TCP `5001` Login & Sled Commands (`SledCommandThread::run` @ `0x000106d0`):**
+   - **Login (`type=0x07`):** 220-byte `_NetCmdConnLogin` payload with null-terminated `esaid` at offset `+20` → reply `0x87` `status=0x00`.
+   - **19 `NetTMCmds` byte opcodes (`.rodata` @ `0x0009460a`):** `0x00` `Identify`, `0x01` `ForceUpdate`, **`0x02` `UpdateSledware`**, `0x03` `UpdateDrobo`, `0x04` `Standby`, `0x05` `Format`, `0x06` `ResizeFormat`, `0x07` `SetConfig`, `0x08` `GetConfig`, **`0x09` `GetDiags`**, `0x0A` `SetConfigV2`, **`0x0B` `GetConfigV2`**, `0x10` `Authenticate`, **`0x11` `SetTime`**, `0x12` `ResizeFormatLun`, `0x13` `Rename`, `0x14` `SendCDB`, `0x15` `SetDroboName`, `0x16` `ResetDrobo`.
+   - **4-Step `.tds` OTA Flash (`UpdateSledware` = `0x02` @ `0x000148b0` + `DownloadUpgradeFile` @ `0x00013c10`):**
+     1. Client sends `type=0x04`, payload `0x02 + uint64_be(len(tds))` (9 B).
+     2. DroboShare pre-allocates `/dev/shm/sledware.tds` and replies `type=0x84, status=0x01`.
+     3. Client sends `type=0x04, payload_len=len(tds)` followed by raw `.tds` bytes.
+     4. DroboShare validates `DSIH` v1, flashes `/dev/mtdblock0` + extracts rootfs, replies `status=0x00`, waits 10 s, and reboots cleanly!
+   - **Implemented in:** [`tools/droboshare_client.py`](../../tools/droboshare_client.py) & **OpenDrobo Web Dashboard** (`dashboard/web/opendrobo_web.py`)!
+
+---
+
+## 4B. Security & REA Hardening Audit (VERIFIED)
+
+- **REA Binary Hardening (`sledd`, `ev_4737e63c...`):** `PIE=disabled`, `RELRO=disabled`, `PT_GNU_STACK=absent` (executable stack), `stripped=disabled` (`SHT_SYMTAB` intact), `/lib/ld-linux.so.3` (`5 DT_NEEDED`, `194 imports`).
+- **REA Kernel Module (`ufsd.ko`, `ev_2bccf17c...`):** `license="Commertial product"` (Paragon typo), `author="Andrey Shedel & Alexander Mamaev"`, `vermagic="2.6.12.6-arm1 ARMv5 gcc-3.4"`, unsigned (`signature=absent`).
 - Console shell is unauthenticated (`exec /bin/sh`).
 - `/etc/passwd`: `root:$1$$J8Ji9LlFpF1EaoKKlkeGO/` (MD5-crypt, **empty salt**) and `user::500:500:` (**empty password**). Same hash in every release; likely crackable offline, not yet attempted (low value: console needs no login).
 - `/etc/dropbear/dropbear_rsa_host_key` is **baked into the image**: every DroboShare shares one SSH host key. Regenerate it if you enable SSH.

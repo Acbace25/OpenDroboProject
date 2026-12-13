@@ -79,12 +79,48 @@ class TestOpenDroboWebV2(unittest.TestCase):
                 {"filename": "bad.txt", "zip_b64": base64.b64encode(b"not a zip").decode("ascii")},
             )
 
+    def test_droboshare_demo_status_and_ota_tds_flash_validation(self) -> None:
+        code, st = web._handle_api_post("/api/status", {"host": "demo-droboshare"})
+        self.assertEqual(code, 200)
+        self.assertEqual(st["transport"], "droboshare")
+        self.assertEqual(st["model"], "DroboShare")
+        self.assertEqual(st["serial"], "TDA091660649")
+        self.assertTrue(st["capabilities"]["droboshare"])
+
+        code_t, res_t = web._handle_api_post("/api/droboshare/set-time", {"host": "demo-droboshare"})
+        self.assertEqual(code_t, 200)
+        self.assertTrue(res_t["ok"])
+
+        # Missing confirm flag must fail closed!
+        with self.assertRaises(ValueError):
+            web._handle_api_post(
+                "/api/droboshare/flash",
+                {
+                    "host": "demo-droboshare",
+                    "rel_path": "devices/droboshare/custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/DS-ODP-CF-SSH+UNIVERSAL_DAS.tds",
+                },
+            )
+
+        # Confirmed flash in demo mode validates real repo .tds DSIH + uImage CRCs!
+        code_f, res_f = web._handle_api_post(
+            "/api/droboshare/flash",
+            {
+                "host": "demo-droboshare",
+                "confirm": True,
+                "rel_path": "devices/droboshare/custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/DS-ODP-CF-SSH+UNIVERSAL_DAS.tds",
+            },
+        )
+        self.assertEqual(code_f, 200)
+        self.assertTrue(res_f["ok"])
+        self.assertEqual(res_f["kernel_name"], "Linux-2.6.12.6-arm1")
+
     def test_index_html_has_v2_fleet_drobodr_and_lifetime_ui(self) -> None:
         html_txt = (WEB_DIR / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("OpenDrobo Web Dashboard v2.0", html_txt)
         self.assertIn('id="fleet-bar"', html_txt)
         self.assertIn('id="tab-drobodr"', html_txt)
         self.assertIn('id="tab-lifetime"', html_txt)
+        self.assertIn('id="droboshare-ota-card"', html_txt)
 
 
 if __name__ == "__main__":

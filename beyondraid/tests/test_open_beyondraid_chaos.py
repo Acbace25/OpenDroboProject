@@ -205,22 +205,21 @@ class TestOpenBeyondRaidChaosAndNbd(unittest.TestCase):
             self.assertEqual(pool.rebalance()["moved"], 2)
 
             # Drop disk 3 (4 remaining disks) and rebuild_degraded!
-            surviving = [disks[0], disks[1], disks[2], disk4]
-            deg = OpenBeyondRaidPool.open(surviving, fsync=False)
-            reb = deg.rebuild_degraded()
-            self.assertGreater(reb["rebuilt"], 0)
-            self.assertEqual(reb["rebuilt"] + reb["healthy"], 2)
-            deg = OpenBeyondRaidPool.open(surviving, fsync=False)
-            self.assertEqual(deg.read_stripe(0), ([b0, b1], []))
-            self.assertEqual(deg.read_stripe(1), ([b2], []))
-            self.assertEqual(deg.scrub(repair=False)["missing_cols"], 0)
-            # Downgrade DDR -> SDR cleanly
-            res_dn = deg.relayout_redundancy(1)
-            self.assertEqual(res_dn["redundancy"], 1)
-            self.assertEqual(deg.read_stripe(0)[0], [b0, b1])
-            self.assertEqual(deg.read_stripe(1)[0], [b2])
-            deg.close()
             pool.close()
+            surviving = [disks[0], disks[1], disks[2], disk4]
+            with OpenBeyondRaidPool.open(surviving, fsync=False) as deg:
+                reb = deg.rebuild_degraded()
+                self.assertGreater(reb["rebuilt"], 0)
+                self.assertEqual(reb["rebuilt"] + reb["healthy"], 2)
+            with OpenBeyondRaidPool.open(surviving, fsync=False) as deg:
+                self.assertEqual(deg.read_stripe(0), ([b0, b1], []))
+                self.assertEqual(deg.read_stripe(1), ([b2], []))
+                self.assertEqual(deg.scrub(repair=False)["missing_cols"], 0)
+                # Downgrade DDR -> SDR cleanly
+                res_dn = deg.relayout_redundancy(1)
+                self.assertEqual(res_dn["redundancy"], 1)
+                self.assertEqual(deg.read_stripe(0)[0], [b0, b1])
+                self.assertEqual(deg.read_stripe(1)[0], [b2])
 
     def test_nbd_rw_fixed_newstyle_protocol_roundtrip(self) -> None:
         """Full in-memory NBD fixed-newstyle handshake + WRITE + unaligned RMW + READ + FLUSH + TRIM + ZEROES."""
@@ -337,6 +336,7 @@ class TestNbdHardening(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.disks = _make_mixed_disks(Path(tmp.name), [512, 640, 768])
         self.pool = OpenBeyondRaidPool.create(self.disks, virtual_size=1024 * 1024, fsync=False)
+        self.addCleanup(lambda: self.pool.close())
         self.server = ReadWriteNbdServer(self.pool, port=0)
 
     def assert_replies(self, requests: bytes, *errors: int) -> None:
@@ -360,13 +360,16 @@ class TestNbdHardening(unittest.TestCase):
         expected[7:12] = b"hello"
         expected[bs - 3:bs + 6] = bytes(9)
         expected[2 * bs:] = bytes(bs)
-        reopened = OpenBeyondRaidPool.open(self.disks, fsync=False)
-        self.assertEqual(reopened.read_bytes(0, len(expected)), expected)
-        self.assertEqual(reopened.read_stripe(2), ([bytes(bs)], []))
+        self.pool.close()
+        with OpenBeyondRaidPool.open(self.disks, fsync=False) as reopened:
+            self.assertEqual(reopened.read_bytes(0, len(expected)), expected)
+            self.assertEqual(reopened.read_stripe(2), ([bytes(bs)], []))
 
     def test_metadata_exhaustion_keeps_connection_open(self) -> None:
         # Enough physical chunks for 400 mirrors, but not enough room for their JSON.
-        pool = OpenBeyondRaidPool.create(self.disks, block_size=512, virtual_size=512 * 400, fsync=False)
+        self.pool.close()
+        self.pool = OpenBeyondRaidPool.create(self.disks, block_size=512, virtual_size=512 * 400, fsync=False)
+        pool = self.pool
         self.server = ReadWriteNbdServer(pool)
         payload = bytes(400 * 512)
         self.assert_replies(
@@ -412,7 +415,9 @@ class TestNbdHardening(unittest.TestCase):
     def test_large_trim_exceeding_max_io_chunk_and_malformed_disc(self) -> None:
         # TRIM carries no payload; Linux mkfs/fstrim sends discards well above 16 MiB.
         large_size = 32 * 1024 * 1024
-        pool = OpenBeyondRaidPool.create(self.disks, virtual_size=large_size, fsync=False)
+        self.pool.close()
+        self.pool = OpenBeyondRaidPool.create(self.disks, virtual_size=large_size, fsync=False)
+        pool = self.pool
         pool.write_bytes(0, b"A" * pool.block_size)
         pool.write_bytes(20 * 1024 * 1024, b"B" * pool.block_size)
         self.server = ReadWriteNbdServer(pool, port=0)
@@ -432,17 +437,17 @@ class TestNbdHardening(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bs = 4096
             small_disks = _make_mixed_disks(Path(td), [132 + 16, 132 + 16])  # 132 KiB header/SB + 4 * 4 KiB chunks
-            pool = OpenBeyondRaidPool.create(small_disks, redundancy=1, block_size=bs, virtual_size=4 * bs, fsync=False)
-            self.assertEqual(min(d.total_chunks for d in pool.disks.values()), 4)
-            self.server = ReadWriteNbdServer(pool, port=0)
-            self.assert_replies(
-                _request(NBD_CMD_WRITE_ZEROES, 1, 0, 4 * bs, flags=NBD_CMD_FLAG_NO_HOLE)
-                + _request(NBD_CMD_WRITE_ZEROES, 2, 0, 2 * bs, flags=NBD_CMD_FLAG_NO_HOLE)
-                + _request(NBD_CMD_WRITE, 3, 0, 2 * bs) + (b"X" * (2 * bs))
-                + _request(NBD_CMD_WRITE, 4, 2 * bs, bs) + (b"Y" * bs),
-                NBD_ENOSPC, NBD_OK, NBD_OK, NBD_ENOSPC,
-            )
-            self.assertEqual(pool.read_bytes(0, 2 * bs), b"X" * (2 * bs))
+            with OpenBeyondRaidPool.create(small_disks, redundancy=1, block_size=bs, virtual_size=4 * bs, fsync=False) as pool:
+                self.assertEqual(min(d.total_chunks for d in pool.disks.values()), 4)
+                self.server = ReadWriteNbdServer(pool, port=0)
+                self.assert_replies(
+                    _request(NBD_CMD_WRITE_ZEROES, 1, 0, 4 * bs, flags=NBD_CMD_FLAG_NO_HOLE)
+                    + _request(NBD_CMD_WRITE_ZEROES, 2, 0, 2 * bs, flags=NBD_CMD_FLAG_NO_HOLE)
+                    + _request(NBD_CMD_WRITE, 3, 0, 2 * bs) + (b"X" * (2 * bs))
+                    + _request(NBD_CMD_WRITE, 4, 2 * bs, bs) + (b"Y" * bs),
+                    NBD_ENOSPC, NBD_OK, NBD_OK, NBD_ENOSPC,
+                )
+                self.assertEqual(pool.read_bytes(0, 2 * bs), b"X" * (2 * bs))
 
     def test_flush_preserves_durable_checkpoint_slot_when_fsync_false(self) -> None:
         # Even when pool.fsync=False, writable NBD enforces data-before-superblock fsync ordering

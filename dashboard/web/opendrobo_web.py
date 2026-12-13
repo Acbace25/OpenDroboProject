@@ -62,6 +62,7 @@ for _p in (str(_WEB_DIR), str(_TOOLS_DIR), str(_LEDS_DIR), str(_TSAK_DIR)):
 import drobo5n_leds as leds  # noqa: E402
 import drobo_das  # noqa: E402
 import drobo_vitals as vitals  # noqa: E402
+import droboshare_client as ds_client  # noqa: E402
 import tdf_pack  # noqa: E402
 
 _MEIPASS = getattr(sys, "_MEIPASS", None)
@@ -675,6 +676,10 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         demo = make_demo_status(host)
         _cache_caps(host, demo["capabilities"])
         return demo
+    if host.lower() in ("demo-droboshare", "demo-sled"):
+        demo_ds = make_demo_droboshare_status()
+        _cache_caps(host, demo_ds["capabilities"])
+        return demo_ds
 
     update: dict[str, Any] = {}
     sysinfo: dict[str, Any] = {}
@@ -693,6 +698,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
     src_addr = (src_ip, 0) if src_ip else None
 
     pkt = leds.build_discovery_packet()
+    ds_pkt = ds_client.build_udp_announce(src_ip or "127.0.0.1", 5000, flags=0x00000003)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         if src_ip:
@@ -705,19 +711,36 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             for dst in ("255.255.255.255", subnet_bcast, host):
                 try:
                     udp.sendto(pkt, (dst, 5002))
+                    udp.sendto(ds_pkt, (dst, 5002))
                 except OSError:
                     pass
-            time.sleep(0.15)
+            time.sleep(0.12)
 
     notify = socket.create_connection((host, 5000), timeout=timeout, source_address=src_addr)
     notify.settimeout(timeout)
     cmd_sock: socket.socket | None = None
+    saw_binary_esainfo = False
     try:
         for _ in range(6):
             fr = vitals.read_frame(notify)
+            if fr and fr[3].startswith(b"ESAINFO"):
+                saw_binary_esainfo = True
+                break
             if fr and b"<ESATMUpdate>" in fr[3]:
                 update = vitals.parse_esaupdate(fr[3])
                 break
+        if saw_binary_esainfo or not update:
+            notify.close()
+            notify = None  # type: ignore[assignment]
+            ds_st = fetch_droboshare_status(host, timeout=timeout, ssh_open=caps["ssh_open"])
+            if ds_st is not None:
+                _cache_caps(host, ds_st["capabilities"])
+                return ds_st
+            if saw_binary_esainfo:
+                raise RuntimeError(f"DroboShare binary ESAINFO detected on {host}, but TCP 5001 session failed.")
+            # Re-open notify if non-DroboShare device simply timed out on XML
+            notify = socket.create_connection((host, 5000), timeout=timeout, source_address=src_addr)
+            notify.settimeout(timeout)
         esaid = update.get("serial", "")
 
         cmd_sock = socket.create_connection((host, 5001), timeout=timeout, source_address=src_addr)
@@ -881,21 +904,212 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
     return result_st
 
 
+def _list_droboshare_tds_images() -> list[dict[str, Any]]:
+    """Discover ready-to-flash OpenDrobo custom `.tds` images in `devices/droboshare/custom-firmware/`."""
+    out: list[dict[str, Any]] = []
+    base_dir = _REPO_ROOT / "devices" / "droboshare" / "custom-firmware"
+    if not base_dir.is_dir():
+        return out
+    for p in sorted(base_dir.rglob("*.tds")):
+        rel = str(p.relative_to(_REPO_ROOT)).replace("\\", "/")
+        is_univ = "UNIVERSAL_DAS" in p.name.upper()
+        out.append(
+            {
+                "name": p.name,
+                "rel_path": rel,
+                "size": p.stat().st_size,
+                "universal_das": is_univ,
+                "desc": (
+                    "Universal Drobo DAS (5D/5D3/5C/Gen3/Mini/S/Pro/Gen2/Gen1) + Persistent SSH + Hardened"
+                    if is_univ
+                    else "Stock sledd + Persistent SSH + Hardened (locked empty user + zero phone-home)"
+                ),
+            }
+        )
+    return out
+
+
+def _build_droboshare_status_dict(
+    info: ds_client.DroboShareInfo,
+    *,
+    ssh_open: bool = False,
+    demo: bool = False,
+) -> dict[str, Any]:
+    cfg = info.config or {}
+    net_map: dict[str, str] = {"IP Address": str(cfg.get("ip") or info.host)}
+    if cfg.get("ip_mode"):
+        net_map["IP Mode"] = str(cfg["ip_mode"]).upper()
+    if cfg.get("netmask"):
+        net_map["Subnet Mask"] = str(cfg["netmask"])
+    if cfg.get("gateway"):
+        net_map["Gateway"] = str(cfg["gateway"])
+    if cfg.get("netbios_name"):
+        net_map["NetBIOS Name"] = str(cfg["netbios_name"])
+    if cfg.get("workgroup"):
+        net_map["Workgroup"] = str(cfg["workgroup"])
+    net_map["Protocol"] = "Binary DRINETTM v1 (TCP 5000/5001 + UDP 5002)"
+    net_map["SoC / RAM / Flash"] = "Marvell 88F5182-A2 500MHz • 64 MiB DDR • 16 MiB NOR"
+
+    fw_label = (
+        "OpenDrobo DroboShare Custom FW (SSH Open)"
+        if ssh_open
+        else f"DroboShare Stock v{info.firmware} (Binary Sled)"
+    )
+    fw_info = {
+        "tier": "droboshare_custom" if ssh_open else "droboshare_stock",
+        "label": fw_label,
+        "short_badge": "DS-SSH" if ssh_open else "SLED",
+        "is_custom": bool(ssh_open),
+        "firmware_version": info.firmware,
+        "summary": (
+            f"DroboShare ('Sled') detected natively via binary DRINETTM protocol (ESAID {info.esaid})! "
+            + (
+                "Persistent Dropbear SSH (TCP 22) is OPEN! You can also OTA-flash .tds firmware straight from the SSH & Firmware tab."
+                if ssh_open
+                else "No old Drobo Dashboard 1.6.8 needed! Open the SSH & Firmware tab to 1-click OTA flash DS-ODP-CF-SSH+UNIVERSAL_DAS.tds (adds SSH + unlocks Drobo 5D/Mini/Gen3/5C/5D3/S/Pro!)."
+            )
+        ),
+        "features": {
+            "led_shows_basic": False,
+            "led_bays": False,
+            "led_activity": False,
+            "v3_hardened": bool(ssh_open),
+            "pmu_telemetry": False,
+            "vxworks_console": False,
+            "readonly_cli": False,
+            "admin_ssh": bool(ssh_open),
+            "droboshare_ota": True,
+            "droboshare_universal_das": bool(ssh_open),
+        },
+    }
+    caps = {
+        "cmd51": False,
+        "v2_bays": False,
+        "v2_activity": False,
+        "v3": False,
+        "ssh_open": bool(ssh_open),
+        "droboshare": True,
+    }
+    return {
+        "ok": True,
+        "demo": demo,
+        "transport": "droboshare",
+        "host": info.host,
+        "model": "DroboShare",
+        "name": str(cfg.get("netbios_name") or "DroboShare"),
+        "serial": info.serial or info.esaid,
+        "firmware": info.firmware,
+        "firmware_info": fw_info,
+        "health": (
+            f"DroboShare Online ({len(info.attached_drobos)} USB Drobo attached)"
+            if info.attached_drobos
+            else "DroboShare Online (Standalone — Ready for USB Drobo)"
+        ),
+        "uptime": "Marvell Orion-2 Linux 2.6.12.6",
+        "temperature_c": None,
+        "cap_total": 0,
+        "cap_used": 0,
+        "cap_free": 0,
+        "cap_pct": 0.0,
+        "relayout_count": 0,
+        "capabilities": caps,
+        "network": net_map,
+        "battery": {},
+        "temps": {},
+        "history": {"battery_mv": [], "cpu_c": []},
+        "slots": [],
+        "shares": [],
+        "apps": [],
+        "droboshare": {
+            **info.to_dict(),
+            "ssh_open": bool(ssh_open),
+            "ssh_cmd": (
+                f"ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 "
+                f"-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa root@{info.host}"
+            ),
+            "tds_images": _list_droboshare_tds_images(),
+        },
+        "panel": {
+            "bays": ["off"] * 5,
+            "blue_mask": 0x001 if info.attached_drobos else 0x000,
+            "power": "green",
+            "activity": False,
+            "brightness": 25,
+            "label": fw_label,
+        },
+        "beyondraid": {
+            "layout_version": "DroboShare Sled (USB -> 1GbE)",
+            "silo": "USB 2.0 Host Bridge (Marvell 88F5182-A2 • 64 MiB DDR • 16 MiB NOR)",
+            "origin_device": "DroboShare ('Sled') — Zero MSP430 PMU / Zero 18650 Battery (Brownout-Immune!)",
+            "pack_state": "Standalone Sled" if info.is_standalone else f"{len(info.attached_drobos)} USB Drobo(s) Attached",
+            "redundancy_mode": "Provided by attached USB Drobo DAS",
+            "raw_total_bytes": 0,
+            "protected_usable_bytes": 0,
+            "reserved_expansion_bytes": 0,
+            "msata_status": "Not applicable (DroboShare uses 16 MiB Spansion S29GL128P Parallel NOR Flash)",
+            "active_raid_modes": "USB DAS Pass-Through (NTFS via Paragon ufsd.ko / HFS+ / ext3 / FAT32)",
+            "filesystem": "NTFS (ufsd.ko) / HFS+ / ext3 / FAT32",
+            "alignment": "Linux 2.6.12.6 CONFIG_LBD=y (64-bit LBA) + CONFIG_EFI_PARTITION=y (GPT)",
+            "max_lun_bytes": 16 * (1024 ** 4),
+            "protection_bytes": 0,
+            "direct_hardware_targets": [
+                "Stock v1.1.2: Drobo Gen1 (19b9:0000) & Drobo Gen2 (19b9:4d10)",
+                "DS-ODP-CF-SSH+UNIVERSAL_DAS.tds: ALL 19b9:* Drobo DAS (5D, 5D3, 5C, Gen3, Mini, 8D, S, Pro, Gen2, Gen1)!",
+            ],
+            "opendrobo_recovery": "Open SSH & Firmware tab to 1-click OTA flash DS-ODP-CF-SSH+UNIVERSAL_DAS.tds straight over LAN (no official Dashboard 1.6.8 needed!).",
+            "incompatible_hardware": [
+                "Official Drobo Dashboard 3.x dropped binary DRINETTM v1 Sled support — OpenDrobo Web Dashboard replaces it natively!",
+                "Single-slot /dev/mtdblock0 kernel flash: never unplug power during the ~30s .tds OTA update reboot.",
+            ],
+            "accepted_source_layouts": ["19b9:0000 (Gen1)", "19b9:4d10 (Gen2)", "19b9:* (Universal DAS CF)"],
+            "tier_lines": [],
+        },
+    }
+
+
+def make_demo_droboshare_status() -> dict[str, Any]:
+    info = ds_client.DroboShareInfo(
+        host="demo-droboshare",
+        esaid="netesafake#TDA091660649",
+        serial="TDA091660649",
+        firmware="1.1.2",
+        ds_features=0xF4000000,
+        ds_feature_names=["DROBO_NAMING_RESET_DROBO", "DROBOAPPS", "GEN_COMMAND", "VOLUME_RENAME", "SINGLE_LUN_FORMAT"],
+        is_standalone=True,
+        attached_drobos=[],
+        config={"ip": "192.168.0.3", "ip_mode": "dhcp", "netmask": "255.255.255.0", "gateway": "192.168.0.1", "netbios_name": "DroboShare", "workgroup": "WORKGROUP"},
+    )
+    return _build_droboshare_status_dict(info, ssh_open=False, demo=True)
+
+
+def fetch_droboshare_status(host: str, *, timeout: float = 4.0, ssh_open: bool | None = None) -> dict[str, Any] | None:
+    """Connect to a DroboShare via native binary `DRINETTM` v1 protocol and return Web Dashboard status."""
+    try:
+        with ds_client.DroboShareClient(host, timeout=timeout) as cli:
+            assert cli.info is not None
+            is_ssh = leds.probe_tcp_port(host, 22, timeout=1.0) if ssh_open is None else ssh_open
+            return _build_droboshare_status_dict(cli.info, ssh_open=is_ssh, demo=False)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[dict[str, str]]:
-    """Fast parallel TCP port 5000 probe across the local /24 subnet to discover Drobo NAS units."""
+    """Fast parallel TCP port 5000 probe across the local /24 subnet to discover Drobo NAS & DroboShare units."""
     base_ip = subnet_hint.strip() or _lan_ip_hint()
     try:
         net = ipaddress.ip_network(f"{base_ip}/24", strict=False)
     except ValueError:
         return []
 
-    # Send one UDP 5002 discovery burst first so Drobos wake up!
+    # Send BOTH 5N/5N2 XML discovery AND DroboShare flags=0x03 UDP 5002 discovery bursts!
     try:
         pkt = leds.build_discovery_packet()
+        ds_pkt = ds_client.build_udp_announce(base_ip, 5000, flags=0x00000003)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            udp.sendto(pkt, ("255.255.255.255", 5002))
-            udp.sendto(pkt, (str(net.broadcast_address), 5002))
+            for p in (pkt, ds_pkt):
+                udp.sendto(p, ("255.255.255.255", 5002))
+                udp.sendto(p, (str(net.broadcast_address), 5002))
     except OSError:
         pass
 
@@ -906,6 +1120,15 @@ def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[di
             with socket.create_connection((ip_str, 5000), timeout=timeout) as s:
                 s.settimeout(1.0)
                 fr = vitals.read_frame(s)
+                if fr and fr[3].startswith(b"ESAINFO"):
+                    esa = ds_client.parse_esainfo(fr[3])
+                    return {
+                        "ip": ip_str,
+                        "model": "DroboShare",
+                        "name": "DroboShare",
+                        "serial": str(esa.get("serial") or "").upper(),
+                        "firmware": str(esa.get("firmware") or "1.1.2"),
+                    }
                 if fr and b"<ESATMUpdate>" in fr[3]:
                     upd = vitals.parse_esaupdate(fr[3])
                     return {
@@ -1682,6 +1905,57 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             boot_delay_secs=int(data.get("boot_delay_secs", 40)),
         )
         return 200, res
+
+    if path == "/api/droboshare/set-time":
+        if host.lower() in ("demo-droboshare", "demo-sled"):
+            return 200, {"ok": True, "message": "[Demo] Synced DroboShare clock & RTC via SetTime (0x11)."}
+        with ds_client.DroboShareClient(host, timeout=6.0) as cli:
+            cli.set_time()
+            return 200, {"ok": True, "message": f"Synced DroboShare clock & hardware RTC on {host} (SetTime 0x11)!"}
+
+    if path == "/api/droboshare/flash":
+        if not data.get("confirm"):
+            raise ValueError("Explicit confirmation required (`confirm: true`) before flashing DroboShare NOR flash.")
+        rel_path = str(data.get("rel_path", "")).strip()
+        tds_b64 = str(data.get("tds_b64", "")).strip()
+        filename = str(data.get("filename", "")).strip()
+        if tds_b64:
+            if "," in tds_b64[:80]:
+                tds_b64 = tds_b64.split(",", 1)[1]
+            tds_bytes = base64.b64decode(tds_b64)
+            label = Path(filename).name or "uploaded.tds"
+        elif rel_path:
+            cand = (_REPO_ROOT / rel_path).resolve()
+            if not str(cand).startswith(str(_REPO_ROOT.resolve())) or not cand.is_file() or cand.suffix.lower() != ".tds":
+                raise ValueError(f"Invalid repo .tds path: {rel_path!r}")
+            tds_bytes = cand.read_bytes()
+            label = cand.name
+        else:
+            raise ValueError("Specify a repo `.tds` image (`rel_path`) or upload a `.tds` file (`tds_b64`).")
+
+        # Validate DSIH v1 + uImage CRCs even in demo mode!
+        import tds_pack  # noqa: E402
+
+        parsed_tds = tds_pack.parse_tds(tds_bytes)
+        ui = tds_pack.uimage_info(parsed_tds.kernel)
+        if not (ui["hcrc_ok"] and ui["dcrc_ok"]):
+            raise ValueError("Refusing to flash: .tds kernel uImage CRC verification failed!")
+        if host.lower() in ("demo-droboshare", "demo-sled"):
+            return 200, {
+                "ok": True,
+                "demo": True,
+                "filename": label,
+                "bytes_flashed": len(tds_bytes),
+                "kernel_name": ui["name"],
+                "message": f"[Demo] Validated {label} ({len(tds_bytes):,} B, uImage {ui['name']} CRCs OK) — ready to OTA flash real DroboShare!",
+            }
+        log_lines: list[str] = []
+        with ds_client.DroboShareClient(host, timeout=10.0) as cli:
+            res = cli.flash_tds(
+                tds_bytes,
+                progress_cb=lambda s, t, m: log_lines.append(f"[{int(100*s/max(1,t)):3d}%] {m}") if (s in (0, t) or len(log_lines) < 3) else None,
+            )
+        return 200, {**res, "filename": label, "log": log_lines}
 
     if path == "/api/drobodr/generate-config":
         return 200, generate_drobodr_config(
