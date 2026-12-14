@@ -8,6 +8,17 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
+## `v1.57` + Emulation Tier 1 & Virtual Drobo Appliance (`2026-12-13`–`2026-12-14`) ✅ COMPLETE & VERIFIED
+
+- [x] **Tier 1 TI `MSP430F2252` PMU CPU & Peripheral Emulator ([`tools/msp430-pmu/msp430_sim.py`](tools/msp430-pmu/msp430_sim.py), `6/6` tests PASS):**
+  - Pure-Python, zero-dependency instruction-accurate MSP430 simulator that boots real `PMU_Full_v307a.txt` & `App_Immortal_v124` from reset vector `0xFFFE`, computes real 16-bit CRC-16 (`0x76E9`), drives real `USCI_A0` RX (`0xFFEE`) / TX (`0xFFEC`) interrupts to emit live `'V'` (`1.0.0x307C`) and `'S'` (`s`), verifies cold-AC `stay-off` vs `auto` with frozen `Info C`, proves **ZERO `FCTL3` flash unlocks** on Immortal PMU, and reproduces our dead-board `0xF32C = 0x0000` brick in `< 3.5 s`!
+- [x] **Software-Defined Virtual Drobo 5N Appliance ([`tools/virtual_drobo.py`](tools/virtual_drobo.py)) & Modern NAS Guide ([`docs/guides/openbeyondraid-nas-and-appliance.md`](docs/guides/openbeyondraid-nas-and-appliance.md)):**
+  - Zero-dependency, cross-platform (PyInstaller `.exe`/`.app` packable) Virtual Drobo 5N backed by a live mixed-size **`OpenBeyondRAID v1` (`OBR1`)** pool (live `scrub` CRC32C self-healing, live crash-safe `SDR ↔ DDR` `relayout`, optional R/W NBD `--nbd-port`) + live Tier 1 **`MSP430F2252`** PMU emulation + authentic Drobo 5N TCP `5000` (`DRINASD\0`) / TCP `5001` (`DRINETTM` `<TMCmd>` + `CmdID 51`) wire protocol — verified end-to-end against `drobo_vitals.py` & `drobo5n_leds.py` (`tools/test_virtual_drobo.py`).
+- [x] **Live DroboShare `.tds` OTA Flash Verification, Ghidra 12.2 C Decompilation Dossier & REA Cross-Project Binary Audit:**
+  - Live-verified DroboShare OTA firmware flashing via Web Dashboard + fixed `240s` OTA timeout (`v1.57`), shipped [**Ghidra 12.2 Full C Decompilation Dossier**](docs/research/ghidra-decompilation-dossier.md) (`sledd`, `ufsd.ko`, `vmlinux.bin`, `DDService.exe`, 5D `runesa.vxe`) and [**REA Cross-Project Binary/Package/Firmware Audit Dossier**](docs/research/rea-binary-audit-dossier.md) (including exact `Linux 2.6.12.6-arm1` `IKCONFIG` proof), and fixed `macos-latest` CI runner green across Windows/Linux/macOS!
+
+---
+
 ## `v1.55`–`v1.56` Major Releases (`2026-12-08`–`2026-12-10`) ✅ COMPLETE & LIVE-PROVEN
 
 - [x] **Immortal PMU `v124` Guaranteed Stay-Off + 10-Model TI MSP430 Expansion (`5N` Live-Verified!):**
