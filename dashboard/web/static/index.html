@@ -409,6 +409,7 @@
       <button class="tab-btn" data-tab="firmware" onclick="switchTab('firmware')">SSH &amp; Firmware</button>
       <button class="tab-btn" data-tab="drobodr" onclick="switchTab('drobodr')">DroboDR Sync</button>
       <button class="tab-btn" data-tab="lifetime" onclick="switchTab('lifetime')">Lifetime Stats</button>
+      <button class="tab-btn" data-tab="playground" onclick="switchTab('playground'); loadVirtualPlayground();">Virtual / OBR1 Playground</button>
     </nav>
 
     <!-- TAB 1: OVERVIEW, STORAGE, DRIVES, SPARKLINES, NETWORK, SHARES, APPS -->
@@ -903,6 +904,40 @@
           <div class="stat-box"><div class="stat-k">Drives / Rebuilds / Scrubs</div><div class="stat-v" style="font-size:13px;" id="life-maint">—</div></div>
         </div>
         <div id="life-summary-out" class="term" style="min-height:170px;color:#fde68a;">Select a Drobo Dashboard Diagnostics .zip above (or click "Preview Demo Heirloom 5N") to generate your Drobo's complete lifetime biography.</div>
+      </section>
+    </div>
+
+    <!-- TAB 9: VIRTUAL DROBO / OPENBEYONDRAID (OBR1) PLAYGROUND & DEAD-CHASSIS RO VIEW -->
+    <div id="tab-playground" class="tab-pane">
+      <section class="card">
+        <h2>
+          <span>Virtual Drobo 5N &amp; OpenBeyondRAID (`OBR1`) Live Playground</span>
+          <div class="row-wrap">
+            <span id="pg-mode-badge" class="badge">Not Loaded</span>
+            <button class="btn btn-sm btn-primary" onclick="loadVirtualPlayground()">Refresh State</button>
+            <button class="btn btn-sm" onclick="loadVirtualPlayground('demo-virtual')">Demo Preview</button>
+          </div>
+        </h2>
+        <div id="pg-ro-banner" class="sub" style="display:none;padding:10px 12px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.45);color:#a7f3d0;margin-bottom:12px;">
+          <strong>STRICTLY READ-ONLY LEGACY BEYONDRAID DEAD-CHASSIS MODE:</strong> Original Drobo drives are mounted read-only via <code>beyondraid.recovery</code>. All write, scrub-write, add-bay, and relayout actions are permanently locked OFF to protect your data.
+        </div>
+        <div class="vitals-4" style="margin-bottom:12px;">
+          <div class="stat-box"><div class="stat-k">Engine / Redundancy</div><div class="stat-v" style="font-size:13px;" id="pg-redundancy">—</div></div>
+          <div class="stat-box"><div class="stat-k">Usable / Used Capacity</div><div class="stat-v" style="font-size:13px;" id="pg-capacity">—</div></div>
+          <div class="stat-box"><div class="stat-k">Tier 1 MSP430 PMU Sim</div><div class="stat-v" style="font-size:13px;" id="pg-pmu">—</div></div>
+          <div class="stat-box"><div class="stat-k">NBD Block Export</div><div class="stat-v" style="font-size:13px;" id="pg-nbd">—</div></div>
+        </div>
+        <div id="pg-bays-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-bottom:14px;"></div>
+        <div id="pg-actions-bar" class="row-wrap" style="margin-bottom:12px;">
+          <button class="btn btn-sm" data-pg-write="1" onclick="runVirtualAction('inject-bitrot')">1. Inject 1-Byte Bit-Rot</button>
+          <button class="btn btn-sm btn-primary" data-pg-write="1" onclick="runVirtualAction('scrub')">2. Scrub &amp; Self-Heal (CRC32C)</button>
+          <button class="btn btn-sm" data-pg-write="1" onclick="runVirtualAction('add-bay', '4')">+ Add Mixed Virtual Bay (4 MiB)</button>
+          <button class="btn btn-sm" data-pg-write="1" onclick="runVirtualAction('rebuild')">Rebuild Degraded</button>
+          <button class="btn btn-sm" data-pg-write="1" onclick="runVirtualAction('relayout', '2')">Switch to DDR (2-Disk)</button>
+          <button class="btn btn-sm" data-pg-write="1" onclick="runVirtualAction('relayout', '1')">Switch to SDR (1-Disk)</button>
+          <button class="btn btn-sm" onclick="runVirtualAction('pmu', 'V')">Query Live MSP430 PMU ('V')</button>
+        </div>
+        <div id="pg-console-out" class="term" style="min-height:130px;color:#93c5fd;">Launch Virtual Drobo locally (`python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810`) or dead-chassis read-only mode (`python tools/virtual_drobo.py --legacy-auto --nbd-port 10809`), then connect to `127.0.0.1`!</div>
       </section>
     </div>
   </main>
@@ -2232,6 +2267,66 @@ function downloadLifetimeMd() {
   a.download = LAST_LIFETIME_NAME;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// --- TAB 9: VIRTUAL DROBO / OPENBEYONDRAID (OBR1) PLAYGROUND ---
+function renderVirtualPlayground(pg) {
+  if (!pg) return;
+  const isRo = Boolean(pg.read_only || pg.mode === 'legacy-ro');
+  const badge = document.getElementById('pg-mode-badge');
+  badge.textContent = isRo ? `LEGACY BEYONDRAID RO (${pg.layout || '?'})` : (pg.demo ? 'OBR1 DEMO PREVIEW' : `OBR1 LIVE (Gen ${pg.generation ?? 0})`);
+  badge.style.background = isRo ? 'rgba(16,185,129,.22)' : 'rgba(59,130,246,.22)';
+  document.getElementById('pg-ro-banner').style.display = isRo ? 'block' : 'none';
+  document.getElementById('pg-redundancy').textContent = isRo
+    ? `${pg.model || 'Drobo'} (${pg.layout || '?'}) — Read-Only`
+    : (pg.redundancy_name || `Redundancy ${pg.redundancy}`);
+  document.getElementById('pg-capacity').textContent = `${fmtBytes(pg.usable_capacity)} usable / ${fmtBytes(pg.used_capacity)} used`;
+  document.getElementById('pg-pmu').textContent = `${pg.pmu_version || '?'} (FCTL3 unlocks: ${pg.pmu_fctl3_unlocks ?? 0})`;
+  document.getElementById('pg-nbd').textContent = pg.nbd_port ? `tcp:${pg.nbd_port} (${pg.nbd_mode || 'on'})` : 'Disabled (pass --nbd-port)';
+
+  document.querySelectorAll('[data-pg-write="1"]').forEach(btn => { btn.disabled = isRo; });
+
+  const grid = document.getElementById('pg-bays-grid');
+  grid.innerHTML = (pg.bays || []).map(b => {
+    const pulled = b.state === 'pulled';
+    const pct = b.total_chunks ? Math.min(100, Math.round((b.used_chunks / b.total_chunks) * 100)) : 0;
+    const actionBtn = isRo ? '' : (pulled
+      ? `<button class="btn btn-sm btn-primary" style="margin-top:6px;" onclick="runVirtualAction('reinsert-bay','${b.slot}')">Reinsert Bay ${b.slot}</button>`
+      : `<button class="btn btn-sm" style="margin-top:6px;" onclick="runVirtualAction('pull-bay','${b.slot}')">Simulate Pull Bay ${b.slot}</button>`);
+    return `<div class="stat-box" style="border-color:${pulled ? 'rgba(239,68,68,.6)' : 'rgba(148,163,184,.2)'};">
+      <div class="stat-k">Bay ${esc(b.slot)} — ${esc(b.name)} (${esc(b.uuid)})</div>
+      <div class="stat-v" style="font-size:13px;color:${pulled ? '#fca5a5' : '#e2e8f0'};">${fmtBytes(b.size_bytes)} · ${pulled ? 'PULLED' : (isRo ? 'MOUNTED RO' : 'MOUNTED')}</div>
+      <div style="height:6px;background:#0f172a;border-radius:4px;overflow:hidden;margin-top:6px;">
+        <div style="width:${pct}%;height:100%;background:${pulled ? '#ef4444' : '#38bdf8'};"></div>
+      </div>
+      <div class="sub" style="margin-top:4px;font-size:11px;">${isRo ? `RMMD: ${esc(b.rmmd_source || 'ok')}` : `Chunks: ${b.used_chunks}/${b.total_chunks} (${pct}%)`}</div>
+      ${actionBtn}
+    </div>`;
+  }).join('');
+}
+
+async function loadVirtualPlayground(forceHost) {
+  const host = forceHost || STATE.host || 'demo-virtual';
+  try {
+    const res = await apiPost('/api/virtual/status', { host });
+    renderVirtualPlayground(res.playground);
+    toast(`Loaded Virtual Playground (${host})`, 'ok');
+  } catch (e) {
+    document.getElementById('pg-console-out').textContent = `INFO: ${e.message}\n\nClick "Demo Preview" above, or launch:\n  python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810\n  python tools/virtual_drobo.py --legacy-auto --nbd-port 10809`;
+  }
+}
+
+async function runVirtualAction(action, arg = '') {
+  const host = STATE.host || 'demo-virtual';
+  try {
+    const res = await apiPost('/api/virtual/action', { host, action, arg });
+    document.getElementById('pg-console-out').textContent = `$ ${res.command}\n${res.output}`;
+    if (res.playground) renderVirtualPlayground(res.playground);
+    toast(`Executed ${res.command}`, 'ok');
+  } catch (e) {
+    document.getElementById('pg-console-out').textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  }
 }
 </script>
 </body>

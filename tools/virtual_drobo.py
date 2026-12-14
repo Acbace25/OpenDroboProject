@@ -1,39 +1,41 @@
 #!/usr/bin/env python3
-"""OpenDrobo Virtual Drobo Appliance — Software-Defined Drobo 5N Simulator.
+"""OpenDrobo Virtual Drobo Appliance — Software-Defined Drobo 5N & Dead-Chassis Emulator.
 
-Combines three real OpenDroboProject engines into one cross-platform, zero-dependency,
-PyInstaller-packable (`.exe` / `.app` / Linux) Virtual Drobo 5N appliance:
+Supports TWO strictly separated operating modes over the authentic Drobo 5N LAN
+protocol (TCP `5000` `DRINASD\\0` + TCP `5001` `DRINETTM` `<TMCmd>` + `UDP 5002`),
+so **OpenDrobo Web Dashboard**, **`drobo_vitals.py`**, and the **Android App**
+connect to it live just like a physical Drobo chassis:
 
-  1. **Storage Layer (`OpenBeyondRAID v1` / `OBR1`)**:
-     Backed by real mixed-drive-size Copy-on-Write bay files (or raw disks) via
-     `beyondraid.open_beyondraid.OpenBeyondRaidPool` — supporting bay-order independence,
-     per-block CRC32C self-healing (`scrub`), live crash-safe `SDR <-> DDR` relayout,
-     and optional simultaneous Read/Write NBD export (`--nbd-port 10810`).
-  2. **PMU Hardware Layer (Tier 1 `MSP430F2252` CPU Emulator)**:
-     Boots real TI `MSP430F2252` machine code (`App_Immortal_v124`) from reset vector
-     `0xFFFE` via `tools/msp430-pmu/msp430_sim.py` and serves live UART `'V'` / `'S'`
-     responses (`1.0.0x307C`, `FCTL3 unlocks=0`).
-  3. **Management Plane (Authentic Drobo 5N LAN Wire Protocol)**:
-     Speaks real Drobo 5N TCP `5000` (`DRINASD\\0` `<ESATMUpdate>` XML), TCP `5001`
-     (`DRINETTM` `<TMCmd>` API + `CmdID 51` VxWorks-style console), and UDP `5002`
-     discovery — so **OpenDrobo Web Dashboard**, **`drobo_vitals.py`**, and the
-     **OpenDrobo Android App** connect to it live just like a physical Drobo 5N!
+  1. **Mode A — `OpenBeyondRAID v1` (`OBR1`) Read/Write Virtual Appliance & Playground (Default):**
+     - Backed by a clean-room mixed-drive-size Copy-on-Write `OpenBeyondRaidPool` (`--dir`).
+     - Boots real TI `MSP430F2252` machine code (`App_Immortal_v124`) via Tier 1
+       `tools/msp430-pmu/msp430_sim.py` (`1.0.0x307C`, `FCTL3 unlocks=0`).
+     - Supports interactive live Playground commands (`add-bay`, `inject-bitrot`, `scrub`,
+       `pull-bay`, `reinsert-bay`, `rebuild`, `rebalance`, `relayout 1|2`, `pmu V`)
+       plus optional simultaneous Read/Write NBD export (`--nbd-port 10810`).
 
-Note on architecture:
-  This is a **clean-room `OpenBeyondRAID v1` (`OBR1`) software-defined appliance** with
-  real Tier 1 MSP430 PMU silicon emulation. It is NOT a legacy BeyondRAID read/write
-  writer (legacy BeyondRAID packs are always handled strictly read-only by
-  `python -m beyondraid.recovery`).
+  2. **Mode B — Strictly READ-ONLY Legacy BeyondRAID Dead-Chassis Passthrough (`--legacy-auto` / `--legacy-disks`):**
+     - Chassis died? Plug your original Drobo drives into any USB/SATA caddy (or pass `.img`
+       clones) and run `--legacy-auto` (or `--legacy-disks ...`).
+     - Auto-detects plugged-in BeyondRAID packs strictly **READ-ONLY** via
+       `beyondraid.recovery.live_disks.scan_live_beyondraid_disks()` & `BeyondRaidPack`.
+     - Presents your dead Drobo's real bays, capacities, Pack UUID, `DIS` layout (`2/18`,
+       `0/34`, etc.), and zone map straight inside OpenDrobo Web Dashboard — with all
+       write/mutation commands hard-locked OFF and optional strictly **Read-Only NBD**
+       (`--nbd-port 10809`)!
 
 Quick Start:
-    # Start a Virtual Drobo 5N on localhost (creates a 4-bay mixed-size OBR1 pool):
-    python tools/virtual_drobo.py --dir ./my_virtual_drobo
-
-    # Then open OpenDrobo Web Dashboard and connect to 127.0.0.1!
-    python dashboard/web/opendrobo_web.py
-
-    # Optional: also expose the live R/W OBR1 pool over NBD (for Linux/WSL2/NAS mounting):
+    # Mode A: Virtual Drobo 5N (OBR1 R/W + MSP430 Tier 1 PMU Sim + Playground)
     python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810
+
+    # Mode B: Dead-Chassis Recovery Mode — auto-detect plugged-in BeyondRAID disks (READ-ONLY!)
+    python tools/virtual_drobo.py --legacy-auto --nbd-port 10809
+
+    # Mode B (from .img clones):
+    python tools/virtual_drobo.py --legacy-disks disk0.img disk1.img disk2.img
+
+    # Then launch OpenDrobo Web Dashboard and connect to 127.0.0.1!
+    python dashboard/web/opendrobo_web.py
 
 License: GNU GPL-3.0 (OpenDroboProject)
 """
@@ -42,12 +44,14 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import re
 import socket
 import struct
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +64,10 @@ for _p in (str(_REPO_ROOT), str(_PMU_DIR)):
         sys.path.insert(0, _p)
 
 from beyondraid.open_beyondraid.nbd_rw import ReadWriteNbdServer  # noqa: E402
-from beyondraid.open_beyondraid.pool import OpenBeyondRaidPool  # noqa: E402
+from beyondraid.open_beyondraid.pool import DATA_ARENA_OFFSET, OpenBeyondRaidPool  # noqa: E402
+from beyondraid.recovery.live_disks import format_live_scan_report, scan_live_beyondraid_disks  # noqa: E402
+from beyondraid.recovery.nbd import ReadOnlyNbdServer  # noqa: E402
+from beyondraid.recovery.pack import BeyondRaidPack  # noqa: E402
 
 try:
     from build_immortal_pmu import DEFAULT_STOCK_TXT, build_immortal_memory, parse_ti_txt  # noqa: E402
@@ -110,11 +117,27 @@ def _read_frame(sock: socket.socket) -> tuple[bytes, int, int, bytes] | None:
     return magic, cmd, sub, body
 
 
+def _find_stock_pmu_txt() -> Path | None:
+    candidates: list[Path] = []
+    if DEFAULT_STOCK_TXT is not None:
+        candidates.append(Path(DEFAULT_STOCK_TXT))
+    # PyInstaller one-file bundle path (`sys._MEIPASS`)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "devices" / "drobo-5n" / "firmware" / "pmu" / "PMU_Full_v307a.txt")
+    candidates.append(_REPO_ROOT / "devices" / "drobo-5n" / "firmware" / "pmu" / "PMU_Full_v307a.txt")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
 def _boot_emulated_pmu() -> tuple[Any, str, str, int]:
     """Boot real TI MSP430F2252 Immortal PMU v124 firmware if stock image is available."""
-    if Msp430F2252Sim is None or DEFAULT_STOCK_TXT is None or not Path(DEFAULT_STOCK_TXT).is_file():
+    pmu_txt = _find_stock_pmu_txt()
+    if Msp430F2252Sim is None or pmu_txt is None:
         return None, "1.0.0x307C (fallback)", "s", 0
-    stock_mem = parse_ti_txt(DEFAULT_STOCK_TXT)
+    stock_mem = parse_ti_txt(pmu_txt)
     immortal_mem, _ = build_immortal_memory(stock_mem, layer="app-only", power_on="stay-off", version=124)
     sim = Msp430F2252Sim(immortal_mem)
     sim.run_until(max_steps=450_000, stop_pcs={0xE5F0})
@@ -149,40 +172,58 @@ def prepare_virtual_pool(
         paths.append(p)
 
     pool = OpenBeyondRaidPool.create(paths, block_size=block_size, redundancy=redundancy, fsync=fsync)
-    # Seed a small welcome block so the pool has a live allocated stripe ready for scrub/relayout demos
-    banner = (
-        b"OpenDrobo Virtual Appliance (OBR1) -- Clean-room mixed-size CoW storage pool.\n"
-        b"Edit via NBD (--nbd-port) or test live CRC32C scrub & SDR<->DDR relayout from Dashboard.\n"
-    )
-    pool.write_bytes(0, banner)
+    # Seed initial stripes so the pool is immediately ready for live scrub & relayout demos
+    for i in range(4):
+        banner = (
+            f"OpenDrobo Virtual Appliance (OBR1) -- Stripe {i}\n"
+            f"Mixed-size CoW storage pool with per-block CRC32C self-healing.\n"
+        ).encode("utf-8")
+        pool.write_bytes(i * block_size, banner)
     return pool, paths
 
 
 class VirtualDroboServer:
-    """Software-defined Virtual Drobo 5N appliance backed by OpenBeyondRAID v1 & MSP430 sim."""
+    """Software-defined Virtual Drobo 5N (OBR1 R/W OR Legacy BeyondRAID Strictly Read-Only)."""
 
     def __init__(
         self,
-        pool: OpenBeyondRaidPool,
+        pool: OpenBeyondRaidPool | None = None,
         *,
+        legacy_pack: BeyondRaidPack | None = None,
+        pool_dir: Path | None = None,
         host: str = "127.0.0.1",
         notify_port: int = 5000,
         cmd_port: int = 5001,
         discovery_port: int = 5002,
         nbd_port: int | None = None,
-        name: str = "OpenDrobo-Virtual-5N",
-        serial: str = "ODV5N0000001",
+        name: str | None = None,
+        serial: str | None = None,
         enable_pmu_sim: bool = True,
     ) -> None:
+        if (pool is None) == (legacy_pack is None):
+            raise ValueError("Provide exactly one of `pool` (OBR1 R/W) or `legacy_pack` (Legacy BeyondRAID RO)")
+
         self.pool = pool
+        self.legacy_pack = legacy_pack
+        self.is_legacy_ro = legacy_pack is not None
+        self.pool_dir = Path(pool_dir) if pool_dir else (
+            next(iter(pool.disks.values())).path.parent if (pool and pool.disks) else None
+        )
         self.host = host
         self.requested_notify_port = notify_port
         self.requested_cmd_port = cmd_port
         self.requested_discovery_port = discovery_port
         self.requested_nbd_port = nbd_port
-        self.name = name
-        self.serial = serial
         self.started_at = time.monotonic()
+
+        if self.is_legacy_ro:
+            assert legacy_pack is not None
+            model_base = legacy_pack.model or "Drobo"
+            self.name = name or f"{model_base}-Recovery-RO"
+            self.serial = serial or f"RO-{legacy_pack.pack_uuid.hex()[:10].upper()}"
+        else:
+            self.name = name or "OpenDrobo-Virtual-5N"
+            self.serial = serial or "ODV5N0000001"
 
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -191,7 +232,7 @@ class VirtualDroboServer:
         self._udp_sock: socket.socket | None = None
         self._threads: list[threading.Thread] = []
         self._client_socks: set[socket.socket] = set()
-        self._nbd_server: ReadWriteNbdServer | None = None
+        self._nbd_server: ReadWriteNbdServer | ReadOnlyNbdServer | None = None
 
         self.notify_port = 0
         self.cmd_port = 0
@@ -205,6 +246,10 @@ class VirtualDroboServer:
         self.power_led = "green"
         self.bay_override: str | None = None
         self.last_cmd_log: list[str] = []
+
+        # Playground state: simulated pulled bays (slot_idx -> (disk_uuid, Path, MemberDisk))
+        self._pulled_bays: dict[int, tuple[str, Path, Any]] = {}
+        self._last_bitrot_note: str = ""
 
         # Tier 1 MSP430F2252 PMU emulator
         if enable_pmu_sim:
@@ -252,13 +297,27 @@ class VirtualDroboServer:
                 self.discovery_port = 0
 
         if self.requested_nbd_port is not None:
-            self._nbd_server = ReadWriteNbdServer(
-                self.pool,
-                host=self.host,
-                port=self.requested_nbd_port,
-                export_name="obr1",
-            )
-            self.nbd_port = self._nbd_server.start()
+            if self.is_legacy_ro:
+                assert self.legacy_pack is not None
+                if self.legacy_pack.luns:
+                    lun0 = sorted(self.legacy_pack.luns)[0]
+                    self._nbd_server = ReadOnlyNbdServer(
+                        self.legacy_pack,
+                        host=self.host,
+                        port=self.requested_nbd_port,
+                        lun_index=lun0,
+                        export_name="drobo",
+                    )
+                    self.nbd_port = self._nbd_server.start()
+            else:
+                assert self.pool is not None
+                self._nbd_server = ReadWriteNbdServer(
+                    self.pool,
+                    host=self.host,
+                    port=self.requested_nbd_port,
+                    export_name="obr1",
+                )
+                self.nbd_port = self._nbd_server.start()
 
         for target, tname in (
             (self._accept_notify_loop, "VirtualDrobo-Notify5000"),
@@ -311,62 +370,262 @@ class VirtualDroboServer:
             t.join(timeout=2.0)
         self._threads.clear()
 
-    # --- Protocol XML builders backed by live OBR1 pool ---
+    # --- Legacy BeyondRAID & OBR1 unified inspection helpers ---
+
+    def _legacy_metrics(self) -> dict[str, Any]:
+        assert self.legacy_pack is not None
+        pk = self.legacy_pack
+        disks_sorted = sorted(pk.disks.values(), key=lambda d: d.ld)
+        first_dis = disks_sorted[0].dis if disks_sorted else None
+        layout_major = first_dis.global_meta_major if first_dis else 2
+        layout_minor = first_dis.global_meta_minor if first_dis else 18
+        raw_sizes = [d.size_bytes for d in disks_sorted]
+        # Conservative SDR usable estimate (sum minus largest)
+        usable = sum(sorted(raw_sizes)[:-1]) if len(raw_sizes) >= 2 else (raw_sizes[0] if raw_sizes else 0)
+        # Approximate allocated space from active ZoneTable entries
+        zone_types: Counter[str] = Counter()
+        alloc_zones = 0
+        for z in getattr(pk.zone_table, "entries", []):
+            if getattr(z, "allocated", False) or getattr(z, "red_type_name", "Free") != "Free":
+                alloc_zones += 1
+                zone_types[getattr(z, "red_type_name", "Unknown")] += 1
+        zone_bytes = pk.region_data_bytes or (16 * 1024 * 1024)
+        used = min(usable, alloc_zones * zone_bytes)
+        free = max(0, usable - used)
+        expected_lds = [b for b in range(16) if (first_dis.active_ld_mask & (1 << b))] if first_dis else []
+        present_lds = sorted(pk.disks.keys())
+        missing_lds = [ld for ld in expected_lds if ld not in present_lds]
+        return {
+            "layout_major": layout_major,
+            "layout_minor": layout_minor,
+            "disks": disks_sorted,
+            "cache_disks": sorted(pk.cache_disks.values(), key=lambda d: d.ld),
+            "usable": usable,
+            "used": used,
+            "free": free,
+            "alloc_zones": alloc_zones,
+            "zone_types": dict(zone_types),
+            "expected_lds": expected_lds,
+            "present_lds": present_lds,
+            "missing_lds": missing_lds,
+        }
+
+    def get_playground_status(self) -> dict[str, Any]:
+        """Return structured JSON telemetry for OpenDrobo Web Dashboard's Virtual Playground."""
+        with self._lock:
+            if self.is_legacy_ro:
+                assert self.legacy_pack is not None
+                m = self._legacy_metrics()
+                bays = []
+                for idx, d in enumerate(m["disks"]):
+                    bays.append({
+                        "slot": idx,
+                        "ld": d.ld,
+                        "name": d.path.name,
+                        "uuid": f"LD#{d.ld}",
+                        "size_bytes": d.size_bytes,
+                        "used_chunks": 0,
+                        "total_chunks": max(1, d.size_bytes // (1024 * 1024)),
+                        "state": "mounted-ro",
+                        "rmmd_source": d.rmmd_source,
+                    })
+                return {
+                    "mode": "legacy-ro",
+                    "read_only": True,
+                    "model": self.legacy_pack.model or "Drobo",
+                    "layout": f"{m['layout_major']}/{m['layout_minor']}",
+                    "pack_uuid": self.legacy_pack.pack_uuid.hex(),
+                    "usable_capacity": m["usable"],
+                    "used_capacity": m["used"],
+                    "free_capacity": m["free"],
+                    "missing_lds": m["missing_lds"],
+                    "zone_types": m["zone_types"],
+                    "bays": bays,
+                    "pmu_version": self.pmu_version,
+                    "pmu_fctl3_unlocks": self.pmu_fctl3_unlocks,
+                    "nbd_port": self.nbd_port,
+                    "nbd_mode": "read-only" if self.nbd_port else "disabled",
+                }
+
+            assert self.pool is not None
+            s = self.pool.summary()
+            all_paths_by_uuid = {du: d for du, d in self.pool.disks.items()}
+            # Build unified bay list (present + pulled)
+            bays = []
+            disks_sorted = sorted(all_paths_by_uuid.values(), key=lambda d: d.path.name)
+            used_map = s["per_disk_used_chunks"]
+            slot_idx = 0
+            pulled_by_slot = dict(self._pulled_bays)
+            for d in disks_sorted:
+                while slot_idx in pulled_by_slot:
+                    pdu, ppath, pdisk = pulled_by_slot.pop(slot_idx)
+                    bays.append({
+                        "slot": slot_idx,
+                        "name": ppath.name,
+                        "uuid": pdu[:8],
+                        "size_bytes": ppath.stat().st_size if ppath.exists() else pdisk.total_chunks * pdisk.block_size,
+                        "used_chunks": 0,
+                        "total_chunks": pdisk.total_chunks,
+                        "state": "pulled",
+                    })
+                    slot_idx += 1
+                bays.append({
+                    "slot": slot_idx,
+                    "name": d.path.name,
+                    "uuid": d.disk_uuid[:8],
+                    "size_bytes": d.path.stat().st_size if d.path.exists() else d.total_chunks * d.block_size,
+                    "used_chunks": used_map.get(d.disk_uuid[:8], 0),
+                    "total_chunks": d.total_chunks,
+                    "state": "mounted",
+                })
+                slot_idx += 1
+            for rem_slot in sorted(pulled_by_slot):
+                pdu, ppath, pdisk = pulled_by_slot[rem_slot]
+                bays.append({
+                    "slot": rem_slot,
+                    "name": ppath.name,
+                    "uuid": pdu[:8],
+                    "size_bytes": ppath.stat().st_size if ppath.exists() else pdisk.total_chunks * pdisk.block_size,
+                    "used_chunks": 0,
+                    "total_chunks": pdisk.total_chunks,
+                    "state": "pulled",
+                })
+
+            total = int(s["usable_capacity"])
+            used = int(s["allocated_stripes"]) * int(s["block_size"])
+            return {
+                "mode": "obr1",
+                "read_only": False,
+                "pool_uuid": s["pool_uuid"],
+                "generation": s["generation"],
+                "redundancy": s["redundancy"],
+                "configured_redundancy": s["configured_redundancy"],
+                "redundancy_name": s["redundancy_name"],
+                "block_size": s["block_size"],
+                "allocated_stripes": s["allocated_stripes"],
+                "usable_capacity": total,
+                "used_capacity": used,
+                "free_capacity": max(0, total - used),
+                "bays": bays,
+                "pulled_slots": sorted(self._pulled_bays.keys()),
+                "last_bitrot_note": self._last_bitrot_note,
+                "pmu_version": self.pmu_version,
+                "pmu_fctl3_unlocks": self.pmu_fctl3_unlocks,
+                "nbd_port": self.nbd_port,
+                "nbd_mode": "read-write" if self.nbd_port else "disabled",
+            }
+
+    # --- Protocol XML builders ---
 
     def _build_esaupdate_xml(self) -> bytes:
         with self._lock:
-            s = self.pool.summary()
-            total = int(s["usable_capacity"])
-            used = int(s["allocated_stripes"]) * int(s["block_size"])
-            free = max(0, total - used)
-
-            disks_sorted = sorted(self.pool.disks.values(), key=lambda d: d.path.name)
             slot_xml_parts: list[str] = []
-            for slot_idx in range(5):
-                if slot_idx < len(disks_sorted):
-                    d = disks_sorted[slot_idx]
-                    phys_bytes = d.path.stat().st_size if d.path.exists() else d.total_chunks * d.block_size
+            if self.is_legacy_ro:
+                assert self.legacy_pack is not None
+                m = self._legacy_metrics()
+                total, used, free = m["usable"], m["used"], m["free"]
+                model_str = f"{self.legacy_pack.model or 'Drobo'} (Legacy BeyondRAID RO)"
+                ver_str = f"4.2.1-ODP-VIRTUAL-LEGACY-RO ({m['layout_major']}/{m['layout_minor']})"
+                num_slots = max(5, len(m["disks"]))
+                for slot_idx in range(num_slots):
+                    if slot_idx < len(m["disks"]):
+                        d = m["disks"][slot_idx]
+                        slot_xml_parts.append(
+                            f"<n{slot_idx}>"
+                            f"<mSlotNumber>{slot_idx}</mSlotNumber>"
+                            f"<mStatus>1</mStatus>"
+                            f"<mDiskState>16</mDiskState>"
+                            f"<mErrorCount>0</mErrorCount>"
+                            f"<mTemperature>{32 + (slot_idx % 5)}</mTemperature>"
+                            f"<mMake>Legacy LD#{d.ld} RO ({html.escape(d.path.name)})</mMake>"
+                            f"<mDiskFwRev>RO-SAFE</mDiskFwRev>"
+                            f"<mSerial>{self.legacy_pack.pack_uuid.hex()[:8].upper()}-LD{d.ld}</mSerial>"
+                            f"<mPhysicalCapacity>{d.size_bytes}</mPhysicalCapacity>"
+                            f"<SSDLifeRemaining></SSDLifeRemaining>"
+                            f"<mDiskType>0</mDiskType>"
+                            f"<RotationalSpeed>7200</RotationalSpeed>"
+                            f"</n{slot_idx}>"
+                        )
+                    else:
+                        slot_xml_parts.append(
+                            f"<n{slot_idx}><mSlotNumber>{slot_idx}</mSlotNumber><mStatus>128</mStatus>"
+                            f"<mDiskState>0</mDiskState><mErrorCount>0</mErrorCount><mTemperature>0</mTemperature>"
+                            f"<mMake></mMake><mDiskFwRev></mDiskFwRev><mSerial></mSerial>"
+                            f"<mPhysicalCapacity>0</mPhysicalCapacity><SSDLifeRemaining></SSDLifeRemaining>"
+                            f"<mDiskType>0</mDiskType><RotationalSpeed>0</RotationalSpeed></n{slot_idx}>"
+                        )
+                if m["cache_disks"]:
+                    cd = m["cache_disks"][0]
                     slot_xml_parts.append(
-                        f"<n{slot_idx}>"
-                        f"<mSlotNumber>{slot_idx}</mSlotNumber>"
-                        f"<mStatus>1</mStatus>"
-                        f"<mDiskState>16</mDiskState>"
-                        f"<mErrorCount>0</mErrorCount>"
-                        f"<mTemperature>{31 + slot_idx}</mTemperature>"
-                        f"<mMake>OBR1 Virtual Bay ({html.escape(d.path.name)})</mMake>"
-                        f"<mDiskFwRev>OBR1-v1</mDiskFwRev>"
-                        f"<mSerial>{d.disk_uuid[:12].upper()}</mSerial>"
-                        f"<mPhysicalCapacity>{phys_bytes}</mPhysicalCapacity>"
-                        f"<SSDLifeRemaining>100</SSDLifeRemaining>"
-                        f"<mDiskType>0</mDiskType>"
-                        f"<RotationalSpeed>7200</RotationalSpeed>"
-                        f"</n{slot_idx}>"
+                        f"<n5><mSlotNumber>5</mSlotNumber><mStatus>1</mStatus><mDiskState>16</mDiskState>"
+                        f"<mErrorCount>0</mErrorCount><mTemperature>35</mTemperature>"
+                        f"<mMake>Legacy mSATA Cache RO ({html.escape(cd.path.name)})</mMake>"
+                        f"<mDiskFwRev>RO-SAFE</mDiskFwRev><mSerial>MSATA-LD{cd.ld}</mSerial>"
+                        f"<mPhysicalCapacity>{cd.size_bytes}</mPhysicalCapacity>"
+                        f"<SSDLifeRemaining>100</SSDLifeRemaining><mDiskType>1</mDiskType><RotationalSpeed>0</RotationalSpeed></n5>"
                     )
-                else:
-                    slot_xml_parts.append(
-                        f"<n{slot_idx}>"
-                        f"<mSlotNumber>{slot_idx}</mSlotNumber>"
-                        f"<mStatus>128</mStatus>"
-                        f"<mDiskState>0</mDiskState>"
-                        f"<mErrorCount>0</mErrorCount>"
-                        f"<mTemperature>0</mTemperature>"
-                        f"<mMake></mMake>"
-                        f"<mDiskFwRev></mDiskFwRev>"
-                        f"<mSerial></mSerial>"
-                        f"<mPhysicalCapacity>0</mPhysicalCapacity>"
-                        f"<SSDLifeRemaining></SSDLifeRemaining>"
-                        f"<mDiskType>0</mDiskType>"
-                        f"<RotationalSpeed>0</RotationalSpeed>"
-                        f"</n{slot_idx}>"
-                    )
+            else:
+                assert self.pool is not None
+                pg = self.get_playground_status()
+                total = int(pg["usable_capacity"])
+                used = int(pg["used_capacity"])
+                free = int(pg["free_capacity"])
+                model_str = "Drobo 5N (Virtual OBR1)"
+                ver_str = "4.2.1-ODP-VIRTUAL-OBR1"
+                bays_by_slot = {b["slot"]: b for b in pg["bays"]}
+                num_slots = max(5, len(pg["bays"]))
+                for slot_idx in range(num_slots):
+                    b = bays_by_slot.get(slot_idx)
+                    if b is not None and b["state"] == "mounted":
+                        slot_xml_parts.append(
+                            f"<n{slot_idx}>"
+                            f"<mSlotNumber>{slot_idx}</mSlotNumber>"
+                            f"<mStatus>1</mStatus>"
+                            f"<mDiskState>16</mDiskState>"
+                            f"<mErrorCount>0</mErrorCount>"
+                            f"<mTemperature>{31 + (slot_idx % 5)}</mTemperature>"
+                            f"<mMake>OBR1 Virtual Bay ({html.escape(b['name'])})</mMake>"
+                            f"<mDiskFwRev>OBR1-v1</mDiskFwRev>"
+                            f"<mSerial>{b['uuid'].upper()}</mSerial>"
+                            f"<mPhysicalCapacity>{b['size_bytes']}</mPhysicalCapacity>"
+                            f"<SSDLifeRemaining>100</SSDLifeRemaining>"
+                            f"<mDiskType>0</mDiskType>"
+                            f"<RotationalSpeed>7200</RotationalSpeed>"
+                            f"</n{slot_idx}>"
+                        )
+                    elif b is not None and b["state"] == "pulled":
+                        slot_xml_parts.append(
+                            f"<n{slot_idx}>"
+                            f"<mSlotNumber>{slot_idx}</mSlotNumber>"
+                            f"<mStatus>1</mStatus>"
+                            f"<mDiskState>3</mDiskState>"
+                            f"<mErrorCount>1</mErrorCount>"
+                            f"<mTemperature>0</mTemperature>"
+                            f"<mMake>PULLED ({html.escape(b['name'])})</mMake>"
+                            f"<mDiskFwRev>OBR1-v1</mDiskFwRev>"
+                            f"<mSerial>{b['uuid'].upper()}</mSerial>"
+                            f"<mPhysicalCapacity>{b['size_bytes']}</mPhysicalCapacity>"
+                            f"<SSDLifeRemaining>0</SSDLifeRemaining>"
+                            f"<mDiskType>0</mDiskType>"
+                            f"<RotationalSpeed>0</RotationalSpeed>"
+                            f"</n{slot_idx}>"
+                        )
+                    else:
+                        slot_xml_parts.append(
+                            f"<n{slot_idx}><mSlotNumber>{slot_idx}</mSlotNumber><mStatus>128</mStatus>"
+                            f"<mDiskState>0</mDiskState><mErrorCount>0</mErrorCount><mTemperature>0</mTemperature>"
+                            f"<mMake></mMake><mDiskFwRev></mDiskFwRev><mSerial></mSerial>"
+                            f"<mPhysicalCapacity>0</mPhysicalCapacity><SSDLifeRemaining></SSDLifeRemaining>"
+                            f"<mDiskType>0</mDiskType><RotationalSpeed>0</RotationalSpeed></n{slot_idx}>"
+                        )
 
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 "<ESATMUpdate>"
-                "<mModel>Drobo 5N (Virtual OBR1)</mModel>"
+                f"<mModel>{html.escape(model_str)}</mModel>"
                 f"<mName>{html.escape(self.name)}</mName>"
                 f"<mSerial>{html.escape(self.serial)}</mSerial>"
-                "<mVersion>4.2.1-ODP-VIRTUAL-OBR1</mVersion>"
+                f"<mVersion>{html.escape(ver_str)}</mVersion>"
                 "<mReleaseDate>OpenDroboProject</mReleaseDate>"
                 "<mStatus>32768</mStatus>"
                 "<DNASStatus>0</DNASStatus>"
@@ -390,29 +649,45 @@ class VirtualDroboServer:
         return xml.encode("utf-8")
 
     def execute_console_command(self, cmdline: str) -> str:
-        """Execute a `CmdID 51` console command against the live OBR1 pool & MSP430 sim."""
+        """Execute a `CmdID 51` console command against the live pool/pack & MSP430 sim."""
         cmdline = cmdline.strip()
         with self._lock:
             self.last_cmd_log.append(cmdline)
             self.last_cmd_log = self.last_cmd_log[-50:]
 
-        low = cmdline.lower()
         parts = cmdline.split()
         verb = parts[0].lower() if parts else ""
 
+        if verb == "playground-status":
+            return json.dumps(self.get_playground_status(), separators=(",", ":"))
+
         if verb in ("", "help"):
+            if self.is_legacy_ro:
+                return (
+                    "OpenDrobo Virtual Drobo — STRICTLY READ-ONLY Legacy BeyondRAID Mode\n"
+                    "Commands:\n"
+                    "  listSlots         - Real dead-Drobo member disks & LDs (READ-ONLY)\n"
+                    "  capacity          - Real BeyondRAID pack layout, zones & capacity\n"
+                    "  partitions        - Virtual LUN geometry & Read-Only NBD export\n"
+                    "  playground-status - Structured JSON snapshot for Web Dashboard\n"
+                    "  showBattState | showPMUTemps | pmu <V|S> | ledman | ledtest\n"
+                )
             return (
                 "OpenDrobo Virtual 5N Console (OBR1 + Tier 1 MSP430F2252 PMU Sim)\n"
                 "Commands:\n"
                 "  listSlots         - Live OpenBeyondRAID v1 bay inventory & health\n"
                 "  capacity          - Live OBR1 mixed-drive usable/used/redundancy stats\n"
                 "  partitions        - OBR1 virtual block device geometry & NBD status\n"
-                "  scrub             - Run live CRC32C bit-rot scrub & self-heal on OBR1 pool\n"
-                "  relayout <1|2>    - Run crash-safe live SDR (1) <-> DDR (2) relayout\n"
-                "  showBattState     - Live Immortal PMU battery/AC state & FCTL3 lock count\n"
-                "  showPMUTemps      - Virtual chassis & drive thermals\n"
+                "  scrub             - Run live CRC32C bit-rot scrub & self-heal\n"
+                "  inject-bitrot [n] - Corrupt 1 byte in stripe n to demo self-healing\n"
+                "  add-bay [MiB]     - Online-expand pool with a new virtual bay (default 4 MiB)\n"
+                "  pull-bay <slot>   - Simulate pulling a drive from bay <slot>\n"
+                "  reinsert-bay <s>  - Reinsert previously pulled bay <s>\n"
+                "  rebuild           - Rebuild degraded stripes onto surviving drives\n"
+                "  rebalance         - CoW rebalance across all present bays\n"
+                "  relayout <1|2>    - Crash-safe live SDR (1) <-> DDR (2) relayout\n"
                 "  pmu <V|S>         - Query real emulated TI MSP430F2252 UART live\n"
-                "  ledman | ledtest | ledseq <target> <val>\n"
+                "  playground-status - JSON state for Web Dashboard Playground UI\n"
             )
 
         if verb == "ledman":
@@ -423,8 +698,9 @@ class VirtualDroboServer:
             )
 
         if verb == "ledtest":
+            tag = "[ODP-CF-VIRTUAL-LEGACY-RO]" if self.is_legacy_ro else "[ODP-CF-VIRTUAL]"
             return (
-                "[ODP-CF-VIRTUAL] OpenDrobo Virtual 5N 17-LED Studio Active\n"
+                f"{tag} OpenDrobo Virtual 5N 17-LED Studio Active\n"
                 "Usage: ledtest bays <hex14> | ledseq capacity <0..3ff> | ledseq power <0..3>"
             )
 
@@ -453,6 +729,7 @@ class VirtualDroboServer:
             )
 
         if verb == "showpmutemps":
+            n_bays = len(self.legacy_pack.disks) if self.is_legacy_ro and self.legacy_pack else (len(self.pool.disks) if self.pool else 0)
             lines = [
                 "Maximum temp = 36 C",
                 "Average temp = 33 C",
@@ -460,7 +737,7 @@ class VirtualDroboServer:
                 "CPU Core Temp = 41 C",
                 "PMU Core Temp = 33 C",
             ]
-            for i in range(len(self.pool.disks)):
+            for i in range(min(5, n_bays)):
                 lines.append(f"Slot {i} : {31 + i} C")
             return "\n".join(lines)
 
@@ -470,31 +747,65 @@ class VirtualDroboServer:
         if verb == "cputemphistory":
             return "39 40 41 41 40 41 42 41"
 
+        if verb == "pmu":
+            q = parts[1] if len(parts) >= 2 else "V"
+            with self._lock:
+                if self.pmu_sim is None:
+                    return f"PMU sim disabled (cached version={self.pmu_version})"
+                raw = self.pmu_sim.query_uart(q)
+                txt = raw.rstrip(b"\x00\r\n").decode("ascii", errors="replace")
+            return f"MSP430F2252 UART '{q}' -> '{txt}' (raw={raw!r})"
+
         if verb == "listslots":
             with self._lock:
-                s = self.pool.summary()
-                disks_sorted = sorted(self.pool.disks.values(), key=lambda d: d.path.name)
+                if self.is_legacy_ro:
+                    assert self.legacy_pack is not None
+                    m = self._legacy_metrics()
+                    lines = [
+                        "listSlotsCommandHandler (LEGACY BEYONDRAID -- STRICTLY READ-ONLY):",
+                        f"Model          : {self.legacy_pack.model or 'Drobo'}",
+                        f"Layout         : {m['layout_major']}/{m['layout_minor']}",
+                        f"Pack UUID      : {self.legacy_pack.pack_uuid.hex()}",
+                        f"Present LDs    : {m['present_lds']} | Missing LDs: {m['missing_lds']}",
+                    ]
+                    for idx, d in enumerate(m["disks"]):
+                        lines.append(
+                            f"Slot {idx}: MOUNTED (RO)  LD#{d.ld}  {d.path.name}  "
+                            f"size={d.size_bytes:,} B  rmmd={d.rmmd_source}"
+                        )
+                    return "\n".join(lines)
+
+                assert self.pool is not None
+                pg = self.get_playground_status()
                 lines = [
                     "listSlotsCommandHandler (OpenBeyondRAID v1):",
-                    f"Pool UUID      : {s['pool_uuid']}",
-                    f"Generation     : {s['generation']}",
-                    f"Redundancy     : {s['redundancy_name']}",
-                    f"Present Bays   : {s['present_disks']} / 5",
+                    f"Pool UUID      : {pg['pool_uuid']}",
+                    f"Generation     : {pg['generation']}",
+                    f"Redundancy     : {pg['redundancy_name']}",
+                    f"Present Bays   : {len(self.pool.disks)} / {max(5, len(pg['bays']))}",
                 ]
-                for idx in range(5):
-                    if idx < len(disks_sorted):
-                        d = disks_sorted[idx]
-                        used_c = s["per_disk_used_chunks"].get(d.disk_uuid[:8], 0)
-                        lines.append(
-                            f"Slot {idx}: MOUNTED  {d.path.name}  uuid={d.disk_uuid[:8]}  "
-                            f"chunks={used_c}/{d.total_chunks}"
-                        )
-                    else:
-                        lines.append(f"Slot {idx}: EMPTY")
+                for b in pg["bays"]:
+                    tag = "MOUNTED" if b["state"] == "mounted" else "PULLED (DEGRADED)"
+                    lines.append(
+                        f"Slot {b['slot']}: {tag}  {b['name']}  uuid={b['uuid']}  "
+                        f"chunks={b['used_chunks']}/{b['total_chunks']}"
+                    )
                 return "\n".join(lines)
 
         if verb == "capacity":
             with self._lock:
+                if self.is_legacy_ro:
+                    m = self._legacy_metrics()
+                    zt = ", ".join(f"{k}={v}" for k, v in sorted(m["zone_types"].items())) or "none"
+                    return (
+                        f"Legacy BeyondRAID Pack Capacity (STRICTLY READ-ONLY):\n"
+                        f"Layout              = {m['layout_major']}/{m['layout_minor']}\n"
+                        f"User Capacity Total = {m['usable']:,} B\n"
+                        f"User Capacity Used  = {m['used']:,} B ({m['alloc_zones']} allocated zones)\n"
+                        f"User Capacity Free  = {m['free']:,} B\n"
+                        f"Zone Types          = {zt}"
+                    )
+                assert self.pool is not None
                 s = self.pool.summary()
                 total = int(s["usable_capacity"])
                 used = int(s["allocated_stripes"]) * int(s["block_size"])
@@ -511,6 +822,16 @@ class VirtualDroboServer:
 
         if verb == "partitions":
             with self._lock:
+                if self.is_legacy_ro:
+                    assert self.legacy_pack is not None
+                    nbd_txt = f"tcp://{self.host}:{self.nbd_port}/drobo (READ-ONLY)" if self.nbd_port else "disabled"
+                    luns_txt = ", ".join(f"LUN#{k}={v.size_bytes:,} B" for k, v in sorted(self.legacy_pack.luns.items()))
+                    return (
+                        f"Legacy BeyondRAID Virtual LUNs: {luns_txt or 'none'}\n"
+                        f"Read-Only NBD Export          : {nbd_txt}\n"
+                        f"Safety Gate                   : STRICTLY READ-ONLY (zero writes possible)"
+                    )
+                assert self.pool is not None
                 s = self.pool.summary()
                 nbd_txt = f"tcp://{self.host}:{self.nbd_port}/obr1" if self.nbd_port else "disabled (pass --nbd-port)"
                 return (
@@ -519,41 +840,126 @@ class VirtualDroboServer:
                     f"PMU Firmware (Tier 1 Sim): {self.pmu_version} (FCTL3 unlocks={self.pmu_fctl3_unlocks})"
                 )
 
-        if verb == "scrub":
-            with self._lock:
-                rep = self.pool.scrub(repair=True)
-            return (
-                f"OBR1 Scrub Complete: stripes={rep['stripes_checked']} chunks={rep['chunks_checked']} "
-                f"bitrot={rep['bitrot_detected']} healed={rep['healed']} missing={rep['missing_cols']}"
-            )
+        # --- Mutating / Playground commands: STRICTLY BLOCKED in Legacy Read-Only Mode! ---
+        if verb in ("scrub", "inject-bitrot", "add-bay", "pull-bay", "reinsert-bay", "rebuild", "rebalance", "relayout"):
+            if self.is_legacy_ro:
+                return (
+                    f"BLOCKED (READ-ONLY SAFETY): '{verb}' is disabled in Legacy BeyondRAID Dead-Chassis Mode. "
+                    "Original BeyondRAID disks are mounted strictly read-only to guarantee zero data modification."
+                )
+            assert self.pool is not None
+            return self._execute_obr1_playground_cmd(verb, parts[1:])
 
-        if verb == "relayout":
-            if len(parts) < 2 or parts[1] not in ("1", "2"):
-                return "Usage: relayout <1|2>  (1=SDR, 2=DDR)"
-            target = int(parts[1])
-            with self._lock:
+        if cmdline.lower().startswith("version"):
+            mode_tag = "LEGACY-RO" if self.is_legacy_ro else "OBR1"
+            return f"OpenDrobo Virtual 5N ({mode_tag}) | PMU {self.pmu_version} | Serial {self.serial}"
+
+        return f"Unknown command: {cmdline!r} (type 'help' for virtual console commands)"
+
+    def _execute_obr1_playground_cmd(self, verb: str, args: list[str]) -> str:
+        assert self.pool is not None
+        with self._lock:
+            if verb == "scrub":
+                rep = self.pool.scrub(repair=True)
+                if rep["healed"] > 0:
+                    self._last_bitrot_note = f"Healed {rep['healed']} bit-rotted chunk(s)!"
+                return (
+                    f"OBR1 Scrub Complete: stripes={rep['stripes_checked']} chunks={rep['chunks_checked']} "
+                    f"bitrot={rep['bitrot_detected']} healed={rep['healed']} missing={rep['missing_cols']}"
+                )
+
+            if verb == "inject-bitrot":
+                stripes = self.pool.state["stripes"]
+                if not stripes:
+                    return "No allocated stripes yet to inject bit-rot into."
+                key = args[0] if (args and args[0] in stripes) else sorted(stripes.keys(), key=int)[0]
+                cols = stripes[key]["cols"]
+                target_col = next((c for c in cols if c["disk"] in self.pool.disks), None)
+                if target_col is None:
+                    return f"Stripe {key} has no present disk columns."
+                disk = self.pool.disks[target_col["disk"]]
+                raw = bytearray(disk.read_chunk(target_col["chunk"]))
+                raw[0] ^= 0xFF
+                disk._write_at(
+                    DATA_ARENA_OFFSET + target_col["chunk"] * self.pool.block_size,
+                    bytes(raw),
+                    fsync=self.pool.fsync,
+                )
+                self._last_bitrot_note = f"Injected 1-byte bit-rot in stripe {key} on {disk.path.name} chunk {target_col['chunk']}"
+                return f"Bit-rot injected: stripe={key} disk={disk.path.name} chunk={target_col['chunk']} (run 'scrub' to self-heal!)"
+
+            if verb == "add-bay":
+                if self.pool_dir is None:
+                    return "Cannot add-bay: pool_dir unknown."
+                size_mib = int(args[0]) if args and args[0].isdigit() else 4
+                size_mib = max(1, min(64, size_mib))
+                used_nums = set()
+                for p in self.pool_dir.glob("bay*.img"):
+                    m = re.match(r"bay(\d+)\.img$", p.name)
+                    if m:
+                        used_nums.add(int(m.group(1)))
+                next_idx = 0
+                while next_idx in used_nums:
+                    next_idx += 1
+                new_path = self.pool_dir / f"bay{next_idx}.img"
+                with new_path.open("wb") as fh:
+                    fh.truncate(size_mib * 1024 * 1024)
+                du = self.pool.add_disk(new_path)
+                return (
+                    f"Added virtual bay {new_path.name} ({size_mib} MiB, uuid={du[:8]})! "
+                    f"New usable capacity = {self.pool.usable_capacity_bytes():,} B"
+                )
+
+            if verb == "pull-bay":
+                if not args or not args[0].isdigit():
+                    return "Usage: pull-bay <slot_index>"
+                slot = int(args[0])
+                pg = self.get_playground_status()
+                match = next((b for b in pg["bays"] if b["slot"] == slot and b["state"] == "mounted"), None)
+                if match is None:
+                    return f"Slot {slot} is not currently mounted."
+                target_du = next((du for du in self.pool.disks if du.startswith(match["uuid"])), None)
+                if target_du is None:
+                    return f"Could not resolve disk UUID for slot {slot}."
+                member = self.pool.disks.pop(target_du)
+                self._pulled_bays[slot] = (target_du, member.path, member)
+                return (
+                    f"Pulled bay {slot} ({member.path.name}, uuid={target_du[:8]})! "
+                    f"Pool is now {self.pool.summary()['redundancy_name']}. Run 'rebuild' or 'reinsert-bay {slot}'."
+                )
+
+            if verb == "reinsert-bay":
+                if not args or not args[0].isdigit():
+                    return "Usage: reinsert-bay <slot_index>"
+                slot = int(args[0])
+                if slot not in self._pulled_bays:
+                    return f"Slot {slot} is not in pulled state."
+                du, ppath, member = self._pulled_bays.pop(slot)
+                self.pool.disks[du] = member
+                return f"Reinserted bay {slot} ({ppath.name}, uuid={du[:8]})! Present bays={len(self.pool.disks)}."
+
+            if verb == "rebuild":
+                rep = self.pool.rebuild_degraded()
+                return f"OBR1 Rebuild Complete: rebuilt={rep['rebuilt']} healthy={rep['healthy']}"
+
+            if verb == "rebalance":
+                rep = self.pool.rebalance()
+                return f"OBR1 Rebalance Complete: moved={rep['moved']} stripe(s)"
+
+            if verb == "relayout":
+                if not args or args[0] not in ("1", "2"):
+                    return "Usage: relayout <1|2>  (1=SDR, 2=DDR)"
+                target = int(args[0])
                 try:
                     rep = self.pool.relayout_redundancy(target)
                 except Exception as exc:
                     return f"Relayout failed: {exc}"
-            return (
-                f"OBR1 Live Relayout Complete: redundancy={rep['redundancy']} "
-                f"migrated={rep['migrated']} skipped={rep['skipped']}"
-            )
+                return (
+                    f"OBR1 Live Relayout Complete: redundancy={rep['redundancy']} "
+                    f"migrated={rep['migrated']} skipped={rep['skipped']}"
+                )
 
-        if verb == "pmu":
-            q = parts[1] if len(parts) >= 2 else "V"
-            with self._lock:
-                if self.pmu_sim is None:
-                    return f"PMU sim disabled (cached version={self.pmu_version})"
-                raw = self.pmu_sim.query_uart(q)
-                txt = raw.rstrip(b"\x00\r\n").decode("ascii", errors="replace")
-            return f"MSP430F2252 UART '{q}' -> '{txt}' (raw={raw!r})"
-
-        if low.startswith("version"):
-            return f"OpenDrobo Virtual 5N (OBR1) | PMU {self.pmu_version} | Serial {self.serial}"
-
-        return f"Unknown command: {cmdline!r} (type 'help' for virtual console commands)"
+            return f"Unhandled playground verb: {verb}"
 
     def _handle_tmcmd(self, payload: bytes) -> bytes:
         text = payload.rstrip(b"\x00").decode("utf-8", "replace")
@@ -579,12 +985,18 @@ class VirtualDroboServer:
             return xml.encode("utf-8")
 
         if cmd_id == 77:  # GetUpdate / DroboApps
+            eng_name = "Legacy-BeyondRAID-RO" if self.is_legacy_ro else "OpenBeyondRAID-OBR1"
+            eng_desc = (
+                "Strictly read-only dead-chassis BeyondRAID recovery passthrough"
+                if self.is_legacy_ro
+                else "Clean-room CoW mixed-drive storage engine"
+            )
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 "<TMCmdReply><CmdID>77</CmdID><Result>0</Result><ResultDetails>"
                 "<DroboApps>"
-                "<App><Name>OpenBeyondRAID-OBR1</Name><Version>1.0</Version>"
-                "<Description>Clean-room CoW mixed-drive storage engine</Description><Stopped>0</Stopped></App>"
+                f"<App><Name>{eng_name}</Name><Version>1.0</Version>"
+                f"<Description>{eng_desc}</Description><Stopped>0</Stopped></App>"
                 f"<App><Name>MSP430F2252-PMU-Sim</Name><Version>{html.escape(self.pmu_version)}</Version>"
                 "<Description>Tier 1 TI MSP430 Immortal PMU simulator</Description><Stopped>0</Stopped></App>"
                 "</DroboApps></ResultDetails></TMCmdReply>\x00"
@@ -592,9 +1004,11 @@ class VirtualDroboServer:
             return xml.encode("utf-8")
 
         if cmd_id == 81:  # GetSharesConfig
+            proto = "BeyondRAID-RO/NBD" if self.is_legacy_ro else "OBR1/NBD"
+            access = "Read-Only" if self.is_legacy_ro else "Read/Write"
             inner = (
-                "<Shares><Share><ShareName>Public</ShareName><Protocol>OBR1/NBD</Protocol>"
-                "<TimeMachineEnabled>0</TimeMachineEnabled><EveryoneAccess>Read/Write</EveryoneAccess></Share></Shares>"
+                f"<Shares><Share><ShareName>Public</ShareName><Protocol>{proto}</Protocol>"
+                f"<TimeMachineEnabled>0</TimeMachineEnabled><EveryoneAccess>{access}</EveryoneAccess></Share></Shares>"
             )
             return self._wrap_tm_reply(cmd_id, inner)
 
@@ -643,9 +1057,7 @@ class VirtualDroboServer:
             self._client_socks.add(conn)
         try:
             conn.settimeout(0.5)
-            # Push immediate ESATMUpdate frame on TCP 5000 (DRINASD\0, cmd=0x01)
             conn.sendall(_pack_frame(MAGIC_NOTIFY, 0x01, self._build_esaupdate_xml()))
-            # Keep connection open until peer disconnects or server stops
             while not self._stop_event.is_set():
                 try:
                     data = conn.recv(64)
@@ -689,11 +1101,11 @@ class VirtualDroboServer:
                 if fr is None:
                     break
                 _magic, cmd, _sub, body = fr
-                if cmd == 0x07:  # Login
+                if cmd == 0x07:
                     conn.sendall(_pack_frame(MAGIC_CMD, 0x87, b"\x00\x00\x00\x00"))
-                elif cmd == 0x09:  # Keepalive
+                elif cmd == 0x09:
                     conn.sendall(_pack_frame(MAGIC_CMD, 0x89, b""))
-                elif cmd == 0x0A:  # TMCmd
+                elif cmd == 0x0A:
                     reply = self._handle_tmcmd(body)
                     conn.sendall(_pack_frame(MAGIC_CMD, 0x8A, reply))
                 else:
@@ -720,7 +1132,6 @@ class VirtualDroboServer:
             except OSError:
                 break
             if data.startswith(MAGIC_CMD):
-                # Echo minimal DRINETTM acknowledgement back to scanner
                 try:
                     resp = bytearray(306)
                     resp[0:8] = MAGIC_CMD
@@ -741,29 +1152,60 @@ def _parse_bay_sizes(raw: str) -> tuple[int, ...]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="OpenDrobo Virtual Drobo 5N Appliance (OpenBeyondRAID v1 + Tier 1 MSP430 PMU Sim)"
+        description="OpenDrobo Virtual Drobo 5N Appliance (OBR1 R/W + Legacy BeyondRAID Auto-Detect RO)"
     )
-    ap.add_argument("--dir", type=Path, default=Path("virtual_drobo_pool"), help="Directory for OBR1 bay .img files")
-    ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=(2, 3, 4, 6), help="Comma-separated initial bay sizes in MiB (default: 2,3,4,6)")
-    ap.add_argument("--redundancy", type=int, choices=(1, 2), default=1, help="Initial redundancy: 1=SDR, 2=DDR")
+    mode_grp = ap.add_mutually_exclusive_group()
+    mode_grp.add_argument(
+        "--legacy-auto",
+        action="store_true",
+        help="Auto-detect plugged-in physical Legacy BeyondRAID disks strictly READ-ONLY (dead-chassis mode!)",
+    )
+    mode_grp.add_argument(
+        "--legacy-disks",
+        nargs="+",
+        metavar="DISK",
+        help="Open explicit Legacy BeyondRAID .img clones or raw disk paths strictly READ-ONLY",
+    )
+    ap.add_argument("--dir", type=Path, default=Path("virtual_drobo_pool"), help="OBR1 pool directory (default mode)")
+    ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=(2, 3, 4, 6), help="Initial OBR1 bay sizes in MiB (default: 2,3,4,6)")
+    ap.add_argument("--redundancy", type=int, choices=(1, 2), default=1, help="Initial OBR1 redundancy: 1=SDR, 2=DDR")
     ap.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     ap.add_argument("--notify-port", type=int, default=5000, help="Drobo notify TCP port (default: 5000)")
     ap.add_argument("--cmd-port", type=int, default=5001, help="Drobo TMCmd TCP port (default: 5001)")
     ap.add_argument("--discovery-port", type=int, default=5002, help="UDP discovery port (-1 to disable, default: 5002)")
-    ap.add_argument("--nbd-port", type=int, default=None, help="Optional R/W NBD TCP port (e.g. 10810)")
-    ap.add_argument("--name", default="OpenDrobo-Virtual-5N", help="Virtual Drobo display name")
-    ap.add_argument("--serial", default="ODV5N0000001", help="Virtual Drobo serial / ESAID")
+    ap.add_argument("--nbd-port", type=int, default=None, help="Optional NBD port (R/W for OBR1; STRICTLY RO for Legacy)")
+    ap.add_argument("--name", default=None, help="Virtual Drobo display name")
+    ap.add_argument("--serial", default=None, help="Virtual Drobo serial / ESAID")
     ap.add_argument("--no-pmu-sim", action="store_true", help="Skip booting the Tier 1 MSP430F2252 PMU emulator")
     args = ap.parse_args(argv)
 
-    pool, paths = prepare_virtual_pool(
-        args.dir,
-        bay_sizes_mib=args.bay_sizes,
-        redundancy=args.redundancy,
-    )
+    pool: OpenBeyondRaidPool | None = None
+    legacy_pack: BeyondRaidPack | None = None
+
+    if args.legacy_auto or args.legacy_disks:
+        if args.legacy_auto:
+            report = scan_live_beyondraid_disks()
+            print(format_live_scan_report(report))
+            if not report.packs:
+                print("\nERROR: No plugged-in BeyondRAID physical disks found.")
+                print("Tip: Run as Administrator (Windows) / sudo (Linux/macOS), or pass --legacy-disks <img...>")
+                return 2
+            disk_paths = report.packs[0].all_disk_paths
+        else:
+            disk_paths = list(args.legacy_disks)
+        legacy_pack = BeyondRaidPack(disk_paths)
+    else:
+        pool, _paths = prepare_virtual_pool(
+            args.dir,
+            bay_sizes_mib=args.bay_sizes,
+            redundancy=args.redundancy,
+        )
+
     try:
         with VirtualDroboServer(
-            pool,
+            pool=pool,
+            legacy_pack=legacy_pack,
+            pool_dir=args.dir if pool is not None else None,
             host=args.host,
             notify_port=args.notify_port,
             cmd_port=args.cmd_port,
@@ -773,17 +1215,19 @@ def main(argv: list[str] | None = None) -> int:
             serial=args.serial,
             enable_pmu_sim=not args.no_pmu_sim,
         ) as srv:
-            s = pool.summary()
             print("================================================================")
-            print("  OpenDrobo Virtual Drobo 5N Appliance (OBR1 + MSP430 Tier 1)")
+            if srv.is_legacy_ro:
+                print("  OpenDrobo Virtual Drobo — LEGACY BEYONDRAID DEAD-CHASSIS MODE")
+                print("  SAFETY: STRICTLY READ-ONLY (zero writes to your Drobo disks!)")
+            else:
+                print("  OpenDrobo Virtual Drobo 5N Appliance (OBR1 + MSP430 Tier 1)")
             print("================================================================")
             print(f"  Name / Serial : {srv.name} ({srv.serial})")
-            print(f"  Pool Dir      : {args.dir.resolve()} ({len(paths)} bays)")
-            print(f"  Redundancy    : {s['redundancy_name']} (usable={s['usable_capacity']:,} B)")
             print(f"  Emulated PMU  : {srv.pmu_version} (UART S='{srv.pmu_state}', FCTL3 unlocks={srv.pmu_fctl3_unlocks})")
             print(f"  Drobo LAN API : tcp://{args.host}:{srv.notify_port} (notify) | tcp://{args.host}:{srv.cmd_port} (TMCmd)")
             if srv.nbd_port:
-                print(f"  R/W NBD Export: tcp://{args.host}:{srv.nbd_port}/obr1")
+                exp = "drobo (READ-ONLY)" if srv.is_legacy_ro else "obr1 (READ/WRITE)"
+                print(f"  NBD Export    : tcp://{args.host}:{srv.nbd_port}/{exp}")
             print("  Connect OpenDrobo Web Dashboard to", args.host)
             print("  Press Ctrl+C to cleanly shut down.")
             print("================================================================")
@@ -793,7 +1237,10 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 print("\nShutting down Virtual Drobo cleanly...")
     finally:
-        pool.close()
+        if pool is not None:
+            pool.close()
+        if legacy_pack is not None:
+            legacy_pack.close()
     return 0
 
 

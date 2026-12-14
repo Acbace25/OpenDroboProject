@@ -47,10 +47,16 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
   # Also allow your Android/iOS phone (or Android App 5D Relay Mode!) on private home Wi-Fi:
   python3 dashboard/web/opendrobo_web.py --lan --port 8085
   ```
-- **Docker (Linux / UnRAID / Synology / Homelab 24/7):** Uses [`Dockerfile`](./Dockerfile) + [`docker-compose.yml`](./docker-compose.yml) (minimal `python:3.12-alpine`, zero `pip install`, `network_mode: host` for UDP 5002 discovery):
-  ```bash
-  docker compose -f dashboard/web/docker-compose.yml up -d --build
-  ```
+- **Docker (Linux / UnRAID / Synology / Homelab 24/7):**
+  - Physical Drobo fleet dashboard ([`Dockerfile`](./Dockerfile) + [`docker-compose.yml`](./docker-compose.yml)):
+    ```bash
+    docker compose -f dashboard/web/docker-compose.yml up -d --build
+    ```
+  - **Software-Defined Virtual Drobo 5N + Dashboard Appliance** ([`Dockerfile.virtual-drobo`](./Dockerfile.virtual-drobo) + [`docker-compose.virtual-drobo.yml`](./docker-compose.virtual-drobo.yml)):
+    ```bash
+    docker compose -f dashboard/web/docker-compose.virtual-drobo.yml up -d --build
+    ```
+- **Tab 9 — Virtual / `OBR1` Playground & Legacy Dead-Chassis RO View:** Connects to `tools/virtual_drobo.py` (`127.0.0.1` or `demo-virtual`) for interactive bit-rot injection, CRC32C self-healing scrubs, mixed-drive online bay expansion, simulated drive pull & rebuild, live `SDR ↔ DDR` relayout, live Tier 1 `MSP430F2252` UART queries, AND strictly read-only inspection of dead-Drobo Legacy BeyondRAID packs (`--legacy-auto`)!
 - Use the **Demo Modes…** switcher in the header (**Demo: Custom v2**, **Demo: Custom v1**, **Demo: Stock Official FW**, **Demo: Drobo 5D DAS**) to preview every tab and test feature gating offline with zero hardware connected!
 
 ---

@@ -121,6 +121,29 @@ class TestOpenDroboWebV2(unittest.TestCase):
         self.assertIn('id="tab-drobodr"', html_txt)
         self.assertIn('id="tab-lifetime"', html_txt)
         self.assertIn('id="droboshare-ota-card"', html_txt)
+        self.assertIn('id="tab-playground"', html_txt)
+        self.assertIn("loadVirtualPlayground", html_txt)
+
+    def test_virtual_playground_api_and_firmware_classification(self) -> None:
+        fw_obr1 = web.classify_firmware({"cmd51": True}, firmware_version="4.2.1-ODP-VIRTUAL-OBR1")
+        self.assertEqual(fw_obr1["tier"], "virtual_obr1")
+        fw_ro = web.classify_firmware({"cmd51": True}, firmware_version="4.2.1-ODP-VIRTUAL-LEGACY-RO (2/18)")
+        self.assertEqual(fw_ro["tier"], "virtual_legacy_ro")
+
+        code, res = web._handle_api_post("/api/virtual/status", {"host": "demo-virtual"})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["playground"]["mode"], "obr1")
+        self.assertEqual(len(res["playground"]["bays"]), 4)
+
+        code_a, res_a = web._handle_api_post("/api/virtual/action", {"host": "demo-virtual", "action": "scrub"})
+        self.assertEqual(code_a, 200)
+        self.assertTrue(res_a["ok"])
+        self.assertIn("scrub", res_a["command"])
+
+        # Reject unallowlisted actions
+        with self.assertRaises(ValueError):
+            web._handle_api_post("/api/virtual/action", {"host": "demo-virtual", "action": "rm -rf /"})
 
 
 if __name__ == "__main__":

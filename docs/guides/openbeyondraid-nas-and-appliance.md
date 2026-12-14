@@ -63,9 +63,9 @@ sudo mount -o discard /dev/nbd0 /mnt/openbeyondraid
 
 ## 3. Running the Software-Defined Virtual Drobo 5N (`tools/virtual_drobo.py`)
 
-Want a **Virtual Drobo** running right on your Windows, macOS, or Linux machine that you can connect to from **OpenDrobo Web Dashboard** or the **Android App** — with **real `OpenBeyondRAID v1` storage** AND a **real emulated TI `MSP430F2252` Immortal PMU CPU**?
+`tools/virtual_drobo.py` supports **TWO strictly separated modes** — both speaking the real Drobo 5N LAN wire protocol (`TCP 5000` `DRINASD\0` + `TCP 5001` `<TMCmd>` + `UDP 5002`) so **OpenDrobo Web Dashboard** (`127.0.0.1`) and the **Android App** connect to it just like a physical Drobo:
 
-### Launch in 2 Terminals (Zero External Dependencies)
+### Mode A — `OpenBeyondRAID v1` (`OBR1`) R/W Appliance & Live Playground
 
 ```bash
 # Terminal 1: Start Virtual Drobo 5N (auto-creates a 4-bay mixed-size 2+3+4+6 MiB OBR1 pool)
@@ -75,29 +75,51 @@ python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810
 python dashboard/web/opendrobo_web.py
 ```
 
-Then in OpenDrobo Web Dashboard, type **`127.0.0.1`** in the top bar and click **Connect**!
+Connect to **`127.0.0.1`** and open the **Virtual / OBR1 Playground** tab to interactively click:
+- **Inject 1-Byte Bit-Rot** → **Scrub & Self-Heal (CRC32C)** (watch `OBR1` detect & heal silent corruption live!)
+- **+ Add Mixed Virtual Bay (4 MiB)** (online expansion via `pool.add_disk()`)
+- **Simulate Pull Bay** → **Rebuild Degraded** → **Reinsert Bay** (live degraded survival & rebuild!)
+- **Switch to DDR (2-Disk)** / **Switch to SDR (1-Disk)** (crash-safe atomic `relayout_redundancy()`)
+- **Query Live MSP430 PMU (`'V'`)** (sends real UART bytes into the Tier 1 `MSP430F2252` CPU emulator -> `1.0.0x307C`, `FCTL3 unlocks=0`!)
 
-What works live inside the Virtual Drobo:
-- **Live `ESATMUpdate` (TCP `5000`):** Shows real `OBR1` mixed-drive usable capacity, 4 populated bays + 1 empty bay, temperatures, and health.
-- **Full `TMCmd` Control (TCP `5001`):** `CmdID 61` (SysInfo), `30` (Network), `77` (DroboApps), `81` (Shares), `26` (Identify), `8` (Dim), `76` (Night Mode), and **`CmdID 51` Console**:
-  - `listSlots` / `capacity` / `partitions` — live `OBR1` geometry & per-disk chunk usage
-  - `scrub` — runs live `OBR1` `CRC32C` verification & automatic bit-rot self-healing!
-  - `relayout 2` / `relayout 1` — runs live crash-safe `SDR ↔ DDR` redundancy conversion!
-  - `pmu V` / `pmu S` — sends real ASCII bytes over virtual `USCI_A0` UART into the **live Tier 1 `MSP430F2252` CPU emulator** running `App_Immortal_v124` (`1.0.0x307C`, `FCTL3 unlocks=0`)!
-- **Simultaneous R/W NBD (`--nbd-port 10810`):** Mount the exact same pool as `/dev/nbd0` on Linux/WSL2 while watching capacity & scrubs update live in the Web Dashboard!
+### Mode B — Dead-Chassis Legacy BeyondRAID Auto-Detect Mode (STRICTLY READ-ONLY!)
+
+Physical Drobo chassis died? Pull your original BeyondRAID drives out, plug them into any USB/SATA caddy on Windows, macOS, or Linux (or point at `.img` dumps), and bring your dead Drobo straight back into **OpenDrobo Web Dashboard**:
+
+```bash
+# Auto-detect plugged-in physical Legacy BeyondRAID disks (run as Administrator / sudo):
+python tools/virtual_drobo.py --legacy-auto --nbd-port 10809
+
+# Or from .img clones (no admin privileges needed):
+python tools/virtual_drobo.py --legacy-disks disk0.img disk1.img disk2.img --nbd-port 10809
+```
+
+- **Strictly Read-Only Safety Lock:** Opens legacy drives exclusively through `beyondraid.recovery.BeyondRaidPack` (zero writes possible; all Playground write/scrub/relayout buttons are locked OFF both in the server and in the Web Dashboard UI, and `--nbd-port` serves a **strictly read-only** NBD export via `beyondraid.recovery.nbd.ReadOnlyNbdServer`!).
+- Shows your dead Drobo's real model, Pack UUID, `DIS` layout (`2/18`, `0/34`, etc.), bay capacities, slot health, and zone redundancy breakdown right inside OpenDrobo Web Dashboard!
 
 ---
 
-## 4. Packaging `Virtual Drobo` as a Standalone `.exe` / `.app`
+## 4. Turnkey Docker Appliance & Standalone `.exe` / `.app` Binaries
 
-Because `tools/virtual_drobo.py` uses **only the Python standard library**, you can bundle it into a standalone executable on Windows, macOS, or Linux with PyInstaller:
+### Option 1 — Turnkey Docker Compose Appliance (Linux NAS / Proxmox / OMV / Unraid / TrueNAS VM)
+
+Spins up **Virtual Drobo 5N (`OBR1` + Tier 1 MSP430 PMU + R/W NBD)** AND **OpenDrobo Web Dashboard** together in one command using [`dashboard/web/Dockerfile.virtual-drobo`](../../dashboard/web/Dockerfile.virtual-drobo) + [`dashboard/web/docker-compose.virtual-drobo.yml`](../../dashboard/web/docker-compose.virtual-drobo.yml):
+
+```bash
+docker compose -f dashboard/web/docker-compose.virtual-drobo.yml up -d --build
+# Open http://<YOUR_NAS_IP>:8085 and connect to `virtual-drobo`!
+```
+
+### Option 2 — Standalone `.exe` / `.app` / Linux Executables
+
+GitHub Releases automatically build **`OpenDrobo-Virtual-5N-win64.exe`**, **`OpenDrobo-Virtual-5N-macos-arm64.zip`**, and **`opendrobo-virtual-5n-linux-x64`** via [`.github/workflows/release.yml`](../../.github/workflows/release.yml). To build locally with PyInstaller:
 
 ```bash
 pip install pyinstaller
 
-# Windows (.exe) — bundles virtual_drobo.py + OpenBeyondRAID + MSP430 Tier 1 simulator
-pyinstaller --onefile --name OpenDrobo-Virtual-5N \
-    --paths . --paths tools/msp430-pmu \
+# Windows (.exe) — bundles virtual_drobo.py + OpenBeyondRAID + Legacy Recovery + MSP430 Tier 1 simulator
+pyinstaller --onefile --name OpenDrobo-Virtual-5N-win64 \
+    --paths . --paths tools --paths tools/msp430-pmu \
     --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt;devices/drobo-5n/firmware/pmu" \
     tools/virtual_drobo.py
 ```

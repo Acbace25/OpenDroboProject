@@ -1,0 +1,36 @@
+# Turnkey Software-Defined Virtual Drobo 5N + OpenDrobo Web Dashboard Appliance
+# Usage (from repository root):
+#   docker compose -f dashboard/web/docker-compose.virtual-drobo.yml up -d --build
+#
+# Then open http://<YOUR_NAS_IP>:8085 and connect to `virtual-drobo` (or `127.0.0.1` on host network)!
+# To attach the live R/W OpenBeyondRAID v1 block device on a Linux NAS / Proxmox / OMV host:
+#   sudo modprobe nbd && sudo nbd-client 127.0.0.1 10810 /dev/nbd0 -N obr1
+
+services:
+  virtual-drobo:
+    build:
+      context: ../..
+      dockerfile: dashboard/web/Dockerfile.virtual-drobo
+    container_name: opendrobo-virtual-5n
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+      - "5002:5002/udp"
+      - "127.0.0.1:10810:10810"
+    volumes:
+      - virtual_drobo_pool:/data/pool
+
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: dashboard/web/Dockerfile
+    container_name: opendrobo-web-dashboard
+    restart: unless-stopped
+    depends_on:
+      - virtual-drobo
+    ports:
+      - "8085:8085"
+
+volumes:
+  virtual_drobo_pool:

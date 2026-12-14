@@ -107,7 +107,21 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
         else ""
     )
 
-    if cmd51 and v3_hardened:
+    if "ODP-VIRTUAL-LEGACY-RO" in fw_clean:
+        tier = "virtual_legacy_ro"
+        label = "Virtual Drobo — Legacy BeyondRAID (STRICTLY READ-ONLY)"
+        summary = (
+            "Dead-Chassis Legacy BeyondRAID Passthrough Mode! Plugged-in original Drobo drives are mounted "
+            "STRICTLY READ-ONLY via beyondraid.recovery (zero writes possible) with live bay/capacity/zone telemetry."
+        )
+    elif "ODP-VIRTUAL-OBR1" in fw_clean:
+        tier = "virtual_obr1"
+        label = "OpenDrobo Virtual 5N (OBR1 + Tier 1 MSP430 Sim)"
+        summary = (
+            "Software-Defined Virtual Drobo 5N backed by a live OpenBeyondRAID v1 (OBR1) mixed-size CoW pool, "
+            "Tier 1 MSP430F2252 Immortal PMU CPU emulator, and interactive Virtual Playground tab!"
+        )
+    elif cmd51 and v3_hardened:
         tier = "v3"
         ssh_tag = " + SSH/UPS" if ssh_open else ""
         label = f"OpenDrobo ODP-CF (Immortal PMU + Hardened + 17-LED + Boot Cylon{ssh_tag})"
@@ -1978,7 +1992,107 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             zip_b64=str(data.get("zip_b64", "")),
         )
 
+    if path == "/api/virtual/status":
+        return 200, fetch_virtual_playground_status(host or "demo-virtual")
+
+    if path == "/api/virtual/action":
+        return 200, run_virtual_playground_action(
+            host=host or "demo-virtual",
+            action=str(data.get("action", "")).strip(),
+            arg=str(data.get("arg", "")).strip(),
+        )
+
     return 404, {"ok": False, "error": f"Unknown API endpoint: {path}"}
+
+
+_ALLOWED_VIRTUAL_ACTIONS = frozenset({
+    "scrub",
+    "inject-bitrot",
+    "add-bay",
+    "pull-bay",
+    "reinsert-bay",
+    "rebuild",
+    "rebalance",
+    "relayout",
+    "pmu",
+    "listSlots",
+    "capacity",
+    "partitions",
+})
+
+
+def _demo_virtual_playground_state() -> dict[str, Any]:
+    return {
+        "mode": "obr1",
+        "read_only": False,
+        "demo": True,
+        "pool_uuid": "demo-obr1-virtual-5n",
+        "generation": 4,
+        "redundancy": 1,
+        "configured_redundancy": 1,
+        "redundancy_name": "SDR (Single Disk Redundancy)",
+        "block_size": 4096,
+        "allocated_stripes": 4,
+        "usable_capacity": 9 * 1024 * 1024,
+        "used_capacity": 16384,
+        "free_capacity": 9 * 1024 * 1024 - 16384,
+        "bays": [
+            {"slot": 0, "name": "bay0.img", "uuid": "DEMO0000", "size_bytes": 2 * 1024 * 1024, "used_chunks": 2, "total_chunks": 479, "state": "mounted"},
+            {"slot": 1, "name": "bay1.img", "uuid": "DEMO0001", "size_bytes": 3 * 1024 * 1024, "used_chunks": 2, "total_chunks": 735, "state": "mounted"},
+            {"slot": 2, "name": "bay2.img", "uuid": "DEMO0002", "size_bytes": 4 * 1024 * 1024, "used_chunks": 2, "total_chunks": 991, "state": "mounted"},
+            {"slot": 3, "name": "bay3.img", "uuid": "DEMO0003", "size_bytes": 6 * 1024 * 1024, "used_chunks": 2, "total_chunks": 1503, "state": "mounted"},
+        ],
+        "pulled_slots": [],
+        "last_bitrot_note": "Demo preview — launch `python tools/virtual_drobo.py` and connect to 127.0.0.1 for live execution!",
+        "pmu_version": "1.0.0x307C",
+        "pmu_fctl3_unlocks": 0,
+        "nbd_port": 10810,
+        "nbd_mode": "read-write",
+    }
+
+
+def fetch_virtual_playground_status(host: str) -> dict[str, Any]:
+    """Query `playground-status` JSON from a live Virtual Drobo (or return demo state)."""
+    if not host or host.lower().startswith("demo"):
+        return {"ok": True, "playground": _demo_virtual_playground_state()}
+    with leds.DroboNetClient(host, timeout=6.0) as client:
+        r = client.send_tmcmd(51, "<Params><ESACommand>playground-status</ESACommand></Params>")
+        raw = leds.extract_result_details(r).strip()
+    try:
+        pg = json.loads(raw)
+    except Exception as exc:
+        raise ValueError(
+            f"Host {host} is not running OpenDrobo Virtual Drobo (`playground-status` returned non-JSON)."
+        ) from exc
+    return {"ok": True, "playground": pg}
+
+
+def run_virtual_playground_action(*, host: str, action: str, arg: str = "") -> dict[str, Any]:
+    """Execute one allowlisted Virtual Playground action over CmdID 51 and return updated state."""
+    if action not in _ALLOWED_VIRTUAL_ACTIONS:
+        raise ValueError(f"Unsupported virtual playground action: {action!r}")
+    if arg and not re.fullmatch(r"[A-Za-z0-9._-]{1,16}", arg):
+        raise ValueError(f"Invalid virtual playground argument: {arg!r}")
+    cmdline = f"{action} {arg}".strip() if arg else action
+    if not host or host.lower().startswith("demo"):
+        return {
+            "ok": True,
+            "demo": True,
+            "command": cmdline,
+            "output": f"[Demo] Simulated `{cmdline}` — start `python tools/virtual_drobo.py` and connect to 127.0.0.1 to run this live on a real OBR1 pool!",
+            "playground": _demo_virtual_playground_state(),
+        }
+    with leds.DroboNetClient(host, timeout=15.0) as client:
+        r = client.send_tmcmd(51, f"<Params><ESACommand>{html.escape(cmdline)}</ESACommand></Params>")
+        out = leds.extract_result_details(r)
+        r_st = client.send_tmcmd(51, "<Params><ESACommand>playground-status</ESACommand></Params>")
+        raw_st = leds.extract_result_details(r_st).strip()
+    pg = None
+    try:
+        pg = json.loads(raw_st)
+    except Exception:
+        pg = None
+    return {"ok": True, "command": cmdline, "output": out, "playground": pg}
 
 
 def generate_drobodr_config(
