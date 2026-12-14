@@ -48,7 +48,7 @@ Source binary: `/usr/local/sledd` unpacked from official `DroboShare_Firmware_1.
    - `2,000,000,000` 512-byte sectors ≈ **1.024 TB**. Because a GPT-formatted Drobo 5D LUN places a tiny 16–128 MiB Microsoft Reserved Partition at `sda1` and the 64 TiB NTFS data partition at `sda2` (`high32 = 0x20 != 0`), **`sledd` automatically skips `sda1` and selects `sda2`**.
 
 2. **`LinuxSupportThread::mountPartition(LinuxSupportShareInfo&)` @ `0x00074b8c`**
-   - Detects filesystem type via `/sbin/vol_id -t <dev>`. Accepted values: `ext3`, `vfat`, `hfsplus`, `ntfs` (note: `ext4` is **not** supported by DroboShare's Linux `2.6.22.18` kernel).
+   - Detects filesystem type via `/sbin/vol_id -t <dev>`. Accepted values: `ext3`, `vfat`, `hfsplus`, `ntfs` (note: `ext4` is **not** supported by DroboShare's Linux `2.6.12.6-arm1` kernel).
    - Runs `/usr/local/tune_iosched.sh <dev>` and reads volume label via `/sbin/vol_id -l <dev>`.
    - Creates `/mnt/DroboShares/<label>` (`chmod 777`) and runs `/bin/mount`:
      - `ext3`: `-o noatime,nodiratime`
@@ -73,12 +73,12 @@ Source binary: `/usr/local/sledd` unpacked from official `DroboShare_Firmware_1.
 
 ## 2. DroboShare Kernel (`vmlinux.bin`) & Paragon NTFS (`ufsd.ko`, ARM32)
 
-Source binaries: Kernel `2.6.22.18` (`uImage`) and `/lib/modules/2.6.22.18/kernel/fs/ufsd/ufsd.ko` from DroboShare `v1.1.2`.
+Source binaries: Kernel `2.6.12.6-arm1` (`uImage`, built `2008-10-30` on `apache@asimov.trusteddata.com` with CodeSourcery ARM `gcc 3.4.4`) and `/lib/modules/2.6.12.6-arm1/kernel/fs/ufsd/ufsd.ko` (`vermagic = 2.6.12.6-arm1 ARMv5 gcc-3.4`) from DroboShare `v1.1.2`.
 
-### 2.1 Kernel Large-Disk & GPT Verification (`vmlinux.bin`)
-- **GPT (`CONFIG_EFI_PARTITION`):** Verified present (`"EFI PART"` + 18 `"GPT"` diagnostic strings compiled in).
-- **Large Block Devices (`CONFIG_LBD=y`, > 2 TiB):** Verified present (`"READ CAPACITY(16)"` × 2, `"very big device"` compiled in).
-- **Built-in filesystems:** `ext3`, `hfsplus`, `vfat` (no `ext4`).
+### 2.1 Kernel Large-Disk & GPT Verification (`vmlinux.bin` — Verified via REA `inspect_kernel_build_config`)
+- **GPT (`CONFIG_EFI_PARTITION=y`):** Verified directly from embedded `IKCFG_ST` gzip `.config` (`732` options)!
+- **Large Block Devices (`CONFIG_LBD=y`, > 2 TiB):** Verified directly from embedded `.config` + `"READ CAPACITY(16)"`!
+- **Built-in filesystems:** `ext3`, `hfsplus` (`CONFIG_HFSPLUS_FS=y`), `vfat` (no `ext4`, no `CONFIG_FUSE_FS`).
 
 ### 2.2 Paragon `ufsd.ko` 64-Bit Volume & 32-Bit Cluster Limits
 - **`UFSD_BdGetNumberOfBlocks()` @ `0x00010d1c`**: Reads full **64-bit** block device `i_size` (`*(inode + 0x40..0x47)`) and shifts right by `s_blocksize_bits` — supports block devices larger than 2 TiB.

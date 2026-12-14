@@ -154,7 +154,7 @@ Ready-to-flash `.tds` images are pre-built in [**`custom-firmware/README.md`**](
   - `PNPManager::buildESAID()` (`0x00055e2c`) enforces `idVendor == "19b9"` and `(idProduct == "0000" || idProduct == "4d10")` — **100% C-verifying our 4-byte `NOP` at file offset `0x4e410`** (`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`).
   - `LinuxSupportThread::findPartitionPath()` (`0x00073f0c`) reads 64-bit sector counts and selects the first partition `>= 2,000,000,000` sectors (~1.024 TB), automatically skipping GPT's tiny `sda1` (MSR) and selecting `sda2` (64 TiB NTFS).
   - `LinuxSupportThread::mountPartition()` (`0x00074b8c`) supports `ext3`, `vfat`, `hfsplus`, and `ntfs` (via Paragon `ufsd.ko`), and calls `isMountReadOnly()` — **if NTFS is dirty (mounted read-only), `sledd` automatically unmounts it!**
-  - `vmlinux.bin` (`2.6.22.18`) is verified to have both **`EFI PART` (GPT)** and **`READ CAPACITY(16)` (`CONFIG_LBD=y` > 2 TiB)** compiled in.
+  - `vmlinux.bin` (`Linux 2.6.12.6-arm1`, verified via REA `inspect_kernel_build_config` across all `732` embedded `IKCFG_ST` options!) has **`CONFIG_EFI_PARTITION=y` (GPT)**, **`CONFIG_LBD=y` (> 2 TiB)**, and **`CONFIG_HFSPLUS_FS=y`** compiled in (`CONFIG_FUSE_FS` absent; `ufsd.ko` `vermagic = 2.6.12.6-arm1 ARMv5 gcc-3.4`).
   - `SledCommandThread::AuthenticateHost()` (`0x00015ebc`) & `checkUserAuthentication()` (`0x00030914`) implement `DRINETTM` `0x84` CHAP as uppercase hex `MD5(username || password || 128_byte_urandom_challenge)`.
 
 [DroboShare hub](README.md) · [Physical PCB Teardown](hardware-teardown.md) · [Custom Firmwares](custom-firmware/README.md) · [firmware inventory](firmware/README.md) · [Ghidra C Dossier](../../docs/research/ghidra-decompilation-dossier.md) · [`tools/tds_pack.py`](../../tools/tds_pack.py)
