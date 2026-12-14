@@ -39,10 +39,20 @@ jobs:
         run: |
           pyinstaller --onefile --name OpenDrobo-Virtual-5N-win64 `
             --paths . `
+            --paths emulation `
             --paths tools `
             --paths tools/msp430-pmu `
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt;devices/drobo-5n/firmware/pmu" `
-            tools/virtual_drobo.py
+            emulation/virtual_drobo.py
+      - name: Build OpenDrobo-Emulator-GUI-win64.exe
+        run: |
+          pyinstaller --onefile --windowed --name OpenDrobo-Emulator-GUI-win64 `
+            --paths . `
+            --paths emulation `
+            --paths tools `
+            --paths tools/msp430-pmu `
+            --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt;devices/drobo-5n/firmware/pmu" `
+            emulation/launchers/entry_emulator_gui.py
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -68,10 +78,20 @@ jobs:
         run: |
           pyinstaller --onefile --name opendrobo-virtual-5n-linux-x64 \
             --paths . \
+            --paths emulation \
             --paths tools \
             --paths tools/msp430-pmu \
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
-            tools/virtual_drobo.py
+            emulation/virtual_drobo.py
+      - name: Build opendrobo-emulator-gui-linux-x64
+        run: |
+          pyinstaller --onefile --name opendrobo-emulator-gui-linux-x64 \
+            --paths . \
+            --paths emulation \
+            --paths tools \
+            --paths tools/msp430-pmu \
+            --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
+            emulation/launchers/entry_emulator_gui.py
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v6
         with:
@@ -79,6 +99,7 @@ jobs:
           path: |
             dist/opendrobo-recovery-linux-x64
             dist/opendrobo-virtual-5n-linux-x64
+            dist/opendrobo-emulator-gui-linux-x64
 
   build-macos:
     name: Build macOS Standalone App & Dashboard (Apple Silicon arm64)
@@ -111,11 +132,22 @@ jobs:
         run: |
           pyinstaller --onefile --name OpenDrobo-Virtual-5N-macos-arm64 \
             --paths . \
+            --paths emulation \
             --paths tools \
             --paths tools/msp430-pmu \
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
-            tools/virtual_drobo.py
+            emulation/virtual_drobo.py
           zip -j dist/OpenDrobo-Virtual-5N-macos-arm64.zip dist/OpenDrobo-Virtual-5N-macos-arm64
+      - name: Build OpenDrobo-Emulator-GUI.app (macOS arm64)
+        run: |
+          pyinstaller --windowed --name "OpenDrobo Emulator GUI" \
+            --paths . \
+            --paths emulation \
+            --paths tools \
+            --paths tools/msp430-pmu \
+            --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
+            emulation/launchers/entry_emulator_gui.py
+          ditto -c -k --sequesterRsrc --keepParent "dist/OpenDrobo Emulator GUI.app" dist/OpenDrobo-Emulator-GUI-macos-arm64.zip
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v6
         with:

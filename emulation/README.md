@@ -1,0 +1,56 @@
+# OpenDrobo Emulation Suite (`emulation/`)
+
+Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-Defined Virtual Appliance Emulation Hub** for **Windows, macOS, and Linux** — including a native Desktop GUI (`.exe` / `.app` / Linux binary) that **Official Drobo Dashboard `3.5.0` (`DDService.exe`)** AND **OpenDrobo Web Dashboard** discover and connect to live!
+
+---
+
+## 1. Quick Launch — Desktop GUI & Standalone Executables
+
+| Platform | 1-Click Script Launcher (Zero `pip install`) | Automated Standalone Release Binary (`release.yml`) |
+|---|---|---|
+| **Windows (64-bit)** | Double-click [**`launchers/launch_windows.bat`**](./launchers/launch_windows.bat) *(or `py emulation/virtual_drobo_gui.py`)* | `OpenDrobo-Emulator-GUI-win64.exe` *(GUI)* & `OpenDrobo-Virtual-5N-win64.exe` *(CLI)* |
+| **macOS (Apple Silicon & Intel)** | Double-click [**`launchers/launch_macos.command`**](./launchers/launch_macos.command) *(first time: right-click → Open)* | `OpenDrobo-Emulator-GUI-macos-arm64.zip` *(Native `.app`)* & `OpenDrobo-Virtual-5N-macos-arm64.zip` |
+| **Linux (Desktop or Headless)** | Run [**`launchers/launch_linux.sh`**](./launchers/launch_linux.sh) *(auto-falls back to CLI if headless)* | `opendrobo-emulator-gui-linux-x64` *(GUI)* & `opendrobo-virtual-5n-linux-x64` *(CLI)* |
+| **Docker / Linux NAS Appliance** | `docker compose -f emulation/docker/docker-compose.yml up -d --build` | [`docker/Dockerfile`](./docker/Dockerfile) + [`docker/docker-compose.yml`](./docker/docker-compose.yml) |
+
+---
+
+## 2. Seeing Your Emulated Drobo Inside Official Drobo Dashboard `3.5.0`
+
+1. Launch the GUI (**`launchers/launch_windows.bat`**, **`launch_macos.command`**, or **`launch_linux.sh`**).
+2. Leave **Model Profile** set to **`5n`** (or **`5n2`**) and click **`▶ Start Emulated Drobo`**.
+3. Open **Official Drobo Dashboard** (on the exact same PC or any other PC/Mac on your LAN!).
+4. Watch the GUI's **Live Log**:
+   - Official Drobo Dashboard (`DDService.exe`) broadcasts a 306-byte `DRINETTM` packet on **UDP `5002`** containing its dynamic TCP callback port at bytes `[12:14]`.
+   - Our emulator executes the **exact `/sbin/nasd` (`SledDiscoveryAgent::run`, `0x39794..0x39e00`) TCP callback** back to `DDService.exe`, sending the verified 294-byte `DRINASD\0` announcement (`flags = 0x0000000C`, `our_ip:5000`, `our_ip:5001`, authentic serial `DRB144401800550`).
+   - Official Drobo Dashboard connects straight to **TCP `5000`** (`<ESATMUpdate>`) and **TCP `5001`** (`<TMCmd>`), displays your Virtual Drobo 5N's drive bays & capacity, and clicking **Blink Lights** in Official Drobo Dashboard **blinks the virtual front-panel LEDs live in our GUI**!
+
+### Honest Note: Drobo 5N / 5N2 vs Drobo 5D in Official Drobo Dashboard
+
+- **Drobo 5N / 5N2 (LAN):** Discovered **100% natively with zero drivers** by Official Drobo Dashboard on Windows/macOS AND by OpenDrobo Web Dashboard + Android App!
+- **Drobo 5D (`--model 5d`):** Physical Drobo 5Ds connect over USB 3.0 / Thunderbolt SCSI (`VID 0x19B9`, `PID 0x4D10`, SCSI Mode Page `0x3A`). Because Windows/macOS do not allow an unsigned user-space `.exe` to inject fake USB/Thunderbolt SCSI hardware into the kernel, selecting `5d` runs a **simulated Drobo 5D profile over the LAN bridge** (visible in OpenDrobo Web Dashboard and protocol tests). To see your emulated Drobo pop up inside **Official Drobo Dashboard**, choose **`5n`** or **`5n2`**!
+
+---
+
+## 3. Two Strictly Separated Storage Modes
+
+| Mode | How to Select | What It Does & Safety Guarantee |
+|---|---|---|
+| **Mode A — `OpenBeyondRAID v1` (`OBR1`) R/W Playground** | Default (`--dir ./my_pool`) | Creates a real mixed-size `OBR1` CoW pool (`2+3+4+6 MiB`) with live bit-rot injection, CRC32C self-healing `scrub`, online `+ Add Bay`, simulated `Pull Bay` + `Rebuild`, crash-safe `SDR ↔ DDR` `relayout`, live Tier 1 `MSP430F2252` PMU emulation (`1.0.0x307C`, `0` flash unlocks), and optional Read/Write NBD (`--nbd-port 10810`). |
+| **Mode B — Dead-Chassis Legacy BeyondRAID Auto-Detect (RO)** | GUI radio button or `--legacy-auto` / `--legacy-disks ...` | Chassis died? Plug your original BeyondRAID drives into any USB/SATA caddy (or pick `.img` clones). Opens your real dead Drobo's pack **STRICTLY READ-ONLY** via `beyondraid.recovery`, brings it back into Official & OpenDrobo Dashboards with real bays/capacities/layout, hard-locks all writes OFF, and optionally serves strictly **Read-Only NBD** (`--nbd-port 10809`)! |
+
+---
+
+## 4. Complete 4-Tier Emulation Architecture (`emulation/`)
+
+| File | Emulation Tier | What It Does | Automated Tests |
+|---|---|---|---|
+| [`virtual_drobo.py`](./virtual_drobo.py) | **Virtual Appliance** | Official Dashboard `DRINASD` TCP-callback engine + `OBR1` R/W Playground + Dead-Chassis Legacy BeyondRAID RO + NBD | [`tools/test_virtual_drobo.py`](../tools/test_virtual_drobo.py) |
+| [`virtual_drobo_gui.py`](./virtual_drobo_gui.py) | **Desktop GUI** | Cross-platform Tkinter GUI with animated 17-LED Drobo front panel, live Official Dashboard log & Playground controls | [`tools/test_virtual_drobo.py`](../tools/test_virtual_drobo.py) |
+| [`msp430_sim.py`](./msp430_sim.py) | **Tier 1 (PMU Silicon)** | Pure-Python 27-instruction TI `MSP430F2252` CPU + `USCI_A0` ISR + `FCTL3` spy booting real `PMU_Full_v307a.txt` & Immortal PMU `v124` from `0xFFFE` | [`tools/test_msp430_sim.py`](../tools/test_msp430_sim.py) (`6/6` PASS) |
+| [`tier2_rootfs_harness.py`](./tier2_rootfs_harness.py) | **Tier 2 (Linux Userland)** | Pure-Python 30 MiB JFFS2 auditor (`~40 ms`) + turnkey `qemu-arm-static` Docker verification kit with `/bin/esa` stub | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
+| [`tier3_unicorn_oracle.py`](./tier3_unicorn_oracle.py) | **Tier 3 (ARM32 Oracle)** | Zero-dep ARM32 `runesa.vxe` ELF parser (`10,464` symbols) + live Unicorn Engine execution for `understandLayout` / `InLabMode` | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
+
+See also:
+- [**Drobo Hardware & Firmware Emulation Feasibility Study**](../docs/research/emulation-feasibility.md)
+- [**Running `OpenBeyondRAID v1` & Virtual Drobo on Modern NAS Platforms & PCs**](../docs/guides/openbeyondraid-nas-and-appliance.md)

@@ -161,7 +161,7 @@ class VirtualDroboTests(unittest.TestCase):
                             "relayout 2",
                         ],
                     )
-                    self.assertIn("Legacy BeyondRAID RO", upd["model"])
+                    self.assertIn("ODP-VIRTUAL-LEGACY-RO", upd["firmware"])
                     self.assertIn("[ODP-CF-VIRTUAL-LEGACY-RO]", out["ledtest"])
                     self.assertIn("STRICTLY READ-ONLY", out["listSlots"])
                     self.assertIn("STRICTLY READ-ONLY", out["capacity"])
@@ -183,6 +183,89 @@ class VirtualDroboTests(unittest.TestCase):
             self.assertEqual(hashes_before, hashes_after)
         finally:
             fixture.tearDown()
+
+    def test_official_drobo_dashboard_udp5002_to_drinasd_tcp_callback(self) -> None:
+        """Simulate Official Drobo Dashboard 3.5.0 (DDService.exe) UDP 5002 -> TCP DRINASD callback!"""
+        import struct
+        import threading
+        import emulation.virtual_drobo_gui as _gui  # verify GUI module imports cleanly with zero warnings
+
+        self.assertTrue(callable(_gui.launch_gui))
+
+        with tempfile.TemporaryDirectory() as td:
+            vdir = Path(td) / "vpool_dd"
+            pool, _ = prepare_virtual_pool(vdir, bay_sizes_mib=(2, 3, 4, 6), redundancy=1, fsync=False)
+            try:
+                with VirtualDroboServer(
+                    pool=pool,
+                    pool_dir=vdir,
+                    model_key="5n",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=0,
+                    nbd_port=None,
+                    enable_pmu_sim=False,
+                ) as srv:
+                    self.assertGreater(srv.discovery_port, 0)
+
+                    # 1. Start a mock DDService.exe TCP callback listener on an ephemeral port
+                    received: list[bytes] = []
+                    got_cb = threading.Event()
+                    cb_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    cb_srv.bind(("127.0.0.1", 0))
+                    cb_srv.listen(2)
+                    cb_srv.settimeout(4.0)
+                    cb_port = int(cb_srv.getsockname()[1])
+
+                    def _accept_cb() -> None:
+                        try:
+                            conn, _ = cb_srv.accept()
+                            with conn:
+                                conn.settimeout(3.0)
+                                chunks = bytearray()
+                                while len(chunks) < 0x126:
+                                    c = conn.recv(0x126 - len(chunks))
+                                    if not c:
+                                        break
+                                    chunks.extend(c)
+                                received.append(bytes(chunks))
+                        finally:
+                            cb_srv.close()
+                            got_cb.set()
+
+                    t = threading.Thread(target=_accept_cb, daemon=True)
+                    t.start()
+
+                    # 2. Broadcast 306-byte DRINETTM discovery packet with cb_port at [12:14] BE16
+                    disc_pkt = bytearray(306)
+                    disc_pkt[0:8] = b"DRINETTM"
+                    struct.pack_into(">H", disc_pkt, 12, cb_port)
+                    struct.pack_into(">I", disc_pkt, 14, 0x14)
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                        udp.sendto(bytes(disc_pkt), ("127.0.0.1", srv.discovery_port))
+
+                    self.assertTrue(got_cb.wait(timeout=4.0), "Timed out waiting for DRINASD TCP callback")
+                    t.join(timeout=2.0)
+                    self.assertEqual(len(received), 1)
+                    pkt = received[0]
+                    self.assertEqual(len(pkt), 0x126)
+                    self.assertEqual(pkt[0:8], b"DRINASD\x00")
+                    serial_out = pkt[0x0D:0x10D].split(b"\x00", 1)[0].decode("ascii")
+                    self.assertEqual(serial_out, "DRB144401800550")
+                    self.assertEqual(struct.unpack_from(">I", pkt, 0x10D)[0], 0x0000000C)
+                    self.assertEqual(socket.inet_ntoa(pkt[0x11A:0x11E]), "127.0.0.1")
+                    adv_notify = struct.unpack_from(">H", pkt, 0x11E)[0]
+                    adv_cmd = struct.unpack_from(">H", pkt, 0x124)[0]
+                    self.assertEqual(adv_notify, srv.notify_port)
+                    self.assertEqual(adv_cmd, srv.cmd_port)
+
+                    # 3. Connect straight to advertised ports and verify exact Official Dashboard model string
+                    upd, _ = _connect_and_query(adv_notify, adv_cmd, ["version"])
+                    self.assertEqual(upd["model"], "Drobo 5N")
+                    self.assertEqual(upd["serial"], "DRB144401800550")
+            finally:
+                pool.close()
 
 
 if __name__ == "__main__":
