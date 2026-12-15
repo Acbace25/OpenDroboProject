@@ -161,8 +161,8 @@ class VirtualDroboTests(unittest.TestCase):
                             "relayout 2",
                         ],
                     )
-                    self.assertIn("ODP-VIRTUAL-LEGACY-RO", upd["firmware"])
                     self.assertIn("[ODP-CF-VIRTUAL-LEGACY-RO]", out["ledtest"])
+                    self.assertEqual(upd["status_raw"], "0")
                     self.assertIn("STRICTLY READ-ONLY", out["listSlots"])
                     self.assertIn("STRICTLY READ-ONLY", out["capacity"])
                     self.assertIn("READ-ONLY", out["partitions"])

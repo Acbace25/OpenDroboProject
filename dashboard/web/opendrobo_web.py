@@ -107,14 +107,14 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
         else ""
     )
 
-    if "ODP-VIRTUAL-LEGACY-RO" in fw_clean:
+    if "ODP-VIRTUAL-LEGACY-RO" in fw_clean or caps.get("virtual_legacy_ro"):
         tier = "virtual_legacy_ro"
         label = "Virtual Drobo — Legacy BeyondRAID (STRICTLY READ-ONLY)"
         summary = (
             "Dead-Chassis Legacy BeyondRAID Passthrough Mode! Plugged-in original Drobo drives are mounted "
             "STRICTLY READ-ONLY via beyondraid.recovery (zero writes possible) with live bay/capacity/zone telemetry."
         )
-    elif "ODP-VIRTUAL-OBR1" in fw_clean:
+    elif "ODP-VIRTUAL-OBR1" in fw_clean or caps.get("virtual_obr1"):
         tier = "virtual_obr1"
         label = "OpenDrobo Virtual 5N (OBR1 + Tier 1 MSP430 Sim)"
         summary = (
@@ -798,7 +798,17 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             lt = leds.extract_result_details(
                 _tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>").decode("utf-8", "replace")
             )
-            if "[ODP-CF" in lt:
+            if "[ODP-CF-VIRTUAL-LEGACY-RO]" in lt:
+                caps["virtual_legacy_ro"] = True
+                caps["v3"] = True
+                caps["v2_bays"] = True
+                caps["v2_activity"] = True
+            elif "[ODP-CF-VIRTUAL]" in lt:
+                caps["virtual_obr1"] = True
+                caps["v3"] = True
+                caps["v2_bays"] = True
+                caps["v2_activity"] = True
+            elif "[ODP-CF" in lt:
                 caps["v3"] = True
                 caps["v2_bays"] = True
                 caps["v2_activity"] = True

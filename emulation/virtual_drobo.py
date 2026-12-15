@@ -666,7 +666,7 @@ class VirtualDroboServer:
                 model_str = self.legacy_pack.model or self.profile["model"]
                 if not self.official_dashboard_compat:
                     model_str = f"{model_str} (Legacy BeyondRAID RO)"
-                ver_str = f"{self.profile['fw_base']} ODP-VIRTUAL-LEGACY-RO ({m['layout_major']}/{m['layout_minor']})"
+                ver_str = self.profile["fw_base"] if self.official_dashboard_compat else f"{self.profile['fw_base']} ODP-VIRTUAL-LEGACY-RO ({m['layout_major']}/{m['layout_minor']})"
                 num_slots = max(5, len(m["disks"]))
                 for slot_idx in range(num_slots):
                     if slot_idx < len(m["disks"]):
@@ -674,7 +674,7 @@ class VirtualDroboServer:
                         slot_xml_parts.append(
                             f"<n{slot_idx}>"
                             f"<mSlotNumber>{slot_idx}</mSlotNumber>"
-                            f"<mStatus>1</mStatus>"
+                            f"<mStatus>3</mStatus>"
                             f"<mDiskState>16</mDiskState>"
                             f"<mErrorCount>0</mErrorCount>"
                             f"<mTemperature>{32 + (slot_idx % 5)}</mTemperature>"
@@ -699,7 +699,7 @@ class VirtualDroboServer:
                 if m["cache_disks"]:
                     cd = m["cache_disks"][0]
                     slot_xml_parts.append(
-                        f"<n5><mSlotNumber>5</mSlotNumber><mStatus>1</mStatus><mDiskState>16</mDiskState>"
+                        f"<n5><mSlotNumber>5</mSlotNumber><mStatus>3</mStatus><mDiskState>16</mDiskState>"
                         f"<mErrorCount>0</mErrorCount><mTemperature>35</mTemperature>"
                         f"<mMake>Legacy mSATA Cache RO ({html.escape(cd.path.name)})</mMake>"
                         f"<mDiskFwRev>RO-SAFE</mDiskFwRev><mSerial>MSATA-LD{cd.ld}</mSerial>"
@@ -713,9 +713,9 @@ class VirtualDroboServer:
                 total = int(pg["usable_capacity"])
                 used = int(pg["used_capacity"])
                 free = int(pg["free_capacity"])
-                # Official Drobo Dashboard requires exact stock model string ("Drobo 5N" / "Drobo 5N2" / "Drobo 5D")!
+                # Official Drobo Dashboard requires exact stock model & firmware strings ("Drobo 5N", "4.2.1 [8.123.114095]")!
                 model_str = self.profile["model"]
-                ver_str = f"{self.profile['fw_base']} ODP-VIRTUAL-OBR1"
+                ver_str = self.profile["fw_base"]
                 bays_by_slot = {b["slot"]: b for b in pg["bays"]}
                 num_slots = max(5, len(pg["bays"]))
                 for slot_idx in range(num_slots):
@@ -724,7 +724,7 @@ class VirtualDroboServer:
                         slot_xml_parts.append(
                             f"<n{slot_idx}>"
                             f"<mSlotNumber>{slot_idx}</mSlotNumber>"
-                            f"<mStatus>1</mStatus>"
+                            f"<mStatus>3</mStatus>"
                             f"<mDiskState>16</mDiskState>"
                             f"<mErrorCount>0</mErrorCount>"
                             f"<mTemperature>{31 + (slot_idx % 5)}</mTemperature>"
@@ -787,7 +787,7 @@ class VirtualDroboServer:
                 "<BldDt>OpenDroboProject</BldDt>"
                 "<extFtr>0</extFtr>"
                 "<mReleaseDate>OpenDroboProject</mReleaseDate>"
-                "<mStatus>32768</mStatus>"
+                "<mStatus>0</mStatus>"
                 "<DNASStatus>0</DNASStatus>"
                 "<mDiskPackID>12345678</mDiskPackID>"
                 "<mDiskPackStatus>0</mDiskPackStatus>"
@@ -818,8 +818,8 @@ class VirtualDroboServer:
     def _wrap_tm_reply(self, cmd_id: int, details: str, *, result: int = 0) -> bytes:
         xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            f"<TMCmdReply><CmdID>{cmd_id}</CmdID><Result>{result}</Result>"
-            f"<ResultDetails>{html.escape(details)}</ResultDetails></TMCmdReply>\x00"
+            f"<TMCmd><CmdID>{cmd_id}</CmdID><Result>{result}</Result>"
+            f"<ResultDetails>{html.escape(details)}</ResultDetails></TMCmd>\x00"
         )
         return xml.encode("utf-8")
 
@@ -1151,13 +1151,19 @@ class VirtualDroboServer:
         if cmd_id == 30:  # GetConfig (Network / Admin / Shares / Email)
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                "<TMCmdReply><CmdID>30</CmdID><Result>0</Result><ResultDetails>"
+                "<TMCmd><CmdID>30</CmdID><Result>0</Result><ResultDetails>"
                 "<DRINasNetworkConfig>"
-                f"<IPConfig><IP>{html.escape(local_ip)}</IP><Subnet>255.255.255.0</Subnet>"
-                f"<Gateway>{html.escape(local_ip)}</Gateway><DNS1>127.0.0.1</DNS1></IPConfig>"
+                "<Version>2</Version>"
                 "<MACAddress>02:0D:B0:5N:00:01</MACAddress>"
+                f"<NasName>{html.escape(self.name)}</NasName>"
+                "<NasWorkgroup>WORKGROUP</NasWorkgroup>"
+                "<NasMinimumProtocol>SMB2</NasMinimumProtocol>"
+                "<IPConfig><IPConfigType>DHCP</IPConfigType>"
+                f"<IP>{html.escape(local_ip)}</IP><Subnet>255.255.255.0</Subnet>"
+                f"<Gateway>{html.escape(local_ip)}</Gateway><DNS1>127.0.0.1</DNS1><DNS2>8.8.8.8</DNS2></IPConfig>"
+                "<JumboFramesConfig><Enabled>0</Enabled></JumboFramesConfig>"
                 "<PortSpeed>1000</PortSpeed><PortDuplex>Full</PortDuplex>"
-                "</DRINasNetworkConfig></ResultDetails></TMCmdReply>\x00"
+                "</DRINasNetworkConfig></ResultDetails></TMCmd>\x00"
             )
             return xml.encode("utf-8")
 
@@ -1171,13 +1177,13 @@ class VirtualDroboServer:
             )
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                "<TMCmdReply><CmdID>77</CmdID><Result>0</Result><ResultDetails>"
+                "<TMCmd><CmdID>77</CmdID><Result>0</Result><ResultDetails>"
                 "<DroboApps>"
                 f"<App><Name>{eng_name}</Name><Version>1.0</Version>"
                 f"<Description>{eng_desc}</Description><Stopped>0</Stopped></App>"
                 f"<App><Name>MSP430F2252-PMU-Sim</Name><Version>{html.escape(self.pmu_version)}</Version>"
                 "<Description>Tier 1 TI MSP430 Immortal PMU simulator</Description><Stopped>0</Stopped></App>"
-                "</DroboApps></ResultDetails></TMCmdReply>\x00"
+                "</DroboApps></ResultDetails></TMCmd>\x00"
             )
             return xml.encode("utf-8")
 

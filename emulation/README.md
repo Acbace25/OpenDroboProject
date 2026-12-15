@@ -15,7 +15,9 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 
 ---
 
-## 2. Seeing Your Emulated Drobo Inside Official Drobo Dashboard `3.5.0`
+## 2. Seeing Your Emulated Drobo Inside Official Drobo Dashboard `3.5.0` ✅ LIVE-VERIFIED!
+
+> **WORLD-FIRST LIVE PROOF (`2026-12-15`):** Verified live on Windows 11 with unmodified **Official Drobo Dashboard `3.5.0` (`DDService.exe`)** — `OpenDrobo-Virtual-5N | Drobo 5N` (`DRB260101A00001`, Health: `Good`, 4 mixed-size `OBR1` bays `2 MB / 3 MB / 4 MB / 6 MB` + Bay 5 `Empty`) discovered automatically over LAN alongside our embedded OpenDrobo Web Dashboard (`127.0.0.1:8085`)!
 
 1. Launch the GUI (**`launchers/launch_windows.bat`**, **`launch_macos.command`**, or **`launch_linux.sh`**).
 2. Leave **Model Profile** set to **`5n`** (or **`5n2`**) and click **`▶ Start Emulated Drobo`**.
