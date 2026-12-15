@@ -4,7 +4,7 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 
 - ✅ **Already Completed Milestones:** See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md)
 - 📋 **Per-Device Dumps, Proof & Next-Dump Checklist:** See [**`devices/testing-tracker.md`**](devices/testing-tracker.md)
-- 📜 **Full Release History (`v0.1` → `v1.57`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
+- 📜 **Full Release History (`v0.1` → `v1.58`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
 
 ---
 
@@ -44,8 +44,9 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
   - All prep scripts (`01_backup_nor_flash.sh`, `02_verify_universal_5d_usb.sh`, `verify_onbox_ntfs_ro.sh`, and B800fs 6–8 bay + `PQStripe` checklists) are ready — next step is physical bench execution on owned hardware above!
 - [ ] **`OpenBeyondRAID v1` (`beyondraid/open_beyondraid/`) Optional Multi-Gigabit Performance Backend:**
   - Pure-Python `OBR1` R/W NBD, Virtual Drobo (`tools/virtual_drobo.py` with Legacy Dead-Chassis `--legacy-auto` RO mode + interactive Web Dashboard Playground tab), turnkey Docker Compose appliance (`dashboard/web/docker-compose.virtual-drobo.yml`), and automated Windows `.exe` / macOS / Linux CI releases (`release.yml`) are **all complete**! Next: optional Rust / Linux `ublk` native backend for multi-gigabit throughput & >64 KiB metadata scaling.
-- [ ] **Emulation Tier 4 (`qemu-system-arm` Armada XP Preservation VM — Longer-Term Optional):**
-  - ✅ **Tiers 1, 2, and 3** (`msp430_sim.py`, `tier2_rootfs_harness.py`, `tier3_unicorn_oracle.py`) AND **Software-Defined Virtual Drobo 5N** (`virtual_drobo.py`) are **all implemented & CI-tested**! Tier 4 full Marvell `MV78460` board modeling remains optional for long-term historical preservation.
+- [ ] **Emulation Polish (`v1.59`) & Tier 4 (`qemu-system-arm` Armada XP Preservation VM — Longer-Term Optional):**
+  - ✅ **Tiers 1, 2, and 3** (`emulation/msp430_sim.py`, `tier2_rootfs_harness.py`, `tier3_unicorn_oracle.py`) AND **Live Official Drobo Dashboard `3.5.0` Virtual Drobo 5N** (`emulation/virtual_drobo.py`, `emulation/virtual_drobo_gui.py` with auto-hosted Web Dashboard) are **all implemented, CI-tested & live-verified showing bright-green drive bays in Official Drobo Dashboard `3.5.0`!**
+  - Next (`v1.59` polish): capture/tune exact `DDService.exe` `<ESATMUpdate>` volume/share XML and `<TMCmdAck>` replies so Official Drobo Dashboard's `Capacity`, `Shares`, `Drobo Settings → Network`, and `Blink Lights` sub-tabs work natively alongside our embedded OpenDrobo Web Dashboard (where all of them already work today!). Tier 4 full Marvell `MV78460` board modeling remains optional for long-term historical preservation.
 - [ ] **BeyondRAID `PQStripe*` Reed-Solomon `Q` Parity Solver (If Ever Seen on Real Hardware):**
   - Normal reads and 1-disk `P` XOR are implemented (`runesa.vxe` on 5N/5D only implements `DRStripe` RDP `XOR2DWindow`); add 2-disk `PQStripe` Galois-Field `Q` reconstruction if a real Drobo dump (e.g. B800fs / 8D / B1200i) ever emits `PQStripe` zones.
 
