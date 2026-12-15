@@ -22,8 +22,9 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 3. Open **Official Drobo Dashboard** (on the exact same PC or any other PC/Mac on your LAN!).
 4. Watch the GUI's **Live Log**:
    - Official Drobo Dashboard (`DDService.exe`) broadcasts a 306-byte `DRINETTM` packet on **UDP `5002`** containing its dynamic TCP callback port at bytes `[12:14]`.
-   - Our emulator executes the **exact `/sbin/nasd` (`SledDiscoveryAgent::run`, `0x39794..0x39e00`) TCP callback** back to `DDService.exe`, sending the verified 294-byte `DRINASD\0` announcement (`flags = 0x0000000C`, `our_ip:5000`, `our_ip:5001`, authentic serial `DRB144401800550`).
+   - Our emulator executes the **exact `/sbin/nasd` (`SledDiscoveryAgent::run`, `0x39794..0x39e00`) TCP callback** back to `DDService.exe`, sending the verified 294-byte `DRINASD\0` announcement (`ver=1`, `len=0x126`, `flags=0x0C`, `num_addrs=2`, `our_ip:5000`, `our_ip:5001`, and valid hex product-ID serial `DRB260101A00001` where `01A` = `0x1A` = Drobo 5N per `DDService.exe` `DNASAutoDiscoveryThread` @ `0x00548d7c`!).
    - Official Drobo Dashboard connects straight to **TCP `5000`** (`<ESATMUpdate>`) and **TCP `5001`** (`<TMCmd>`), displays your Virtual Drobo 5N's drive bays & capacity, and clicking **Blink Lights** in Official Drobo Dashboard **blinks the virtual front-panel LEDs live in our GUI**!
+   - **Embedded OpenDrobo Web Dashboard:** Leave **`Auto-Host OpenDrobo Web Dashboard (127.0.0.1:8085)`** checked (default) and click **`Open OpenDrobo Web Dashboard`** — the GUI automatically hosts the full Web Dashboard in-process with zero extra terminals!
 
 ### Honest Note: Drobo 5N / 5N2 vs Drobo 5D in Official Drobo Dashboard
 

@@ -73,33 +73,46 @@ MAGIC_CMD = b"DRINETTM"
 MAGIC_NOTIFY = b"DRINASD\x00"
 HDR_LEN = 16
 
-# Authentic hardware model profiles (5th-from-last serial char matches Drobo Dashboard model table:
-# '8' = Drobo 5N, '2' = Drobo 5D; 5N2 uses DRA17... 5N2 serial)
+# Authentic hardware model profiles — chars [7..9] of the 15-char serial MUST be the
+# exact 3-digit hex product ID expected by Official Drobo Dashboard `DDService.exe`
+# (`GetModelTypeFromSerial` @ `0x004b0270` -> `DNASAutoDiscoveryThread` @ `0x00548d7c`):
+#   01A (0x1A = 26) = Drobo 5N   (accepted by DNASAutoDiscoveryThread!)
+#   023 (0x23 = 35) = Drobo 5N2  (accepted by DNASAutoDiscoveryThread!)
+#   018 (0x18 = 24) = Drobo 5D   (DAS USB/TB product ID)
 MODEL_PROFILES: dict[str, dict[str, Any]] = {
     "5n": {
         "model": "Drobo 5N",
         "default_name": "OpenDrobo-Virtual-5N",
-        "default_serial": "DRB144401800550",
+        "default_serial": "DRB260101A00001",
         "fw_base": "4.2.1 [8.123.114095]",
-        "device_type": "8",
+        "mj_ver": "4",
+        "mn_ver": "2",
+        "bld_no": "114095",
+        "device_type": "26",
         "connection_type": "Ethernet",
         "features": "16777215",
     },
     "5n2": {
         "model": "Drobo 5N2",
         "default_name": "OpenDrobo-Virtual-5N2",
-        "default_serial": "DRA171402800425",
+        "default_serial": "DRA260102300001",
         "fw_base": "4.2.2 [13.45.114559]",
-        "device_type": "8",
+        "mj_ver": "4",
+        "mn_ver": "2",
+        "bld_no": "114559",
+        "device_type": "35",
         "connection_type": "Ethernet",
         "features": "16777215",
     },
     "5d": {
         "model": "Drobo 5D",
         "default_name": "OpenDrobo-Virtual-5D",
-        "default_serial": "DRB132501200550",
+        "default_serial": "DRB260101800001",
         "fw_base": "4.2.3 [8.125.114320]",
-        "device_type": "2",
+        "mj_ver": "4",
+        "mn_ver": "2",
+        "bld_no": "114320",
+        "device_type": "24",
         "connection_type": "USB 3.0 / Virtual LAN Bridge",
         "features": "16777215",
     },
@@ -166,11 +179,17 @@ def build_drinasd_announce_packet(
 ) -> bytes:
     """Build the byte-exact 294-byte `DRINASD\\0` TCP-callback discovery packet.
 
-    Verified directly against Drobo 5N `4.2.1` `/sbin/nasd` `SledDiscoveryAgent::run`
-    (`0x00039794..0x00039e00`):
+    Verified directly against BOTH Drobo 5N `4.2.1` `/sbin/nasd` (`SledDiscoveryAgent::run`
+    `0x39794..0x39e00`) AND Official Drobo Dashboard `3.5.0` `DDService.exe`
+    (`DRINASD::SwapByteOrder` @ `0x0044f650`, `NetDiscoveryAgent` @ `0x004c9d40`):
       - `[0x000..0x007]`: `b"DRINASD\\x00"` (8 B)
-      - `[0x00D..0x10C]`: ASCII NUL-terminated ESAID / serial (256 B)
+      - `[0x008]`:        `0x01` (protocol version = 1)
+      - `[0x009..0x00C]`: `0x00000126` (`294` B packet length, BE32)
+      - `[0x00D..0x10C]`: ASCII NUL-terminated ESAID / serial (256 B; chars [7..9] = `01A` for 5N!)
       - `[0x10D..0x110]`: `flags` (BE32, `0x04 | 0x08 = 0x0C`)
+      - `[0x111..0x114]`: `0x00000000` (BE32 reserved)
+      - `[0x115]`:        `0x02` (number of IP/port tuples = 2)
+      - `[0x116..0x119]`: `0x0000000C` (`12` B address list length = 2 × 6 B, BE32)
       - `[0x11A..0x11D]`: IPv4 address 1 (4 B network order)
       - `[0x11E..0x11F]`: Notify TCP port 1 (BE16, default `5000`)
       - `[0x120..0x123]`: IPv4 address 2 (4 B network order)
@@ -179,9 +198,13 @@ def build_drinasd_announce_packet(
     """
     pkt = bytearray(0x126)
     pkt[0:8] = MAGIC_NOTIFY
+    pkt[0x08] = 0x01
+    struct.pack_into(">I", pkt, 0x09, 0x126)
     s_bytes = serial.encode("ascii", errors="ignore")[:255]
     pkt[0x0D : 0x0D + len(s_bytes)] = s_bytes
     struct.pack_into(">I", pkt, 0x10D, flags & 0xFFFFFFFF)
+    pkt[0x115] = 0x02
+    struct.pack_into(">I", pkt, 0x116, 0x0000000C)
     ip_bytes = socket.inet_aton(ip_addr)
     pkt[0x11A:0x11E] = ip_bytes
     struct.pack_into(">H", pkt, 0x11E, notify_port & 0xFFFF)
@@ -298,7 +321,8 @@ class VirtualDroboServer:
             assert legacy_pack is not None
             model_base = legacy_pack.model or self.profile["model"]
             self.name = name or f"{model_base}-Recovery-RO"
-            self.serial = serial or f"DRB{legacy_pack.pack_uuid.hex()[:7].upper()}80001"
+            # Preserve valid Drobo 5N hex product ID `01A` at chars [7..9] so Official Drobo Dashboard accepts it!
+            self.serial = serial or f"DRB260101A{legacy_pack.pack_uuid.hex()[:5].upper()}"
         else:
             self.name = name or self.profile["default_name"]
             self.serial = serial or self.profile["default_serial"]
@@ -744,23 +768,40 @@ class VirtualDroboServer:
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 "<ESATMUpdate>"
+                "<mESAUpdateSignature>1146243652</mESAUpdateSignature>"
+                "<mESAUpdateVersion>1</mESAUpdateVersion>"
                 f"<mModel>{html.escape(model_str)}</mModel>"
                 f"<mDeviceType>{self.profile['device_type']}</mDeviceType>"
+                "<mArch>ArmMarvell</mArch>"
                 f"<mConnectionType>{html.escape(self.profile['connection_type'])}</mConnectionType>"
                 f"<mName>{html.escape(self.name)}</mName>"
                 f"<mDroboName>{html.escape(self.name)}</mDroboName>"
+                f"<mESAID>{html.escape(self.serial)}</mESAID>"
                 f"<mSerial>{html.escape(self.serial)}</mSerial>"
                 f"<mVersion>{html.escape(ver_str)}</mVersion>"
+                f"<MjVer>{self.profile['mj_ver']}</MjVer>"
+                f"<MnVer>{self.profile['mn_ver']}</MnVer>"
+                f"<BldNo>{self.profile['bld_no']}</BldNo>"
+                f"<UpMjVer>{self.profile['mj_ver']}</UpMjVer>"
+                f"<UpMnVer>{self.profile['mn_ver']}</UpMnVer>"
+                "<BldDt>OpenDroboProject</BldDt>"
+                "<extFtr>0</extFtr>"
                 "<mReleaseDate>OpenDroboProject</mReleaseDate>"
                 "<mStatus>32768</mStatus>"
                 "<DNASStatus>0</DNASStatus>"
+                "<mDiskPackID>12345678</mDiskPackID>"
+                "<mDiskPackStatus>0</mDiskPackStatus>"
                 f"<mFirmwareFeatures>{self.profile['features']}</mFirmwareFeatures>"
                 "<mFirmwareFeatureStates>1</mFirmwareFeatureStates>"
                 f"<mTotalCapacityProtected>{total}</mTotalCapacityProtected>"
                 f"<mUsedCapacityProtected>{used}</mUsedCapacityProtected>"
                 f"<mFreeCapacityProtected>{free}</mFreeCapacityProtected>"
+                "<mTotalCapacityUnprotected>0</mTotalCapacityUnprotected>"
                 f"<mTotalCapacityPT>{total}</mTotalCapacityPT>"
+                "<mUsedCapacityPT>0</mUsedCapacityPT>"
                 f"<mUsedCapacityOS>{used}</mUsedCapacityOS>"
+                "<mUseUnprotectedCapacity>0</mUseUnprotectedCapacity>"
+                "<mRealTimeIntegrityChecking>0</mRealTimeIntegrityChecking>"
                 "<mMaximumLUNSize>70368744177664</mMaximumLUNSize>"
                 "<mYellowThreshold>8500</mYellowThreshold>"
                 "<mRedThreshold>9500</mRedThreshold>"
@@ -768,6 +809,7 @@ class VirtualDroboServer:
                 "<mDoubleDegradedCnt>0</mDoubleDegradedCnt>"
                 "<mLUNCount>1</mLUNCount>"
                 f"<mLUNUpdates><n0><mLUN>0</mLUN><mTotalCapacity>{total}</mTotalCapacity><mUsedCapacity>{used}</mUsedCapacity></n0></mLUNUpdates>"
+                f"<mSlotCountExp>{len(slot_xml_parts)}</mSlotCountExp>"
                 f"<mSlotsExp>{''.join(slot_xml_parts)}</mSlotsExp>"
                 "</ESATMUpdate>\x00"
             )

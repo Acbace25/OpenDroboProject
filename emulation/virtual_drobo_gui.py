@@ -89,6 +89,8 @@ def launch_gui() -> int:
         "legacy_pack": None,
         "legacy_files": [],
         "blink_phase": False,
+        "web_server": None,
+        "web_port": 8085,
     }
 
     def enqueue_log(msg: str) -> None:
@@ -220,8 +222,10 @@ def launch_gui() -> int:
 
     nbd_var = tk.BooleanVar(value=False)
     pmu_var = tk.BooleanVar(value=True)
+    web_var = tk.BooleanVar(value=True)
     ttk.Checkbutton(cfg_card, text="Enable NBD Block Export (10810 R/W or 10809 RO)", variable=nbd_var).pack(anchor="w", pady=(6, 1))
     ttk.Checkbutton(cfg_card, text="Boot Real Tier 1 MSP430F2252 Immortal PMU CPU", variable=pmu_var).pack(anchor="w", pady=1)
+    ttk.Checkbutton(cfg_card, text="Auto-Host OpenDrobo Web Dashboard (127.0.0.1:8085)", variable=web_var).pack(anchor="w", pady=1)
 
     # Start / Stop Buttons
     btn_row = ttk.Frame(cfg_card, style="Card.TFrame")
@@ -231,9 +235,41 @@ def launch_gui() -> int:
     btn_start.pack(side="left", fill="x", expand=True, padx=(0, 6))
     btn_stop.pack(side="left", fill="x", expand=True)
 
+    def _ensure_web_dashboard_running() -> int:
+        if state["web_server"] is not None:
+            return int(state["web_port"])
+        # Ensure dashboard/web modules are on sys.path (works in source & PyInstaller bundle)
+        for p in (
+            _REPO_ROOT / "dashboard" / "web",
+            _REPO_ROOT / "tools",
+            _REPO_ROOT / "tools" / "drobo5n-leds",
+            _REPO_ROOT / "dashboard" / "reference" / "tsak",
+        ):
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
+        try:
+            import opendrobo_web as web_mod  # noqa: E402
+
+            wsrv = web_mod.create_server(bind="127.0.0.1", port=8085)
+            port = int(wsrv.server_address[1])
+            state["web_server"] = wsrv
+            state["web_port"] = port
+            threading.Thread(target=wsrv.serve_forever, name="OpenDrobo-Embedded-Web", daemon=True).start()
+            enqueue_log(f"[WEB] Hosting embedded OpenDrobo Web Dashboard at http://127.0.0.1:{port}")
+            return port
+        except OSError:
+            # Port 8085 already in use (user already running opendrobo_web.py separately!)
+            enqueue_log("[WEB] Port 8085 is already active — reusing existing OpenDrobo Web Dashboard.")
+            return 8085
+        except Exception as exc:
+            enqueue_log(f"[WARN] Could not start embedded Web Dashboard: {exc}")
+            return 8085
+
     def _open_web_dash() -> None:
-        webbrowser.open("http://127.0.0.1:8085")
-        enqueue_log("Opened http://127.0.0.1:8085 (make sure `python dashboard/web/opendrobo_web.py` is running).")
+        port = _ensure_web_dashboard_running()
+        url = f"http://127.0.0.1:{port}"
+        webbrowser.open(url)
+        enqueue_log(f"[WEB] Opened {url} — enter 127.0.0.1 and click Connect!")
 
     ttk.Button(cfg_card, text="Open OpenDrobo Web Dashboard (127.0.0.1:8085)", command=_open_web_dash).pack(fill="x", pady=(4, 0))
 
@@ -396,6 +432,8 @@ def launch_gui() -> int:
                 state["pool"] = pool
                 state["legacy_pack"] = legacy
                 state["server"] = srv
+                if web_var.get():
+                    _ensure_web_dashboard_running()
 
                 def _on_started() -> None:
                     btn_stop.config(state="normal")
@@ -519,6 +557,14 @@ def launch_gui() -> int:
 
     def _on_close() -> None:
         _stop_emulator()
+        wsrv = state["web_server"]
+        state["web_server"] = None
+        if wsrv is not None:
+            try:
+                wsrv.shutdown()
+                wsrv.server_close()
+            except Exception:
+                pass
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", _on_close)

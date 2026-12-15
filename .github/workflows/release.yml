@@ -49,9 +49,13 @@ jobs:
           pyinstaller --onefile --windowed --name OpenDrobo-Emulator-GUI-win64 `
             --paths . `
             --paths emulation `
+            --paths dashboard/web `
             --paths tools `
             --paths tools/msp430-pmu `
+            --paths tools/drobo5n-leds `
+            --paths dashboard/reference/tsak `
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt;devices/drobo-5n/firmware/pmu" `
+            --add-data "dashboard/web/static;dashboard/web/static" `
             emulation/launchers/entry_emulator_gui.py
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v6
@@ -88,9 +92,13 @@ jobs:
           pyinstaller --onefile --name opendrobo-emulator-gui-linux-x64 \
             --paths . \
             --paths emulation \
+            --paths dashboard/web \
             --paths tools \
             --paths tools/msp430-pmu \
+            --paths tools/drobo5n-leds \
+            --paths dashboard/reference/tsak \
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
+            --add-data "dashboard/web/static:dashboard/web/static" \
             emulation/launchers/entry_emulator_gui.py
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v6
@@ -143,9 +151,13 @@ jobs:
           pyinstaller --windowed --name "OpenDrobo Emulator GUI" \
             --paths . \
             --paths emulation \
+            --paths dashboard/web \
             --paths tools \
             --paths tools/msp430-pmu \
+            --paths tools/drobo5n-leds \
+            --paths dashboard/reference/tsak \
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
+            --add-data "dashboard/web/static:dashboard/web/static" \
             emulation/launchers/entry_emulator_gui.py
           ditto -c -k --sequesterRsrc --keepParent "dist/OpenDrobo Emulator GUI.app" dist/OpenDrobo-Emulator-GUI-macos-arm64.zip
       - name: Upload macOS artifacts

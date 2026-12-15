@@ -251,9 +251,13 @@ class VirtualDroboTests(unittest.TestCase):
                     pkt = received[0]
                     self.assertEqual(len(pkt), 0x126)
                     self.assertEqual(pkt[0:8], b"DRINASD\x00")
+                    self.assertEqual(pkt[0x08], 0x01)
+                    self.assertEqual(struct.unpack_from(">I", pkt, 0x09)[0], 0x126)
                     serial_out = pkt[0x0D:0x10D].split(b"\x00", 1)[0].decode("ascii")
-                    self.assertEqual(serial_out, "DRB144401800550")
+                    self.assertEqual(serial_out, "DRB260101A00001")
                     self.assertEqual(struct.unpack_from(">I", pkt, 0x10D)[0], 0x0000000C)
+                    self.assertEqual(pkt[0x115], 0x02)
+                    self.assertEqual(struct.unpack_from(">I", pkt, 0x116)[0], 0x0000000C)
                     self.assertEqual(socket.inet_ntoa(pkt[0x11A:0x11E]), "127.0.0.1")
                     adv_notify = struct.unpack_from(">H", pkt, 0x11E)[0]
                     adv_cmd = struct.unpack_from(">H", pkt, 0x124)[0]
@@ -263,7 +267,7 @@ class VirtualDroboTests(unittest.TestCase):
                     # 3. Connect straight to advertised ports and verify exact Official Dashboard model string
                     upd, _ = _connect_and_query(adv_notify, adv_cmd, ["version"])
                     self.assertEqual(upd["model"], "Drobo 5N")
-                    self.assertEqual(upd["serial"], "DRB144401800550")
+                    self.assertEqual(upd["serial"], "DRB260101A00001")
             finally:
                 pool.close()
 
