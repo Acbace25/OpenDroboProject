@@ -13,11 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        os: [ ubuntu-latest, windows-latest, macos-15-intel ]
         python-version: [ "3.11", "3.13" ]
         exclude:
-          # Avoid starving GitHub's hosted macOS arm64 pool (especially during tag releases)
-          - os: macos-latest
+          # Keep 1 macOS runner per push to stay fast and reliable
+          - os: macos-15-intel
             python-version: "3.11"
 
     steps:
