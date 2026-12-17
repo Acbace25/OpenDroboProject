@@ -56,8 +56,8 @@ When reverse-engineering complex BeyondRAID routines (such as `PQStripe` Reed-So
 
 ## 4. Tier 4 — Full-System Armada XP (`MV78460`) Prototype & What Still Remains for Unmodified `vxWorks 6.8`
 
-### What We Just Built & Verified (`emulation/tier4_armada_xp.py`)
-We now have a working, CI-tested **Tier 4 Prototype & Dual-CPU Co-Emulation Framework** ([`emulation/tier4_armada_xp.py`](../../emulation/tier4_armada_xp.py), verified in [`tools/test_tier4_armada_xp.py`](../../tools/test_tier4_armada_xp.py)):
+### What We Just Built & Verified (`emulation/tier4_armada_xp.py` + `emulation/vxworks_emu.py`)
+We now have a working, CI-tested **Tier 4 Prototype, Dual-CPU Co-Emulation Framework & VxWorks 6.8 Shell** ([`emulation/tier4_armada_xp.py`](../../emulation/tier4_armada_xp.py), [`emulation/vxworks_emu.py`](../../emulation/vxworks_emu.py), full guide in [`docs/emulation/vxworks-and-tier4-guide.md`](../emulation/vxworks-and-tier4-guide.md), verified in [`tools/test_tier4_armada_xp.py`](../../tools/test_tier4_armada_xp.py) & [`tools/test_vxworks_emu.py`](../../tools/test_vxworks_emu.py)):
 1. **Verified Marvell Armada XP (`MV78460`) MMIO Bus (`ArmadaXpMmioBus`):** Models both the U-Boot boot window (`0xD0000000`) and Linux/VxWorks remapped window (`0xF1000000`) across `UART0` (`+0x12000` console), **`UART2` (`+0x12200` — live Dual-CPU bridge directly into Tier 1 `Msp430F2252Sim`!)**, `TWSI0`/`TWSI1` (`+0x11000`/`+0x11100` → virtual `PCA9555` `0x21`/`0x20` 17-LED decoders), `GPIO0`/`GPIO1` (`+0x18100`/`+0x18140` → Activity LED `GPIO 26`, Power Button `GPIO 40`), `Global Timers` (`+0x20300`), and `mvSata` (`+0xA0000`).
 2. **Real `.tdf` Boot-Image Extractor & QEMU C Board Scaffold (`extract-boot-kit`):** Extracts `UBSW`, `VXIM`, `LXKI.uImage`, stripped `LXKI.zImage`, and `LXFS.jffs2` from any Drobo 5N/5N2/5D `.tdf`, and writes a ready-to-compile upstream QEMU C board scaffold (`drobo_armada_xp_board.c` registering `DEFINE_MACHINE("drobo-armada-xp", ...)`), `armada_xp_memory_map.json`, and `run_qemu_probe.sh`:
    ```bash

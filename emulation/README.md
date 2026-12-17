@@ -53,8 +53,11 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 | [`msp430_sim.py`](./msp430_sim.py) | **Tier 1 (PMU Silicon)** | Pure-Python 27-instruction TI **`MSP430F2252` (Family A, 16 KiB) & `MSP430F2272` (Family B, 32 KiB)** CPU + `USCI_A0` ISR + `FCTL3` spy + S-Record loader covering **ALL 10 modern Drobo models** | [`tools/test_msp430_sim.py`](../tools/test_msp430_sim.py) (`7/7` PASS) |
 | [`tier2_rootfs_harness.py`](./tier2_rootfs_harness.py) | **Tier 2 (Linux Userland)** | Pure-Python 30 MiB JFFS2 auditor (`~40 ms`) + turnkey `qemu-arm-static` Docker verification kit with `/bin/esa` stub | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
 | [`tier3_unicorn_oracle.py`](./tier3_unicorn_oracle.py) | **Tier 3 (ARM32 Oracle)** | Zero-dep ARM32 `runesa.vxe` ELF parser (`10,464` symbols) + live Unicorn Engine execution for `understandLayout` / `InLabMode` | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
-| [`tier4_armada_xp.py`](./tier4_armada_xp.py) | **Tier 4 (Armada XP Prototype)** | Marvell `MV78460` MMIO Bus (`UART0`/`TWSI0`/`TWSI1`/`GPIO`/`Timers`/`mvSata`) + **Live Dual-CPU `UART2 ↔ MSP430` Bridge** + `.tdf` Boot-Kit Extractor (`UBSW`/`VXIM`/`LXKI.zImage`/`LXFS`) + QEMU `drobo_armada_xp_board.c` scaffold | [`tools/test_tier4_armada_xp.py`](../tools/test_tier4_armada_xp.py) |
+| [`tier4_armada_xp.py`](./tier4_armada_xp.py) | **Tier 4 (Armada XP Prototype)** | Marvell `MV78460` MMIO Bus (`UART0`/`TWSI0`/`TWSI1`/`GPIO`/`Timers`/`mvSata`) + **Live Dual-CPU `UART2 ↔ MSP430` Bridge** + `.tdf` Boot-Kit Extractor (`VXI2`/`RTPI`/`LXKI.zImage`/`LXFS`) + QEMU `drobo_armada_xp_board.c` scaffold | [`tools/test_tier4_armada_xp.py`](../tools/test_tier4_armada_xp.py) |
+| [`vxworks_emu.py`](./vxworks_emu.py) | **VxWorks 6.8 + `runesa.vxe`** | Zero-dep `VXI2` (`27,921` kernel syms) + `RTPI` (`10,464` syms) ELF inspector, interactive `vxworks>` shell (`i`, `lkup`, `InLabMode`, `setWatermarks`, `mmio`, live `UART2 ↔ MSP430` `pmu`) & optional Unicorn `SVC 0x1a52` harness | [`tools/test_vxworks_emu.py`](../tools/test_vxworks_emu.py) |
 
 See also:
+- [**Complete 18-Model Emulation Hub & Worked Examples**](../docs/emulation/README.md)
+- [**VxWorks 6.8 & Tier 4 Armada XP Deep Technical Guide**](../docs/emulation/vxworks-and-tier4-guide.md)
 - [**Drobo Hardware & Firmware Emulation Feasibility Study**](../docs/research/emulation-feasibility.md)
 - [**Running `OpenBeyondRAID v1` & Virtual Drobo on Modern NAS Platforms & PCs**](../docs/guides/openbeyondraid-nas-and-appliance.md)

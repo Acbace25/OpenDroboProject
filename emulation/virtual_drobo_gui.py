@@ -59,7 +59,7 @@ def launch_gui() -> int:
     from tkinter import filedialog, messagebox, scrolledtext, ttk
 
     root = tk.Tk()
-    root.title("OpenDrobo Virtual Drobo Emulator — 5N / 5N2 / 5D / B800fs / DroboShare")
+    root.title("OpenDrobo Virtual Drobo Emulator — All 18 Drobo Models + VxWorks 6.8 + Tier 4")
     root.geometry("1040x720")
     root.minsize(920, 640)
     root.configure(bg="#0b1120")
@@ -150,11 +150,56 @@ def launch_gui() -> int:
     panel_pmu_text = canvas.create_text(135, 134, text="PMU: TI MSP430F2252 Tier 1", fill="#475569", font=("Segoe UI", 8))
 
     bay_leds: list[int] = []
-    for i in range(5):
-        y = 32 + i * 26
-        canvas.create_text(250, y + 6, text=f"Bay {i}", fill="#64748b", font=("Segoe UI", 8))
-        led = canvas.create_oval(276, y, 290, y + 14, fill="#1e293b", outline="#334155", width=1)
-        bay_leds.append(led)
+    bay_items: list[int] = []
+    current_slot_draw = {"count": -1}
+
+    def _rebuild_bay_leds(slot_count: int) -> None:
+        if current_slot_draw["count"] == slot_count:
+            return
+        for item in bay_items:
+            canvas.delete(item)
+        bay_items.clear()
+        bay_leds.clear()
+        current_slot_draw["count"] = slot_count
+
+        if slot_count <= 0:
+            # DroboShare ("Sled") USB-to-LAN adapter faceplate
+            t1 = canvas.create_text(266, 70, text="SLED", fill="#38bdf8", font=("Segoe UI", 9, "bold"))
+            t2 = canvas.create_text(266, 90, text="USB->LAN", fill="#64748b", font=("Segoe UI", 8))
+            led = canvas.create_oval(259, 108, 273, 122, fill="#1e293b", outline="#334155", width=1)
+            bay_items.extend([t1, t2, led])
+            bay_leds.append(led)
+            return
+
+        if slot_count <= 5:
+            step = 26
+            start_y = 32 if slot_count == 5 else 44
+            for i in range(slot_count):
+                y = start_y + i * step
+                lbl = canvas.create_text(250, y + 6, text=f"Bay {i}", fill="#64748b", font=("Segoe UI", 8))
+                led = canvas.create_oval(276, y, 290, y + 14, fill="#1e293b", outline="#334155", width=1)
+                bay_items.extend([lbl, led])
+                bay_leds.append(led)
+        elif slot_count <= 8:
+            for i in range(slot_count):
+                y = 22 + i * 18
+                lbl = canvas.create_text(252, y + 5, text=f"B{i}", fill="#64748b", font=("Segoe UI", 7))
+                led = canvas.create_oval(276, y, 288, y + 12, fill="#1e293b", outline="#334155", width=1)
+                bay_items.extend([lbl, led])
+                bay_leds.append(led)
+        else:
+            # 12-bay rack layout (Drobo B1200i: 2 columns x 6 rows)
+            for i in range(slot_count):
+                col = i // 6
+                row = i % 6
+                x = 242 + col * 34
+                y = 26 + row * 22
+                lbl = canvas.create_text(x - 10, y + 5, text=str(i), fill="#64748b", font=("Segoe UI", 7))
+                led = canvas.create_oval(x, y, x + 12, y + 12, fill="#1e293b", outline="#334155", width=1)
+                bay_items.extend([lbl, led])
+                bay_leds.append(led)
+
+    _rebuild_bay_leds(5)
 
     power_led_id = canvas.create_oval(28, 178, 44, 194, fill="#1e293b", outline="#334155", width=1)
     canvas.create_text(36, 169, text="PWR", fill="#64748b", font=("Segoe UI", 7))
@@ -177,11 +222,15 @@ def launch_gui() -> int:
     model_cb = ttk.Combobox(
         row_m,
         textvariable=model_var,
-        values=["5n", "5n2", "5d", "b800fs", "droboshare"],
+        values=list(MODEL_PROFILES.keys()),
         state="readonly",
         width=18,
     )
     model_cb.pack(side="left", fill="x", expand=True)
+    model_cb.bind(
+        "<<ComboboxSelected>>",
+        lambda _e: _rebuild_bay_leds(int(MODEL_PROFILES[model_var.get()].get("slot_count", 5))),
+    )
 
     mode_var = tk.StringVar(value="obr1")
     ttk.Label(cfg_card, text="Storage Backend:", style="Card.TLabel").pack(anchor="w", pady=(6, 2))
@@ -271,7 +320,19 @@ def launch_gui() -> int:
         webbrowser.open(url)
         enqueue_log(f"[WEB] Opened {url} — enter 127.0.0.1 and click Connect!")
 
-    ttk.Button(cfg_card, text="Open OpenDrobo Web Dashboard (127.0.0.1:8085)", command=_open_web_dash).pack(fill="x", pady=(4, 0))
+    def _open_virtual_share() -> None:
+        srv: VirtualDroboServer | None = state["server"]
+        if srv is None or not srv.webdav_port:
+            messagebox.showinfo("Virtual Share", "Start the Emulated Drobo first to browse its Virtual File Share!")
+            return
+        url = f"http://127.0.0.1:{srv.webdav_port}/"
+        webbrowser.open(url)
+        enqueue_log(f"[SHARE] Opened Virtual File Share at {url}")
+
+    open_row = ttk.Frame(cfg_card, style="Card.TFrame")
+    open_row.pack(fill="x", pady=(4, 0))
+    ttk.Button(open_row, text="Web Dashboard (8085)", command=_open_web_dash).pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ttk.Button(open_row, text="Virtual Share (8089)", command=_open_virtual_share).pack(side="left", fill="x", expand=True)
 
     # RIGHT COLUMN: Live Telemetry + Interactive Playground + Event Log
     right = ttk.Frame(body)
@@ -328,6 +389,30 @@ def launch_gui() -> int:
         grid_pg.columnconfigure(idx % 5, weight=1)
         b._is_write = is_write  # type: ignore[attr-defined]
         pg_buttons.append(b)
+
+    # Interactive VxWorks 6.8 + Tier 4 Armada XP Command Bar
+    vx_row = ttk.Frame(pg_card, style="Card.TFrame")
+    vx_row.pack(fill="x", pady=(8, 0))
+    ttk.Label(vx_row, text="vxworks>", style="Card.TLabel", width=9).pack(side="left")
+    vx_cmd_var = tk.StringVar(value="i")
+    vx_entry = ttk.Entry(vx_row, textvariable=vx_cmd_var)
+    vx_entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+    def _run_vx_entry(_evt: Any = None) -> None:
+        cmd = vx_cmd_var.get().strip()
+        if cmd:
+            _run_pg_cmd(cmd)
+
+    vx_entry.bind("<Return>", _run_vx_entry)
+    b_vx_run = ttk.Button(vx_row, text="Run", width=6, command=_run_vx_entry, state="disabled")
+    b_vx_run.pack(side="left", padx=(0, 3))
+    b_vx_run._is_write = False  # type: ignore[attr-defined]
+    pg_buttons.append(b_vx_run)
+    for lbl, qcmd in (("Tasks (i)", "i"), ("lkup pmu", "lkup pmu"), ("MMIO LSR", "mmio read 0xF1012214")):
+        qb = ttk.Button(vx_row, text=lbl, command=lambda c=qcmd: _run_pg_cmd(c), state="disabled")
+        qb.pack(side="left", padx=(0, 3))
+        qb._is_write = False  # type: ignore[attr-defined]
+        pg_buttons.append(qb)
 
     # Event Log Card
     log_card = ttk.Frame(right, style="Card.TFrame", padding=12)
@@ -425,6 +510,7 @@ def launch_gui() -> int:
                     cmd_port=5001,
                     discovery_port=5002,
                     nbd_port=nbd_port,
+                    webdav_port=8089,
                     enable_pmu_sim=use_pmu,
                     log_cb=enqueue_log,
                 )
@@ -507,19 +593,24 @@ def launch_gui() -> int:
                 pwr_col = "#22c55e"
             canvas.itemconfig(power_led_id, fill=pwr_col)
 
-            # 5 Drive Bay LEDs
+            # Drive Bay LEDs (dynamically sized for 4 / 5 / 8 / 12 bays or DroboShare Sled!)
+            slot_count = int(srv.profile.get("slot_count", 5))
+            _rebuild_bay_leds(slot_count)
             bays_by_slot = {b["slot"]: b for b in pg.get("bays", [])}
-            for i in range(5):
-                b = bays_by_slot.get(i)
-                if blinking and state["blink_phase"]:
-                    col = "#f59e0b"
-                elif b is None:
-                    col = "#1e293b"
-                elif b["state"] == "pulled":
-                    col = "#ef4444"
-                else:
-                    col = "#065f46" if night else "#22c55e"
-                canvas.itemconfig(bay_leds[i], fill=col)
+            if slot_count <= 0:
+                canvas.itemconfig(bay_leds[0], fill="#f59e0b" if (blinking and state["blink_phase"]) else "#38bdf8")
+            else:
+                for i in range(len(bay_leds)):
+                    b = bays_by_slot.get(i)
+                    if blinking and state["blink_phase"]:
+                        col = "#f59e0b"
+                    elif b is None:
+                        col = "#1e293b"
+                    elif b["state"] == "pulled":
+                        col = "#ef4444"
+                    else:
+                        col = "#065f46" if night else "#22c55e"
+                    canvas.itemconfig(bay_leds[i], fill=col)
 
             # 10 Blue Capacity LEDs
             total = int(pg.get("usable_capacity") or 0)
@@ -544,11 +635,14 @@ def launch_gui() -> int:
             )
             tel_vars["dash"].set(
                 f"Official Dashboard Callbacks: {pg.get('discovery_callbacks_sent', 0)}  |  "
-                f"Connected Dashboards: {pg.get('connected_dashboards', 0)}  |  "
-                f"NBD: {pg.get('nbd_port') or 'off'}"
+                f"Connected: {pg.get('connected_dashboards', 0)}  |  "
+                f"Share: {srv.webdav_port or 'off'}  |  NBD: {pg.get('nbd_port') or 'off'}"
             )
         else:
-            canvas.itemconfig(panel_model_text, text=f"{MODEL_PROFILES[model_var.get()]['model']} (Stopped)")
+            sel_prof = MODEL_PROFILES[model_var.get()]
+            _rebuild_bay_leds(int(sel_prof.get("slot_count", 5)))
+            canvas.itemconfig(panel_model_text, text=f"{sel_prof['model']} (Stopped)")
+            canvas.itemconfig(panel_pmu_text, text=f"Arch: {sel_prof.get('arch', 'ArmMarvell')} | PMU: {sel_prof.get('pmu_chip', 'msp430f2252')}")
             canvas.itemconfig(power_led_id, fill="#1e293b")
             for led in bay_leds + blue_leds:
                 canvas.itemconfig(led, fill="#1e293b")

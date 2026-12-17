@@ -58,6 +58,8 @@ from beyondraid.open_beyondraid.pool import DATA_ARENA_OFFSET, OpenBeyondRaidPoo
 from beyondraid.recovery.live_disks import format_live_scan_report, scan_live_beyondraid_disks  # noqa: E402
 from beyondraid.recovery.nbd import ReadOnlyNbdServer  # noqa: E402
 from beyondraid.recovery.pack import BeyondRaidPack  # noqa: E402
+from emulation.tier4_armada_xp import ArmadaXpMmioBus  # noqa: E402
+from emulation.vxworks_emu import VxWorksShellEngine  # noqa: E402
 
 try:
     from build_immortal_pmu import DEFAULT_STOCK_TXT, build_immortal_memory, parse_ti_txt  # noqa: E402
@@ -79,6 +81,8 @@ HDR_LEN = 16
 #   01A (0x1A = 26) = Drobo 5N   (accepted by DNASAutoDiscoveryThread!)
 #   023 (0x23 = 35) = Drobo 5N2  (accepted by DNASAutoDiscoveryThread!)
 #   018 (0x18 = 24) = Drobo 5D   (DAS USB/TB product ID)
+# Authentic hardware model profiles covering ALL 17 Drobo storage devices + DroboShare ("Sled")!
+# Chars [7..9] of 15-char ARM32 serials match `DDService.exe` `GetModelTypeFromSerial` (`0x004b0270`).
 MODEL_PROFILES: dict[str, dict[str, Any]] = {
     "5n": {
         "model": "Drobo 5N",
@@ -86,14 +90,10 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRB260101A00001",
         "fw_base": "4.2.1-8.123.114095",
         "release_date": "Jan  6 2020,08:30:01",
-        "mj_ver": "4",
-        "mn_ver": "2",
-        "bld_no": "114095",
-        "device_type": "11",
-        "connection_type": "7",
-        "features": "2456813055",
-        "ext_ftr": "2479",
-        "slot_count": 5,
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114095",
+        "device_type": "11", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2252", "role": "NAS (GbE)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
     },
     "5n2": {
         "model": "Drobo 5N2",
@@ -101,14 +101,10 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRA260102300001",
         "fw_base": "4.2.2-13.45.114559",
         "release_date": "Apr 15 2020,10:00:00",
-        "mj_ver": "4",
-        "mn_ver": "2",
-        "bld_no": "114559",
-        "device_type": "12",
-        "connection_type": "7",
-        "features": "2456813055",
-        "ext_ftr": "2479",
-        "slot_count": 5,
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114559",
+        "device_type": "12", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2252", "role": "NAS (Dual-GbE + DroboDR)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
     },
     "5d": {
         "model": "Drobo 5D",
@@ -116,14 +112,87 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRB260101800001",
         "fw_base": "4.2.3-8.125.114320",
         "release_date": "May  1 2020,09:00:00",
-        "mj_ver": "4",
-        "mn_ver": "2",
-        "bld_no": "114320",
-        "device_type": "7",
-        "connection_type": "2",
-        "features": "2456813055",
-        "ext_ftr": "2479",
-        "slot_count": 5,
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114320",
+        "device_type": "7", "connection_type": "2",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2252", "role": "DAS (USB 3.0 / TB1)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
+    },
+    "5d3": {
+        "model": "Drobo 5D3",
+        "default_name": "OpenDrobo-Virtual-5D3",
+        "default_serial": "DRA260102400001",
+        "fw_base": "4.2.3-8.125.114320",
+        "release_date": "May  1 2020,09:00:00",
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114320",
+        "device_type": "13", "connection_type": "2",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2252", "role": "DAS (USB-C / TB3)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
+    },
+    "mini": {
+        "model": "Drobo Mini",
+        "default_name": "OpenDrobo-Virtual-Mini",
+        "default_serial": "DRB260101700001",
+        "fw_base": "3.5.5-8.95.85483",
+        "release_date": "Jun 12 2017,08:00:00",
+        "mj_ver": "3", "mn_ver": "5", "bld_no": "85483",
+        "device_type": "8", "connection_type": "2",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2252", "role": "DAS (4x2.5in + mSATA)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 4,
+    },
+    "5c": {
+        "model": "Drobo 5C",
+        "default_name": "OpenDrobo-Virtual-5C",
+        "default_serial": "DRA260102100001",
+        "fw_base": "4.2.3-8.125.114320",
+        "release_date": "May  1 2020,09:00:00",
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114320",
+        "device_type": "14", "connection_type": "2",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2272", "role": "DAS (USB-C)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
+    },
+    "gen3": {
+        "model": "Drobo Gen3",
+        "default_name": "OpenDrobo-Virtual-Gen3",
+        "default_serial": "DRB260101D00001",
+        "fw_base": "4.2.3-8.125.114320",
+        "release_date": "May  1 2020,09:00:00",
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114320",
+        "device_type": "15", "connection_type": "2",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2272", "role": "DAS (4-Bay USB 3.0)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 4,
+    },
+    "8d": {
+        "model": "Drobo 8D",
+        "default_name": "OpenDrobo-Virtual-8D",
+        "default_serial": "DRA260102600001",
+        "fw_base": "4.2.3-8.125.114320",
+        "release_date": "May  1 2020,09:00:00",
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114320",
+        "device_type": "16", "connection_type": "2",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2272", "role": "DAS (8-Bay TB3)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
+    },
+    "b810n": {
+        "model": "Drobo B810n",
+        "default_name": "OpenDrobo-Virtual-B810n",
+        "default_serial": "DRA260101F00001",
+        "fw_base": "4.2.2-13.45.114559",
+        "release_date": "Apr 15 2020,10:00:00",
+        "mj_ver": "4", "mn_ver": "2", "bld_no": "114559",
+        "device_type": "17", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2272", "role": "NAS (8-Bay Dual-GbE + DroboDR)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
+    },
+    "b810i": {
+        "model": "Drobo B810i",
+        "default_name": "OpenDrobo-Virtual-B810i",
+        "default_serial": "DRA260102000001",
+        "fw_base": "2.0.1-13.10.95027",
+        "release_date": "Aug  2 2018,11:00:00",
+        "mj_ver": "2", "mn_ver": "0", "bld_no": "95027",
+        "device_type": "18", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "msp430f2272", "role": "SAN (8-Bay Dual-GbE iSCSI)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
     },
     "b800fs": {
         "model": "Drobo B800fs",
@@ -131,14 +200,76 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRB260101400001",
         "fw_base": "2.1.8-7.14.92218",
         "release_date": "Oct 10 2015,12:00:00",
-        "mj_ver": "2",
-        "mn_ver": "1",
-        "bld_no": "92218",
-        "device_type": "10",
-        "connection_type": "7",
-        "features": "2456813055",
-        "ext_ftr": "2479",
-        "slot_count": 8,
+        "mj_ver": "2", "mn_ver": "1", "bld_no": "92218",
+        "device_type": "10", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "NAS (8-Bay Dual-GbE)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
+    },
+    "b800i": {
+        "model": "Drobo B800i",
+        "default_name": "OpenDrobo-Virtual-B800i",
+        "default_serial": "DRB260101300001",
+        "fw_base": "2.1.5-7.12.74292",
+        "release_date": "Mar 12 2015,12:00:00",
+        "mj_ver": "2", "mn_ver": "1", "bld_no": "74292",
+        "device_type": "9", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "SAN (8-Bay iSCSI)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
+    },
+    "b1200i": {
+        "model": "Drobo B1200i",
+        "default_name": "OpenDrobo-Virtual-B1200i",
+        "default_serial": "DRB260101600001",
+        "fw_base": "2.6.2-5.102.79055",
+        "release_date": "Jul 20 2016,12:00:00",
+        "mj_ver": "2", "mn_ver": "6", "bld_no": "79055",
+        "device_type": "19", "connection_type": "7",
+        "arch": "MIPS64-Octeon", "pmu_chip": "legacy-msp430", "role": "SAN (12-Bay Cavium Octeon iSCSI)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 12,
+    },
+    "fs": {
+        "model": "Drobo FS",
+        "default_name": "OpenDrobo-Virtual-FS",
+        "default_serial": "DRB260101200001",
+        "fw_base": "1.2.7-4.53.60092",
+        "release_date": "May  5 2014,12:00:00",
+        "mj_ver": "1", "mn_ver": "2", "bld_no": "60092",
+        "device_type": "6", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "Legacy NAS (5-Bay GbE)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
+    },
+    "pro": {
+        "model": "DroboPro",
+        "default_name": "OpenDrobo-Virtual-DroboPro",
+        "default_serial": "DRB260101100001",
+        "fw_base": "1.2.2-11.27.36792",
+        "release_date": "Nov  1 2011,12:00:00",
+        "mj_ver": "1", "mn_ver": "2", "bld_no": "36792",
+        "device_type": "5", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "Legacy 8-Bay (USB/FW800/iSCSI)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
+    },
+    "s": {
+        "model": "Drobo S",
+        "default_name": "OpenDrobo-Virtual-DroboS",
+        "default_serial": "DRB260101000001",
+        "fw_base": "2.1.5-10.17.56791",
+        "release_date": "Jan 15 2013,12:00:00",
+        "mj_ver": "2", "mn_ver": "1", "bld_no": "56791",
+        "device_type": "4", "connection_type": "2",
+        "arch": "ArmMarvell-FPGA", "pmu_chip": "legacy-msp430", "role": "Legacy 5-Bay DAS (USB3/eSATA/FW800)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 5,
+    },
+    "gen2": {
+        "model": "Drobo Gen2",
+        "default_name": "OpenDrobo-Virtual-Gen2",
+        "default_serial": "DRB260100F00001",
+        "fw_base": "1.4.2-1.252.45966",
+        "release_date": "Feb 10 2012,12:00:00",
+        "mj_ver": "1", "mn_ver": "4", "bld_no": "45966",
+        "device_type": "2", "connection_type": "2",
+        "arch": "ARM-VxWorks5.5", "pmu_chip": "legacy-msp430", "role": "Legacy 4-Bay DAS (USB2/FW800)",
+        "features": "2456813055", "ext_ftr": "2479", "slot_count": 4,
     },
     "droboshare": {
         "model": "DroboShare",
@@ -146,14 +277,10 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "TDA260100001",
         "fw_base": "1.1.2",
         "release_date": "Nov  1 2009,00:00:00",
-        "mj_ver": "1",
-        "mn_ver": "1",
-        "bld_no": "14990",
-        "device_type": "0",
-        "connection_type": "7",
-        "features": "4093640704",
-        "ext_ftr": "0",
-        "slot_count": 0,
+        "mj_ver": "1", "mn_ver": "1", "bld_no": "14990",
+        "device_type": "0", "connection_type": "7",
+        "arch": "ARM926-88F5182", "pmu_chip": "none", "role": "USB-to-NAS Sled (native sledd v1.1.2)",
+        "features": "4093640704", "ext_ftr": "0", "slot_count": 0,
     },
 }
 
@@ -330,6 +457,7 @@ class VirtualDroboServer:
         cmd_port: int = 5001,
         discovery_port: int = 5002,
         nbd_port: int | None = None,
+        webdav_port: int | None = None,
         name: str | None = None,
         serial: str | None = None,
         enable_pmu_sim: bool = True,
@@ -352,6 +480,7 @@ class VirtualDroboServer:
         self.requested_cmd_port = cmd_port
         self.requested_discovery_port = discovery_port
         self.requested_nbd_port = nbd_port
+        self.requested_webdav_port = webdav_port
         self.official_dashboard_compat = official_dashboard_compat
         self.log_cb = log_cb
         self.started_at = time.monotonic()
@@ -375,11 +504,13 @@ class VirtualDroboServer:
         self._client_socks: set[socket.socket] = set()
         self._notify_clients: set[socket.socket] = set()
         self._nbd_server: ReadWriteNbdServer | ReadOnlyNbdServer | None = None
+        self._webdav_server: Any = None
 
         self.notify_port = 0
         self.cmd_port = 0
         self.discovery_port = 0
         self.nbd_port = 0
+        self.webdav_port = 0
 
         # Live front-panel LED & mode state
         self.dim_level = 25
@@ -396,14 +527,25 @@ class VirtualDroboServer:
         self._pulled_bays: dict[int, tuple[str, Path, Any]] = {}
         self._last_bitrot_note: str = ""
 
-        # Tier 1 MSP430F2252 PMU emulator
-        if enable_pmu_sim:
+        # Tier 1 MSP430 PMU + Tier 4 Armada XP MMIO Bus + VxWorks 6.8 Shell Engine
+        if enable_pmu_sim and self.profile.get("pmu_chip") != "none":
             self.pmu_sim, self.pmu_version, self.pmu_state, self.pmu_fctl3_unlocks = _boot_emulated_pmu()
         else:
             self.pmu_sim = None
-            self.pmu_version = "1.0.0x307C (sim disabled)"
+            self.pmu_version = "none (DroboShare)" if self.profile.get("pmu_chip") == "none" else "1.0.0x307C (sim disabled)"
             self.pmu_state = "s"
             self.pmu_fctl3_unlocks = 0
+
+        self.axp_bus = ArmadaXpMmioBus(
+            pmu_sim=self.pmu_sim,
+            auto_boot_immortal_pmu=False,
+            sata_bay_count=int(self.profile.get("slot_count", 5)),
+        )
+        self.vx_shell = VxWorksShellEngine(
+            bus=self.axp_bus,
+            model_name=str(self.profile["model"]),
+            serial=self.serial,
+        )
 
     def _log(self, msg: str) -> None:
         if self.log_cb is not None:
@@ -474,6 +616,9 @@ class VirtualDroboServer:
                 )
                 self.nbd_port = self._nbd_server.start()
 
+        if self.requested_webdav_port is not None:
+            self._start_virtual_file_share(self.requested_webdav_port)
+
         for target, tname in (
             (self._accept_notify_loop, "VirtualDrobo-Notify5000"),
             (self._accept_cmd_loop, "VirtualDrobo-Cmd5001"),
@@ -496,10 +641,93 @@ class VirtualDroboServer:
             "cmd_port": self.cmd_port,
             "discovery_port": self.discovery_port,
             "nbd_port": self.nbd_port,
+            "webdav_port": self.webdav_port,
         }
+
+    def _start_virtual_file_share(self, port: int) -> None:
+        """Start an embedded read-only virtual file share browser (HTTP/WebDAV) for OBR1 or Legacy RO."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        parent = self
+
+        class _VirtualShareHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def _virtual_files(self) -> dict[str, bytes]:
+                pg = parent.get_playground_status()
+                files: dict[str, bytes] = {
+                    "POOL_STATUS.json": (json.dumps(pg, indent=2) + "\n").encode("utf-8"),
+                    "VXWORKS_INFO.txt": (
+                        parent.vx_shell.execute("version") + "\n\n" + parent.vx_shell.execute("i") + "\n"
+                    ).encode("utf-8"),
+                    "ARMADA_XP_MMIO.json": (
+                        json.dumps(parent.axp_bus.led_panel_snapshot(), indent=2) + "\n"
+                    ).encode("utf-8"),
+                }
+                if not parent.is_legacy_ro and parent.pool is not None:
+                    bs = int(parent.pool.block_size)
+                    for sid in sorted(parent.pool.state.get("stripes", {}).keys())[:16]:
+                        try:
+                            files[f"stripe_{int(sid):04d}.bin"] = parent.pool.read_bytes(int(sid) * bs, bs)
+                        except Exception:
+                            pass
+                return files
+
+            def do_GET(self) -> None:  # noqa: N802
+                vfiles = self._virtual_files()
+                req = self.path.split("?", 1)[0].lstrip("/")
+                if req == "":
+                    rows = "".join(
+                        f'<li><a href="/{html.escape(k)}">{html.escape(k)}</a> ({len(v):,} B)</li>'
+                        for k, v in sorted(vfiles.items())
+                    )
+                    body = (
+                        f"<!doctype html><html><head><meta charset='utf-8'><title>{html.escape(parent.name)} Virtual Share</title></head>"
+                        f"<body style='font-family:sans-serif;background:#0b1120;color:#e2e8f0;padding:24px'>"
+                        f"<h2>{html.escape(parent.name)} ({html.escape(str(parent.profile['model']))}) — Virtual File Share</h2>"
+                        f"<p>Mode: {'Legacy BeyondRAID RO' if parent.is_legacy_ro else 'OpenBeyondRAID v1 (OBR1)'} | Serial: {html.escape(parent.serial)}</p>"
+                        f"<ul>{rows}</ul></body></html>"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if req in vfiles:
+                    data = vfiles[req]
+                    ctype = "application/json" if req.endswith(".json") else ("text/plain; charset=utf-8" if req.endswith(".txt") else "application/octet-stream")
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                self.send_error(404, "Not Found")
+
+        bind = "127.0.0.1" if self.host == "0.0.0.0" else self.host
+        try:
+            srv = ThreadingHTTPServer((bind, port), _VirtualShareHandler)
+            self._webdav_server = srv
+            self.webdav_port = int(srv.server_address[1])
+            t = threading.Thread(target=srv.serve_forever, name="VirtualDrobo-ShareHTTP", daemon=True)
+            t.start()
+            self._threads.append(t)
+            self._log(f"[SHARE] Virtual File Share ready at http://{bind}:{self.webdav_port}/")
+        except OSError as exc:
+            self._log(f"[WARN] Could not start Virtual File Share on port {port}: {exc}")
 
     def stop(self) -> None:
         self._stop_event.set()
+        if self._webdav_server is not None:
+            try:
+                self._webdav_server.shutdown()
+                self._webdav_server.server_close()
+            except Exception:
+                pass
+            self._webdav_server = None
+            self.webdav_port = 0
         if self._nbd_server is not None:
             self._nbd_server.stop()
             self._nbd_server = None
@@ -1108,11 +1336,24 @@ class VirtualDroboServer:
             self.push_status_update_to_all()
             return out
 
+        if verb in ("i", "lkup", "inlabmode", "setwatermarks", "mmio", "showpmustate", "scrubzone"):
+            if verb == "scrubzone":
+                if self.is_legacy_ro:
+                    return "BLOCKED (READ-ONLY SAFETY): scrubZone disabled in Legacy BeyondRAID RO mode."
+                out = self._execute_obr1_playground_cmd("scrub", [])
+                self.push_status_update_to_all()
+                return f"ZoneManager::ScrubZone -> {out}"
+            return self.vx_shell.execute(cmdline)
+
         if cmdline.lower().startswith("version"):
             mode_tag = "LEGACY-RO" if self.is_legacy_ro else "OBR1"
-            return f"OpenDrobo Virtual {self.profile['model']} ({mode_tag}) | PMU {self.pmu_version} | Serial {self.serial}"
+            return (
+                f"OpenDrobo Virtual {self.profile['model']} ({mode_tag}, arch={self.profile.get('arch','ArmMarvell')}) "
+                f"| PMU {self.pmu_version} | Serial {self.serial}\n"
+                + self.vx_shell.execute("version")
+            )
 
-        return f"Unknown command: {cmdline!r} (type 'help' for virtual console commands)"
+        return f"Unknown command: {cmdline!r} (type 'help' or VxWorks commands: i, lkup, InLabMode, setWatermarks, mmio, pmu)"
 
     def _execute_obr1_playground_cmd(self, verb: str, args: list[str]) -> str:
         assert self.pool is not None
@@ -1589,10 +1830,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--model",
-        choices=("5n", "5n2", "5d", "b800fs", "droboshare"),
+        choices=tuple(MODEL_PROFILES.keys()),
         default="5n",
-        help="Emulated Drobo model profile (default: 5n; supports 5n, 5n2, 5d, b800fs 8-bay, droboshare)",
+        help=f"Emulated Drobo model profile (ALL {len(MODEL_PROFILES)} Drobo models supported; default: 5n)",
     )
+    ap.add_argument("--webdav-port", type=int, default=None, help="Optional Virtual File Share HTTP/WebDAV port (e.g. 8089)")
     ap.add_argument("--dir", type=Path, default=Path("virtual_drobo_pool"), help="OBR1 pool directory (default mode)")
     ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=(2, 3, 4, 6), help="Initial OBR1 bay sizes in MiB (default: 2,3,4,6)")
     ap.add_argument("--redundancy", type=int, choices=(1, 2), default=1, help="Initial OBR1 redundancy: 1=SDR, 2=DDR")
@@ -1639,6 +1881,7 @@ def main(argv: list[str] | None = None) -> int:
             cmd_port=args.cmd_port,
             discovery_port=args.discovery_port,
             nbd_port=args.nbd_port,
+            webdav_port=args.webdav_port,
             name=args.name,
             serial=args.serial,
             enable_pmu_sim=not args.no_pmu_sim,

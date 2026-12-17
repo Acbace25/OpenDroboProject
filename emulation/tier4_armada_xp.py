@@ -535,11 +535,24 @@ static void drobo_armada_xp_init(MachineState *machine)
                    19200, serial_hd(1), DEVICE_LITTLE_ENDIAN);
 
     /* Unimplemented MMIO trackers for iterative bring-up of TWSI/GPIO/MPIC/mvSata */
-    create_unimplemented_device("armada-xp.twsi0", DROBO_AXP_REGS_BASE + DROBO_AXP_TWSI0_OFF, 0x100);
-    create_unimplemented_device("armada-xp.twsi1", DROBO_AXP_REGS_BASE + DROBO_AXP_TWSI1_OFF, 0x100);
-    create_unimplemented_device("armada-xp.gpio",  DROBO_AXP_REGS_BASE + DROBO_AXP_GPIO0_OFF, 0x100);
-    create_unimplemented_device("armada-xp.mpic",  DROBO_AXP_REGS_BASE + DROBO_AXP_MPIC_OFF,  0x2000);
-    create_unimplemented_device("armada-xp.mvsata",DROBO_AXP_REGS_BASE + DROBO_AXP_MVSATA_OFF,0x4000);
+    create_unimplemented_device("armada-xp.twsi0",  DROBO_AXP_REGS_BASE + DROBO_AXP_TWSI0_OFF,  0x100);
+    create_unimplemented_device("armada-xp.twsi1",  DROBO_AXP_REGS_BASE + DROBO_AXP_TWSI1_OFF,  0x100);
+    create_unimplemented_device("armada-xp.gpio",   DROBO_AXP_REGS_BASE + DROBO_AXP_GPIO0_OFF,  0x100);
+    create_unimplemented_device("armada-xp.mpic",   DROBO_AXP_REGS_BASE + DROBO_AXP_MPIC_OFF,   0x2000);
+    create_unimplemented_device("armada-xp.timers", DROBO_AXP_REGS_BASE + 0x00020300U,          0x100);
+    create_unimplemented_device("armada-xp.mvsata", DROBO_AXP_REGS_BASE + DROBO_AXP_MVSATA_OFF, 0x4000);
+
+    /*
+     * Verified Drobo 5N 4.2.1 VxWorks 6.8 Kernel (`VXI2`) ELF32 load parameters:
+     *   Entry / PT_LOAD[0] (.text): 0x01000000 (size 0x39AC80, sysInit = 0x01000000)
+     *   PT_LOAD[1] (.data + .bss) : 0x0139AC80 (memsz 0x2A6EB0)
+     *   Pass `-kernel VXI2.bin` (ELF32) or `-kernel LXKI.zImage` (Linux 3.2.96) to QEMU!
+     */
+    static struct arm_boot_info drobo_axp_binfo;
+    drobo_axp_binfo.ram_size = machine->ram_size;
+    drobo_axp_binfo.board_id = 0x00000BC0; /* Marvell Armada XP DB-78460 */
+    drobo_axp_binfo.loader_start = 0x00000000;
+    arm_load_kernel(ARM_CPU(first_cpu), machine, &drobo_axp_binfo);
 }
 
 static void drobo_armada_xp_machine_init(MachineClass *mc)
