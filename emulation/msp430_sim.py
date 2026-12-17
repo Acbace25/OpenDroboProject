@@ -95,13 +95,63 @@ class FlashEvent:
     value: int
 
 
-class Msp430F2252Sim:
-    """Cycle-light instruction-accurate TI MSP430F2252 simulator."""
+# Supported TI MSP430 PMU chip families across ALL 10 modern Drobo models
+CHIP_PROFILES: dict[str, dict[str, object]] = {
+    "msp430f2252": {
+        "name": "MSP430F2252",
+        "family": "Family A (16 KiB Flash, 512 B SRAM)",
+        "sram_end": 0x0400,
+        "flash_start": 0xC000,
+        "models": ("5N", "5N2", "5D", "5D3", "Mini"),
+    },
+    "msp430f2272": {
+        "name": "MSP430F2272",
+        "family": "Family B (32 KiB Flash, 1 KiB SRAM)",
+        "sram_end": 0x0600,
+        "flash_start": 0x8000,
+        "models": ("5C", "Gen3", "8D", "B810n", "B810i"),
+    },
+}
 
-    def __init__(self, image_mem: dict[int, int] | None = None) -> None:
+
+def parse_srec_bytes(raw: bytes | str) -> dict[int, int]:
+    """Parse Motorola S-Record (`S1`/`S2`/`S3`) PMU firmware into `{addr: byte}` map."""
+    text = raw.decode("ascii", errors="ignore") if isinstance(raw, (bytes, bytearray)) else raw
+    mem: dict[int, int] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if len(line) < 10 or line[0] != "S":
+            continue
+        rec = line[1]
+        if rec not in ("1", "2", "3"):
+            continue
+        addr_bytes = {"1": 2, "2": 3, "3": 4}[rec]
+        byte_count = int(line[2:4], 16)
+        addr = int(line[4 : 4 + addr_bytes * 2], 16)
+        data_hex = line[4 + addr_bytes * 2 : 4 + (byte_count - 1) * 2]
+        for i in range(0, len(data_hex), 2):
+            mem[(addr + i // 2) & 0xFFFF] = int(data_hex[i : i + 2], 16)
+    return mem
+
+
+class Msp430F2252Sim:
+    """Cycle-light instruction-accurate TI MSP430F2252 / MSP430F2272 simulator."""
+
+    def __init__(self, image_mem: dict[int, int] | None = None, *, chip: str = "auto") -> None:
+        chip_key = chip.lower()
+        if chip_key == "auto":
+            has_low_flash = bool(image_mem and any(0x8000 <= a < 0xC000 for a in image_mem))
+            chip_key = "msp430f2272" if has_low_flash else "msp430f2252"
+        if chip_key not in CHIP_PROFILES:
+            raise ValueError(f"Unsupported MSP430 chip profile: {chip!r}")
+        self.chip = chip_key
+        self.chip_profile = CHIP_PROFILES[chip_key]
+        self.sram_end = int(self.chip_profile["sram_end"])
+        self.flash_start = int(self.chip_profile["flash_start"])
+
         self.mem = bytearray(b"\xFF" * 0x10000)
-        # Clear SFR & SRAM regions
-        for a in range(0x0000, 0x0400):
+        # Clear SFR & SRAM regions (0x0000..0x03FF for F2252, 0x0000..0x05FF for F2272)
+        for a in range(0x0000, self.sram_end):
             self.mem[a] = 0x00
         # Populate Info A DCO calibration defaults
         for i, b in enumerate(DEFAULT_INFO_A_CAL):
@@ -138,7 +188,7 @@ class Msp430F2252Sim:
         """Load PC from reset vector 0xFFFE and clear CPU registers."""
         self.r = [0] * 16
         self.r[0] = self.read_word(0xFFFE)
-        self.r[1] = 0x0400
+        self.r[1] = self.sram_end
         self.r[2] = 0x0000
         self.halted = False
 
@@ -219,8 +269,8 @@ class Msp430F2252Sim:
         if addr == REG_IFG2:
             self.mem[addr] = val
             return
-        # Flash region write (Info Flash 0x1000..0x10FF or Main Flash 0xC000..0xFFFF)
-        if (0x1000 <= addr <= 0x10FF) or (0xC000 <= addr <= 0xFFFF):
+        # Flash region write (Info Flash 0x1000..0x10FF or Main Flash flash_start..0xFFFF)
+        if (0x1000 <= addr <= 0x10FF) or (self.flash_start <= addr <= 0xFFFF):
             if not (self.fctl3 & 0x0010):  # LOCK == 0 -> flash unlocked!
                 if self.fctl1 & 0x0002:  # ERASE bit
                     seg_base = addr & 0xFFC0 if addr < 0x1100 else addr & 0xFE00
@@ -262,7 +312,7 @@ class Msp430F2252Sim:
             self.mem[addr] = val & 0xFF
             self.mem[addr + 1] = (val >> 8) & 0xFF
             return
-        if (0x1000 <= addr <= 0x10FF) or (0xC000 <= addr <= 0xFFFF):
+        if (0x1000 <= addr <= 0x10FF) or (self.flash_start <= addr <= 0xFFFF):
             if not (self.fctl3 & 0x0010):
                 if self.fctl1 & 0x0002:
                     seg_base = addr & 0xFFC0 if addr < 0x1100 else addr & 0xFE00

@@ -84,37 +84,76 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "model": "Drobo 5N",
         "default_name": "OpenDrobo-Virtual-5N",
         "default_serial": "DRB260101A00001",
-        "fw_base": "4.2.1 [8.123.114095]",
+        "fw_base": "4.2.1-8.123.114095",
+        "release_date": "Jan  6 2020,08:30:01",
         "mj_ver": "4",
         "mn_ver": "2",
         "bld_no": "114095",
-        "device_type": "26",
-        "connection_type": "Ethernet",
-        "features": "16777215",
+        "device_type": "11",
+        "connection_type": "7",
+        "features": "2456813055",
+        "ext_ftr": "2479",
+        "slot_count": 5,
     },
     "5n2": {
         "model": "Drobo 5N2",
         "default_name": "OpenDrobo-Virtual-5N2",
         "default_serial": "DRA260102300001",
-        "fw_base": "4.2.2 [13.45.114559]",
+        "fw_base": "4.2.2-13.45.114559",
+        "release_date": "Apr 15 2020,10:00:00",
         "mj_ver": "4",
         "mn_ver": "2",
         "bld_no": "114559",
-        "device_type": "35",
-        "connection_type": "Ethernet",
-        "features": "16777215",
+        "device_type": "12",
+        "connection_type": "7",
+        "features": "2456813055",
+        "ext_ftr": "2479",
+        "slot_count": 5,
     },
     "5d": {
         "model": "Drobo 5D",
         "default_name": "OpenDrobo-Virtual-5D",
         "default_serial": "DRB260101800001",
-        "fw_base": "4.2.3 [8.125.114320]",
+        "fw_base": "4.2.3-8.125.114320",
+        "release_date": "May  1 2020,09:00:00",
         "mj_ver": "4",
         "mn_ver": "2",
         "bld_no": "114320",
-        "device_type": "24",
-        "connection_type": "USB 3.0 / Virtual LAN Bridge",
-        "features": "16777215",
+        "device_type": "7",
+        "connection_type": "2",
+        "features": "2456813055",
+        "ext_ftr": "2479",
+        "slot_count": 5,
+    },
+    "b800fs": {
+        "model": "Drobo B800fs",
+        "default_name": "OpenDrobo-Virtual-B800fs",
+        "default_serial": "DRB260101400001",
+        "fw_base": "2.1.8-7.14.92218",
+        "release_date": "Oct 10 2015,12:00:00",
+        "mj_ver": "2",
+        "mn_ver": "1",
+        "bld_no": "92218",
+        "device_type": "10",
+        "connection_type": "7",
+        "features": "2456813055",
+        "ext_ftr": "2479",
+        "slot_count": 8,
+    },
+    "droboshare": {
+        "model": "DroboShare",
+        "default_name": "OpenDrobo-Virtual-DroboShare",
+        "default_serial": "TDA260100001",
+        "fw_base": "1.1.2",
+        "release_date": "Nov  1 2009,00:00:00",
+        "mj_ver": "1",
+        "mn_ver": "1",
+        "bld_no": "14990",
+        "device_type": "0",
+        "connection_type": "7",
+        "features": "4093640704",
+        "ext_ftr": "0",
+        "slot_count": 0,
     },
 }
 
@@ -654,11 +693,28 @@ class VirtualDroboServer:
                 "discovery_callbacks_sent": self.discovery_callbacks_sent,
             }
 
-    # --- Protocol XML builders (100% Official Drobo Dashboard 3.5.0 + OpenDrobo Compatible) ---
+    # --- Protocol XML & Binary builders (Official Drobo Dashboard 3.5.0 + OpenDrobo + DroboShare sledd) ---
+
+    def _build_droboshare_esainfo(self) -> bytes:
+        """Build authentic 7,539-byte (`0x1D73`) `sledd` v1.1.2 binary `ESAINFO` notify payload for `model_key == 'droboshare'`."""
+        esainfo_len = 0x1D73
+        buf = bytearray(esainfo_len)
+        buf[0:7] = b"ESAINFO"
+        struct.pack_into("<IH", buf, 8, 4, esainfo_len)
+        esaid = f"netesafake#{self.serial}".encode("ascii", errors="ignore")[:64]
+        buf[0x0E : 0x0E + len(esaid)] = esaid
+        struct.pack_into("<I", buf, 0x326, 0xF4000000)
+        fw_b = str(self.profile["fw_base"]).encode("ascii", errors="ignore")[:32]
+        buf[0xEC6 : 0xEC6 + len(fw_b)] = fw_b
+        ser_b = self.serial.encode("ascii", errors="ignore")[:32]
+        buf[0x12E9 : 0x12E9 + len(ser_b)] = ser_b
+        return bytes(buf)
 
     def _build_esaupdate_xml(self) -> bytes:
         with self._lock:
             slot_xml_parts: list[str] = []
+            base_slots = max(5, int(self.profile.get("slot_count", 5)))
+            esaid_esc = html.escape(self.serial)
             if self.is_legacy_ro:
                 assert self.legacy_pack is not None
                 m = self._legacy_metrics()
@@ -667,12 +723,13 @@ class VirtualDroboServer:
                 if not self.official_dashboard_compat:
                     model_str = f"{model_str} (Legacy BeyondRAID RO)"
                 ver_str = self.profile["fw_base"] if self.official_dashboard_compat else f"{self.profile['fw_base']} ODP-VIRTUAL-LEGACY-RO ({m['layout_major']}/{m['layout_minor']})"
-                num_slots = max(5, len(m["disks"]))
+                num_slots = max(base_slots, len(m["disks"]))
                 for slot_idx in range(num_slots):
                     if slot_idx < len(m["disks"]):
                         d = m["disks"][slot_idx]
                         slot_xml_parts.append(
                             f"<n{slot_idx}>"
+                            f"<mESAID>{esaid_esc}</mESAID>"
                             f"<mSlotNumber>{slot_idx}</mSlotNumber>"
                             f"<mStatus>3</mStatus>"
                             f"<mDiskState>16</mDiskState>"
@@ -683,29 +740,30 @@ class VirtualDroboServer:
                             f"<mSerial>{self.legacy_pack.pack_uuid.hex()[:8].upper()}-LD{d.ld}</mSerial>"
                             f"<mPhysicalCapacity>{d.size_bytes}</mPhysicalCapacity>"
                             f"<mManagedCapacity>{d.size_bytes}</mManagedCapacity>"
-                            f"<SSDLifeRemaining></SSDLifeRemaining>"
+                            f"<SSDLifeRemaining>100</SSDLifeRemaining>"
                             f"<mDiskType>0</mDiskType>"
                             f"<RotationalSpeed>7200</RotationalSpeed>"
                             f"</n{slot_idx}>"
                         )
                     else:
                         slot_xml_parts.append(
-                            f"<n{slot_idx}><mSlotNumber>{slot_idx}</mSlotNumber><mStatus>128</mStatus>"
+                            f"<n{slot_idx}><mESAID>{esaid_esc}</mESAID><mSlotNumber>{slot_idx}</mSlotNumber><mStatus>128</mStatus>"
                             f"<mDiskState>0</mDiskState><mErrorCount>0</mErrorCount><mTemperature>0</mTemperature>"
-                            f"<mMake></mMake><mDiskFwRev></mDiskFwRev><mSerial></mSerial>"
+                            f"<mMake/><mDiskFwRev/><mSerial/>"
                             f"<mPhysicalCapacity>0</mPhysicalCapacity><mManagedCapacity>0</mManagedCapacity>"
-                            f"<SSDLifeRemaining></SSDLifeRemaining><mDiskType>0</mDiskType><RotationalSpeed>0</RotationalSpeed></n{slot_idx}>"
+                            f"<SSDLifeRemaining>0</SSDLifeRemaining><mDiskType>0</mDiskType><RotationalSpeed>0</RotationalSpeed></n{slot_idx}>"
                         )
                 if m["cache_disks"]:
                     cd = m["cache_disks"][0]
+                    cslot = num_slots
                     slot_xml_parts.append(
-                        f"<n5><mSlotNumber>5</mSlotNumber><mStatus>3</mStatus><mDiskState>16</mDiskState>"
+                        f"<n{cslot}><mESAID>{esaid_esc}</mESAID><mSlotNumber>{cslot}</mSlotNumber><mStatus>3</mStatus><mDiskState>16</mDiskState>"
                         f"<mErrorCount>0</mErrorCount><mTemperature>35</mTemperature>"
                         f"<mMake>Legacy mSATA Cache RO ({html.escape(cd.path.name)})</mMake>"
                         f"<mDiskFwRev>RO-SAFE</mDiskFwRev><mSerial>MSATA-LD{cd.ld}</mSerial>"
                         f"<mPhysicalCapacity>{cd.size_bytes}</mPhysicalCapacity>"
                         f"<mManagedCapacity>{cd.size_bytes}</mManagedCapacity>"
-                        f"<SSDLifeRemaining>100</SSDLifeRemaining><mDiskType>1</mDiskType><RotationalSpeed>0</RotationalSpeed></n5>"
+                        f"<SSDLifeRemaining>100</SSDLifeRemaining><mDiskType>1</mDiskType><RotationalSpeed>0</RotationalSpeed></n{cslot}>"
                     )
             else:
                 assert self.pool is not None
@@ -713,16 +771,16 @@ class VirtualDroboServer:
                 total = int(pg["usable_capacity"])
                 used = int(pg["used_capacity"])
                 free = int(pg["free_capacity"])
-                # Official Drobo Dashboard requires exact stock model & firmware strings ("Drobo 5N", "4.2.1 [8.123.114095]")!
                 model_str = self.profile["model"]
                 ver_str = self.profile["fw_base"]
                 bays_by_slot = {b["slot"]: b for b in pg["bays"]}
-                num_slots = max(5, len(pg["bays"]))
+                num_slots = max(base_slots, len(pg["bays"]))
                 for slot_idx in range(num_slots):
                     b = bays_by_slot.get(slot_idx)
                     if b is not None and b["state"] == "mounted":
                         slot_xml_parts.append(
                             f"<n{slot_idx}>"
+                            f"<mESAID>{esaid_esc}</mESAID>"
                             f"<mSlotNumber>{slot_idx}</mSlotNumber>"
                             f"<mStatus>3</mStatus>"
                             f"<mDiskState>16</mDiskState>"
@@ -741,6 +799,7 @@ class VirtualDroboServer:
                     elif b is not None and b["state"] == "pulled":
                         slot_xml_parts.append(
                             f"<n{slot_idx}>"
+                            f"<mESAID>{esaid_esc}</mESAID>"
                             f"<mSlotNumber>{slot_idx}</mSlotNumber>"
                             f"<mStatus>1</mStatus>"
                             f"<mDiskState>3</mDiskState>"
@@ -758,68 +817,91 @@ class VirtualDroboServer:
                         )
                     else:
                         slot_xml_parts.append(
-                            f"<n{slot_idx}><mSlotNumber>{slot_idx}</mSlotNumber><mStatus>128</mStatus>"
+                            f"<n{slot_idx}><mESAID>{esaid_esc}</mESAID><mSlotNumber>{slot_idx}</mSlotNumber><mStatus>128</mStatus>"
                             f"<mDiskState>0</mDiskState><mErrorCount>0</mErrorCount><mTemperature>0</mTemperature>"
-                            f"<mMake></mMake><mDiskFwRev></mDiskFwRev><mSerial></mSerial>"
+                            f"<mMake/><mDiskFwRev/><mSerial/>"
                             f"<mPhysicalCapacity>0</mPhysicalCapacity><mManagedCapacity>0</mManagedCapacity>"
-                            f"<SSDLifeRemaining></SSDLifeRemaining><mDiskType>0</mDiskType><RotationalSpeed>0</RotationalSpeed></n{slot_idx}>"
+                            f"<SSDLifeRemaining>0</SSDLifeRemaining><mDiskType>0</mDiskType><RotationalSpeed>0</RotationalSpeed></n{slot_idx}>"
                         )
 
+            rel_date = html.escape(str(self.profile.get("release_date", "Jan  6 2020,08:30:01")))
+            ext_ftr = html.escape(str(self.profile.get("ext_ftr", "2479")))
             xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 "<ESATMUpdate>"
-                "<mESAUpdateSignature>1146243652</mESAUpdateSignature>"
+                "<mESAUpdateSignature>ESAINFO</mESAUpdateSignature>"
                 "<mESAUpdateVersion>1</mESAUpdateVersion>"
-                f"<mModel>{html.escape(model_str)}</mModel>"
-                f"<mDeviceType>{self.profile['device_type']}</mDeviceType>"
-                "<mArch>ArmMarvell</mArch>"
-                f"<mConnectionType>{html.escape(self.profile['connection_type'])}</mConnectionType>"
+                f"<mESAID>{esaid_esc}</mESAID>"
+                f"<mSerial>{esaid_esc}</mSerial>"
                 f"<mName>{html.escape(self.name)}</mName>"
                 f"<mDroboName>{html.escape(self.name)}</mDroboName>"
-                f"<mESAID>{html.escape(self.serial)}</mESAID>"
-                f"<mSerial>{html.escape(self.serial)}</mSerial>"
                 f"<mVersion>{html.escape(ver_str)}</mVersion>"
                 f"<MjVer>{self.profile['mj_ver']}</MjVer>"
                 f"<MnVer>{self.profile['mn_ver']}</MnVer>"
                 f"<BldNo>{self.profile['bld_no']}</BldNo>"
-                f"<UpMjVer>{self.profile['mj_ver']}</UpMjVer>"
-                f"<UpMnVer>{self.profile['mn_ver']}</UpMnVer>"
-                "<BldDt>OpenDroboProject</BldDt>"
-                "<extFtr>0</extFtr>"
-                "<mReleaseDate>OpenDroboProject</mReleaseDate>"
-                "<mStatus>0</mStatus>"
-                "<DNASStatus>0</DNASStatus>"
-                "<mDiskPackID>12345678</mDiskPackID>"
-                "<mDiskPackStatus>0</mDiskPackStatus>"
+                f"<mReleaseDate>{rel_date}</mReleaseDate>"
+                "<mArch>ArmMarvell</mArch>"
                 f"<mFirmwareFeatures>{self.profile['features']}</mFirmwareFeatures>"
-                "<mFirmwareFeatureStates>1</mFirmwareFeatureStates>"
+                f"<extFtr>{ext_ftr}</extFtr>"
+                "<mFirmwareTestFeatures>3</mFirmwareTestFeatures>"
+                "<mFirmwareTestState>0</mFirmwareTestState>"
+                "<mFirmwareTestValue>1</mFirmwareTestValue>"
+                "<mStatus>0</mStatus>"
+                "<mRelayoutCount>0</mRelayoutCount>"
+                "<mDoubleDegradedCnt>0</mDoubleDegradedCnt>"
+                "<mLatestUELGenNumber>0</mLatestUELGenNumber>"
                 f"<mTotalCapacityProtected>{total}</mTotalCapacityProtected>"
                 f"<mUsedCapacityProtected>{used}</mUsedCapacityProtected>"
                 f"<mFreeCapacityProtected>{free}</mFreeCapacityProtected>"
                 "<mTotalCapacityUnprotected>0</mTotalCapacityUnprotected>"
-                f"<mTotalCapacityPT>{total}</mTotalCapacityPT>"
-                "<mUsedCapacityPT>0</mUsedCapacityPT>"
                 f"<mUsedCapacityOS>{used}</mUsedCapacityOS>"
-                "<mUseUnprotectedCapacity>0</mUseUnprotectedCapacity>"
-                "<mRealTimeIntegrityChecking>0</mRealTimeIntegrityChecking>"
-                "<mMaximumLUNSize>70368744177664</mMaximumLUNSize>"
+                "<mTotalCapacityPT>0</mTotalCapacityPT>"
+                "<mUsedCapacityPT>0</mUsedCapacityPT>"
                 "<mYellowThreshold>8500</mYellowThreshold>"
                 "<mRedThreshold>9500</mRedThreshold>"
-                "<mRelayoutCount>0</mRelayoutCount>"
-                "<mDoubleDegradedCnt>0</mDoubleDegradedCnt>"
-                "<mLUNCount>1</mLUNCount>"
-                f"<mLUNUpdates><n0><mLUN>0</mLUN><mTotalCapacity>{total}</mTotalCapacity><mUsedCapacity>{used}</mUsedCapacity></n0></mLUNUpdates>"
+                "<mUseUnprotectedCapacity>0</mUseUnprotectedCapacity>"
+                "<mRealTimeIntegrityChecking>0</mRealTimeIntegrityChecking>"
+                "<mStoredFirmwareTestState>0</mStoredFirmwareTestState>"
+                "<mStoredFirmwareTestValue>1</mStoredFirmwareTestValue>"
+                "<mDiskPackID>7248116338812222294</mDiskPackID>"
+                f"<mConnectionType>{html.escape(self.profile['connection_type'])}</mConnectionType>"
                 f"<mSlotCountExp>{len(slot_xml_parts)}</mSlotCountExp>"
                 f"<mSlotsExp>{''.join(slot_xml_parts)}</mSlotsExp>"
+                "<mLUNUpdates><n0>"
+                "<mLUN>0</mLUN><mUniqueLUNID>1000</mUniqueLUNID><mTargetName/><mLUNName/>"
+                "<mMaximumLUNSize>70368744177664</mMaximumLUNSize><mInitiatorNames/>"
+                "<ExtraInitatorInfo>0</ExtraInitatorInfo>"
+                f"<mUsedCapacityOS>{used}</mUsedCapacityOS>"
+                f"<mTotalCapacity>{total}</mTotalCapacity><mUsedCapacity>{used}</mUsedCapacity>"
+                "<mFlags>0</mFlags><mPartitionCount>2</mPartitionCount><mPartitionType>3</mPartitionType>"
+                "<mPartitionFormat>64</mPartitionFormat><mShareState>0</mShareState>"
+                "<mNextAvailableID>1001</mNextAvailableID><mInitiatorCount>0</mInitiatorCount>"
+                "<mLoggedInState>2</mLoggedInState>"
+                "</n0></mLUNUpdates>"
+                "<mFirmwareFeatureStates>6</mFirmwareFeatureStates>"
+                "<mLUNCount>1</mLUNCount>"
+                "<mMaxLUNs>16</mMaxLUNs>"
+                "<mSledName/><mSledVersion/><mSledStatus>0</mSledStatus><mSledSerial/>"
+                "<mDiskPackStatus>0</mDiskPackStatus><LoggedinUsername/><mStatusEx>0</mStatusEx>"
+                f"<mDeviceType>{self.profile['device_type']}</mDeviceType>"
+                f"<mModel>{html.escape(model_str)}</mModel>"
+                "<DNASStatus>5</DNASStatus>"
+                "<DNASConfigVersion>1</DNASConfigVersion>"
+                "<DNASDroboAppsShared>0</DNASDroboAppsShared>"
+                "<DNASDiskPackId>7248116338812222294</DNASDiskPackId>"
+                "<DNASFeatureTable>23</DNASFeatureTable>"
+                "<DNASEmailConfigEnabled>0</DNASEmailConfigEnabled>"
+                "<DroboApps><DNASDroboAppsEnabled>1</DNASDroboAppsEnabled></DroboApps>"
                 "</ESATMUpdate>\x00"
             )
             return xml.encode("utf-8")
 
-    def _wrap_tm_reply(self, cmd_id: int, details: str, *, result: int = 0) -> bytes:
+    def _wrap_tm_reply(self, cmd_id: int, details: str, *, result: int = 0, raw_xml: bool = False) -> bytes:
+        inner = details if raw_xml else html.escape(details)
         xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            f"<TMCmd><CmdID>{cmd_id}</CmdID><Result>{result}</Result>"
-            f"<ResultDetails>{html.escape(details)}</ResultDetails></TMCmd>\x00"
+            f"<TMCmd><CmdID>{cmd_id}</CmdID><ESAID>{html.escape(self.serial)}</ESAID>"
+            f"<Result>{result}</Result><ResultDetails>{inner}</ResultDetails></TMCmd>\x00"
         )
         return xml.encode("utf-8")
 
@@ -1137,35 +1219,106 @@ class VirtualDroboServer:
 
             return f"Unhandled playground verb: {verb}"
 
+    def _build_shares_config_xml(self) -> str:
+        return (
+            "<DRIShareConfig>"
+            "<ConfigVersionBasis>1</ConfigVersionBasis>"
+            "<UserList><User><Username>Admin</Username></User></UserList>"
+            "<Shares><Share>"
+            "<ShareName>Public</ShareName>"
+            "<ShareState>1</ShareState>"
+            "<TimeMachineEnabled>0</TimeMachineEnabled>"
+            "<ShareMaxTMSizeGB>0</ShareMaxTMSizeGB>"
+            "<ShareUsers/>"
+            "</Share></Shares>"
+            "</DRIShareConfig>"
+        )
+
+    def _build_network_config_xml(self, local_ip: str) -> str:
+        return (
+            "<DRINasNetworkConfig>"
+            "<Version>20</Version>"
+            "<MACAddress>02:0D:B0:50:00:01</MACAddress>"
+            f"<NasName>{html.escape(self.name)}</NasName>"
+            "<NasWorkgroup>WORKGROUP</NasWorkgroup>"
+            "<NasMinimumProtocol/>"
+            "<IPConfig><IPConfigType>0</IPConfigType>"
+            f"<IP>{html.escape(local_ip)}</IP><Subnet>255.255.255.0</Subnet>"
+            f"<Gateway>{html.escape(local_ip)}</Gateway><DNS1>127.0.0.1</DNS1><DNS2>8.8.4.4</DNS2></IPConfig>"
+            "<JumboFramesConfig><Enabled>0</Enabled><MTUSize>1500</MTUSize></JumboFramesConfig>"
+            "<PortSpeed>1000</PortSpeed><PortDuplex>Full</PortDuplex>"
+            "</DRINasNetworkConfig>"
+        )
+
     def _handle_tmcmd(self, payload: bytes, peer_ip: str = "127.0.0.1") -> bytes:
         text = payload.rstrip(b"\x00").decode("utf-8", "replace")
         m_id = re.search(r"<CmdID>\s*(\d+)\s*</CmdID>", text)
         cmd_id = int(m_id.group(1)) if m_id else 0
         local_ip = resolve_local_ip_for(peer_ip, fallback=self.host)
+        if cmd_id not in (61, 77, 82):
+            self._log(f"[TCP {self.cmd_port}] TMCmd CmdID={cmd_id} from {peer_ip}")
 
         if cmd_id == 61:  # GetSysInfo
             uptime = int(time.monotonic() - self.started_at)
             inner = f'<?xml version="1.0" encoding="UTF-8"?><SysInfo><UpTime>{uptime}</UpTime><Temperature>36</Temperature></SysInfo>'
             return self._wrap_tm_reply(cmd_id, inner)
 
-        if cmd_id == 30:  # GetConfig (Network / Admin / Shares / Email)
-            xml = (
-                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                "<TMCmd><CmdID>30</CmdID><Result>0</Result><ResultDetails>"
-                "<DRINasNetworkConfig>"
-                "<Version>2</Version>"
-                "<MACAddress>02:0D:B0:5N:00:01</MACAddress>"
-                f"<NasName>{html.escape(self.name)}</NasName>"
-                "<NasWorkgroup>WORKGROUP</NasWorkgroup>"
-                "<NasMinimumProtocol>SMB2</NasMinimumProtocol>"
-                "<IPConfig><IPConfigType>DHCP</IPConfigType>"
-                f"<IP>{html.escape(local_ip)}</IP><Subnet>255.255.255.0</Subnet>"
-                f"<Gateway>{html.escape(local_ip)}</Gateway><DNS1>127.0.0.1</DNS1><DNS2>8.8.8.8</DNS2></IPConfig>"
-                "<JumboFramesConfig><Enabled>0</Enabled></JumboFramesConfig>"
-                "<PortSpeed>1000</PortSpeed><PortDuplex>Full</PortDuplex>"
-                "</DRINasNetworkConfig></ResultDetails></TMCmd>\x00"
-            )
-            return xml.encode("utf-8")
+        if cmd_id == 30:  # GetConfig (dispatches Network / Admin / Shares / General / Email / DroboApps / Domain)
+            if "<Shares" in text or ">Shares<" in text:
+                return self._wrap_tm_reply(cmd_id, self._build_shares_config_xml(), raw_xml=True)
+            if "<Admin" in text or ">Admin<" in text:
+                return self._wrap_tm_reply(
+                    cmd_id,
+                    "<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>0</AdminEnabled></DRINasAdminConfig>",
+                    raw_xml=True,
+                )
+            if "<General" in text or ">General<" in text:
+                return self._wrap_tm_reply(
+                    cmd_id,
+                    f"<DRINASConfig><General><FeatureStates>6</FeatureStates><SpindownDelay>15</SpindownDelay><Dim>{self.dim_level}</Dim></General></DRINASConfig>",
+                    raw_xml=True,
+                )
+            if "<Email" in text or "<Alert" in text:
+                return self._wrap_tm_reply(
+                    cmd_id,
+                    "<DRINasEmailAlertConfig><Enabled>0</Enabled></DRINasEmailAlertConfig>",
+                    raw_xml=True,
+                )
+            if "<DroboApps" in text:
+                return self._wrap_tm_reply(
+                    cmd_id,
+                    "<DRINasDroboAppsConfig><Enabled>1</Enabled></DRINasDroboAppsConfig>",
+                    raw_xml=True,
+                )
+            if "<Domain" in text:
+                return self._wrap_tm_reply(
+                    cmd_id,
+                    "<DRINasDomainConfig><DomainEnabled>0</DomainEnabled></DRINasDomainConfig>",
+                    raw_xml=True,
+                )
+            return self._wrap_tm_reply(cmd_id, self._build_network_config_xml(local_ip), raw_xml=True)
+
+        if cmd_id == 29:  # SetConfig
+            m_name = re.search(r"<NasName>(.*?)</NasName>", text)
+            if m_name and m_name.group(1).strip():
+                self.name = html.unescape(m_name.group(1).strip())
+            m_dim = re.search(r"<Dim>(\d+)</Dim>", text)
+            if m_dim:
+                self.dim_level = int(m_dim.group(1))
+            self.push_status_update_to_all()
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id == 25:  # Rename
+            m_nm = re.search(r"<(?:New)?Name>(.*?)</(?:New)?Name>", text)
+            if m_nm and m_nm.group(1).strip():
+                self.name = html.unescape(m_nm.group(1).strip())
+                self.push_status_update_to_all()
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id in (22, 23):  # Shutdown / Restart (virtual safe ack)
+            action = "Shutdown" if cmd_id == 22 else "Restart"
+            self._log(f"[DASHBOARD] Virtual {action} requested by {peer_ip} (acknowledged safely)")
+            return self._wrap_tm_reply(cmd_id, f"Virtual {action} OK")
 
         if cmd_id == 77:  # GetUpdate -> returns DroboApps AND triggers fresh TCP 5000 ESATMUpdate push!
             self.push_status_update_to_all()
@@ -1175,32 +1328,39 @@ class VirtualDroboServer:
                 if self.is_legacy_ro
                 else "Clean-room CoW mixed-drive storage engine"
             )
-            xml = (
-                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                "<TMCmd><CmdID>77</CmdID><Result>0</Result><ResultDetails>"
+            apps_xml = (
                 "<DroboApps>"
                 f"<App><Name>{eng_name}</Name><Version>1.0</Version>"
                 f"<Description>{eng_desc}</Description><Stopped>0</Stopped></App>"
                 f"<App><Name>MSP430F2252-PMU-Sim</Name><Version>{html.escape(self.pmu_version)}</Version>"
                 "<Description>Tier 1 TI MSP430 Immortal PMU simulator</Description><Stopped>0</Stopped></App>"
-                "</DroboApps></ResultDetails></TMCmd>\x00"
+                "</DroboApps>"
             )
-            return xml.encode("utf-8")
+            return self._wrap_tm_reply(cmd_id, apps_xml, raw_xml=True)
+
+        if cmd_id == 80:  # GetAdminConfig
+            return self._wrap_tm_reply(
+                cmd_id,
+                "<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>0</AdminEnabled></DRINasAdminConfig>",
+                raw_xml=True,
+            )
 
         if cmd_id == 81:  # GetSharesConfig
-            proto = "BeyondRAID-RO/NBD" if self.is_legacy_ro else "OBR1/NBD"
-            access = "Read-Only" if self.is_legacy_ro else "Read/Write"
-            inner = (
-                f"<Shares><Share><ShareName>Public</ShareName><Protocol>{proto}</Protocol>"
-                f"<TimeMachineEnabled>0</TimeMachineEnabled><EveryoneAccess>{access}</EveryoneAccess></Share></Shares>"
-            )
-            return self._wrap_tm_reply(cmd_id, inner)
+            return self._wrap_tm_reply(cmd_id, self._build_shares_config_xml(), raw_xml=True)
 
         if cmd_id == 9:  # GetDimming
-            return self._wrap_tm_reply(cmd_id, f"<DimLevel>{self.dim_level}</DimLevel>")
+            return self._wrap_tm_reply(cmd_id, f"<DimLevel>{self.dim_level}</DimLevel>", raw_xml=True)
 
         if cmd_id == 32:  # GetFirmwareInfo
-            return self._wrap_tm_reply(cmd_id, f"<FirmwareVersion>{self.profile['fw_base']}</FirmwareVersion>")
+            fw_xml = (
+                "<FirmwareInfo>"
+                f"<mVersion>{html.escape(self.profile['fw_base'])}</mVersion>"
+                f"<MjVer>{self.profile['mj_ver']}</MjVer>"
+                f"<MnVer>{self.profile['mn_ver']}</MnVer>"
+                f"<BldNo>{self.profile['bld_no']}</BldNo>"
+                "</FirmwareInfo>"
+            )
+            return self._wrap_tm_reply(cmd_id, fw_xml, raw_xml=True)
 
         if cmd_id == 69:  # GetOSInfo
             return self._wrap_tm_reply(cmd_id, "<OSInfo>OpenDrobo Virtual Appliance (Linux/OBR1)</OSInfo>")
@@ -1260,11 +1420,17 @@ class VirtualDroboServer:
         self._log(f"[TCP {self.notify_port}] Dashboard notify connected from {addr[0]}:{addr[1]}")
         try:
             conn.settimeout(0.5)
-            conn.sendall(_pack_frame(MAGIC_NOTIFY, 0x01, self._build_esaupdate_xml()))
+            if self.model_key == "droboshare":
+                conn.sendall(_pack_frame(MAGIC_CMD, 0x01, self._build_droboshare_esainfo()))
+            else:
+                conn.sendall(_pack_frame(MAGIC_NOTIFY, 0x01, self._build_esaupdate_xml()))
             last_push = time.monotonic()
             while not self._stop_event.is_set():
                 if time.monotonic() - last_push >= 5.0:
-                    conn.sendall(_pack_frame(MAGIC_NOTIFY, 0x01, self._build_esaupdate_xml()))
+                    if self.model_key == "droboshare":
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x01, self._build_droboshare_esainfo()))
+                    else:
+                        conn.sendall(_pack_frame(MAGIC_NOTIFY, 0x01, self._build_esaupdate_xml()))
                     last_push = time.monotonic()
                 try:
                     data = conn.recv(64)
@@ -1312,7 +1478,36 @@ class VirtualDroboServer:
                     break
                 _magic, cmd, _sub, body = fr
                 if cmd == 0x07:  # Login
-                    conn.sendall(_pack_frame(MAGIC_CMD, 0x87, b"\x00\x00\x00\x00"))
+                    if self.model_key == "droboshare":
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x87, b"", sub=0x00))
+                    else:
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x87, b"\x00\x00\x00\x00"))
+                elif cmd == 0x04 and self.model_key == "droboshare" and body:  # DroboShare sledd binary cmd
+                    scmd = body[0]
+                    local_ip = resolve_local_ip_for(addr[0], fallback=self.host)
+                    if scmd in (0x08, 0x0B):  # CMD_GET_CONFIG (0x08) / CMD_GET_CONFIG_V2 (0x0B)
+                        ip_oct = [int(x) for x in local_ip.split(".")][:4]
+                        cfg = (
+                            struct.pack(">IBB4B4B4B", 0, 2, 0, *ip_oct, 255, 255, 255, 0, ip_oct[0], ip_oct[1], ip_oct[2], 1)
+                            + b"\x00" + self.name.encode("ascii", "ignore")[:32] + b"\x00WORKGROUP\x00"
+                        )
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x83, cfg, sub=0x00))
+                    elif scmd == 0x11 and len(body) >= 7:  # CMD_SET_TIME
+                        ts, _tz = struct.unpack(">IH", body[1:7])
+                        self._log(f"[DROBOSHARE] SetTime ts={ts} from {addr[0]}")
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x83, b"", sub=0x00))
+                    elif scmd == 0x02 and len(body) >= 9:  # CMD_UPDATE_SLEDWARE (safe in-memory .tds dry-run!)
+                        fsize = struct.unpack(">Q", body[1:9])[0]
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x84, b"", sub=0x01))
+                        xfer = _read_frame(conn)
+                        if xfer is None or len(xfer[3]) != fsize:
+                            conn.sendall(_pack_frame(MAGIC_CMD, 0x83, b"", sub=0x04))
+                        else:
+                            ok_tds = xfer[3][:4] == b"DSIH"
+                            self._log(f"[DROBOSHARE] Virtual .tds OTA dry-run received ({fsize:,} B, DSIH={ok_tds}) — NO disk written")
+                            conn.sendall(_pack_frame(MAGIC_CMD, 0x83, b"", sub=0x00 if ok_tds else 0x04))
+                    else:
+                        conn.sendall(_pack_frame(MAGIC_CMD, 0x84, b"", sub=0x04))
                 elif cmd == 0x09:  # Keepalive
                     conn.sendall(_pack_frame(MAGIC_CMD, 0x89, b""))
                 elif cmd == 0x0A:  # TMCmd
@@ -1392,7 +1587,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DISK",
         help="Open explicit Legacy BeyondRAID .img clones or raw disk paths strictly READ-ONLY",
     )
-    ap.add_argument("--model", choices=("5n", "5n2", "5d"), default="5n", help="Emulated Drobo model profile (default: 5n)")
+    ap.add_argument(
+        "--model",
+        choices=("5n", "5n2", "5d", "b800fs", "droboshare"),
+        default="5n",
+        help="Emulated Drobo model profile (default: 5n; supports 5n, 5n2, 5d, b800fs 8-bay, droboshare)",
+    )
     ap.add_argument("--dir", type=Path, default=Path("virtual_drobo_pool"), help="OBR1 pool directory (default mode)")
     ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=(2, 3, 4, 6), help="Initial OBR1 bay sizes in MiB (default: 2,3,4,6)")
     ap.add_argument("--redundancy", type=int, choices=(1, 2), default=1, help="Initial OBR1 redundancy: 1=SDR, 2=DDR")

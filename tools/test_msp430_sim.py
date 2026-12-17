@@ -100,6 +100,40 @@ class Msp430F2252SimTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             sim.run_until(max_steps=450_000, stop_pcs={0xE5F0})
 
+    def test_family_b_msp430f2272_32k_flash_1k_sram_and_srec_loader(self) -> None:
+        # Verify Family B (MSP430F2272: 5C/Gen3/8D/B810n/B810i) auto-detection, 0x8000 flash protection,
+        # 1 KiB SRAM (0x0200..0x05FF), and Motorola S-Record execution!
+        from msp430_sim import parse_srec_bytes
+
+        # Tiny valid MSP430F2272 program at 0x8000:
+        #   0x8000: MOV.W #0x1234, &0x0500  (writes to upper 512 B SRAM unique to MSP430F2272!)
+        #   0x8006: MOV.B #'B', &0x0067     (writes 'B' to UCA0TXBUF)
+        #   0x800C: JMP $                   (halt loop)
+        #   0xFFFE: 0x8000                  (reset vector)
+        prog_8000 = bytes.fromhex("B24034120005F24042006700FF3F")
+        vec_fffe = bytes.fromhex("0080")
+
+        def _s1(addr: int, data: bytes) -> str:
+            cnt = len(data) + 3
+            body = bytes([cnt, (addr >> 8) & 0xFF, addr & 0xFF]) + data
+            ck = (~sum(body)) & 0xFF
+            return "S1" + body.hex().upper() + f"{ck:02X}"
+
+        srec = "\n".join([_s1(0x8000, prog_8000), _s1(0xFFFE, vec_fffe), "S9030000FC"])
+        mem = parse_srec_bytes(srec)
+        sim = Msp430F2252Sim(mem)  # chip="auto" -> detects msp430f2272!
+        self.assertEqual(sim.chip, "msp430f2272")
+        self.assertEqual(sim.sram_end, 0x0600)
+        self.assertEqual(sim.flash_start, 0x8000)
+        self.assertEqual(sim.r[1], 0x0600)
+
+        sim.run_until(max_steps=100, stop_pcs={0x800C})
+        self.assertEqual(sim.read_word(0x0500), 0x1234)
+        self.assertEqual(sim.drain_uart_tx(), b"B")
+        # Locked flash at 0x8100 must NOT be overwritten when FCTL3 LOCK=1
+        sim.write_byte(0x8100, 0x00)
+        self.assertEqual(sim.read_byte(0x8100), 0xFF)
+
 
 if __name__ == "__main__":
     unittest.main()

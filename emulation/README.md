@@ -9,7 +9,7 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 | Platform | 1-Click Script Launcher (Zero `pip install`) | Automated Standalone Release Binary (`release.yml`) |
 |---|---|---|
 | **Windows (64-bit)** | Double-click [**`launchers/launch_windows.bat`**](./launchers/launch_windows.bat) *(or `py emulation/virtual_drobo_gui.py`)* | `OpenDrobo-Emulator-GUI-win64.exe` *(GUI)* & `OpenDrobo-Virtual-5N-win64.exe` *(CLI)* |
-| **macOS (Apple Silicon & Intel)** | Double-click [**`launchers/launch_macos.command`**](./launchers/launch_macos.command) *(first time: right-click → Open)* | `OpenDrobo-Emulator-GUI-macos-arm64.zip` *(Native `.app`)* & `OpenDrobo-Virtual-5N-macos-arm64.zip` |
+| **macOS (Intel & Apple Silicon via Rosetta 2)** | Double-click [**`launchers/launch_macos.command`**](./launchers/launch_macos.command) *(first time: right-click → Open)* | `OpenDrobo-Emulator-GUI-macos.zip` *(Native `.app`)* & `OpenDrobo-Virtual-5N-macos.zip` |
 | **Linux (Desktop or Headless)** | Run [**`launchers/launch_linux.sh`**](./launchers/launch_linux.sh) *(auto-falls back to CLI if headless)* | `opendrobo-emulator-gui-linux-x64` *(GUI)* & `opendrobo-virtual-5n-linux-x64` *(CLI)* |
 | **Docker / Linux NAS Appliance** | `docker compose -f emulation/docker/docker-compose.yml up -d --build` | [`docker/Dockerfile`](./docker/Dockerfile) + [`docker/docker-compose.yml`](./docker/docker-compose.yml) |
 
@@ -48,11 +48,12 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 
 | File | Emulation Tier | What It Does | Automated Tests |
 |---|---|---|---|
-| [`virtual_drobo.py`](./virtual_drobo.py) | **Virtual Appliance** | Official Dashboard `DRINASD` TCP-callback engine + `OBR1` R/W Playground + Dead-Chassis Legacy BeyondRAID RO + NBD | [`tools/test_virtual_drobo.py`](../tools/test_virtual_drobo.py) |
-| [`virtual_drobo_gui.py`](./virtual_drobo_gui.py) | **Desktop GUI** | Cross-platform Tkinter GUI with animated 17-LED Drobo front panel, live Official Dashboard log & Playground controls | [`tools/test_virtual_drobo.py`](../tools/test_virtual_drobo.py) |
-| [`msp430_sim.py`](./msp430_sim.py) | **Tier 1 (PMU Silicon)** | Pure-Python 27-instruction TI `MSP430F2252` CPU + `USCI_A0` ISR + `FCTL3` spy booting real `PMU_Full_v307a.txt` & Immortal PMU `v124` from `0xFFFE` | [`tools/test_msp430_sim.py`](../tools/test_msp430_sim.py) (`6/6` PASS) |
+| [`virtual_drobo.py`](./virtual_drobo.py) | **Virtual Appliance** | Official Dashboard `3.5.0` full XML + `DRINASD` TCP-callback engine (`5N`, `5N2`, `5D`, **`B800fs` 8-Bay**, **`DroboShare` native binary `sledd` v1.1.2**) + `OBR1` R/W Playground + Dead-Chassis Legacy RO + NBD | [`tools/test_virtual_drobo.py`](../tools/test_virtual_drobo.py) |
+| [`virtual_drobo_gui.py`](./virtual_drobo_gui.py) | **Desktop GUI** | Cross-platform Tkinter GUI with animated 17-LED Drobo front panel, auto-hosted OpenDrobo Web Dashboard (`127.0.0.1:8085`), live Official Dashboard log & Playground controls | [`tools/test_virtual_drobo.py`](../tools/test_virtual_drobo.py) |
+| [`msp430_sim.py`](./msp430_sim.py) | **Tier 1 (PMU Silicon)** | Pure-Python 27-instruction TI **`MSP430F2252` (Family A, 16 KiB) & `MSP430F2272` (Family B, 32 KiB)** CPU + `USCI_A0` ISR + `FCTL3` spy + S-Record loader covering **ALL 10 modern Drobo models** | [`tools/test_msp430_sim.py`](../tools/test_msp430_sim.py) (`7/7` PASS) |
 | [`tier2_rootfs_harness.py`](./tier2_rootfs_harness.py) | **Tier 2 (Linux Userland)** | Pure-Python 30 MiB JFFS2 auditor (`~40 ms`) + turnkey `qemu-arm-static` Docker verification kit with `/bin/esa` stub | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
 | [`tier3_unicorn_oracle.py`](./tier3_unicorn_oracle.py) | **Tier 3 (ARM32 Oracle)** | Zero-dep ARM32 `runesa.vxe` ELF parser (`10,464` symbols) + live Unicorn Engine execution for `understandLayout` / `InLabMode` | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
+| [`tier4_armada_xp.py`](./tier4_armada_xp.py) | **Tier 4 (Armada XP Prototype)** | Marvell `MV78460` MMIO Bus (`UART0`/`TWSI0`/`TWSI1`/`GPIO`/`Timers`/`mvSata`) + **Live Dual-CPU `UART2 ↔ MSP430` Bridge** + `.tdf` Boot-Kit Extractor (`UBSW`/`VXIM`/`LXKI.zImage`/`LXFS`) + QEMU `drobo_armada_xp_board.c` scaffold | [`tools/test_tier4_armada_xp.py`](../tools/test_tier4_armada_xp.py) |
 
 See also:
 - [**Drobo Hardware & Firmware Emulation Feasibility Study**](../docs/research/emulation-feasibility.md)

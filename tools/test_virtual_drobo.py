@@ -268,8 +268,86 @@ class VirtualDroboTests(unittest.TestCase):
                     upd, _ = _connect_and_query(adv_notify, adv_cmd, ["version"])
                     self.assertEqual(upd["model"], "Drobo 5N")
                     self.assertEqual(upd["serial"], "DRB260101A00001")
+
+                    # 4. Verify real-5N-matched ESATMUpdate XML + Official Dashboard CmdID 30/26/32/81 replies!
+                    raw_xml = srv._build_esaupdate_xml().decode("utf-8")
+                    self.assertIn("<mESAUpdateSignature>ESAINFO</mESAUpdateSignature>", raw_xml)
+                    self.assertIn("<DNASStatus>5</DNASStatus>", raw_xml)
+                    self.assertIn("<mVersion>4.2.1-8.123.114095</mVersion>", raw_xml)
+                    self.assertIn("<mFirmwareFeatures>2456813055</mFirmwareFeatures>", raw_xml)
+
+                    net_rep = srv._handle_tmcmd(b"<TMCmd><CmdID>30</CmdID><Params><Network>Network</Network></Params></TMCmd>\x00").decode("utf-8")
+                    self.assertIn("<IPConfigType>0</IPConfigType>", net_rep)
+                    self.assertIn("<ESAID>DRB260101A00001</ESAID>", net_rep)
+
+                    sh_rep = srv._handle_tmcmd(b"<TMCmd><CmdID>81</CmdID></TMCmd>\x00").decode("utf-8")
+                    self.assertIn("<DRIShareConfig>", sh_rep)
+                    self.assertIn("<ShareName>Public</ShareName>", sh_rep)
+
+                    blk_rep = srv._handle_tmcmd(b"<TMCmd><CmdID>26</CmdID></TMCmd>\x00").decode("utf-8")
+                    self.assertIn("<Result>0</Result>", blk_rep)
+                    self.assertIn("<ESAID>DRB260101A00001</ESAID>", blk_rep)
+
+                    fw_rep = srv._handle_tmcmd(b"<TMCmd><CmdID>32</CmdID></TMCmd>\x00").decode("utf-8")
+                    self.assertIn("<FirmwareInfo>", fw_rep)
+                    self.assertIn("<mVersion>4.2.1-8.123.114095</mVersion>", fw_rep)
             finally:
                 pool.close()
+
+    def test_b800fs_8bay_and_droboshare_native_binary_sledd_emulation(self) -> None:
+        """Verify 8-bay Drobo B800fs profile AND live DroboShareClient talk against emulated DroboShare!"""
+        import droboshare_client as ds
+
+        with tempfile.TemporaryDirectory() as td:
+            p8_dir = Path(td) / "b800fs_pool"
+            pool8, _ = prepare_virtual_pool(p8_dir, bay_sizes_mib=(2, 3, 4, 6), redundancy=1, fsync=False)
+            try:
+                with VirtualDroboServer(
+                    pool=pool8,
+                    pool_dir=p8_dir,
+                    model_key="b800fs",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=-1,
+                    enable_pmu_sim=False,
+                ) as srv8:
+                    upd8 = srv8._build_esaupdate_xml().decode("utf-8")
+                    self.assertIn("<mModel>Drobo B800fs</mModel>", upd8)
+                    self.assertIn("<mSlotCountExp>8</mSlotCountExp>", upd8)
+                    self.assertIn("<n7>", upd8)
+            finally:
+                pool8.close()
+
+            ds_dir = Path(td) / "ds_pool"
+            pool_ds, _ = prepare_virtual_pool(ds_dir, bay_sizes_mib=(2, 2), redundancy=1, fsync=False)
+            try:
+                with VirtualDroboServer(
+                    pool=pool_ds,
+                    pool_dir=ds_dir,
+                    model_key="droboshare",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=0,
+                    enable_pmu_sim=False,
+                ) as srv_ds:
+                    with ds.DroboShareClient(
+                        "127.0.0.1",
+                        notify_port=srv_ds.notify_port,
+                        cmd_port=srv_ds.cmd_port,
+                        udp_port=srv_ds.discovery_port,
+                        timeout=3.0,
+                    ) as cli:
+                        assert cli.info is not None
+                        self.assertEqual(cli.info.serial, "TDA260100001")
+                        self.assertEqual(cli.info.esaid, "netesafake#TDA260100001")
+                        self.assertEqual(cli.info.firmware, "1.1.2")
+                        self.assertIn("DROBOAPPS", cli.info.ds_feature_names)
+                        self.assertEqual(cli.info.config.get("ip"), "127.0.0.1")
+                        cli.set_time(1797156000)
+            finally:
+                pool_ds.close()
 
 
 if __name__ == "__main__":

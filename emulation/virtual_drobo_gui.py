@@ -59,7 +59,7 @@ def launch_gui() -> int:
     from tkinter import filedialog, messagebox, scrolledtext, ttk
 
     root = tk.Tk()
-    root.title("OpenDrobo Virtual Drobo Emulator — 5N / 5N2 / 5D (Official Dashboard Compatible)")
+    root.title("OpenDrobo Virtual Drobo Emulator — 5N / 5N2 / 5D / B800fs / DroboShare")
     root.geometry("1040x720")
     root.minsize(920, 640)
     root.configure(bg="#0b1120")
@@ -177,7 +177,7 @@ def launch_gui() -> int:
     model_cb = ttk.Combobox(
         row_m,
         textvariable=model_var,
-        values=["5n", "5n2", "5d"],
+        values=["5n", "5n2", "5d", "b800fs", "droboshare"],
         state="readonly",
         width=18,
     )
