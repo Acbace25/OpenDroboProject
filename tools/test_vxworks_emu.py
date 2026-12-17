@@ -54,16 +54,52 @@ class VxWorksAndAllModelsTests(unittest.TestCase):
         self.assertIn("FCTL3_unlocks=0", pmu_out)
         self.assertIn("PCA9555", sh.execute("ledman"))
 
-    def test_all_18_drobo_models_catalog_and_virtual_file_share_http(self) -> None:
+    def test_all_21_drobo_models_ddservice_hex_ids_and_virtual_file_share_http(self) -> None:
         expected_models = {
-            "5n", "5n2", "5d", "5d3", "mini", "5c", "gen3", "8d",
-            "b810n", "b810i", "b800fs", "b800i", "b1200i", "fs", "pro", "s", "gen2", "droboshare",
+            "5n", "5n2", "b810n", "b800fs", "fs", "profs", "8n", "b820n",
+            "5d", "5d3", "mini", "5c", "gen3", "8d", "b810i", "b800i", "b1200i",
+            "pro", "s", "gen2", "droboshare",
         }
         self.assertEqual(set(MODEL_PROFILES.keys()), expected_models)
+        # Verify exact DDService.exe 0x004cf0e0 hex product IDs (no mislabeled models!)
+        self.assertEqual(MODEL_PROFILES["5n"]["default_serial"][7:10], "01A")
+        self.assertEqual(MODEL_PROFILES["5n2"]["default_serial"][7:10], "023")
+        self.assertEqual(MODEL_PROFILES["b810n"]["default_serial"][7:10], "020")
+        self.assertEqual(MODEL_PROFILES["8n"]["default_serial"][7:10], "024")
+        self.assertEqual(MODEL_PROFILES["5d3"]["default_serial"][7:10], "026")
+        self.assertEqual(MODEL_PROFILES["b810i"]["default_serial"][7:10], "01C")
+        self.assertEqual(MODEL_PROFILES["5d"]["default_serial"][7:10], "017")
+        self.assertEqual(MODEL_PROFILES["mini"]["default_serial"][7:10], "019")
+        self.assertEqual(MODEL_PROFILES["8d"]["default_serial"][7:10], "022")
+        self.assertEqual(MODEL_PROFILES["b800fs"]["default_serial"][7:10], "00C")
+        # Exact 8 NAS models accepted over LAN by DDService.exe DNASAutoDiscoveryThread
+        official_lan = {k for k, v in MODEL_PROFILES.items() if v.get("official_lan")}
+        self.assertEqual(official_lan, {"5n", "5n2", "b810n", "b800fs", "fs", "profs", "8n", "b820n"})
+
         self.assertEqual(MODEL_PROFILES["b1200i"]["slot_count"], 12)
         self.assertEqual(MODEL_PROFILES["b1200i"]["arch"], "MIPS64-Octeon")
         self.assertEqual(MODEL_PROFILES["5c"]["pmu_chip"], "msp430f2272")
         self.assertEqual(MODEL_PROFILES["droboshare"]["pmu_chip"], "none")
+
+        # Verify all 6 Tier 4 QEMU C/H Armada XP drivers + Dockerfile + UART2 bridge exist cleanly!
+        qemu_dir = REPO_ROOT / "emulation" / "qemu"
+        for rel in (
+            "Dockerfile",
+            "README.md",
+            "pmu_uart2_bridge.py",
+            "hw/arm/drobo_armada_xp.h",
+            "hw/arm/drobo_armada_xp.c",
+            "hw/arm/armada_xp_mpic.c",
+            "hw/arm/armada_xp_timers.c",
+            "hw/arm/armada_xp_twsi.c",
+            "hw/arm/armada_xp_gpio_soc.c",
+            "hw/arm/armada_xp_mvsata.c",
+        ):
+            self.assertTrue((qemu_dir / rel).is_file(), f"Missing QEMU driver file: {rel}")
+        board_c = (qemu_dir / "hw/arm/drobo_armada_xp.c").read_text(encoding="utf-8")
+        self.assertIn('DEFINE_MACHINE("drobo-armada-xp"', board_c)
+        self.assertIn("TYPE_ARMADA_XP_MPIC", board_c)
+        self.assertIn("TYPE_ARMADA_XP_MVSATA", board_c)
 
         with tempfile.TemporaryDirectory() as td:
             pdir = Path(td) / "b1200i_pool"

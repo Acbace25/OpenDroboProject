@@ -4,6 +4,7 @@ Deep technical reference and hands-on guide for **Drobo's Core 0 Wind River VxWo
 
 - **VxWorks 6.8 Inspector & Shell:** [`emulation/vxworks_emu.py`](../../emulation/vxworks_emu.py)
 - **Tier 4 Armada XP MMIO Bus & `.tdf` Boot-Kit Extractor:** [`emulation/tier4_armada_xp.py`](../../emulation/tier4_armada_xp.py)
+- **Real Modular QEMU `9.2` C Driver Suite (`-M drobo-armada-xp`):** [`emulation/qemu/README.md`](../../emulation/qemu/README.md) (`armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvsata.c`, `drobo_armada_xp.c`, `Dockerfile`, `pmu_uart2_bridge.py`)
 - **Automated Tests:** [`tools/test_vxworks_emu.py`](../../tools/test_vxworks_emu.py) & [`tools/test_tier4_armada_xp.py`](../../tools/test_tier4_armada_xp.py)
 
 ---

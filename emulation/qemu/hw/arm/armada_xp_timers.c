@@ -1,0 +1,195 @@
+/*
+ * Marvell Armada XP (MV78460) Global & Local Counter/Timers QEMU Model
+ *
+ * Derived from Drobo 5N 4.2.1 `VXI2` symbols:
+ *   `mvCntmrLoad` (0x01027954), `mvCntmrRead` (0x01027A90), `vxCntmrIntCtrlInit` (0x0100D134)
+ *   Mapped at `0xD0020300` (Global Timers, 25 MHz fabric clock) + `0xD0021040` (Local Timers).
+ */
+
+#include "qemu/osdep.h"
+#include "hw/irq.h"
+#include "hw/ptimer.h"
+#include "hw/arm/drobo_armada_xp.h"
+#include "qom/object.h"
+
+#define AXP_TIMER_FREQ_HZ 25000000U
+
+OBJECT_DECLARE_SIMPLE_TYPE(ArmadaXpTimersState, ARMADA_XP_TIMERS)
+
+struct ArmadaXpTimersState {
+    SysBusDevice parent_obj;
+    MemoryRegion global_iomem;
+    MemoryRegion local_iomem;
+    qemu_irq irq[2];
+    ptimer_state *ptimer[2];
+
+    uint32_t ctrl;
+    uint32_t events;
+    uint32_t reload[2];
+    uint32_t local_ctrl;
+    uint32_t local_reload;
+    uint32_t local_val;
+};
+
+static void axp_timer0_tick(void *opaque)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    s->events |= (1U << 0);
+    qemu_irq_raise(s->irq[0]);
+    if (s->ctrl & (1U << 1)) { /* Auto-reload */
+        ptimer_set_count(s->ptimer[0], s->reload[0] ? s->reload[0] : 250000U);
+    }
+}
+
+static void axp_timer1_tick(void *opaque)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    s->events |= (1U << 8);
+    qemu_irq_raise(s->irq[1]);
+    if (s->ctrl & (1U << 3)) { /* Auto-reload */
+        ptimer_set_count(s->ptimer[1], s->reload[1] ? s->reload[1] : 250000U);
+    }
+}
+
+static uint64_t axp_timers_global_read(void *opaque, hwaddr offset, unsigned size)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    switch (offset) {
+    case 0x00: return s->ctrl;
+    case 0x04: return s->events;
+    case 0x10: return s->reload[0];
+    case 0x14: return (uint32_t)ptimer_get_count(s->ptimer[0]);
+    case 0x18: return s->reload[1];
+    case 0x1C: return (uint32_t)ptimer_get_count(s->ptimer[1]);
+    default:   return 0;
+    }
+}
+
+static void axp_timers_global_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    uint32_t v = (uint32_t)val;
+
+    switch (offset) {
+    case 0x00:
+        s->ctrl = v;
+        ptimer_transaction_begin(s->ptimer[0]);
+        if (v & (1U << 0)) {
+            ptimer_run(s->ptimer[0], !(v & (1U << 1)));
+        } else {
+            ptimer_stop(s->ptimer[0]);
+        }
+        ptimer_transaction_commit(s->ptimer[0]);
+
+        ptimer_transaction_begin(s->ptimer[1]);
+        if (v & (1U << 2)) {
+            ptimer_run(s->ptimer[1], !(v & (1U << 3)));
+        } else {
+            ptimer_stop(s->ptimer[1]);
+        }
+        ptimer_transaction_commit(s->ptimer[1]);
+        break;
+    case 0x04: /* Write-0-to-clear event status */
+        s->events &= v;
+        if (!(s->events & (1U << 0))) { qemu_irq_lower(s->irq[0]); }
+        if (!(s->events & (1U << 8))) { qemu_irq_lower(s->irq[1]); }
+        break;
+    case 0x10:
+        s->reload[0] = v;
+        ptimer_transaction_begin(s->ptimer[0]);
+        ptimer_set_limit(s->ptimer[0], v ? v : 250000U, 0);
+        ptimer_transaction_commit(s->ptimer[0]);
+        break;
+    case 0x14:
+        ptimer_transaction_begin(s->ptimer[0]);
+        ptimer_set_count(s->ptimer[0], v);
+        ptimer_transaction_commit(s->ptimer[0]);
+        break;
+    case 0x18:
+        s->reload[1] = v;
+        ptimer_transaction_begin(s->ptimer[1]);
+        ptimer_set_limit(s->ptimer[1], v ? v : 250000U, 0);
+        ptimer_transaction_commit(s->ptimer[1]);
+        break;
+    case 0x1C:
+        ptimer_transaction_begin(s->ptimer[1]);
+        ptimer_set_count(s->ptimer[1], v);
+        ptimer_transaction_commit(s->ptimer[1]);
+        break;
+    default:
+        break;
+    }
+}
+
+static uint64_t axp_timers_local_read(void *opaque, hwaddr offset, unsigned size)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    switch (offset) {
+    case 0x00: return s->local_ctrl;
+    case 0x10: return s->local_reload;
+    case 0x14:
+        s->local_val = (s->local_val > 1000U) ? (s->local_val - 1000U) : (s->local_reload ? s->local_reload : 250000U);
+        return s->local_val;
+    default:
+        return 0;
+    }
+}
+
+static void axp_timers_local_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    uint32_t v = (uint32_t)val;
+    if (offset == 0x00) { s->local_ctrl = v; }
+    else if (offset == 0x10) { s->local_reload = v; }
+    else if (offset == 0x14) { s->local_val = v; }
+}
+
+static const MemoryRegionOps axp_timers_global_ops = {
+    .read = axp_timers_global_read,
+    .write = axp_timers_global_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+};
+
+static const MemoryRegionOps axp_timers_local_ops = {
+    .read = axp_timers_local_read,
+    .write = axp_timers_local_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+};
+
+static void armada_xp_timers_init(Object *obj)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(obj);
+    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+
+    s->reload[0] = s->reload[1] = 250000U;
+    s->local_reload = s->local_val = 250000U;
+    s->ptimer[0] = ptimer_init(axp_timer0_tick, s, PTIMER_POLICY_LEGACY);
+    s->ptimer[1] = ptimer_init(axp_timer1_tick, s, PTIMER_POLICY_LEGACY);
+    ptimer_transaction_begin(s->ptimer[0]);
+    ptimer_set_freq(s->ptimer[0], AXP_TIMER_FREQ_HZ);
+    ptimer_transaction_commit(s->ptimer[0]);
+    ptimer_transaction_begin(s->ptimer[1]);
+    ptimer_set_freq(s->ptimer[1], AXP_TIMER_FREQ_HZ);
+    ptimer_transaction_commit(s->ptimer[1]);
+
+    sysbus_init_irq(sbd, &s->irq[0]);
+    sysbus_init_irq(sbd, &s->irq[1]);
+    memory_region_init_io(&s->global_iomem, obj, &axp_timers_global_ops, s, "armada-xp-timers-global", 0x100);
+    memory_region_init_io(&s->local_iomem, obj, &axp_timers_local_ops, s, "armada-xp-timers-local", 0xC0);
+    sysbus_init_mmio(sbd, &s->global_iomem);
+    sysbus_init_mmio(sbd, &s->local_iomem);
+}
+
+static const TypeInfo armada_xp_timers_info = {
+    .name = TYPE_ARMADA_XP_TIMERS,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(ArmadaXpTimersState),
+    .instance_init = armada_xp_timers_init,
+};
+
+static void armada_xp_timers_register_types(void)
+{
+    type_register_static(&armada_xp_timers_info);
+}
+
+type_init(armada_xp_timers_register_types)

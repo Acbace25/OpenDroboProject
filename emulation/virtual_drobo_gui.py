@@ -531,14 +531,17 @@ def launch_gui() -> int:
                     for b in pg_buttons:
                         allow = (not is_ro) or (not getattr(b, "_is_write", False))
                         b.config(state="normal" if allow else "disabled")
-                    if sel_model == "5d":
+                    if not srv.profile.get("official_lan", False):
                         enqueue_log(
-                            "[NOTE] Drobo 5D profile active over LAN. Official Drobo Dashboard on Windows expects physical USB/TB SCSI for 5Ds; "
-                            "switch Model Profile to '5n' or '5n2' for instant zero-driver Official Drobo Dashboard discovery!"
+                            f"[NOTE] {srv.profile['model']} (hex ID {srv.profile.get('hex_id')}) is a {srv.profile.get('role')}. "
+                            "Official Drobo Dashboard 3.5.0's DNASAutoDiscoveryThread ONLY accepts the 8 NAS models over LAN "
+                            "(5n, 5n2, b810n, b800fs, fs, profs, 8n, b820n) — use OpenDrobo Web Dashboard (127.0.0.1:8085) "
+                            "for USB/TB DAS, iSCSI SAN, and DroboShare profiles!"
                         )
                     else:
                         enqueue_log(
-                            "TIP: Open Official Drobo Dashboard now (or connect OpenDrobo Web Dashboard to 127.0.0.1)!"
+                            f"TIP: {srv.profile['model']} (hex ID {srv.profile.get('hex_id')}) is natively accepted by "
+                            "Official Drobo Dashboard 3.5.0 over LAN AND OpenDrobo Web Dashboard (127.0.0.1:8085)!"
                         )
 
                 root.after(0, _on_started)

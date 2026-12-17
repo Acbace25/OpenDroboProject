@@ -55,6 +55,7 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 | [`tier3_unicorn_oracle.py`](./tier3_unicorn_oracle.py) | **Tier 3 (ARM32 Oracle)** | Zero-dep ARM32 `runesa.vxe` ELF parser (`10,464` symbols) + live Unicorn Engine execution for `understandLayout` / `InLabMode` | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
 | [`tier4_armada_xp.py`](./tier4_armada_xp.py) | **Tier 4 (Armada XP Prototype)** | Marvell `MV78460` MMIO Bus (`UART0`/`TWSI0`/`TWSI1`/`GPIO`/`Timers`/`mvSata`) + **Live Dual-CPU `UART2 ↔ MSP430` Bridge** + `.tdf` Boot-Kit Extractor (`VXI2`/`RTPI`/`LXKI.zImage`/`LXFS`) + QEMU `drobo_armada_xp_board.c` scaffold | [`tools/test_tier4_armada_xp.py`](../tools/test_tier4_armada_xp.py) |
 | [`vxworks_emu.py`](./vxworks_emu.py) | **VxWorks 6.8 + `runesa.vxe`** | Zero-dep `VXI2` (`27,921` kernel syms) + `RTPI` (`10,464` syms) ELF inspector, interactive `vxworks>` shell (`i`, `lkup`, `InLabMode`, `setWatermarks`, `mmio`, live `UART2 ↔ MSP430` `pmu`) & optional Unicorn `SVC 0x1a52` harness | [`tools/test_vxworks_emu.py`](../tools/test_vxworks_emu.py) |
+| [`qemu/`](./qemu/README.md) | **Tier 4 QEMU C Drivers** | **6 modular QEMU 9.2 C drivers** (`drobo_armada_xp.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvsata.c`) + `Dockerfile` + live `pmu_uart2_bridge.py` TCP serial bridge! | [`tools/test_vxworks_emu.py`](../tools/test_vxworks_emu.py) |
 
 See also:
 - [**Complete 18-Model Emulation Hub & Worked Examples**](../docs/emulation/README.md)

@@ -49,30 +49,35 @@ flowchart TB
 
 ---
 
-## 2. Complete 18-Model Emulation Matrix (Every Drobo Ever Made!)
+## 2. Complete 21-Model Emulation Matrix (Verified from `DDService.exe` `0x004cf0e0`!)
 
-Every model below is selectable in **both** the Desktop GUI (`emulation/virtual_drobo_gui.py`) and CLI (`python emulation/virtual_drobo.py --model <key>`):
+Disassembling Official Drobo Dashboard `3.5.0` (`DDService.exe` `0x004afcf0` + switch table `0x004cf0e0` + `DNASAutoDiscoveryThread @ 0x00548d75`) proved two critical facts:
+1. `DDService.exe` parses chars `[7..9]` of every 15-char serial via `strtol(..., 16)` to determine the exact Drobo hardware model.
+2. **`DNASAutoDiscoveryThread` hard-whitelists ONLY the 8 NAS models below over LAN (`DRINASD`)** — Official Drobo Dashboard physically ignores USB/Thunderbolt DAS (`5D`, `5D3`, `Mini`, `5C`, `Gen3`, `8D`, `S`, `Gen2`) and iSCSI SAN (`B800i`, `B810i`, `B1200i`, `DroboPro`) over LAN `DRINASD`. Those 13 models work natively via **OpenDrobo Web Dashboard (`127.0.0.1:8085`)**, **`tools/droboshare_client.py`**, **Virtual Share (`8089`)**, and **`vxworks>`**!
 
-| CLI `--model` | Drobo Hardware | Bays | CPU / OS Architecture | TI MSP430 PMU | Default Firmware | Wire Protocol / Notes |
-|---|---|---:|---|---|---|---|
-| **`5n`** | **Drobo 5N** (`Shockwave`) | 5 | Armada XP `MV78460` (`VxWorks 6.8` + `Linux 3.2.96`) | `MSP430F2252` (16 KiB) | `4.2.1-8.123.114095` | **✅ Live-verified in Official Drobo Dashboard `3.5.0`** (`DRINASD` + `ESATMUpdate` + `TMCmd`) |
-| **`5n2`** | **Drobo 5N2** (`Shockwave2`) | 5 | Armada XP `MV78460` Dual-GbE + DroboDR | `MSP430F2252` (16 KiB) | `4.2.2-13.45.114559` | **✅ Native Official Drobo Dashboard `3.5.0` LAN discovery** |
-| **`5d`** | **Drobo 5D** (`Tinkerbell`) | 5 | Armada XP `MV78460` USB 3.0 / TB1 (`VxWorks 6.8`) | `MSP430F2252` (16 KiB) | `4.2.3-8.125.114320` | Virtual LAN bridge (OpenDrobo Web Dashboard + VxWorks console + `OBR1`/Legacy RO) |
-| **`5d3`** | **Drobo 5D3** (`Marvin`) | 5 | Armada XP `MV78460` USB-C / TB3 (`VxWorks 6.8`) | `MSP430F2252` (16 KiB) | `4.2.3-8.125.114320` | Byte-identical `MSP430F2252` PMU to `5D` + virtual LAN bridge |
-| **`mini`** | **Drobo Mini** | 4 | Armada XP `MV78460` 4×2.5" + mSATA (`VxWorks 6.8`) | `MSP430F2252` (16 KiB) | `3.5.5-8.95.85483` | 4-bay dynamic front panel + virtual LAN bridge |
-| **`5c`** | **Drobo 5C** (`4D`) | 5 | Armada XP USB-C (`VxWorks 6.8`) | **`MSP430F2272`** (32 KiB) | `4.2.3-8.125.114320` | Family B 32 KiB PMU (`0x8000`) + 5-bay virtual LAN bridge |
-| **`gen3`** | **Drobo Gen3** (4-Bay USB3) | 4 | Armada XP USB 3.0 (`VxWorks 6.8`) | **`MSP430F2272`** (32 KiB) | `4.2.3-8.125.114320` | Family B 32 KiB PMU + 4-bay front panel |
-| **`8d`** | **Drobo 8D** (`Gerty`) | 8 | Armada XP 8-Bay TB3 (`VxWorks 6.8`) | **`MSP430F2272`** (32 KiB) | `4.2.3-8.125.114320` | 8-bay dynamic front panel + `<mSlotCountExp>8</mSlotCountExp>` |
-| **`b810n`** | **Drobo B810n** (`Kryten`) | 8 | Armada XP 8-Bay Dual-GbE NAS + DroboDR | **`MSP430F2272`** (32 KiB) | `4.2.2-13.45.114559` | 8-bay NAS (`DRINASD` + Official/OpenDrobo Dashboard) |
-| **`b810i`** | **Drobo B810i** (`Heatwave`) | 8 | Armada XP 8-Bay Dual-GbE iSCSI SAN | **`MSP430F2272`** (32 KiB) | `2.0.1-13.10.95027` | 8-bay iSCSI SAN profile |
-| **`b800fs`** | **Drobo B800fs** (`Fugitoid`) | 8 | Marvell `MV78200` (`VxWorks 5.5` + `Linux 2.6.22`) | Legacy MSP430 | `2.1.8-7.14.92218` | 8-bay NAS (`<mSlotCountExp>8</mSlotCountExp>`) |
-| **`b800i`** | **Drobo B800i** | 8 | Marvell `MV78200` 8-Bay iSCSI SAN | Legacy MSP430 | `2.1.5-7.12.74292` | 8-bay iSCSI SAN profile |
-| **`b1200i`** | **Drobo B1200i** | **12** | **MIPS64 Cavium Octeon** 12-Bay iSCSI SAN | Legacy MSP430 | `2.6.2-5.102.79055` | **12-bay 2×6 rack front panel** + `<mSlotCountExp>12</mSlotCountExp>` |
-| **`fs`** | **Drobo FS** | 5 | Marvell `MV78100` 5-Bay Legacy NAS | Legacy MSP430 | `1.2.7-4.53.60092` | 5-bay legacy NAS profile |
-| **`pro`** | **DroboPro** | 8 | Marvell ARM 8-Bay USB/FW800/iSCSI | Legacy MSP430 | `1.2.2-11.27.36792` | 8-bay DroboPro profile |
-| **`s`** | **Drobo S** | 5 | ARM + FPGA (`VxWorks 6.3`) USB3/eSATA/FW800 | Legacy MSP430 | `2.1.5-10.17.56791` | 5-bay Drobo S profile |
-| **`gen2`** | **Drobo Gen2** | 4 | ARM (`VxWorks 5.5`) 4-Bay USB2/FW800 | Legacy MSP430 | `1.4.2-1.252.45966` | 4-bay classic Drobo Gen2 profile |
-| **`droboshare`** | **DroboShare ("Sled")** | 0* | Marvell `88F5182` (`Linux 2.6.12.6-arm1`, `sledd`) | **None** (immune!) | `1.1.2` | **Exact 7,539 B binary `ESAINFO` + `sledd` v1.1.2 TCP `5001`** (`GetConfig 0x0B`, `SetTime 0x11`, safe `.tds` dry-run!) |
+| CLI `--model` | Drobo Hardware | Exact `DDService` Hex ID | Official Dashboard `3.5.0` LAN? | Bays | TI MSP430 PMU | Default Firmware |
+|---|---|---:|---|---:|---|---|
+| **`5n`** | **Drobo 5N** | `01A` | ✅ **Native LAN** | 5 | `MSP430F2252` | `4.2.1-8.123.114095` |
+| **`5n2`** | **Drobo 5N2** | `023` | ✅ **Native LAN** | 5 | `MSP430F2252` | `4.2.2-13.45.114559` |
+| **`b810n`** | **Drobo B810n** | `020` | ✅ **Native LAN** | 8 | **`MSP430F2272`** | `4.2.2-13.45.114559` |
+| **`b800fs`** | **Drobo B800fs** | `00C` | ✅ **Native LAN** | 8 | Legacy MSP430 | `2.1.8-7.14.92218` |
+| **`fs`** | **Drobo FS** | `007` | ✅ **Native LAN** | 5 | Legacy MSP430 | `1.2.7-4.53.60092` |
+| **`profs`** | **DroboPro FS** | `009` | ✅ **Native LAN** | 8 | Legacy MSP430 | `1.2.7-4.53.60092` |
+| **`8n`** | **Drobo 8N** *(rare/unreleased!)* | `024` | ✅ **Native LAN** | 8 | **`MSP430F2272`** | `4.2.2-13.45.114559` |
+| **`b820n`** | **Drobo B820n** *(unreleased!)* | `027` | ✅ **Native LAN** | 8 | **`MSP430F2272`** | `4.2.2-13.45.114559` |
+| **`5d`** | **Drobo 5D** | `017` | OpenDrobo Web Dash *(USB/TB DAS)* | 5 | `MSP430F2252` | `4.2.3-8.125.114320` |
+| **`5d3`** | **Drobo 5D3** | `026` | OpenDrobo Web Dash *(USB-C/TB3 DAS)* | 5 | `MSP430F2252` | `4.2.3-8.125.114320` |
+| **`mini`** | **Drobo Mini** | `019` | OpenDrobo Web Dash *(USB/TB DAS)* | 4 | `MSP430F2252` | `3.5.5-8.95.85483` |
+| **`5c`** | **Drobo 5C** | `021` | OpenDrobo Web Dash *(USB-C DAS)* | 5 | **`MSP430F2272`** | `4.2.3-8.125.114320` |
+| **`gen3`** | **Drobo Gen3** | `01D` | OpenDrobo Web Dash *(USB3 DAS)* | 4 | **`MSP430F2272`** | `4.2.3-8.125.114320` |
+| **`8d`** | **Drobo 8D** | `022` | OpenDrobo Web Dash *(TB3 DAS)* | 8 | **`MSP430F2272`** | `4.2.3-8.125.114320` |
+| **`b810i`** | **Drobo B810i** | `01C` | OpenDrobo Web Dash *(iSCSI SAN)* | 8 | **`MSP430F2272`** | `2.0.1-13.10.95027` |
+| **`b800i`** | **Drobo B800i** | `00B` | OpenDrobo Web Dash *(iSCSI SAN)* | 8 | Legacy MSP430 | `2.1.5-7.12.74292` |
+| **`b1200i`** | **Drobo B1200i** (`MIPS64`) | `010` | OpenDrobo Web Dash *(12-Bay SAN)* | **12** | Legacy MSP430 | `2.6.2-5.102.79055` |
+| **`pro`** | **DroboPro** | `004` | OpenDrobo Web Dash *(USB/FW/iSCSI)* | 8 | Legacy MSP430 | `1.2.2-11.27.36792` |
+| **`s`** | **Drobo S** | `005` | OpenDrobo Web Dash *(USB/eSATA/FW)* | 5 | Legacy MSP430 | `2.1.5-10.17.56791` |
+| **`gen2`** | **Drobo Gen2** | `002` | OpenDrobo Web Dash *(USB2/FW800)* | 4 | Legacy MSP430 | `1.4.2-1.252.45966` |
+| **`droboshare`** | **DroboShare ("Sled")** | `TDA` | `droboshare_client.py` + Web Dash | 0* | **None** | `1.1.2` (`sledd` binary) |
 
 *\*DroboShare has no internal bays — it bridges USB Drobo DAS units onto LAN.*
 
