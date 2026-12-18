@@ -24,6 +24,8 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
+#include "exec/address-spaces.h"
 #include "hw/irq.h"
 #include "hw/arm/drobo_armada_xp.h"
 #include "sysemu/block-backend.h"

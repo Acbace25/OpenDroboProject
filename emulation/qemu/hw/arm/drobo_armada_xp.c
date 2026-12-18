@@ -16,6 +16,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/units.h"
 #include "qapi/error.h"
 #include "hw/arm/boot.h"
 #include "hw/arm/drobo_armada_xp.h"
@@ -29,7 +30,8 @@
 static struct arm_boot_info drobo_binfo;
 
 static void drobo_marvell_board_init(MachineState *machine, hwaddr regs_base,
-                                     uint32_t board_id, bool has_uart2_pmu)
+                                     uint32_t board_id, uint32_t soc_dev_id,
+                                     bool has_uart2_pmu)
 {
     MemoryRegion *sysmem = get_system_memory();
     Object *cpuobj = object_new(machine->cpu_type);
@@ -87,6 +89,7 @@ static void drobo_marvell_board_init(MachineState *machine, hwaddr regs_base,
 
     /* 5. SoC Misc / GPIO0-1 / Sample-at-Reset / DevID / DDR3 / CPU Fabric */
     DeviceState *soc = qdev_new(TYPE_ARMADA_XP_GPIO_SOC);
+    qdev_prop_set_uint32(soc, "dev-id", soc_dev_id);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(soc), &error_fatal);
     memory_region_add_subregion(regs, DROBO_AXP_SOC_MISC_OFF,
                                 sysbus_mmio_get_region(SYS_BUS_DEVICE(soc), 0));
@@ -127,17 +130,17 @@ static void drobo_marvell_board_init(MachineState *machine, hwaddr regs_base,
 
 static void drobo_armada_xp_init(MachineState *m)
 {
-    drobo_marvell_board_init(m, DROBO_AXP_REGS_BASE, 0x00000BC0, true);
+    drobo_marvell_board_init(m, DROBO_AXP_REGS_BASE, 0x00000BC0, 0x7846, true);
 }
 
 static void drobo_armada_385_init(MachineState *m)
 {
-    drobo_marvell_board_init(m, DROBO_AXP_REGS_BASE, 0x00000C85, true);
+    drobo_marvell_board_init(m, DROBO_AXP_REGS_BASE, 0x00000C85, 0x6820, true);
 }
 
 static void drobo_kirkwood_init(MachineState *m)
 {
-    drobo_marvell_board_init(m, DROBO_AXP_LINUX_REGS_BASE, 0x00000690, false);
+    drobo_marvell_board_init(m, DROBO_AXP_LINUX_REGS_BASE, 0x00000690, 0x6281, false);
 }
 
 static void drobo_armada_xp_machine_init(MachineClass *mc)

@@ -8,6 +8,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/qdev-properties.h"
 #include "hw/arm/drobo_armada_xp.h"
 #include "qom/object.h"
 
@@ -19,6 +20,7 @@ struct ArmadaXpGpioSocState {
     MemoryRegion sdram_iomem;  /* 0xD0001400 (size 0x200):  DDR3 Controller */
     MemoryRegion fabric_iomem; /* 0xD0020200 (size 0x100):  CPU Coherency / Control */
 
+    uint32_t dev_id;
     uint32_t misc_regs[0x400];
     uint32_t sdram_regs[0x80];
     uint32_t fabric_regs[0x40];
@@ -38,8 +40,8 @@ static uint64_t axp_misc_read(void *opaque, hwaddr offset, unsigned size)
         return 0x00444000U;
     case 0x234: /* Sample-at-Reset High */
         return 0x00000001U;
-    case 0x238: /* Device ID: Marvell MV78460 (0x7846) Rev Z1 (0x01) */
-        return (0x7846U << 16) | 0x0001U;
+    case 0x238: /* Device ID: MV78460 (0x7846), 88F6820 (0x6820), or 88F6281 (0x6281) */
+        return ((s->dev_id ? s->dev_id : 0x7846U) << 16) | 0x0001U;
     default:
         return (offset < sizeof(s->misc_regs)) ? s->misc_regs[offset >> 2] : 0;
     }
@@ -107,11 +109,23 @@ static void armada_xp_gpio_soc_init(Object *obj)
     sysbus_init_mmio(sbd, &s->fabric_iomem);
 }
 
+static Property axp_gpio_soc_properties[] = {
+    DEFINE_PROP_UINT32("dev-id", ArmadaXpGpioSocState, dev_id, 0x7846),
+    DEFINE_PROP_END_OF_LIST(),
+};
+
+static void armada_xp_gpio_soc_class_init(ObjectClass *oc, void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+    device_class_set_props(dc, axp_gpio_soc_properties);
+}
+
 static const TypeInfo armada_xp_gpio_soc_info = {
     .name = TYPE_ARMADA_XP_GPIO_SOC,
     .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(ArmadaXpGpioSocState),
     .instance_init = armada_xp_gpio_soc_init,
+    .class_init = armada_xp_gpio_soc_class_init,
 };
 
 static void armada_xp_gpio_soc_register_types(void)

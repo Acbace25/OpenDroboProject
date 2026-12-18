@@ -1000,7 +1000,7 @@ class VirtualDroboServer:
     def _build_esaupdate_xml(self) -> bytes:
         with self._lock:
             slot_xml_parts: list[str] = []
-            base_slots = max(5, int(self.profile.get("slot_count", 5)))
+            base_slots = max(4, int(self.profile.get("slot_count", 5)))
             esaid_esc = html.escape(self.serial)
             if self.is_legacy_ro:
                 assert self.legacy_pack is not None

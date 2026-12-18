@@ -288,6 +288,15 @@ class FullEmulationAndVerifierTests(unittest.TestCase):
         for marker in ("axp_mvsata_process_crqb", "dma_memory_read", "dma_memory_write", "blk_pread", "blk_pwrite", "drobo-bay"):
             self.assertIn(marker, mvsata_c)
 
+    def test_unowned_models_experimental_lab_all_17_models_and_28_pair_b800fs_rdp(self) -> None:
+        from emulation.unowned_models_lab import run_full_lab
+
+        lab = run_full_lab()
+        self.assertEqual([r["pairs_tested"] for r in lab["experiment_a_exhaustive_rdp"]], [6, 10, 28, 6])
+        self.assertEqual(len(lab["experiment_b_unowned_protocols"]), 17)
+        self.assertTrue(all(r["passed"] for r in lab["experiment_b_unowned_protocols"]))
+        self.assertEqual(len(lab["experiment_c_multi_soc_mmio"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

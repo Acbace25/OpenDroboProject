@@ -4,6 +4,7 @@
 
 - **Desktop GUI & Launchers:** [`emulation/README.md`](../../emulation/README.md)
 - **4-Tier Pre-Flash Firmware Verifier & Native SCSI / iSCSI (`TCP 3260`) Guide:** [`firmware-verification-and-scsi-guide.md`](firmware-verification-and-scsi-guide.md)
+- **Unowned-Models Experimental Lab & QEMU GCC Verification Report:** [`unowned-models-experimental-lab.md`](unowned-models-experimental-lab.md)
 - **VxWorks 6.8 & Tier 4 Armada XP (`+0x20000` MBus/MPIC + QEMU) Deep Dive:** [`vxworks-and-tier4-guide.md`](vxworks-and-tier4-guide.md)
 - **All-Models Firmware & SoC RE Atlas (21 Models):** [`../stock-firmware-analysis/all-models-firmware-and-soc-re-atlas.md`](../stock-firmware-analysis/all-models-firmware-and-soc-re-atlas.md)
 - **Engineering Feasibility & 4-Tier Matrix:** [`../research/emulation-feasibility.md`](../research/emulation-feasibility.md)
