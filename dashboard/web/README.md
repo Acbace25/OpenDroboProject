@@ -56,7 +56,7 @@ When you connect to your Drobo 5N, the dashboard automatically probes whether yo
     ```bash
     docker compose -f dashboard/web/docker-compose.virtual-drobo.yml up -d --build
     ```
-- **Tab 9 — Virtual / `OBR1` Playground & Legacy Dead-Chassis RO View:** Connects to `tools/virtual_drobo.py` (`127.0.0.1` or `demo-virtual`) for interactive bit-rot injection, CRC32C self-healing scrubs, mixed-drive online bay expansion, simulated drive pull & rebuild, live `SDR ↔ DDR` relayout, live Tier 1 `MSP430F2252` UART queries, AND strictly read-only inspection of dead-Drobo Legacy BeyondRAID packs (`--legacy-auto`)!
+- **Tab 9 — Virtual / `OBR1` Playground & Legacy Dead-Chassis RO View:** Connects to `emulation/virtual_drobo.py` (`127.0.0.1` or `demo-virtual` / auto-hosted from `emulation/virtual_drobo_gui.py`)) for interactive bit-rot injection, CRC32C self-healing scrubs, mixed-drive online bay expansion, simulated drive pull & rebuild, live `SDR ↔ DDR` relayout, live Tier 1 `MSP430F2252` UART queries, AND strictly read-only inspection of dead-Drobo Legacy BeyondRAID packs (`--legacy-auto`)!
 - Use the **Demo Modes…** switcher in the header (**Demo: Custom v2**, **Demo: Custom v1**, **Demo: Stock Official FW**, **Demo: Drobo 5D DAS**) to preview every tab and test feature gating offline with zero hardware connected!
 
 ---

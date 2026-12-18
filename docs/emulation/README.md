@@ -26,7 +26,7 @@ flowchart TB
     end
 
     subgraph Emu["OpenDrobo Emulation Suite (emulation/)"]
-        VD["VirtualDroboServer (18 Models)<br/>UDP 5002 -> 294B DRINASD TCP Callback<br/>TCP 5000 ESATMUpdate / TCP 5001 TMCmd"]
+        VD["VirtualDroboServer (21 Models)<br/>UDP 5002 -> 294B DRINASD TCP Callback<br/>TCP 5000 ESATMUpdate / TCP 5001 TMCmd"]
         VX["VxWorks 6.8 + runesa.vxe Shell<br/>(emulation/vxworks_emu.py)<br/>VXI2 27,921 syms + RTPI 10,464 syms"]
         T4["Tier 4 Armada XP (MV78460) MMIO Bus<br/>(emulation/tier4_armada_xp.py)<br/>UART0, UART2, TWSI0/1 PCA9555, GPIO, mvSata"]
         T1["Tier 1 TI MSP430F2252 & MSP430F2272 CPU<br/>(emulation/msp430_sim.py)<br/>Real PMU Machine Code (0xFFFE, USCI_A0 ISR)"]

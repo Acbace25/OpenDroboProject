@@ -3,7 +3,7 @@
 **Phase 4, Stage 4C/4D Clean-Room Engine** — a zero-dependency, patent-clean, Copy-on-Write mixed-drive-size storage engine inspired by BeyondRAID's ease of use while fixing legacy Drobo reliability flaws.
 
 - **Full Specification:** [`docs/beyondraid/open-beyondraid-v1-spec.md`](../../docs/beyondraid/open-beyondraid-v1-spec.md)
-- **Modern NAS Deployment & Virtual Drobo Guide:** [`docs/guides/openbeyondraid-nas-and-appliance.md`](../../docs/guides/openbeyondraid-nas-and-appliance.md) *(TrueNAS SCALE, Unraid, OpenMediaVault, Proxmox, Debian/Ubuntu, plus [`tools/virtual_drobo.py`](../../tools/virtual_drobo.py)!)*
+- **Modern NAS Deployment & Virtual Drobo Guide:** [`docs/guides/openbeyondraid-nas-and-appliance.md`](../../docs/guides/openbeyondraid-nas-and-appliance.md) *(TrueNAS SCALE, Unraid, OpenMediaVault, Proxmox, Debian/Ubuntu, plus [`emulation/virtual_drobo.py`](../../emulation/virtual_drobo.py)!)*
 - **Automated Unit, Durability & Chaos Tests:**
   - [`beyondraid/tests/test_open_beyondraid.py`](../tests/test_open_beyondraid.py)
   - [`beyondraid/tests/test_open_beyondraid_chaos.py`](../tests/test_open_beyondraid_chaos.py) *(250-cycle simulated power-cut chaos torture test, `OBR1SB01` durability/fencing/cross-process locking, and full R/W NBD protocol suite!)*

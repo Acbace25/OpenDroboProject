@@ -2,7 +2,7 @@
 
 Can you run a "Drobo / BeyondRAID app" on a modern NAS (TrueNAS SCALE, Unraid, OpenMediaVault, Proxmox, Debian/Ubuntu) or as a standalone `.exe` / `.app` on Windows, macOS, or Linux?
 
-**Short answer: Yes — through `OpenBeyondRAID v1` (`OBR1`) and our Virtual Drobo Appliance (`tools/virtual_drobo.py`)**, as long as you keep the four layers of OpenDroboProject clearly separated!
+**Short answer: Yes — through `OpenBeyondRAID v1` (`OBR1`) and our All-21-Model Virtual Drobo Appliance (`emulation/virtual_drobo.py`)**, as long as you keep the four layers of OpenDroboProject clearly separated!
 
 ---
 
@@ -13,7 +13,7 @@ Can you run a "Drobo / BeyondRAID app" on a modern NAS (TrueNAS SCALE, Unraid, O
 | **1. Legacy BeyondRAID Recovery** | `python -m beyondraid.recovery` ([`beyondraid/recovery/`](../../beyondraid/recovery/README.md)) | **Strictly READ-ONLY** hardware-free recovery of original Data Robotics BeyondRAID disk packs (`5N`, `5N2`, `5D`, `B800fs`, etc.). Never writes to legacy packs. | Windows, macOS, Linux (any USB/SATA caddy) |
 | **2. `OpenBeyondRAID v1` (`OBR1`)** | `python -m beyondraid.open_beyondraid` ([`beyondraid/open_beyondraid/`](../../beyondraid/open_beyondraid/README.md)) | **Clean-room, patent-clean Read/Write storage engine** inspired by BeyondRAID (mixed-size drives, SDR/DDR, bay-order independence, A/B CoW superblocks `OBR1SB01`, `CRC32C` bit-rot self-healing, `TRIM`, live `SDR ↔ DDR` relayout, R/W NBD). | Any Linux NAS / Proxmox / WSL2 (via `/dev/nbd0`), plus Windows & macOS user-space |
 | **3. Physical Device Firmware / PMU / Dashboard** | `devices/*`, `tools/msp430-pmu/`, [`dashboard/web/`](../../dashboard/web/README.md), [`dashboard/android/`](../../dashboard/android/README.md) | Keeps physical Drobo `5N`, `5N2`, `5D`, and `DroboShare` hardware alive (Immortal PMU `v124`, SuperCompatible cross-chassis loader, hardened `.tdf`/`.tds`, LAN/USB dashboards). | Physical Drobo hardware + LAN/USB hosts |
-| **4. Emulation & Virtual Drobo Appliance** | [`tools/msp430-pmu/msp430_sim.py`](../../tools/msp430-pmu/msp430_sim.py) & [`tools/virtual_drobo.py`](../../tools/virtual_drobo.py) | **Tier 1 `MSP430F2252` PMU CPU emulator** (runs real TI silicon machine code) + **Software-Defined Virtual Drobo 5N** combining `OBR1` storage, emulated Immortal PMU, and authentic Drobo 5N TCP `5000`/`5001` LAN protocol! | Windows, macOS, Linux (zero deps; packable to `.exe` / `.app`) |
+| **4. Emulation & Virtual Drobo Appliance** | [`emulation/msp430_sim.py`](../../emulation/msp430_sim.py) & [`emulation/virtual_drobo.py`](../../emulation/virtual_drobo.py) | **Tier 1 `MSP430F2252`/`F2272` PMU CPU emulator** (runs real TI silicon machine code) + **Software-Defined Virtual Drobo (all 21 models)** combining `OBR1` storage, emulated Immortal PMU, authentic Drobo TCP `5000`/`5001` LAN protocol, and native SCSI `0x3A` / RFC 3720 iSCSI (`TCP 3260`)! | Windows, macOS, Linux (zero deps; standalone `.exe` / `.app` / Linux / Docker) |
 
 > **Important engineering reality:** `OpenBeyondRAID v1` (`OBR1`) is a **clean-room successor format** — it is **not** a binary-compatible replacement for Data Robotics' proprietary 2012 VxWorks `runesa.vxe` blob on arbitrary NAS hardware. If you have **existing legacy BeyondRAID drives**, use **Layer 1 (`beyondraid.recovery`)** strictly read-only to copy your data out, and then (if desired) move your drives into a fresh **`OBR1` pool** or native ZFS/Btrfs/Unraid pool.
 
@@ -52,7 +52,7 @@ sudo mount -o discard /dev/nbd0 /mnt/openbeyondraid
 | **Debian / Ubuntu / OpenMediaVault / Proxmox** | Native `python3` + `nbd-client` systemd service (or inside a privileged LXC/VM) | Easiest path today! Attach `/dev/nbd0`, mount to `/mnt/openbeyondraid`, and export via OMV/Samba/NFS. |
 | **Unraid** | User Script / Docker container (`--device /dev/nbd0` + `--cap-add SYS_ADMIN`) or VM | Can run alongside Unraid's native array for mixed-size testing or Virtual Drobo lab experiments. |
 | **TrueNAS SCALE** | Inside a **TrueNAS VM** (recommended) or custom app container | TrueNAS SCALE's appliance rootfs restricts modifying host kernel modules directly; a lightweight Debian VM inside TrueNAS gives full `nbd` + SMB/NFS access cleanly. |
-| **Windows / macOS PC** | Run `tools/virtual_drobo.py` + **OpenDrobo Web Dashboard** (`dashboard/web/`) | Full zero-dependency mixed-drive Virtual Drobo appliance, live `scrub` & `SDR ↔ DDR` relayout, and (on Windows via WSL2) mountable R/W `/dev/nbd0`! |
+| **Windows / macOS PC** | Run `emulation/virtual_drobo.py` (or `emulation/virtual_drobo_gui.py`) + **OpenDrobo Web Dashboard** (`dashboard/web/`) | Full zero-dependency mixed-drive Virtual Drobo appliance, live `scrub` & `SDR ↔ DDR` relayout, and (on Windows via WSL2) mountable R/W `/dev/nbd0`! |
 
 ### Current `OBR1` v1 Production Caveats (Be Honest!)
 
@@ -61,15 +61,15 @@ sudo mount -o discard /dev/nbd0 /mnt/openbeyondraid
 
 ---
 
-## 3. Running the Software-Defined Virtual Drobo 5N (`tools/virtual_drobo.py`)
+## 3. Running the Software-Defined Virtual Drobo (`emulation/virtual_drobo.py`)
 
-`tools/virtual_drobo.py` supports **TWO strictly separated modes** — both speaking the real Drobo 5N LAN wire protocol (`TCP 5000` `DRINASD\0` + `TCP 5001` `<TMCmd>` + `UDP 5002`) so **OpenDrobo Web Dashboard** (`127.0.0.1`) and the **Android App** connect to it just like a physical Drobo:
+`emulation/virtual_drobo.py` supports **TWO strictly separated modes** across **all 21 Drobo models** — speaking the real Drobo LAN wire protocol (`TCP 5000` `DRINASD\0` + `TCP 5001` `<TMCmd>` + `UDP 5002`) so **Official Drobo Dashboard `3.5.0`**, **OpenDrobo Web Dashboard** (`127.0.0.1`), and the **Android App (`v2.3`)** connect to it just like a physical Drobo:
 
 ### Mode A — `OpenBeyondRAID v1` (`OBR1`) R/W Appliance & Live Playground
 
 ```bash
 # Terminal 1: Start Virtual Drobo 5N (auto-creates a 4-bay mixed-size 2+3+4+6 MiB OBR1 pool)
-python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810
+python emulation/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810
 
 # Terminal 2: Launch OpenDrobo Web Dashboard (opens http://127.0.0.1:8085)
 python dashboard/web/opendrobo_web.py
@@ -84,14 +84,14 @@ Connect to **`127.0.0.1`** and open the **Virtual / OBR1 Playground** tab to int
 
 ### Mode B — Dead-Chassis Legacy BeyondRAID Auto-Detect Mode (STRICTLY READ-ONLY!)
 
-Physical Drobo chassis died? Pull your original BeyondRAID drives out, plug them into any USB/SATA caddy on Windows, macOS, or Linux (or point at `.img` dumps), and bring your dead Drobo straight back into **OpenDrobo Web Dashboard**:
+Physical Drobo chassis died? Pull your original BeyondRAID drives out, plug them into any USB/SATA caddy on Windows, macOS, or Linux (or point at `.img` dumps), and bring your dead Drobo straight back into **Official & OpenDrobo Web Dashboards**:
 
 ```bash
 # Auto-detect plugged-in physical Legacy BeyondRAID disks (run as Administrator / sudo):
-python tools/virtual_drobo.py --legacy-auto --nbd-port 10809
+python emulation/virtual_drobo.py --legacy-auto --nbd-port 10809
 
 # Or from .img clones (no admin privileges needed):
-python tools/virtual_drobo.py --legacy-disks disk0.img disk1.img disk2.img --nbd-port 10809
+python emulation/virtual_drobo.py --legacy-disks disk0.img disk1.img disk2.img --nbd-port 10809
 ```
 
 - **Strictly Read-Only Safety Lock:** Opens legacy drives exclusively through `beyondraid.recovery.BeyondRaidPack` (zero writes possible; all Playground write/scrub/relayout buttons are locked OFF both in the server and in the Web Dashboard UI, and `--nbd-port` serves a **strictly read-only** NBD export via `beyondraid.recovery.nbd.ReadOnlyNbdServer`!).
@@ -99,29 +99,29 @@ python tools/virtual_drobo.py --legacy-disks disk0.img disk1.img disk2.img --nbd
 
 ---
 
-## 4. Turnkey Docker Appliance & Standalone `.exe` / `.app` Binaries
+## 4. Turnkey Docker Appliance & Standalone `.exe` / `.app` / Linux Binaries
 
 ### Option 1 — Turnkey Docker Compose Appliance (Linux NAS / Proxmox / OMV / Unraid / TrueNAS VM)
 
-Spins up **Virtual Drobo 5N (`OBR1` + Tier 1 MSP430 PMU + R/W NBD)** AND **OpenDrobo Web Dashboard** together in one command using [`dashboard/web/Dockerfile.virtual-drobo`](../../dashboard/web/Dockerfile.virtual-drobo) + [`dashboard/web/docker-compose.virtual-drobo.yml`](../../dashboard/web/docker-compose.virtual-drobo.yml):
+Spins up **Virtual Drobo (`OBR1` + Tier 1 MSP430 PMU + R/W NBD)** AND **OpenDrobo Web Dashboard** together in one command using [`emulation/docker/Dockerfile`](../../emulation/docker/Dockerfile) + [`emulation/docker/docker-compose.yml`](../../emulation/docker/docker-compose.yml):
 
 ```bash
-docker compose -f dashboard/web/docker-compose.virtual-drobo.yml up -d --build
+docker compose -f emulation/docker/docker-compose.yml up -d --build
 # Open http://<YOUR_NAS_IP>:8085 and connect to `virtual-drobo`!
 ```
 
 ### Option 2 — Standalone `.exe` / `.app` / Linux Executables
 
-GitHub Releases automatically build **`OpenDrobo-Virtual-5N-win64.exe`**, **`OpenDrobo-Virtual-5N-macos-arm64.zip`**, and **`opendrobo-virtual-5n-linux-x64`** via [`.github/workflows/release.yml`](../../.github/workflows/release.yml). To build locally with PyInstaller:
+GitHub Releases automatically build **`OpenDrobo-Virtual-5N-win64.exe`**, **`OpenDrobo-Emulator-GUI-win64.exe`**, **`OpenDrobo-Virtual-5N-macos.zip`**, **`OpenDrobo-Emulator-GUI-macos.zip`**, **`opendrobo-virtual-5n-linux-x64`**, **`opendrobo-emulator-gui-linux-x64`**, **`opendrobo-web-dashboard-linux-x64`**, and **`OpenDrobo-Dashboard-android.apk`** via [`.github/workflows/release.yml`](../../.github/workflows/release.yml). To build locally with PyInstaller:
 
 ```bash
 pip install pyinstaller
 
 # Windows (.exe) — bundles virtual_drobo.py + OpenBeyondRAID + Legacy Recovery + MSP430 Tier 1 simulator
 pyinstaller --onefile --name OpenDrobo-Virtual-5N-win64 \
-    --paths . --paths tools --paths tools/msp430-pmu \
+    --paths . --paths emulation --paths tools --paths tools/msp430-pmu \
     --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt;devices/drobo-5n/firmware/pmu" \
-    tools/virtual_drobo.py
+    emulation/virtual_drobo.py
 ```
 
 *(On macOS/Linux, replace `;` with `:` in `--add-data`.)*

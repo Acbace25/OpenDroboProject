@@ -50,7 +50,7 @@ So DroboApps and USB Wi-Fi support arrived in `v1.1.0`, and `v1.1.2` is a one-bi
 |---|---|
 | `SledDiscoveryAgent` / `SledDiscoveryListener` | **UDP 5002** (`mov r2,#0x1380; add r2,#0xA` in the ctor): discovery broadcasts, `DRINETTM` frames. |
 | `SledCommandListener` / `SledCommandThread` | **TCP 5001** (`0x1380+9`): management session. Handlers: `AuthenticateHost`, `DownloadUpgradeFile`, `UpgradeSled`, `UpdateSledware`, `GetAllDiags`, `SendFile`, `Reboot`, `PrepareSledForReboot`, `SetRTCFromSystemClock`. |
-| `SledNotifyThread` / `SledESAListener` | Push notifications to hosts (TCP 5000 in later Drobos; same split here, port **TBD** by packet capture). |
+| `SledNotifyThread` / `SledESAListener` | **TCP 5000** (live-verified on DroboShare `192.168.0.3` via `tools/droboshare_client.py`): pushes `0x1D73`-byte `ESAINFO` (`netesafake#<serial>`) frames to connected hosts. |
 | `PNPManager`, `ESAManager`, `ESATransportManager`, `ESASCSISession` | Enumerate the attached Drobo (`enumESAs`, `isESA`), run SCSI vendor-unique and mode-page commands (`getFirmwareInfo`, `getSlotInfo`, `getCapacityInfo`, `formatESA`, `partitionFormatESA`, `resizeLUNS`, `setESAName`, `setESATime`, `setFlashConfig`, `runEsaCommand`, `crashESA`, `installFirmware`, `revertFirmware`, snapshot calls). |
 | `LinuxSupportThread` / `LinuxSupportOffloadThread` | Mount/unmount/format partitions: `formatEXT3` (`mke2fs`), `formatNTFS` (`/sbin/mkntfs`), `formatHFSPLUS` (`/sbin/newfs_hfs`), FAT32, `partitionDeviceWithPdisk`, mounts under **`/mnt/DroboShares/<volume>`**, read-only mount detection, retrying umount. |
 | `SambaInterface` | Writes `/etc/smb.conf`, `/usr/private/smbpasswd`, per-volume shares; restarts smbd. |

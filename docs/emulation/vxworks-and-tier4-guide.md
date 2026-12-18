@@ -100,6 +100,6 @@ python emulation/tier4_armada_xp.py extract-boot-kit \
   --out-dir ./tier4_boot_kit
 ```
 Inside `./tier4_boot_kit/`:
-- **`drobo_armada_xp_board.c`** registers `DEFINE_MACHINE("drobo-armada-xp", ...)` with exact `UART0`/`UART2` 16550A mappings (`reg-shift=2`), unimplemented-device trackers for `TWSI0`/`TWSI1`/`GPIO`/`MPIC`/`Timers`/`mvSata`, and `arm_load_kernel()` configured for `VXI2.bin` (`0x01000000`) or `LXKI.zImage`.
+- **`emulation/qemu/hw/arm/`** contains our full **8-driver GCC-verified QEMU `9.2.0` Multi-SoC suite** (`drobo_armada_xp.c` registering `-M drobo-armada-xp`, `-M drobo-armada-385`, and `-M drobo-kirkwood`, plus `armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvxor.c`, and block-backed `armada_xp_mvsata.c`), while `./tier4_boot_kit/drobo_armada_xp_board.c` provides a minimal single-file extraction snippet for quick `VXI2.bin`/`LXKI.zImage` inspection.
 - **`armada_xp_memory_map.json`** provides a machine-readable hardware map ready to import into Ghidra, QEMU, or Unicorn scripts.
 - **Optional Live ARM32 `SVC` + MMIO Execution (`pip install unicorn`):** `emulation/vxworks_emu.py`'s `run_vxworks_syscall_smoke()` and `emulation/tier4_armada_xp.py`'s `run_arm32_mmio_smoke()` execute real ARM32 machine code directly on `ArmadaXpMmioBus`, intercepting VxWorks RTP `SVC #0x1a52` (`InLabMode`) and forwarding real ARM32 `STR` stores to `0xF1012200` straight into the emulated TI MSP430F2252 CPU!

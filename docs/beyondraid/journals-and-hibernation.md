@@ -33,7 +33,7 @@ BeyondRAID uses **two distinct battery-backed DRAM journals** (stashed to the in
 | **Hibernation Table** | `/bd0/hibHdr` | `0x0151528C` (`vxWorks` `.bss`) | `512 B` | DOM metadata | Lists stashed DRAM regions, dirty flags, and IEEE CRC-32s |
 | **`J1` + `J1TAGS`** | `/bd0/J1`, `/bd0/J1TAGS` | `0xB6000000`, `0xF410A000` | `206 MiB`, `1 MiB` | **Virtual LUN LBAs (host / pre-`TI0Z-MA`)** | Host-facing write-back & UNMAP cache replayed through `PartitionsCheckAndAdjust` → `CATManager::LockAndWriteData` |
 | **`J2`** | `/bd0/J2` *(+ disk LBA `512`)* | `0xD0100000` | `10 MiB` | **Physical Disk LBAs** | Double-buffered atomic physical-sector commits across drives (metadata & parity consistency) |
-| **mSATA Cache (`BFC-rmrh`)** | Cache SSD `RMMD+0x84` region | — | SSD-resident | **TBD** | Persistent SSD hot-data / write cache (dirty-state hardware capture **TBD**) |
+| **mSATA Cache (`BFC-rmrh`)** | Cache SSD `RMMD+0x84` region | — | SSD-resident | **Read-Accelerating / Write-Invalidated** | **Verified (`1,777` `BFC` symbols in `runesa.vxe`)**: hot-read cache only — never strands dirty user data on the mSATA SSD (see [`msata-bfc-cache.md`](msata-bfc-cache.md)) |
 
 > **Offline Read-Only Replay Ordering (Verified Exact):**
 > 1. **`J2` replays first at the physical-disk layer** (before parsing `RMMD`, `ZoneTabl`, Zone 0, CAT, or data zones), because `J2` holds atomic physical-sector writes `(drive, phys_lba, sectors)` identified per physical disk via the LBA `512` `B10C` Ident Block.

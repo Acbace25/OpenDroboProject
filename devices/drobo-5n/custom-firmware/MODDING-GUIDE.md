@@ -35,7 +35,7 @@ ssh root@<DROBO_IP>
 mkdir -p /var/opendrobo
 cat <<'EOF' > /var/opendrobo/rc.local
 #!/bin/sh
-# Custom user boot commands (runs on every boot under Custom FW v3)
+# Custom user boot commands (runs on every boot under OpenDrobo ODP-CF)
 echo "$(date): rc.local started!" >> /tmp/my_boot.log
 
 # Example: start a custom binary stored on the HDD pool once mounted
