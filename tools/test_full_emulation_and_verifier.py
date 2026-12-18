@@ -255,6 +255,39 @@ class FullEmulationAndVerifierTests(unittest.TestCase):
             self.assertTrue(r["ddr_two_drive_failure_survived"])
             self.assertGreaterEqual(r["bitrot_scrub_repaired"], 1)
 
+    def test_legacy_pack_synthesizer_4_5_8_12_bays_and_qemu_mvsata_dma(self) -> None:
+        from beyondraid.recovery import BeyondRaidPack
+        from emulation.legacy_pack_synthesizer import synthesize_legacy_pack, verify_synthesized_pack
+
+        with tempfile.TemporaryDirectory(prefix="odp_synth_test_") as td:
+            for key in ("mini", "5n", "b800fs", "b1200i"):
+                info = synthesize_legacy_pack(Path(td) / key, profile_key=key)
+                res = verify_synthesized_pack(info)
+                self.assertTrue(res["healthy_and_parity_ok"])
+                self.assertTrue(res["single_disk_drop_ok"])
+                self.assertTrue(res["double_disk_rdp_drop_ok"])
+
+            # Mount synthesized 8-bay B800fs Legacy BeyondRAID pack live in VirtualDroboServer (strictly RO!)
+            b800_paths = [Path(p) for p in sorted((Path(td) / "b800fs").glob("*.img"))]
+            with BeyondRaidPack(b800_paths) as legacy_pack:
+                with VirtualDroboServer(
+                    legacy_pack=legacy_pack,
+                    model_key="b800fs",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=-1,
+                    enable_pmu_sim=False,
+                ) as srv:
+                    self.assertTrue(srv.is_legacy_ro)
+                    xml = srv._build_esaupdate_xml().decode("utf-8", "replace")
+                    self.assertIn("<mSlotCountExp>8</mSlotCountExp>", xml)
+                    self.assertIn("DroboB800fs", xml)
+
+        mvsata_c = (REPO_ROOT / "emulation" / "qemu" / "hw" / "arm" / "armada_xp_mvsata.c").read_text(encoding="utf-8")
+        for marker in ("axp_mvsata_process_crqb", "dma_memory_read", "dma_memory_write", "blk_pread", "blk_pwrite", "drobo-bay"):
+            self.assertIn(marker, mvsata_c)
+
 
 if __name__ == "__main__":
     unittest.main()

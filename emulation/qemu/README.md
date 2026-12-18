@@ -13,7 +13,7 @@ Real, modular QEMU `SysBusDevice` C drivers for Marvell Drobo SoCs (`MV78460` Ar
 | [`armada_xp_twsi.c`](./hw/arm/armada_xp_twsi.c) | **TWSI0/1 I²C + Virtual `PCA9555` (`0x21`/`0x20`) 17-LEDs** | `mvTwsiInit`/`StartBitSet`/`AddrSet`/`Write`/`Read` (`+0x11000`, `+0x11100`) |
 | [`armada_xp_gpio_soc.c`](./hw/arm/armada_xp_gpio_soc.c) | **GPIO0/1 (`mvGpp`), SAR, DevID, DDR3, Fabric** | `mvGppInit` (`+0x18100`/`+0x18140`), `mvCtrlEnvInit` (`+0x18204..+0x18238`), DDR3 (`+0x01400`) |
 | [`armada_xp_mvxor.c`](./hw/arm/armada_xp_mvxor.c) | **Marvell Hardware XOR / RAID-5 DMA (`mvXor`)** | `+0x60000` (IRQ 51) — RAID parity/memcpy acceleration |
-| [`armada_xp_mvsata.c`](./hw/arm/armada_xp_mvsata.c) | **Marvell Integrated SATA / EDMA (`mvSata`)** | `mvSataInitAdapter`, `writeEdmaRequestEntry`, `SStatus = 0x123` (`+0xA0000`, IRQ 55) |
+| [`armada_xp_mvsata.c`](./hw/arm/armada_xp_mvsata.c) | **Real Block-Backed `mvSata` EDMA DMA (`CRQB`/`ePRD`/`CRPB`)** | Ghidra `12.2` decompiled `writeEdmaRequestEntry` (`0x01041B70`) & `handleEdmaResponse` (`0x010430C4`): parses 32B CRQBs (`pmPort 0..4` PMP + LBA48/NCQ), runs real `blk_pread`/`blk_pwrite` against `-drive if=none,id=drobo-bay<N>`, writes 8B CRPB completions, raises IRQ 55! |
 | [`drobo_armada_xp.c`](./hw/arm/drobo_armada_xp.c) | **3 QEMU Machines:** `-M drobo-armada-xp`, `-M drobo-armada-385`, `-M drobo-kirkwood` | Wires all 7 drivers + 16550A `UART0`/`UART2` inside one remappable 1 MiB container + `arm_load_kernel()` |
 | [`pmu_uart2_bridge.py`](./pmu_uart2_bridge.py) | **Live Dual-CPU TCP Serial Cable (`127.0.0.1:4302`)** | Connects QEMU's `UART2` straight to Tier 1 `Msp430F2252Sim` (`App_Immortal_v124`)! |
 
