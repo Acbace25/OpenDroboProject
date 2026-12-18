@@ -11,8 +11,8 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 ## 1. Active Hardware Bench Queue (Owned Units on Acbace25's Bench)
 
 - [ ] **Drobo B800fs / ProFS (`Fugitoid`, 8-Bay NAS — Static RE `FW 2.1.8` Done, Hardware Next!):**
-  - Capture live 6- to 8-bay BeyondRAID disk packs (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, and check whether `PQStripe*` Reed-Solomon `Q` is ever emitted on real hardware!).
-  - Validate Stage 4A plug-and-play caddy recovery on 6–8 bays, complete physical teardown & PCB photography, capture dual UART logs, and build hardened B800fs custom `.tdf` firmware.
+  - ✅ **Static Binary Proof Complete:** Deep RE of `B800fs 2.1.8` proved `B800fs` (`Fugitoid`) compiles **ZERO `PQStripe`** — ONLY `HStripe` (6 classes) and `DRStripe` (`XOR2DWindow` RDP, 6 classes), meaning our existing Stage 4A–4D recovery engine already covers 100% of `B800fs`'s compiled parity algorithms ([`all-models-beyondraid-and-internals-discoveries.md`](docs/stock-firmware-analysis/all-models-beyondraid-and-internals-discoveries.md))!
+  - Next on physical hardware: capture real 6- to 8-bay BeyondRAID disk packs (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`), validate Stage 4A plug-and-play caddy recovery on 6–8 bays, complete physical teardown & PCB photography, capture dual UART logs, and build hardened B800fs custom `.tdf` firmware.
 - [ ] **DroboShare ("Sled" ×2 Units — Teardown, Brick Analysis & Universal DAS Custom `.tds` Complete; Live Bench Next!):**
   - ✅ Physical PCB teardown & 6 EXIF-stripped photos complete ([`devices/droboshare/hardware-teardown.md`](devices/droboshare/hardware-teardown.md) — `88F5182-A2`, `64 MiB` DDR, `16 MiB` NOR, zero MSP430 PMU!) + ready-to-flash [`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`](devices/droboshare/custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) (`sledd` `0x4E410` `19b9:*` unlock!).
   - Capture `CON5` 3.3 V UART0 boot log (`115200 8N1`), dump `/dev/mtd*` 16 MiB NOR backup on Unit #1 (keep Unit #2 stock), and live-test Drobo 5D USB 2.0 + `ufsd.ko` mounting on `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`!

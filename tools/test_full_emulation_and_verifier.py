@@ -244,6 +244,17 @@ class FullEmulationAndVerifierTests(unittest.TestCase):
         self.assertTrue(r_ds["markers"]["sledd_universal_das"])
         self.assertTrue(r_ds["markers"]["has_hosts_block"])
 
+    def test_all_bay_geometries_4_5_8_12_virtual_disk_bench(self) -> None:
+        from emulation.all_models_disk_bench import run_all_geometries
+
+        results = run_all_geometries()
+        self.assertEqual(len(results), 4)
+        self.assertEqual([r["final_bay_count"] for r in results], [4, 5, 8, 12])
+        for r in results:
+            self.assertTrue(r["passed"])
+            self.assertTrue(r["ddr_two_drive_failure_survived"])
+            self.assertGreaterEqual(r["bitrot_scrub_repaired"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
