@@ -1,10 +1,10 @@
 # VxWorks 6.8 & Tier 4 Armada XP (`MV78460`) Emulation Guide
 
-Deep technical reference and hands-on guide for **Drobo's Core 0 Wind River VxWorks 6.8 kernel (`VXI2`)**, **`runesa.vxe` Real-Time Process (`RTPI`)**, our **live Dual-CPU ARM32 ↔ TI `MSP430F2252` MMIO Bridge**, and our **Tier 4 Upstream QEMU Board Scaffold (`drobo_armada_xp_board.c`)**.
+Deep technical reference and hands-on guide for **Drobo's Core 0 Wind River VxWorks 6.8 kernel (`VXI2`)**, **`runesa.vxe` Real-Time Process (`RTPI`)**, our **live Dual-CPU ARM32 ↔ TI `MSP430F2252` MMIO Bridge**, and our **GCC-verified Tier 4 QEMU `9.2.0` Multi-SoC C Driver Suite (`-M drobo-armada-xp`, `-M drobo-armada-385`, `-M drobo-kirkwood`)**.
 
 - **VxWorks 6.8 Inspector & Shell:** [`emulation/vxworks_emu.py`](../../emulation/vxworks_emu.py)
 - **Tier 4 Armada XP MMIO Bus & `.tdf` Boot-Kit Extractor:** [`emulation/tier4_armada_xp.py`](../../emulation/tier4_armada_xp.py)
-- **Real Modular QEMU `9.2` C Driver Suite (`-M drobo-armada-xp`):** [`emulation/qemu/README.md`](../../emulation/qemu/README.md) (`armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvsata.c`, `drobo_armada_xp.c`, `Dockerfile`, `pmu_uart2_bridge.py`)
+- **Real Modular QEMU `9.2.0` C Driver Suite (`gcc -Wall -Wextra -Werror` verified):** [`emulation/qemu/README.md`](../../emulation/qemu/README.md) (`armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvxor.c`, `armada_xp_mvsata.c`, `drobo_armada_xp.c`, `Dockerfile`, `pmu_uart2_bridge.py`)
 - **Automated Tests:** [`tools/test_vxworks_emu.py`](../../tools/test_vxworks_emu.py) & [`tools/test_tier4_armada_xp.py`](../../tools/test_tier4_armada_xp.py)
 
 ---
@@ -70,21 +70,23 @@ python emulation/vxworks_emu.py shell --exec "mmio read 0xF1012214"
 
 ---
 
-## 3. Tier 4 Armada XP Hardware Register Map & QEMU C Board Scaffold
+## 3. Tier 4 Armada XP Hardware Register Map & GCC-Verified QEMU `9.2.0` C Drivers
 
-### Verified Armada XP (`MV78460`) MMIO Aperture (`0xD0000000` Boot / `0xF1000000` Remapped)
+### Verified Armada XP (`MV78460`) MMIO Aperture (`0xD0000000` Boot / `0xF1000000` Dynamic Remap)
 
-| Offset | Peripheral | Emulated in `ArmadaXpMmioBus` | Role on Real Drobo 5N / 5N2 / 5D |
+| Offset | Peripheral | Emulated in `ArmadaXpMmioBus` & QEMU `9.2.0` C Drivers | Role on Real Drobo 5N / 5N2 / 5D |
 |---:|---|---|---|
-| `+0x11000` | `TWSI0` (I²C 0) | ✅ Virtual `PCA9555 @ 0x21` | Drives 5 Drive Bay Red/Green LEDs + Power LED |
-| `+0x11100` | `TWSI1` (I²C 1) | ✅ Virtual `PCA9555 @ 0x20` | Drives 10 Blue Capacity Bar LEDs |
-| `+0x12000` | `UART0` (16550A) | ✅ Full TX/RX capture | Debug serial console (`JP3`/`J3`, `115200 8N1`) |
-| `+0x12200` | `UART2` (16550A) | ✅ **Live Bridge → Tier 1 MSP430!** | TI `MSP430F2252` PMU command/telemetry link (`19200 8N1`) |
-| `+0x18100` | `GPIO0` (`0..31`) | ✅ `GPIO 26` Activity LED | Activity LED & front-panel PWM control |
-| `+0x18140` | `GPIO1` (`32..63`) | ✅ `GPIO 40` Power Button | Rear power button (active-low input) |
-| `+0x20000` | `MPIC` | 🟡 Stubbed in QEMU scaffold | Multi-Processor Interrupt Controller (Core 0 ↔ Cores 1–3 IPIs) |
-| `+0x20300` | `Global Timers` | ✅ Monotonic counter + Timer0 | 25 MHz fabric tick & watchdog |
-| `+0xA0000` | `mvSata` | ✅ SStatus (`0x123`) bay presence | Integrated SATA + Port Multiplier bay controller |
+| `+0x11000` | `TWSI0` (I²C 0) | ✅ Virtual `PCA9555 @ 0x21` (`armada_xp_twsi.c`) | Drives 5 Drive Bay Red/Green LEDs + Power LED |
+| `+0x11100` | `TWSI1` (I²C 1) | ✅ Virtual `PCA9555 @ 0x20` (`armada_xp_twsi.c`) | Drives 10 Blue Capacity Bar LEDs |
+| `+0x12000` | `UART0` (16550A) | ✅ Full TX/RX capture (QEMU `serial_mm`) | Debug serial console (`JP3`/`J3`, `115200 8N1`) |
+| `+0x12200` | `UART2` (16550A) | ✅ **Live Bridge → Tier 1 MSP430!** (`pmu_uart2_bridge.py`) | TI `MSP430F2252`/`F2272` PMU command/telemetry link (`19200 8N1`) |
+| `+0x18100` | `GPIO0` (`0..31`) | ✅ `GPIO 26` Activity LED + Multi-SoC `dev-id` (`armada_xp_gpio_soc.c`) | Activity LED, front-panel PWM & SoC ID (`0x7846`/`0x6820`/`0x6281`) |
+| `+0x18140` | `GPIO1` (`32..63`) | ✅ `GPIO 40` Power Button (`armada_xp_gpio_soc.c`) | Rear power button (active-low input) |
+| `+0x20000` | `MPIC` | ✅ **Full 116-IRQ MPIC + Doorbell IPIs (`armada_xp_mpic.c`)** | Multi-Processor Interrupt Controller (IRQ 43 UART2, IRQ 55 mvSata, Core 0 ↔ Cores 1–3 IPIs) |
+| `+0x20080` | `MBus` | ✅ **Live Dynamic `0xD0000000 ↔ 0xF1000000` Remap (`armada_xp_mbus.c`)** | Internal Register Base Address remapping during U-Boot/VxWorks/Linux boot |
+| `+0x20300` | `Global Timers` | ✅ Monotonic counter + Timer0 (`armada_xp_timers.c`) | 25 MHz fabric tick & watchdog |
+| `+0x60800` | `mvXor` | ✅ **Hardware XOR DMA + EOC IRQ (`armada_xp_mvxor.c`)** | Offloads pure-XOR `HStripe`/`DRStripe` RDP parity calculations |
+| `+0xA0000` | `mvSata` | ✅ **Block-Backed 32B `CRQB` → 16B `ePRD` → 8B `CRPB` DMA (`armada_xp_mvsata.c`)** | Integrated SATA + Port Multiplier bay controller (`pmPort 0..4`, MPIC IRQ 55) |
 
 ### Generating the Upstream QEMU C Preservation Kit from Any `.tdf`
 ```bash
