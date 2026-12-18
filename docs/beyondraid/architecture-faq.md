@@ -49,6 +49,8 @@ Even though their `runesa.vxe` BeyondRAID C++ code is **`99.65%` identical** (`1
   - **`2/xx` = NAS** (`5N = 2/18`, `5N2 = 2/19`, `B810n = 2/13..21`)
 - `DiskPackManager::understandLayout()` strictly rejects any foreign `major` family — even though `RegionManager` treats all modern layouts identically! See [**Cross-Chassis Migration Charts & Universal Recovery Study**](cross-chassis-and-migration.md) for the complete 8-model table and 3 safe ways to bypass this lock.
 
+> **Also wondering why even 8-bay & 12-bay Drobos cap at 2 drive failures (DDR) and never added 3-drive redundancy?** See our dedicated binary-evidenced deep dive: [**Why BeyondRAID Caps at 2 Drive Failures (`why-two-drive-redundancy-limit.md`)**](why-two-drive-redundancy-limit.md)!
+
 ---
 
 ## 6. How Does Drobo's Hidden Read-Only Mode Work?

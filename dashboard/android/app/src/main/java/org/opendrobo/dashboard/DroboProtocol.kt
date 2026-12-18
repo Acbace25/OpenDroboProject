@@ -15,10 +15,11 @@ import java.util.TimeZone
 
 enum class FirmwareTier(val label: String, val shortBadge: String, val isCustom: Boolean) {
     STOCK("Stock Official Firmware", "STOCK FW", false),
-    V1("OpenDrobo Custom v1 (CmdID 51)", "CUSTOM v1", true),
-    V2_BAYS("OpenDrobo Custom v2 (5-Bay + SSH)", "CUSTOM v2", true),
-    V2_FULL("OpenDrobo Custom v2 (Full 17-LED + SSH)", "v2 FULL", true),
-    V3_HARDENED("OpenDrobo Custom v3 (Hardened + 17-LED + Boot Cylon + UPS/SSH)", "v3 HARDENED", true),
+    V1("OpenDrobo Custom (CmdID 51)", "ODP-CF BASE", true),
+    V2_BAYS("OpenDrobo Custom (Drive Bays + SSH)", "ODP-CF BAYS", true),
+    V2_FULL("OpenDrobo Custom (Full 17-LED + SSH)", "ODP-CF FULL", true),
+    V3_HARDENED("OpenDrobo ODP-CF (Immortal PMU + Hardened + 17-LED + Extras)", "ODP-CF IMMORTAL", true),
+    VIRTUAL_OBR1("OpenDrobo Virtual Drobo Emulator (OBR1 + Tier 1 PMU)", "VIRTUAL OBR1", true),
 }
 
 enum class LedColor(val vxBits: Int, val cliName: String) {
@@ -57,6 +58,8 @@ data class DriveSlot(
 data class DroboStatus(
     val host: String,
     val isDemo: Boolean = false,
+    val isVirtual: Boolean = false,
+    val slotCount: Int = 5,
     val model: String = "Drobo 5N",
     val name: String = "Drobo",
     val serial: String = "",
@@ -80,6 +83,7 @@ data class DroboStatus(
 ) {
     val firmwareTier: FirmwareTier
         get() = when {
+            isVirtual -> FirmwareTier.VIRTUAL_OBR1
             cmd51Unlocked && v3Hardened -> FirmwareTier.V3_HARDENED
             cmd51Unlocked && v2BaysUnlocked && v2ActivityUnlocked -> FirmwareTier.V2_FULL
             cmd51Unlocked && v2BaysUnlocked -> FirmwareTier.V2_BAYS
@@ -380,8 +384,9 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
                     )
                 }
             }
-            val bayColors = MutableList(5) { LedColor.OFF }
-            slots.take(5).forEachIndexed { idx, s ->
+            val detectedSlots = maxOf(4, obj.optInt("slot_count", slots.size)).coerceIn(4, 12)
+            val bayColors = MutableList(detectedSlots) { LedColor.OFF }
+            slots.take(detectedSlots).forEachIndexed { idx, s ->
                 bayColors[idx] = when (s.health) {
                     "Good", "Healed" -> LedColor.GREEN
                     "Warning" -> LedColor.AMBER
@@ -396,12 +401,18 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
             val blueCount = if (capTotal > 0L) ((capUsed * 10L) / capTotal).toInt().coerceIn(0, 10) else 0
             val blueMask = if (blueCount > 0) ((1 shl blueCount) - 1) else 0
             val modelRaw = obj.optString("model", "Drobo 5D")
+            val nameRaw = obj.optString("name", "Drobo")
+            val isVirt = obj.optBoolean("virtual", false) ||
+                nameRaw.contains("OpenDrobo-Virtual", ignoreCase = true) ||
+                modelRaw.contains("Virtual", ignoreCase = true)
             val transport = obj.optString("transport", "das").uppercase()
             return DroboStatus(
                 host = "$base#$target",
                 isDemo = obj.optBoolean("demo", false),
+                isVirtual = isVirt,
+                slotCount = detectedSlots,
                 model = "$modelRaw (Relay $transport)",
-                name = obj.optString("name", "Drobo"),
+                name = nameRaw,
                 serial = obj.optString("serial", "").uppercase(),
                 firmware = obj.optString("firmware", "?"),
                 uptime = obj.optString("uptime", "?"),
@@ -452,6 +463,10 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
                 val capUsed = extractTag(xml, "mUsedCapacityProtected").toLongOrNull() ?: 0L
                 val capFree = extractTag(xml, "mFreeCapacityProtected").toLongOrNull() ?: 0L
                 val slots = parseSlots(xml)
+                val xmlSlots = extractTag(xml, "mSlotCountExp").toIntOrNull()
+                val detectedSlots = (xmlSlots ?: maxOf(5, slots.size)).coerceIn(4, 12)
+                val isVirt = name.contains("OpenDrobo-Virtual", ignoreCase = true) ||
+                    slots.any { it.make.contains("OBR1", ignoreCase = true) }
 
                 val sysReply = runCatching { unescapeXml(session.sendTmCmd(61)) }.getOrDefault("")
                 val uptimeSec = Regex("<UpTime>\\s*(\\d+)\\s*</UpTime>").find(sysReply)?.groupValues?.get(1)?.toLongOrNull()
@@ -486,8 +501,8 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
                     fan = Regex("Fan\\s+speed\\s*=\\s*(\\d+)", RegexOption.IGNORE_CASE).find(tempTxt)?.groupValues?.get(1)?.toIntOrNull()
                 }
 
-                val bayColors = MutableList(5) { LedColor.OFF }
-                slots.take(5).forEachIndexed { idx, s ->
+                val bayColors = MutableList(detectedSlots) { LedColor.OFF }
+                slots.take(detectedSlots).forEachIndexed { idx, s ->
                     bayColors[idx] = when (s.health) {
                         "Good", "Healed" -> LedColor.GREEN
                         "Warning" -> LedColor.AMBER
@@ -501,6 +516,8 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
 
                 return DroboStatus(
                     host = cleanHost,
+                    isVirtual = isVirt,
+                    slotCount = detectedSlots,
                     model = model,
                     name = name,
                     serial = serial,
@@ -525,23 +542,54 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
             }
         }
 
-        fun demoStatus(tier: FirmwareTier = FirmwareTier.V3_HARDENED): DroboStatus {
+        fun demoStatus(tier: FirmwareTier = FirmwareTier.V3_HARDENED, slotCount: Int = 5): DroboStatus {
+            val isVirt = tier == FirmwareTier.VIRTUAL_OBR1
             val isCmd51 = tier != FirmwareTier.STOCK
-            val isV2Bays = tier == FirmwareTier.V2_BAYS || tier == FirmwareTier.V2_FULL || tier == FirmwareTier.V3_HARDENED
-            val isV2Act = tier == FirmwareTier.V2_FULL || tier == FirmwareTier.V3_HARDENED
-            val isV3 = tier == FirmwareTier.V3_HARDENED
+            val isV2Bays = isVirt || tier == FirmwareTier.V2_BAYS || tier == FirmwareTier.V2_FULL || tier == FirmwareTier.V3_HARDENED
+            val isV2Act = isVirt || tier == FirmwareTier.V2_FULL || tier == FirmwareTier.V3_HARDENED
+            val isV3 = isVirt || tier == FirmwareTier.V3_HARDENED
             val isSsh = isV2Bays
+            val bays = slotCount.coerceIn(4, 12)
+            val demoSlots = when (bays) {
+                8 -> listOf(
+                    DriveSlot(0, "Good", "OBR1 Virtual Bay 0 (DRStripe8)", 4_000_000_000_000L, "31", "0"),
+                    DriveSlot(1, "Good", "OBR1 Virtual Bay 1 (DRStripe8)", 4_000_000_000_000L, "31", "0"),
+                    DriveSlot(2, "Good", "OBR1 Virtual Bay 2 (DRStripe8)", 6_000_000_000_000L, "32", "0"),
+                    DriveSlot(3, "Good", "OBR1 Virtual Bay 3 (DRStripe8)", 6_000_000_000_000L, "32", "0"),
+                    DriveSlot(4, "Good", "OBR1 Virtual Bay 4 (DRStripe8)", 8_000_000_000_000L, "33", "0"),
+                    DriveSlot(5, "Good", "OBR1 Virtual Bay 5 (DRStripe8)", 8_000_000_000_000L, "33", "0"),
+                    DriveSlot(6, "Good", "OBR1 Virtual Bay 6 (DDR P)", 8_000_000_000_000L, "34", "0"),
+                    DriveSlot(7, "Good", "OBR1 Virtual Bay 7 (DDR Q)", 8_000_000_000_000L, "34", "0"),
+                )
+                else -> listOf(
+                    DriveSlot(0, "Good", "WDC WD20EFRX", 2_000_398_934_016L, "31", "0"),
+                    DriveSlot(1, "Good", "ST2000DM008", 2_000_398_934_016L, "30", "0"),
+                    DriveSlot(2, "Good", "WDC WD10EZRX", 1_000_204_886_016L, "32", "0"),
+                    DriveSlot(3, "Warning", "Hitachi HDS721050", 500_107_862_016L, "34", "0"),
+                    DriveSlot(4, "empty", "", 0L, "", "0"),
+                )
+            }
+            val bayLedList = demoSlots.map { s ->
+                when (s.health) {
+                    "Good", "Healed" -> LedColor.GREEN
+                    "Warning" -> LedColor.AMBER
+                    "Failed" -> LedColor.RED
+                    else -> LedColor.OFF
+                }
+            }
             return DroboStatus(
                 host = if (tier == FirmwareTier.STOCK) "demo-stock" else "demo",
                 isDemo = true,
-                model = "Drobo 5N (Demo — ${tier.shortBadge})",
-                name = "OpenDrobo-Lab",
-                serial = "DRB134201A0DEMO",
-                firmware = "4.2.1-8.123.114095",
+                isVirtual = isVirt,
+                slotCount = bays,
+                model = if (bays == 8) "Drobo B810n (Virtual 8-Bay Demo)" else "Drobo 5N (Demo — ${tier.shortBadge})",
+                name = if (bays == 8) "OpenDrobo-Virtual-B810n" else "OpenDrobo-Lab",
+                serial = if (bays == 8) "DRB260101B0DEMO" else "DRB134201A0DEMO",
+                firmware = if (bays == 8) "4.2.2-13.45.114559" else "4.2.1-8.123.114095",
                 uptime = "4d 11h 28m",
-                capTotal = 4_000_000_000_000L,
-                capUsed = 1_850_000_000_000L,
-                capFree = 2_150_000_000_000L,
+                capTotal = if (bays == 8) 36_000_000_000_000L else 4_000_000_000_000L,
+                capUsed = if (bays == 8) 14_400_000_000_000L else 1_850_000_000_000L,
+                capFree = if (bays == 8) 21_600_000_000_000L else 2_150_000_000_000L,
                 cmd51Unlocked = isCmd51,
                 v2BaysUnlocked = isV2Bays,
                 v2ActivityUnlocked = isV2Act,
@@ -552,16 +600,10 @@ class DroboSession(private val host: String, private val timeoutMs: Int = 8000) 
                 cpuTempC = if (isCmd51) 54 else null,
                 pmuTempC = if (isCmd51) 42 else null,
                 fanSpeed = if (isCmd51) 1 else null,
-                slots = listOf(
-                    DriveSlot(0, "Good", "WDC WD20EFRX", 2_000_398_934_016L, "31", "0"),
-                    DriveSlot(1, "Good", "ST2000DM008", 2_000_398_934_016L, "30", "0"),
-                    DriveSlot(2, "Good", "WDC WD10EZRX", 1_000_204_886_016L, "32", "0"),
-                    DriveSlot(3, "Warning", "Hitachi HDS721050", 500_107_862_016L, "34", "0"),
-                    DriveSlot(4, "empty", "", 0L, "", "0"),
-                ),
+                slots = demoSlots,
                 panel = LedFrame(
-                    blueMask = 0x01F,
-                    bays = listOf(LedColor.GREEN, LedColor.GREEN, LedColor.GREEN, LedColor.AMBER, LedColor.OFF),
+                    blueMask = if (bays == 8) 0x00F else 0x01F,
+                    bays = bayLedList,
                     power = LedColor.GREEN,
                     activity = isV2Act,
                     brightness = 26,

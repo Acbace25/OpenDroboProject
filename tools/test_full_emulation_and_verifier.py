@@ -297,6 +297,15 @@ class FullEmulationAndVerifierTests(unittest.TestCase):
         self.assertTrue(all(r["passed"] for r in lab["experiment_b_unowned_protocols"]))
         self.assertEqual(len(lab["experiment_c_multi_soc_mmio"]), 3)
 
+    def test_all_drobos_automated_disk_experiments_8_of_8_pass(self) -> None:
+        from emulation.all_drobos_disk_experiments import run_all_experiments
+
+        report = run_all_experiments()
+        self.assertTrue(report["all_pass"])
+        self.assertEqual(report["total_experiments"], 8)
+        self.assertEqual(report["passed"], 8)
+        self.assertEqual(report["experiments"][0]["models_tested"], 21)
+
 
 if __name__ == "__main__":
     unittest.main()

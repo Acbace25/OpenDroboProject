@@ -3,6 +3,7 @@
 **Emulate every Drobo ever built** — from the 4-bay **Drobo Gen2 / Mini / Gen3**, 5-bay **5N / 5N2 / 5D / 5D3 / 5C / FS / S**, 8-bay **8D / 8N / B800fs / B800i / B810n / B810i / B820n / DroboPro / ProFS**, and 12-bay **MIPS64 B1200i**, to the **DroboShare ("Sled")** USB-to-NAS bridge — completely free, cross-platform (**Windows, macOS, Linux, Docker**), and with **zero external Python dependencies**.
 
 - **Desktop GUI & Launchers:** [`emulation/README.md`](../../emulation/README.md)
+- **All-Models Automated Virtual Disk & Torture Experiment Suite (`8/8 PASS` across 21 Models):** [`all-drobos-automated-disk-experiments.md`](all-drobos-automated-disk-experiments.md)
 - **4-Tier Pre-Flash Firmware Verifier & Native SCSI / iSCSI (`TCP 3260`) Guide:** [`firmware-verification-and-scsi-guide.md`](firmware-verification-and-scsi-guide.md)
 - **Unowned-Models Experimental Lab & QEMU GCC Verification Report:** [`unowned-models-experimental-lab.md`](unowned-models-experimental-lab.md)
 - **VxWorks 6.8 & Tier 4 Armada XP (`+0x20000` MBus/MPIC + QEMU) Deep Dive:** [`vxworks-and-tier4-guide.md`](vxworks-and-tier4-guide.md)

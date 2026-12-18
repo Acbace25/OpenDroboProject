@@ -8,6 +8,22 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
+## `v1.58`–`v1.59` Full Emulation, `runesa.vxe` Decompilation, Drobo Dashboard RE & Cross-Platform Expansion (`2026-12-17`–`2026-12-18`) ✅ COMPLETE & VERIFIED
+
+- [x] **Complete Official Drobo Dashboard Reverse Engineering (`1.8.4`–`3.6.1`, Windows & macOS — [`docs/stock-firmware-analysis/drobo-dashboard-complete-re.md`](docs/stock-firmware-analysis/drobo-dashboard-complete-re.md)):**
+  - Unpacked all 9 landmark macOS `.dmg` & Windows `.exe` eras (`1.8.4` → `3.6.1`), extracting unstripped C++ `Alcatraz` symbol tables (`47,899` symbols in `DDService64d`, `66,930` in `Drobo Dashboard`), all `104` `TMCmdNames` (`0x1004cf6e0`), all `25` `ESADeviceTypes` (including 4 unreleased models: `Drobo 8N`, `B820n`, `B820i`, `Drobo 8i`), `SkyPCManager` localhost IPC (`TCP 127.0.0.1:50005` `DRIDDSVC`), `DroboTBT.kext` PCIe IDs (`0x55704452` & `0x38444452` `"8D"`), exact `1.8.4 → 2.5.3` deletion of `NetESAManager` (DroboShare), `Appclicks.framework` telemetry in `2.5.3`, and byte-level proof that macOS `3.6.1` changed **zero instructions** in `DDService64d` vs `3.5.0` (only Universal `arm64+x86_64` KEXTs).
+- [x] **Why BeyondRAID Caps at 2 Drive Failures (`docs/beyondraid/why-two-drive-redundancy-limit.md`):**
+  - Documented all 6 verified mathematical (`XOR2DWindow` RDP capped at `t = 2`), binary (0 `PQStripe` / `GF(2^8)` functions across all 17 firmware families), silicon (Marvell `mvXor` hardware XOR vs no GF multiplier), metadata (1-bit SDR/DDR flag + 456 B `ZoneTableEntry`), mixed-drive geometry, and reliability reasons why even 8-bay & 12-bay Drobos stop at DDR.
+- [x] **Automated All-21-Model Virtual Disk & Torture Experiment Suite ([`emulation/all_drobos_disk_experiments.py`](emulation/all_drobos_disk_experiments.py), `8/8 PASS` in `6.2s`):**
+  - Automated all hands-on disk tests inside the emulator/VM across all 21 Drobo models: mixed-size pools + XML + SCSI `0x3A` + VxWorks, bit-rot injection & self-healing scrub, hot drive pull + degraded R/W + rebuild, live SDR→DDR + double-pull + 8-bay 3-drive limit proof, dirty power-cut `SimulatedPowerCutError` + Tier 1 Immortal PMU survival, live capacity expansion, ENOSPC + TRIM reclamation (documenting `OBR1SB01`'s 64 KiB JSON superblock ceiling), and cross-chassis Legacy BeyondRAID migration with `DATA PROTECT` (`0x07`) enforcement.
+- [x] **Full Cross-Platform Desktop (Win/macOS/Linux) & Native Android Parity:**
+  - Upgraded [`.github/workflows/release.yml`](.github/workflows/release.yml) so **Linux** now builds all 4 standalone GUI/Web/Emulator/Recovery binaries alongside Windows `.exe`, macOS `.app.zip`, and Android `.apk`.
+  - Upgraded native Kotlin/Compose Android app ([`dashboard/android/`](dashboard/android/README.md)) to dynamic **4/5/8/12-bay** front panels, `VIRTUAL OBR1` + `ODP-CF` firmware detection, 8-bay Virtual Drobo B810n demo, and PC Relay support.
+- [x] **Ghidra `12.2` `runesa.vxe` (`7,127` funcs) + `B810n`/`B810i` Decompilation, Clean-Room Legacy Pack Synthesizer & Native Linux GCC QEMU `9.2.0` C Driver Proof:**
+  - Compiled & live-executed all 8 QEMU `9.2.0` Armada XP/385/Kirkwood C drivers (`gcc -Wall -Wextra -Werror` in WSL2), ran exhaustive `C(n,2)` RDP proofs (`28/28` B800fs `DRStripe8` pairs in `unowned_models_lab.py`), and documented complete `runesa.vxe` & `VXI2` `mvSata` EDMA contracts.
+
+---
+
 ## `v1.57` + Emulation Tier 1 & Virtual Drobo Appliance (`2026-12-13`–`2026-12-14`) ✅ COMPLETE & VERIFIED
 
 - [x] **Tier 1 TI `MSP430F2252` PMU CPU & Peripheral Emulator ([`tools/msp430-pmu/msp430_sim.py`](tools/msp430-pmu/msp430_sim.py), `6/6` tests PASS):**

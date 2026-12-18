@@ -64,20 +64,38 @@ jobs:
           path: dist/*.exe
 
   build-linux:
-    name: Build Linux Standalone Recovery CLI
+    name: Build Linux Standalone Suite (GUI + Web Dashboard + Emulator + CLI)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install PyInstaller
-        run: pip install pyinstaller
-      - name: Build opendrobo-recovery-linux-x64
+      - name: Install PyInstaller & Tk support
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk
+          pip install pyinstaller
+      - name: Build opendrobo-recovery-linux-x64 (CLI)
         run: |
           pyinstaller --onefile --name opendrobo-recovery-linux-x64 \
             --paths . \
             beyondraid/recovery/launchers/entry_cli.py
+      - name: Build opendrobo-recovery-gui-linux-x64
+        run: |
+          pyinstaller --onefile --name opendrobo-recovery-gui-linux-x64 \
+            --paths . \
+            beyondraid/recovery/launchers/entry_gui.py
+      - name: Build opendrobo-web-dashboard-linux-x64
+        run: |
+          pyinstaller --onefile --name opendrobo-web-dashboard-linux-x64 \
+            --paths . \
+            --paths dashboard/web \
+            --paths tools \
+            --paths tools/drobo5n-leds \
+            --paths dashboard/reference/tsak \
+            --add-data "dashboard/web/static:dashboard/web/static" \
+            dashboard/web/opendrobo_web.py
       - name: Build opendrobo-virtual-5n-linux-x64
         run: |
           pyinstaller --onefile --name opendrobo-virtual-5n-linux-x64 \
@@ -100,12 +118,14 @@ jobs:
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
             --add-data "dashboard/web/static:dashboard/web/static" \
             emulation/launchers/entry_emulator_gui.py
-      - name: Upload Linux artifact
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v6
         with:
           name: linux-binaries
           path: |
             dist/opendrobo-recovery-linux-x64
+            dist/opendrobo-recovery-gui-linux-x64
+            dist/opendrobo-web-dashboard-linux-x64
             dist/opendrobo-virtual-5n-linux-x64
             dist/opendrobo-emulator-gui-linux-x64
 

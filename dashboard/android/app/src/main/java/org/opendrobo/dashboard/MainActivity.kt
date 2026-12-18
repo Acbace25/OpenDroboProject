@@ -148,6 +148,7 @@ fun OpenDroboApp() {
                 Text("OpenDrobo Dashboard", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 val tier = status.firmwareTier
                 val tierColor = when (tier) {
+                    FirmwareTier.VIRTUAL_OBR1 -> Color(0xFF06B6D4)
                     FirmwareTier.V3_HARDENED -> Color(0xFF10B981)
                     FirmwareTier.V2_FULL -> Color(0xFF22C55E)
                     FirmwareTier.V2_BAYS -> Color(0xFFA855F7)
@@ -208,17 +209,23 @@ fun OpenDroboApp() {
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
                     host = "http://192.168.0.10:8085"
-                    bannerMsg = "LAN Relay Mode: replace 192.168.0.10 with your PC IP running `opendrobo_web.py --lan` to control USB/TB Drobo 5D!"
-                }) { Text("5D Relay") }
+                    bannerMsg = "PC Relay Mode: enter your PC IP running `opendrobo_web.py --lan` to control USB/TB Drobo 5D/5D3/8D, DroboShare, or Virtual Drobo!"
+                }) { Text("PC/5D Relay") }
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
-                    status = DroboSession.demoStatus(FirmwareTier.V3_HARDENED)
+                    status = DroboSession.demoStatus(FirmwareTier.VIRTUAL_OBR1, slotCount = 8)
+                    panel = status.panel
+                    bannerMsg = "Demo: 8-Bay Virtual Drobo B810n (OBR1 + DRStripe8 + Tier 1 PMU)"
+                }) { Text("Virtual 8-Bay") }
+                OutlinedButton(onClick = {
+                    stopShow(restore = false)
+                    status = DroboSession.demoStatus(FirmwareTier.V3_HARDENED, slotCount = 5)
                     panel = status.panel
                     bannerMsg = "Demo: ${status.firmwareTier.label}"
-                }) { Text("Demo v3") }
+                }) { Text("ODP-CF 5N") }
                 OutlinedButton(onClick = {
                     stopShow(restore = false)
-                    status = DroboSession.demoStatus(FirmwareTier.STOCK)
+                    status = DroboSession.demoStatus(FirmwareTier.STOCK, slotCount = 5)
                     panel = status.panel
                     bannerMsg = "Demo: Stock Official FW (custom LEDs & console locked)"
                 }) { Text("Demo Stock") }
@@ -496,17 +503,20 @@ private fun FrontPanelCard(
                     .padding(14.dp),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // 5 Vertical Drive Bays on right
+                    // Dynamic 4 / 5 / 8 / 12 Vertical Drive Bays on right
+                    val bayCount = maxOf(4, frame.bays.size)
+                    val bayHeight = if (bayCount >= 8) 14.dp else 22.dp
+                    val bayGap = if (bayCount >= 8) 5.dp else 8.dp
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(bayGap),
                     ) {
-                        for (i in 0..4) {
+                        for (i in 0 until bayCount) {
                             Box(
                                 modifier = Modifier
                                     .width(12.dp)
-                                    .height(22.dp)
+                                    .height(bayHeight)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(frame.bays.getOrElse(i) { LedColor.OFF }.toComposeColor())
                                     .clickable { onCycleBay(i) },
@@ -583,13 +593,13 @@ private fun StatusSection(status: DroboStatus) {
                 )
             } else {
                 Text(
-                    "🔒 Battery & PMU Telemetry locked on Stock Official FW (flash Custom FW v1 or v2 to unlock).",
+                    "🔒 Battery & PMU Telemetry locked on Stock Official FW (flash OpenDrobo ODP-CF firmware to unlock).",
                     color = Color(0xFFFCD34D),
                     fontSize = 12.sp,
                 )
             }
             Text(
-                "Features: Cmd51=${if (status.cmd51Unlocked) "✓" else "🔒"} | 5-Bay=${if (status.v2BaysUnlocked) "✓" else "🔒"} | Act⇌=${if (status.v2ActivityUnlocked) "✓" else "🔒"} | v3=${if (status.v3Hardened) "✓" else "🔒"} | SSH=${if (status.sshOpen) "✓" else "🔒"}",
+                "Features: Cmd51=${if (status.cmd51Unlocked) "✓" else "🔒"} | ${status.slotCount}-Bay=${if (status.v2BaysUnlocked) "✓" else "🔒"} | Act⇌=${if (status.v2ActivityUnlocked) "✓" else "🔒"} | ODP-CF=${if (status.v3Hardened) "✓" else "🔒"} | SSH=${if (status.sshOpen) "✓" else "🔒"}",
                 color = Color(0xFF93C5FD),
                 fontSize = 12.sp,
             )
@@ -633,7 +643,7 @@ private fun StudioSection(
             )
             if (!unlocked) {
                 Text(
-                    "Stock Official Firmware blocks VxWorks CmdID 51. Blink, Night Mode, and Sync Clock in the top bar still work! Flash OpenDrobo Custom FW v2 to unlock all 17 LEDs.",
+                    "Stock Official Firmware blocks VxWorks CmdID 51. Blink, Night Mode, and Sync Clock in the top bar still work! Flash OpenDrobo ODP-CF firmware to unlock all LEDs.",
                     color = Color(0xFFFDE68A),
                     fontSize = 12.sp,
                 )
@@ -693,7 +703,7 @@ private fun ConsoleSection(
             )
             if (!unlocked) {
                 Text(
-                    "Stock Official Firmware blocks CmdID 51 (eCmdRunESACommand). Flash OpenDrobo Custom FW v1 or v2 to unlock VxWorks console commands.",
+                    "Stock Official Firmware blocks CmdID 51 (eCmdRunESACommand). Flash OpenDrobo ODP-CF firmware to unlock VxWorks console commands.",
                     color = Color(0xFFFDE68A),
                     fontSize = 12.sp,
                 )
