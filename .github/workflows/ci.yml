@@ -47,6 +47,7 @@ jobs:
           bash -n beyondraid/recovery/launchers/recover_linux.sh
           bash -n beyondraid/recovery/launchers/recover_macos.sh
           bash -n beyondraid/recovery/launchers/recover_macos.command
+          bash -n dashboard/web/launch_linux.sh
           bash -n dashboard/web/launch_macos.command
           bash -n emulation/launchers/launch_linux.sh
           bash -n emulation/launchers/launch_macos.command

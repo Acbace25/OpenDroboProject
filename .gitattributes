@@ -1,0 +1,6 @@
+# Ensure Linux/macOS shell scripts & launchers always keep Unix LF line endings
+# (prevents `set: pipefail\r: invalid option name` on WSL2 / Linux / macOS)
+*.sh text eol=lf
+*.command text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

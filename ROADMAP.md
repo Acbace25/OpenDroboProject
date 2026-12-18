@@ -4,7 +4,7 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 
 - ✅ **Already Completed Milestones:** See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md)
 - 📋 **Per-Device Dumps, Proof & Next-Dump Checklist:** See [**`devices/testing-tracker.md`**](devices/testing-tracker.md)
-- 📜 **Full Release History (`v0.1` → `v1.58`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
+- 📜 **Full Release History (`v0.1` → `v1.59`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
 
 ---
 
@@ -38,12 +38,12 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 
 - [ ] **macOS Live Hardware Validation (Apple Silicon / Intel):**
   - Native macOS support is now **built & CI-tested on `macos-latest`** (`diskutil` physical discovery in `live_disks.py`, zero-driver Finder `mount_webdav` in `macos_mount.py`, `recover_macos.command` / `recover_macos.sh`, `launch_macos.command`, `drobo_5n_remote_mount.py` macOS support, and automated macOS `.app` builds in `release.yml`!). Next: verify live on a physical Mac with USB/Thunderbolt Drobo drives and explore optional `IOKit` `SCSITaskUserClient` passthrough for live 5D SCSI telemetry on macOS.
-- [ ] **Android App (`dashboard/android/`) Live Bench Polish (`v2.2` Auto-Built `.apk` + 5D LAN Relay Mode Already Live!):**
-  - Live-verify `v2.2` direct Wi-Fi (`5N`/`5N2`) and `5D Relay` (`http://<PC_IP>:8085`) on physical Android hardware, and optionally add a Fleet Switcher tab inside the Android UI.
+- [ ] **Android App (`dashboard/android/`) Live Bench Polish (`v2.3` Auto-Built `.apk` + Dynamic 4/5/8/12-Bay + `VIRTUAL OBR1` + PC/5D Relay Already Live!):**
+  - Live-verify `v2.3` direct Wi-Fi (`5N`/`5N2`/`B810n`/Virtual Drobo) and `PC/5D Relay` (`http://<PC_IP>:8085`) on physical Android hardware, and optionally add a Fleet Switcher tab inside the Android UI.
 - [ ] **Hardware Bench Execution Using Turnkey [`tools/bench_capture_kit.py`](tools/bench_capture_kit.py):**
   - All prep scripts (`01_backup_nor_flash.sh`, `02_verify_universal_5d_usb.sh`, `verify_onbox_ntfs_ro.sh`, and B800fs 6–8 bay + `PQStripe` checklists) are ready — next step is physical bench execution on owned hardware above!
-- [ ] **`OpenBeyondRAID v1` (`beyondraid/open_beyondraid/`) Optional Multi-Gigabit Performance Backend:**
-  - Pure-Python `OBR1` R/W NBD, Virtual Drobo (`tools/virtual_drobo.py` with Legacy Dead-Chassis `--legacy-auto` RO mode + interactive Web Dashboard Playground tab), turnkey Docker Compose appliance (`dashboard/web/docker-compose.virtual-drobo.yml`), and automated Windows `.exe` / macOS / Linux CI releases (`release.yml`) are **all complete**! Next: optional Rust / Linux `ublk` native backend for multi-gigabit throughput & >64 KiB metadata scaling.
+- [ ] **`OpenBeyondRAID v1` (`beyondraid/open_beyondraid/`) Optional `OBR2` Multi-Gigabit Performance & `t=3+` Parity Backend:**
+  - Pure-Python `OBR1` R/W NBD, Virtual Drobo (`emulation/virtual_drobo.py` with all 21 models, Legacy Dead-Chassis `--legacy-auto` RO mode, interactive Web Dashboard Playground tab, & 8-experiment automated VM torture suite), turnkey Docker Compose appliance (`emulation/docker/docker-compose.yml`), and automated Windows `.exe` / macOS `.app` / Linux / Android `.apk` CI releases (`release.yml`) are **all complete**! Next: optional Rust / Linux `ublk` native backend for multi-gigabit throughput, zlib/B-tree metadata scaling past `OBR1SB01`'s 64 KiB JSON slot, and optional `GF(2^8)` Cauchy Reed-Solomon `t = 3+` drive redundancy (see [`why-two-drive-redundancy-limit.md`](docs/beyondraid/why-two-drive-redundancy-limit.md)).
 - [ ] **Emulation Tier 4 Simultaneous Dual-OS AMP Boot (`VXI2` + `LXKI`) in QEMU (Longer-Term Optional):**
   - ✅ **Tiers 1–4, All 21 Models, Ghidra `12.2` `runesa.vxe` Complete Architecture, Legacy Pack Synthesizer, & Real Block-Backed `mvSata` DMA** are now complete & CI-tested: [`armada_xp_mvsata.c`](emulation/qemu/hw/arm/armada_xp_mvsata.c) now parses Ghidra-decompiled 32B `CRQB`s + 16B `ePRD`s (`pmPort 0..4`) backed by real QEMU `BlockBackend` drives and writes 8B `CRPB` completions; [`emulation/legacy_pack_synthesizer.py`](emulation/legacy_pack_synthesizer.py) synthesizes verified 4/5/8/12-bay Legacy BeyondRAID packs (`HStripe3/5/7/9` + `DRStripe4/5/8/10` RDP) offline; and [`runesa-vxe-complete-architecture.md`](docs/stock-firmware-analysis/runesa-vxe-complete-architecture.md) documents all `7,127` functions in `runesa.vxe`!
   - Next (optional long-term): build the Docker QEMU image (`emulation/qemu/Dockerfile`) and iterate live simultaneous Core 0 (`VXI2`) + Core 1–3 (`LXKI`) `SHMQueue` AMP handoff.
