@@ -60,6 +60,7 @@ from beyondraid.recovery.nbd import ReadOnlyNbdServer  # noqa: E402
 from beyondraid.recovery.pack import BeyondRaidPack  # noqa: E402
 from emulation.tier4_armada_xp import ArmadaXpMmioBus  # noqa: E402
 from emulation.vxworks_emu import VxWorksShellEngine  # noqa: E402
+from emulation.drobo_scsi_iscsi import DroboIscsiTargetServer, DroboScsiDevice  # noqa: E402
 
 try:
     from build_immortal_pmu import DEFAULT_STOCK_TXT, build_immortal_memory, parse_ti_txt  # noqa: E402
@@ -431,6 +432,7 @@ class VirtualDroboServer:
         discovery_port: int = 5002,
         nbd_port: int | None = None,
         webdav_port: int | None = None,
+        iscsi_port: int | None = None,
         name: str | None = None,
         serial: str | None = None,
         enable_pmu_sim: bool = True,
@@ -454,6 +456,7 @@ class VirtualDroboServer:
         self.requested_discovery_port = discovery_port
         self.requested_nbd_port = nbd_port
         self.requested_webdav_port = webdav_port
+        self.requested_iscsi_port = iscsi_port
         self.official_dashboard_compat = official_dashboard_compat
         self.log_cb = log_cb
         self.started_at = time.monotonic()
@@ -478,12 +481,15 @@ class VirtualDroboServer:
         self._notify_clients: set[socket.socket] = set()
         self._nbd_server: ReadWriteNbdServer | ReadOnlyNbdServer | None = None
         self._webdav_server: Any = None
+        self._iscsi_server: DroboIscsiTargetServer | None = None
+        self.scsi_device: DroboScsiDevice | None = None
 
         self.notify_port = 0
         self.cmd_port = 0
         self.discovery_port = 0
         self.nbd_port = 0
         self.webdav_port = 0
+        self.iscsi_port = 0
 
         # Live front-panel LED & mode state
         self.dim_level = 25
@@ -592,6 +598,25 @@ class VirtualDroboServer:
         if self.requested_webdav_port is not None:
             self._start_virtual_file_share(self.requested_webdav_port)
 
+        self.scsi_device = self._build_scsi_device()
+        if self.requested_iscsi_port is not None:
+            try:
+                self._iscsi_server = DroboIscsiTargetServer(
+                    self.scsi_device,
+                    host=self.host,
+                    port=self.requested_iscsi_port,
+                    logger=self._log,
+                )
+                self.iscsi_port = self._iscsi_server.start()
+                self._log(
+                    f"[iSCSI] RFC 3720 Target listening on TCP {self.iscsi_port} "
+                    f"(IQN={self.scsi_device.iqn}, Mode Page 0x3A ready!)"
+                )
+            except OSError as exc:
+                self._iscsi_server = None
+                self.iscsi_port = 0
+                self._log(f"[WARN] Could not bind iSCSI port {self.requested_iscsi_port}: {exc}")
+
         for target, tname in (
             (self._accept_notify_loop, "VirtualDrobo-Notify5000"),
             (self._accept_cmd_loop, "VirtualDrobo-Cmd5001"),
@@ -615,7 +640,64 @@ class VirtualDroboServer:
             "discovery_port": self.discovery_port,
             "nbd_port": self.nbd_port,
             "webdav_port": self.webdav_port,
+            "iscsi_port": self.iscsi_port,
         }
+
+    def _build_scsi_device(self) -> DroboScsiDevice:
+        """Build a live `DroboScsiDevice` wired directly to this emulator's pool, telemetry & VxWorks shell."""
+        pg = self.get_playground_status()
+        cap_bytes = max(512 * 64, int(pg.get("usable_capacity", 16 * 1024 * 1024)))
+
+        def _scsi_telemetry() -> dict[str, Any]:
+            st = self.get_playground_status()
+            slots_out: list[dict[str, Any]] = []
+            for b in st.get("bays", []):
+                mounted = b.get("state") == "mounted"
+                slots_out.append({
+                    "slot": int(b.get("slot", 0)),
+                    "capacity": int(b.get("size_bytes", 0)) if mounted else 0,
+                    "status_byte": 0x03 if mounted else 0x80,
+                    "make": f"OBR1 Virtual Bay ({b.get('name', '')})" if mounted else "",
+                    "fw": "RO-SAFE" if self.is_legacy_ro else "OBR1-v1",
+                })
+            return {
+                "total": int(st.get("usable_capacity", cap_bytes)),
+                "used": int(st.get("used_capacity", 0)),
+                "free": int(st.get("free_capacity", 0)),
+                "unallocated": 0,
+                "ddr": int(st.get("redundancy", 1)) >= 2,
+                "spindown": False,
+                "status_bits": 0,
+                "relayout_count": 0,
+                "temp_c": 36,
+                "slots": slots_out,
+            }
+
+        def _read_blocks(off: int, length: int) -> bytes:
+            with self._lock:
+                if not self.is_legacy_ro and self.pool is not None:
+                    return self.pool.read_bytes(off, length)
+                return b"\x00" * length
+
+        def _write_blocks(off: int, data: bytes) -> None:
+            with self._lock:
+                if not self.is_legacy_ro and self.pool is not None:
+                    self.pool.write_bytes(off, data)
+
+        return DroboScsiDevice(
+            model_label=str(self.profile["model"]),
+            serial=self.serial,
+            name=self.name,
+            fw_version=str(self.profile["fw_base"]),
+            arch=str(self.profile.get("arch", "ArmMarvell")),
+            slot_count=int(self.profile.get("slot_count", 5)),
+            read_only=self.is_legacy_ro,
+            capacity_bytes=cap_bytes,
+            get_telemetry=_scsi_telemetry,
+            read_blocks=_read_blocks,
+            write_blocks=None if self.is_legacy_ro else _write_blocks,
+            run_esa_command=self.vx_shell.execute,
+        )
 
     def _start_virtual_file_share(self, port: int) -> None:
         """Start an embedded read-only virtual file share browser (HTTP/WebDAV) for OBR1 or Legacy RO."""
@@ -701,6 +783,10 @@ class VirtualDroboServer:
                 pass
             self._webdav_server = None
             self.webdav_port = 0
+        if self._iscsi_server is not None:
+            self._iscsi_server.stop()
+            self._iscsi_server = None
+            self.iscsi_port = 0
         if self._nbd_server is not None:
             self._nbd_server.stop()
             self._nbd_server = None
@@ -1808,6 +1894,7 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Emulated Drobo model profile (ALL {len(MODEL_PROFILES)} Drobo models supported; default: 5n)",
     )
     ap.add_argument("--webdav-port", type=int, default=None, help="Optional Virtual File Share HTTP/WebDAV port (e.g. 8089)")
+    ap.add_argument("--iscsi-port", type=int, default=None, help="Optional RFC 3720 iSCSI Target TCP port (e.g. 3260 for B810i/B800i/B1200i/Pro)")
     ap.add_argument("--dir", type=Path, default=Path("virtual_drobo_pool"), help="OBR1 pool directory (default mode)")
     ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=(2, 3, 4, 6), help="Initial OBR1 bay sizes in MiB (default: 2,3,4,6)")
     ap.add_argument("--redundancy", type=int, choices=(1, 2), default=1, help="Initial OBR1 redundancy: 1=SDR, 2=DDR")
@@ -1855,6 +1942,7 @@ def main(argv: list[str] | None = None) -> int:
             discovery_port=args.discovery_port,
             nbd_port=args.nbd_port,
             webdav_port=args.webdav_port,
+            iscsi_port=args.iscsi_port,
             name=args.name,
             serial=args.serial,
             enable_pmu_sim=not args.no_pmu_sim,

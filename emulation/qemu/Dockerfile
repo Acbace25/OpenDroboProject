@@ -20,15 +20,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /build
 RUN git clone --depth 1 --branch v9.2.0 https://gitlab.com/qemu-project/qemu.git /build/qemu
 
-# Drop all 6 OpenDrobo Marvell Armada XP C/H drivers into upstream QEMU hw/arm/
+# Drop all 9 OpenDrobo Marvell Armada XP / 385 / Kirkwood C/H drivers into upstream QEMU hw/arm/
 COPY emulation/qemu/hw/arm/ /build/qemu/hw/arm/
 
-# Register our 6 Armada XP C files in hw/arm/meson.build
+# Register all 8 Drobo Marvell C files in hw/arm/meson.build
 RUN python3 -c '\
 from pathlib import Path; \
 p = Path("/build/qemu/hw/arm/meson.build"); \
 txt = p.read_text(); \
-snippet = """\narm_ss.add(files(\n  \x27drobo_armada_xp.c\x27,\n  \x27armada_xp_mpic.c\x27,\n  \x27armada_xp_timers.c\x27,\n  \x27armada_xp_twsi.c\x27,\n  \x27armada_xp_gpio_soc.c\x27,\n  \x27armada_xp_mvsata.c\x27,\n))\n"""; \
+snippet = """\narm_ss.add(files(\n  \x27drobo_armada_xp.c\x27,\n  \x27armada_xp_mbus.c\x27,\n  \x27armada_xp_mpic.c\x27,\n  \x27armada_xp_timers.c\x27,\n  \x27armada_xp_twsi.c\x27,\n  \x27armada_xp_gpio_soc.c\x27,\n  \x27armada_xp_mvxor.c\x27,\n  \x27armada_xp_mvsata.c\x27,\n))\n"""; \
 assert "drobo_armada_xp.c" not in txt; \
 p.write_text(txt + snippet)'
 

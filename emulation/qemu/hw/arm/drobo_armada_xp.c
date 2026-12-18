@@ -1,16 +1,18 @@
 /*
- * OpenDroboProject Tier 4 QEMU Machine: `drobo-armada-xp` (Drobo 5N / 5N2 / 5D — MV78460)
+ * OpenDroboProject Tier 4 QEMU Multi-SoC Drobo Boards:
+ *   1. `-M drobo-armada-xp`  — Drobo 5N / 5N2 / 5D / 5D3 / 8N / B820n (MV78460, 0xD0000000 <-> 0xF1000000)
+ *   2. `-M drobo-armada-385` — Drobo Mini / 5C / Gen3 / 8D / B810n / B810i (88F6820, 0xD0000000 <-> 0xF1000000)
+ *   3. `-M drobo-kirkwood`   — Drobo FS / ProFS / B800fs / B800i / Pro / S / Gen2 / DroboShare (88F6281/5182, 0xF1000000)
  *
- * Wires ALL 5 custom Marvell Armada XP QOM peripheral drivers (`armada_xp_mpic.c`,
- * `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvsata.c`)
- * plus 16550A `UART0` (console -> serial0) and `UART2` (TI MSP430 PMU -> serial1,
- * bridged live to `emulation/qemu/pmu_uart2_bridge.py` -> Tier 1 `msp430_sim.py`!).
+ * ALL 7 custom Marvell QOM peripheral drivers (`armada_xp_mbus.c`, `armada_xp_mpic.c`,
+ * `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvxor.c`,
+ * `armada_xp_mvsata.c`) + 16550A `UART0`/`UART2` live inside a single parent `internal_regs`
+ * container so writing `+0x20080` (`INTER_REGS_BASE`) dynamically remaps the entire 1 MiB
+ * MMIO space live between `0xD0000000` (U-Boot / VxWorks) and `0xF1000000` (Linux)!
  *
  * Usage:
  *   qemu-system-arm -M drobo-armada-xp -m 512M -nographic \
- *     -kernel VXI2.bin \
- *     -serial mon:stdio \
- *     -serial tcp:127.0.0.1:4302
+ *     -kernel VXI2.bin -serial mon:stdio -serial tcp:127.0.0.1:4302
  */
 
 #include "qemu/osdep.h"
@@ -24,85 +26,147 @@
 #include "sysemu/sysemu.h"
 #include "target/arm/cpu.h"
 
-static struct arm_boot_info drobo_axp_binfo;
+static struct arm_boot_info drobo_binfo;
 
-static void drobo_armada_xp_init(MachineState *machine)
+static void drobo_marvell_board_init(MachineState *machine, hwaddr regs_base,
+                                     uint32_t board_id, bool has_uart2_pmu)
 {
     MemoryRegion *sysmem = get_system_memory();
     Object *cpuobj = object_new(machine->cpu_type);
     ARMCPU *cpu = ARM_CPU(cpuobj);
     qdev_realize(DEVICE(cpuobj), NULL, &error_fatal);
 
-    /* Main DDR3 RAM at 0x00000000 (512 MiB on 5D, 1 GiB on 5N/5N2) */
+    /* Main DDR RAM at 0x00000000 */
     memory_region_add_subregion(sysmem, 0x00000000, machine->ram);
 
-    /* 1. Marvell Armada XP MPIC Interrupt Controller + SHMQueue Doorbells */
+    /* Parent 1 MiB internal-register container (live-remappable via MBus +0x20080!) */
+    MemoryRegion *regs = g_new(MemoryRegion, 1);
+    memory_region_init(regs, OBJECT(machine), "drobo.internal-regs", DROBO_AXP_REGS_SIZE);
+    memory_region_add_subregion(sysmem, regs_base, regs);
+
+    /* 1. Marvell MBus Address Decoding Windows + Dynamic +0x20080 Remap */
+    DeviceState *mbus = qdev_new(TYPE_ARMADA_XP_MBUS);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(mbus), &error_fatal);
+    armada_xp_mbus_attach_container(mbus, regs, regs_base);
+    memory_region_add_subregion(regs, DROBO_AXP_MBUS_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(mbus), 0));
+
+    /* 2. Marvell MPIC Interrupt Controller (+0x20A00 Main, +0x21800 Per-CPU & SHMQueue Doorbell) */
     DeviceState *mpic = qdev_new(TYPE_ARMADA_XP_MPIC);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(mpic), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(mpic), 0, DROBO_AXP_REGS_BASE + DROBO_AXP_MPIC_MAIN_OFF);
-    sysbus_mmio_map(SYS_BUS_DEVICE(mpic), 1, DROBO_AXP_REGS_BASE + DROBO_AXP_MPIC_CPU_OFF);
+    memory_region_add_subregion(regs, DROBO_AXP_MPIC_MAIN_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(mpic), 0));
+    memory_region_add_subregion(regs, DROBO_AXP_MPIC_CPU_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(mpic), 1));
     sysbus_connect_irq(SYS_BUS_DEVICE(mpic), 0, qdev_get_gpio_in(DEVICE(cpu), ARM_CPU_IRQ));
 
-    /* 2. Global (0xD0020300) & Local (0xD0021040) 25 MHz Timers */
+    /* 3. Global (+0x20300) & Local (+0x21040) 25 MHz Timers */
     DeviceState *timers = qdev_new(TYPE_ARMADA_XP_TIMERS);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(timers), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(timers), 0, DROBO_AXP_REGS_BASE + DROBO_AXP_TIMERS_OFF);
-    sysbus_mmio_map(SYS_BUS_DEVICE(timers), 1, DROBO_AXP_REGS_BASE + DROBO_AXP_LOCAL_TMR_OFF);
+    memory_region_add_subregion(regs, DROBO_AXP_TIMERS_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(timers), 0));
+    memory_region_add_subregion(regs, DROBO_AXP_LOCAL_TMR_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(timers), 1));
     sysbus_connect_irq(SYS_BUS_DEVICE(timers), 0, qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_TIMER0));
     sysbus_connect_irq(SYS_BUS_DEVICE(timers), 1, qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_TIMER1));
 
-    /* 3. TWSI0 (PCA9555 @ 0x21 Bay LEDs) & TWSI1 (PCA9555 @ 0x20 Blue LEDs) */
+    /* 4. TWSI0 (PCA9555 @ 0x21 Bay LEDs) & TWSI1 (PCA9555 @ 0x20 Blue LEDs) */
     DeviceState *twsi0 = qdev_new(TYPE_ARMADA_XP_TWSI);
     qdev_prop_set_uint32(twsi0, "pca-addr", 0x21);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(twsi0), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(twsi0), 0, DROBO_AXP_REGS_BASE + DROBO_AXP_TWSI0_OFF);
+    memory_region_add_subregion(regs, DROBO_AXP_TWSI0_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(twsi0), 0));
     sysbus_connect_irq(SYS_BUS_DEVICE(twsi0), 0, qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_TWSI0));
 
     DeviceState *twsi1 = qdev_new(TYPE_ARMADA_XP_TWSI);
     qdev_prop_set_uint32(twsi1, "pca-addr", 0x20);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(twsi1), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(twsi1), 0, DROBO_AXP_REGS_BASE + DROBO_AXP_TWSI1_OFF);
+    memory_region_add_subregion(regs, DROBO_AXP_TWSI1_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(twsi1), 0));
     sysbus_connect_irq(SYS_BUS_DEVICE(twsi1), 0, qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_TWSI1));
 
-    /* 4. SoC Misc / GPIO0-1 / Sample-at-Reset / MV78460 DevID / DDR3 / CPU Fabric */
+    /* 5. SoC Misc / GPIO0-1 / Sample-at-Reset / DevID / DDR3 / CPU Fabric */
     DeviceState *soc = qdev_new(TYPE_ARMADA_XP_GPIO_SOC);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(soc), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(soc), 0, DROBO_AXP_REGS_BASE + DROBO_AXP_SOC_MISC_OFF);
-    sysbus_mmio_map(SYS_BUS_DEVICE(soc), 1, DROBO_AXP_REGS_BASE + DROBO_AXP_SDRAM_OFF);
-    sysbus_mmio_map(SYS_BUS_DEVICE(soc), 2, DROBO_AXP_REGS_BASE + DROBO_AXP_CPU_FABRIC_OFF);
+    memory_region_add_subregion(regs, DROBO_AXP_SOC_MISC_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(soc), 0));
+    memory_region_add_subregion(regs, DROBO_AXP_SDRAM_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(soc), 1));
+    memory_region_add_subregion(regs, DROBO_AXP_CPU_FABRIC_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(soc), 2));
 
-    /* 5. Marvell Integrated SATA / EDMA (0xD00A0000) */
+    /* 6. Marvell Hardware XOR Engine (+0x60000) & Integrated SATA / EDMA (+0xA0000) */
+    DeviceState *mvxor = qdev_new(TYPE_ARMADA_XP_MVXOR);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(mvxor), &error_fatal);
+    memory_region_add_subregion(regs, DROBO_AXP_MVXOR_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(mvxor), 0));
+    sysbus_connect_irq(SYS_BUS_DEVICE(mvxor), 0, qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_MVXOR0));
+
     DeviceState *sata = qdev_new(TYPE_ARMADA_XP_MVSATA);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(sata), &error_fatal);
-    sysbus_mmio_map(SYS_BUS_DEVICE(sata), 0, DROBO_AXP_REGS_BASE + DROBO_AXP_MVSATA_OFF);
+    memory_region_add_subregion(regs, DROBO_AXP_MVSATA_OFF,
+                                sysbus_mmio_get_region(SYS_BUS_DEVICE(sata), 0));
     sysbus_connect_irq(SYS_BUS_DEVICE(sata), 0, qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_MVSATA));
 
-    /* 6. 16550A UART0 (Console -> serial0) & UART2 (MSP430 PMU -> serial1!) */
-    serial_mm_init(sysmem, DROBO_AXP_REGS_BASE + DROBO_AXP_UART0_OFF, 2,
+    /* 7. 16550A UART0 (Console -> serial0) & UART2 (MSP430 PMU -> serial1!) inside container */
+    serial_mm_init(regs, DROBO_AXP_UART0_OFF, 2,
                    qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_UART0),
                    115200, serial_hd(0), DEVICE_LITTLE_ENDIAN);
-    serial_mm_init(sysmem, DROBO_AXP_REGS_BASE + DROBO_AXP_UART2_OFF, 2,
-                   qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_UART2),
-                   19200, serial_hd(1), DEVICE_LITTLE_ENDIAN);
+    if (has_uart2_pmu) {
+        serial_mm_init(regs, DROBO_AXP_UART2_OFF, 2,
+                       qdev_get_gpio_in(mpic, DROBO_AXP_IRQ_UART2),
+                       19200, serial_hd(1), DEVICE_LITTLE_ENDIAN);
+    }
 
-    /* Track any remaining unmodeled PCIe / USB / GbE accesses cleanly */
-    create_unimplemented_device("armada-xp.pcie0", DROBO_AXP_REGS_BASE + 0x40000, 0x2000);
-    create_unimplemented_device("armada-xp.gbe",   DROBO_AXP_REGS_BASE + 0x70000, 0x8000);
+    /* Boot extracted `VXI2.bin` (VxWorks 6.8 ELF32) or `LXKI.zImage` */
+    drobo_binfo.ram_size = machine->ram_size;
+    drobo_binfo.board_id = board_id;
+    drobo_binfo.loader_start = 0x00000000;
+    arm_load_kernel(cpu, machine, &drobo_binfo);
+}
 
-    /* Boot extracted `VXI2.bin` (VxWorks 6.8 ELF32 @ 0x01000000) or `LXKI.zImage` */
-    drobo_axp_binfo.ram_size = machine->ram_size;
-    drobo_axp_binfo.board_id = 0x00000BC0; /* Marvell Armada XP DB-78460 */
-    drobo_axp_binfo.loader_start = 0x00000000;
-    arm_load_kernel(cpu, machine, &drobo_axp_binfo);
+static void drobo_armada_xp_init(MachineState *m)
+{
+    drobo_marvell_board_init(m, DROBO_AXP_REGS_BASE, 0x00000BC0, true);
+}
+
+static void drobo_armada_385_init(MachineState *m)
+{
+    drobo_marvell_board_init(m, DROBO_AXP_REGS_BASE, 0x00000C85, true);
+}
+
+static void drobo_kirkwood_init(MachineState *m)
+{
+    drobo_marvell_board_init(m, DROBO_AXP_LINUX_REGS_BASE, 0x00000690, false);
 }
 
 static void drobo_armada_xp_machine_init(MachineClass *mc)
 {
-    mc->desc = "Drobo 5N / 5N2 / 5D (Marvell Armada XP MV78460 — OpenDrobo Tier 4)";
+    mc->desc = "Drobo 5N / 5N2 / 5D / 5D3 / 8N / B820n (Marvell Armada XP MV78460 — OpenDrobo Tier 4)";
     mc->init = drobo_armada_xp_init;
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a9");
     mc->default_ram_size = 512 * MiB;
     mc->default_ram_id = "drobo-axp.ram";
 }
 
+static void drobo_armada_385_machine_init(MachineClass *mc)
+{
+    mc->desc = "Drobo Mini / 5C / Gen3 / 8D / B810n / B810i (Marvell Armada 370/385 — OpenDrobo Tier 4)";
+    mc->init = drobo_armada_385_init;
+    mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a9");
+    mc->default_ram_size = 512 * MiB;
+    mc->default_ram_id = "drobo-a385.ram";
+}
+
+static void drobo_kirkwood_machine_init(MachineClass *mc)
+{
+    mc->desc = "Drobo FS / ProFS / B800fs / B800i / Pro / S / Gen2 / DroboShare (Marvell Kirkwood/Orion)";
+    mc->init = drobo_kirkwood_init;
+    mc->default_cpu_type = ARM_CPU_TYPE_NAME("arm926");
+    mc->default_ram_size = 256 * MiB;
+    mc->default_ram_id = "drobo-kw.ram";
+}
+
 DEFINE_MACHINE("drobo-armada-xp", drobo_armada_xp_machine_init)
+DEFINE_MACHINE("drobo-armada-385", drobo_armada_385_machine_init)
+DEFINE_MACHINE("drobo-kirkwood", drobo_kirkwood_machine_init)

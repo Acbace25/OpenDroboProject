@@ -65,16 +65,37 @@ ARMADA_XP_BOOT_REGS_BASE = 0xD0000000
 ARMADA_XP_LINUX_REGS_BASE = 0xF1000000
 ARMADA_XP_REGS_SIZE = 0x00100000  # 1 MiB internal register aperture
 
+OFF_SDRAM = 0x01400   # DDR3 SDRAM Controller (0xD0001400..0xD00015FF, VXI2 sysHwInit)
 OFF_TWSI0 = 0x11000   # I2C0 -> PCA9555 @ 0x21 (5 Bay Red/Green LEDs + Power LED)
 OFF_TWSI1 = 0x11100   # I2C1 -> PCA9555 @ 0x20 (10 Blue Capacity Bar LEDs)
 OFF_UART0 = 0x12000   # 16550A Debug Console (115200 8N1)
 OFF_UART1 = 0x12100   # 16550A Unused / Aux
-OFF_UART2 = 0x12200   # 16550A -> TI MSP430F2252 PMU (19200 8N1)
+OFF_UART2 = 0x12200   # 16550A -> TI MSP430F2252/F2272 PMU (19200 8N1)
+OFF_MPP = 0x18000     # Multi-Purpose Pin Mux (0x18000..0x180FF)
 OFF_GPIO0 = 0x18100   # GPIOs 0..31  (GPIO 26 = Activity LED, GPIO 28 = PWM/LED)
 OFF_GPIO1 = 0x18140   # GPIOs 32..63 (GPIO 40 = Power Button active-low, GPIO 35 = LED)
-OFF_MPIC = 0x20000    # Marvell MPIC Interrupt Controller
+OFF_SAR_DEVID = 0x18200  # Sample-at-Reset, Clock Gating, SoC DevID (0x7846 / 0x6820 / 0x6281)
+OFF_MBUS = 0x20000    # Marvell MBus Address Decoding Windows (+0x20080 = Internal Regs Base Remap!)
+OFF_CPU_FABRIC = 0x20200  # CPU Control / Coherency Fabric (0x20200..0x202FF)
 OFF_TIMERS = 0x20300  # Marvell Global Timers (25 MHz / fabric tick)
-OFF_MVSATA = 0xA0000  # Marvell Integrated SATA / Port Multiplier Controller
+OFF_MPIC = 0x20000    # Legacy alias: +0x20000 MBus/MPIC subsystem block
+OFF_MPIC_MAIN = 0x20A00   # Marvell MPIC Main Interrupt Controller (CTRL/SW_TRIG/SET_EN/CLR_EN/SOURCE_CTL)
+OFF_LOCAL_TMR = 0x21040   # Per-CPU Local Timers (vxCntmrIntCtrlInit)
+OFF_MPIC_CPU = 0x21800    # Per-CPU MPIC + SHMQueue Doorbell (+0x78 Cause / +0x7C Mask / +0xB4 IACK)
+OFF_MVXOR = 0x60000   # Marvell Integrated Hardware XOR / RAID Parity DMA Engine
+OFF_MVSATA = 0xA0000  # Marvell Integrated SATA / Port Multiplier Controller (Port 0 +0x2000, Port 1 +0x4000)
+
+# Standard Armada XP MV78460 MPIC IRQ lines (verified from VXI2 vxbArmadaXpIntCtlr*)
+IRQ_TWSI0 = 31
+IRQ_TWSI1 = 32
+IRQ_TIMER0 = 37
+IRQ_TIMER1 = 38
+IRQ_UART0 = 41
+IRQ_UART1 = 42
+IRQ_UART2 = 43
+IRQ_MVXOR0 = 51
+IRQ_MVSATA = 55
+MPIC_NUM_IRQS = 116
 
 # 16550A Register offsets (32-bit aligned on Armada XP: reg_shift = 2)
 UART_RBR_THR = 0x00
@@ -105,20 +126,73 @@ GPIO_DATA_IN = 0x10
 
 ARMADA_XP_MEMORY_MAP: dict[str, Any] = {
     "soc": "Marvell Armada XP MV78460 (Quad-Core ARMv7 PJ4B-MP)",
-    "models": ["Drobo 5N (Shockwave)", "Drobo 5N2 (Shockwave2)", "Drobo 5D (Tinkerbell)", "Drobo 5D3 (Marvin)"],
+    "models": ["Drobo 5N (Shockwave)", "Drobo 5N2 (Shockwave2)", "Drobo 5D (Tinkerbell)", "Drobo 5D3 (Marvin)", "Drobo 8N", "Drobo B820n"],
     "ram": {"base": "0x00000000", "size_bytes": 1024 * 1024 * 1024, "note": "512 MiB (5D) / 1 GiB (5N/5N2); Core 0 VxWorks + Cores 1-3 Linux AMP"},
     "internal_regs_boot_base": hex(ARMADA_XP_BOOT_REGS_BASE),
     "internal_regs_linux_base": hex(ARMADA_XP_LINUX_REGS_BASE),
+    "dynamic_remap_register": "base + 0x20080 (MBus INTER_REGS_BASE — remaps 0xD0000000 <-> 0xF1000000 live!)",
     "peripherals": {
-        "TWSI0_PCA9555_Bays": {"offset": hex(OFF_TWSI0), "i2c_addr": "0x21", "role": "5 drive bay R/G LEDs + Power LED"},
-        "TWSI1_PCA9555_Blue": {"offset": hex(OFF_TWSI1), "i2c_addr": "0x20", "role": "10 blue capacity LEDs"},
-        "UART0_Console": {"offset": hex(OFF_UART0), "baud": 115200, "role": "U-Boot / VxWorks / Linux serial console (JP3/J3)"},
-        "UART2_MSP430_PMU": {"offset": hex(OFF_UART2), "baud": 19200, "role": "TI MSP430F2252 PMU command/status link (V/S/Y/F)"},
+        "SDRAM_DDR3": {"offset": hex(OFF_SDRAM), "size": "0x200", "role": "DDR3 SDRAM controller (`sysHwInit @ 0x01069f70`)"},
+        "TWSI0_PCA9555_Bays": {"offset": hex(OFF_TWSI0), "i2c_addr": "0x21", "irq": IRQ_TWSI0, "role": "5 drive bay R/G LEDs + Power LED"},
+        "TWSI1_PCA9555_Blue": {"offset": hex(OFF_TWSI1), "i2c_addr": "0x20", "irq": IRQ_TWSI1, "role": "10 blue capacity LEDs"},
+        "UART0_Console": {"offset": hex(OFF_UART0), "baud": 115200, "irq": IRQ_UART0, "role": "U-Boot / VxWorks / Linux serial console (JP3/J3)"},
+        "UART1_Aux": {"offset": hex(OFF_UART1), "baud": 115200, "irq": IRQ_UART1, "role": "Auxiliary 16550A UART"},
+        "UART2_MSP430_PMU": {"offset": hex(OFF_UART2), "baud": 19200, "irq": IRQ_UART2, "role": "TI MSP430F2252/F2272 PMU command/status link (V/S/Y/F)"},
+        "MPP_PinMux": {"offset": hex(OFF_MPP), "size": "0x100", "role": "Multi-Purpose Pin multiplexing"},
         "GPIO0_Low": {"offset": hex(OFF_GPIO0), "pins": {"26": "Activity LED", "28": "LED brightness / misc"}},
         "GPIO1_High": {"offset": hex(OFF_GPIO1), "pins": {"35": "LED ctrl", "40": "Rear Power Button (active-low)"}},
-        "MPIC": {"offset": hex(OFF_MPIC), "role": "Marvell Multi-Processor Interrupt Controller"},
-        "GlobalTimers": {"offset": hex(OFF_TIMERS), "role": "SoC fabric timers & watchdog"},
-        "mvSata": {"offset": hex(OFF_MVSATA), "role": "Integrated SATA ports + PMP bay controller"},
+        "SAR_Clock_DevID": {"offset": hex(OFF_SAR_DEVID), "dev_id": "0x7846", "role": "Sample-at-Reset, Clock Gating & MV78460 SoC ID"},
+        "MBus_Window_Remap": {"offset": hex(OFF_MBUS), "remap_reg": "0x20080", "role": "MBus address decoding windows + dynamic internal register base remap"},
+        "CPU_Coherency_Fabric": {"offset": hex(OFF_CPU_FABRIC), "size": "0x100", "role": "Quad-core PJ4B-MP coherency & AMP boot control"},
+        "GlobalTimers": {"offset": hex(OFF_TIMERS), "irq": IRQ_TIMER0, "role": "SoC 25 MHz global timers & watchdog"},
+        "MPIC_Main": {"offset": hex(OFF_MPIC_MAIN), "irqs": MPIC_NUM_IRQS, "role": "Marvell MPIC Main Controller (CTRL, SW_TRIG 0x04, SET_EN 0x30, CLR_EN 0x34, SOURCE_CTL 0x100+)"},
+        "LocalTimers": {"offset": hex(OFF_LOCAL_TMR), "irq": IRQ_TIMER1, "role": "Per-CPU local tick timers (`vxCntmrIntCtrlInit`)"},
+        "MPIC_PerCPU_Doorbell": {"offset": hex(OFF_MPIC_CPU), "doorbell_cause": "0x21878", "doorbell_mask": "0x2187C", "iack": "0x218B4", "role": "Per-CPU MPIC IACK + Core 0 VxWorks <-> Core 1-3 Linux SHMQueue Doorbell"},
+        "mvXor_HardwareXOR": {"offset": hex(OFF_MVXOR), "irq": IRQ_MVXOR0, "role": "Marvell Hardware XOR / RAID-5 parity DMA accelerator"},
+        "mvSata": {"offset": hex(OFF_MVSATA), "irq": IRQ_MVSATA, "role": "Integrated SATA ports + PMP bay controller (Port 0 +0x2000, Port 1 +0x4000)"},
+    },
+}
+
+SOC_FAMILY_MAPS: dict[str, dict[str, Any]] = {
+    "armada-xp": {
+        "name": "Marvell Armada XP (MV78460)",
+        "arch": "ARMv7-A (Quad PJ4B-MP / Cortex-A9 compat)",
+        "dev_id": 0x7846,
+        "boot_regs_base": 0xD0000000,
+        "linux_regs_base": 0xF1000000,
+        "qemu_machine": "drobo-armada-xp",
+        "pmu_family": "Family A (MSP430F2252, 16 KiB)",
+        "models": ["5n", "5n2", "5d", "5d3", "8n", "b820n"],
+    },
+    "armada-385": {
+        "name": "Marvell Armada 370 / 380 / 385 (88F6710 / 88F6820)",
+        "arch": "ARMv7-A (Dual Cortex-A9 / PJ4B)",
+        "dev_id": 0x6820,
+        "boot_regs_base": 0xD0000000,
+        "linux_regs_base": 0xF1000000,
+        "qemu_machine": "drobo-armada-385",
+        "pmu_family": "Family B (MSP430F2272, 32 KiB)",
+        "models": ["mini", "5c", "gen3", "8d", "b810n", "b810i"],
+    },
+    "kirkwood": {
+        "name": "Marvell Kirkwood / Orion (88F6281 / 88F5182)",
+        "arch": "ARMv5TE (Feroceon / ARM926EJ-S)",
+        "dev_id": 0x6281,
+        "boot_regs_base": 0xF1000000,
+        "linux_regs_base": 0xF1000000,
+        "qemu_machine": "drobo-kirkwood",
+        "pmu_family": "None (GPIO/MCU) or Legacy",
+        "models": ["fs", "profs", "b800fs", "b800i", "pro", "s", "gen2", "droboshare"],
+    },
+    "octeon-mips64": {
+        "name": "Cavium OCTEON (CN5020 / CN6xxx, Big-Endian)",
+        "arch": "MIPS64 Big-Endian",
+        "dev_id": 0x5020,
+        "boot_regs_base": 0x8001180000000000,
+        "linux_regs_base": 0x8001180000000000,
+        "qemu_machine": "drobo-b1200i (MIPS64 specification)",
+        "pmu_family": "Octeon IPMI / BMC",
+        "models": ["b1200i"],
     },
 }
 
@@ -263,8 +337,104 @@ class VirtualPca9555Twsi:
         self.write(TWSI_CONTROL, 0x10)
 
 
+@dataclass
+class ArmadaXpMpic:
+    """Full Marvell Armada XP (`+0x20A00` Main + `+0x21800` Per-CPU + `SHMQueue` Doorbell) MPIC."""
+
+    ctrl: int = 0
+    pending: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    enabled: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    source_ctl: list[int] = field(default_factory=lambda: [0] * 128)
+    doorbell_cause: int = 0
+    doorbell_mask: int = 0
+
+    def set_irq(self, irq: int, level: bool) -> None:
+        if 0 <= irq < MPIC_NUM_IRQS:
+            bit = 1 << (irq & 31)
+            if level:
+                self.pending[irq >> 5] |= bit
+            else:
+                self.pending[irq >> 5] &= ~bit
+
+    def trigger_doorbell(self, bits: int) -> None:
+        self.doorbell_cause |= bits & 0xFFFFFFFF
+
+    def highest_active_irq(self) -> int:
+        for w in range(4):
+            active = self.pending[w] & self.enabled[w]
+            if active:
+                for b in range(32):
+                    if active & (1 << b):
+                        return w * 32 + b
+        if self.doorbell_cause & self.doorbell_mask:
+            return 1  # Per-CPU SHMQueue doorbell summary IRQ
+        return 0x3FF  # Spurious
+
+    @property
+    def irq_asserted(self) -> bool:
+        return self.highest_active_irq() != 0x3FF
+
+    def read_main(self, off: int) -> int:
+        if off == 0x00:
+            return self.ctrl | ((MPIC_NUM_IRQS & 0x7FF) << 2)
+        if 0x100 <= off < 0x300:
+            idx = (off - 0x100) >> 2
+            if idx < 128:
+                return self.source_ctl[idx]
+        return 0
+
+    def write_main(self, off: int, val: int) -> None:
+        val &= 0xFFFFFFFF
+        if off == 0x00:
+            self.ctrl = val
+        elif off == 0x04:
+            # Software Triggered Interrupt / Outbound Doorbell (0xD0020A04)
+            irq = val & 0x3FF
+            if irq < MPIC_NUM_IRQS:
+                self.set_irq(irq, True)
+            if val & 0x0000FF00:
+                self.trigger_doorbell(1 << (val & 0x1F))
+        elif off == 0x30:
+            irq = val & 0x3FF
+            if irq < MPIC_NUM_IRQS:
+                self.enabled[irq >> 5] |= 1 << (irq & 31)
+        elif off == 0x34:
+            irq = val & 0x3FF
+            if irq < MPIC_NUM_IRQS:
+                self.enabled[irq >> 5] &= ~(1 << (irq & 31))
+        elif 0x100 <= off < 0x300:
+            idx = (off - 0x100) >> 2
+            if idx < 128:
+                self.source_ctl[idx] = val
+
+    def read_cpu(self, off: int) -> int:
+        if off == 0x78:
+            return self.doorbell_cause
+        if off == 0x7C:
+            return self.doorbell_mask
+        if off == 0xB4:
+            return self.highest_active_irq()
+        return 0
+
+    def write_cpu(self, off: int, val: int) -> None:
+        val &= 0xFFFFFFFF
+        if off == 0x78:
+            # Write-0-to-clear on Armada XP SHMQueue doorbell cause
+            self.doorbell_cause &= val
+        elif off == 0x7C:
+            self.doorbell_mask = val
+        elif off == 0xB0:
+            irq = val & 0x3FF
+            if irq < MPIC_NUM_IRQS:
+                self.enabled[irq >> 5] |= 1 << (irq & 31)
+        elif off == 0xB4:
+            irq = val & 0x3FF
+            if irq < MPIC_NUM_IRQS:
+                self.enabled[irq >> 5] &= ~(1 << (irq & 31))
+
+
 class ArmadaXpMmioBus:
-    """Marvell Armada XP (`MV78460`) MMIO Bus with Live Dual-CPU Tier 1 MSP430 UART2 Bridge."""
+    """Marvell Armada XP (`MV78460` / `88F6820` / `88F6281`) Full MMIO Bus with Dynamic `+0x20080` Remap, MPIC & Live Dual-CPU MSP430 Bridge."""
 
     def __init__(
         self,
@@ -272,12 +442,27 @@ class ArmadaXpMmioBus:
         pmu_sim: Msp430F2252Sim | None = None,
         auto_boot_immortal_pmu: bool = True,
         sata_bay_count: int = 5,
+        soc_family: str = "armada-xp",
     ) -> None:
+        soc_info = SOC_FAMILY_MAPS.get(soc_family, SOC_FAMILY_MAPS["armada-xp"])
+        self.soc_family = soc_family
+        self.soc_dev_id = int(soc_info["dev_id"])
+        self.active_regs_base = int(soc_info["boot_regs_base"])
+        self.remap_history: list[int] = [self.active_regs_base]
+
         self.uart0 = Uart16550Channel("UART0_Console")
         self.uart1 = Uart16550Channel("UART1_Aux")
         self.uart2 = Uart16550Channel("UART2_MSP430_PMU", on_tx_byte=self._on_uart2_tx_byte)
         self.twsi0 = VirtualPca9555Twsi("TWSI0_Bays", expected_i2c_addr=0x21)
         self.twsi1 = VirtualPca9555Twsi("TWSI1_Blue", expected_i2c_addr=0x20)
+        self.mpic = ArmadaXpMpic()
+
+        self.mbus_windows: dict[int, int] = {0x80: self.active_regs_base}
+        self.sdram_regs: dict[int, int] = {0x00: 0x47120000, 0x04: 0x00000001}
+        self.mpp_regs: dict[int, int] = {}
+        self.cpu_fabric_regs: dict[int, int] = {}
+        self.mvxor_regs: dict[int, int] = {0x00: 0x00000000, 0x20: 0x00000000}
+        self.sata_regs: dict[int, int] = {}
 
         self.gpio0_out = 0x00000000
         self.gpio0_oe = 0x00000000
@@ -288,7 +473,8 @@ class ArmadaXpMmioBus:
 
         self.timer_ticks = 0
         self.timer0_val = 0x017D7840  # 25 MHz 1-second reload
-        self.sata_bay_count = max(0, min(8, int(sata_bay_count)))
+        self.local_timer_val = 0x0003D090
+        self.sata_bay_count = max(0, min(12, int(sata_bay_count)))
         self.mmio_reads = 0
         self.mmio_writes = 0
         self.unhandled_offsets: list[int] = []
@@ -314,6 +500,7 @@ class ArmadaXpMmioBus:
         reply = self.pmu_sim.drain_uart_tx()
         if reply:
             self.uart2.push_rx(reply)
+            self.mpic.set_irq(IRQ_UART2, True)
 
     def set_power_button(self, pressed: bool) -> None:
         """Simulate pressing/releasing the physical Drobo rear power button (`GPIO 40`, active-low)."""
@@ -324,7 +511,9 @@ class ArmadaXpMmioBus:
             self.gpio1_in |= bit
 
     def normalize_offset(self, addr: int) -> int | None:
-        """Accept either boot (`0xD0000000`) or remapped Linux/VxWorks (`0xF1000000`) register addresses."""
+        """Accept dynamically remapped `active_regs_base` (`+0x20080`), boot (`0xD0000000`), or Linux (`0xF1000000`) register addresses."""
+        if self.active_regs_base <= addr < self.active_regs_base + ARMADA_XP_REGS_SIZE:
+            return addr - self.active_regs_base
         if ARMADA_XP_BOOT_REGS_BASE <= addr < ARMADA_XP_BOOT_REGS_BASE + ARMADA_XP_REGS_SIZE:
             return addr - ARMADA_XP_BOOT_REGS_BASE
         if ARMADA_XP_LINUX_REGS_BASE <= addr < ARMADA_XP_LINUX_REGS_BASE + ARMADA_XP_REGS_SIZE:
@@ -338,16 +527,26 @@ class ArmadaXpMmioBus:
         off = self.normalize_offset(addr)
         if off is None:
             return 0
+        if OFF_SDRAM <= off < OFF_SDRAM + 0x200:
+            return self.sdram_regs.get(off - OFF_SDRAM, 0)
         if OFF_UART0 <= off < OFF_UART0 + 0x20:
-            return self.uart0.read(off - OFF_UART0)
+            val = self.uart0.read(off - OFF_UART0)
+            if not self.uart0.rx_fifo:
+                self.mpic.set_irq(IRQ_UART0, False)
+            return val
         if OFF_UART1 <= off < OFF_UART1 + 0x20:
             return self.uart1.read(off - OFF_UART1)
         if OFF_UART2 <= off < OFF_UART2 + 0x20:
-            return self.uart2.read(off - OFF_UART2)
+            val = self.uart2.read(off - OFF_UART2)
+            if not self.uart2.rx_fifo:
+                self.mpic.set_irq(IRQ_UART2, False)
+            return val
         if OFF_TWSI0 <= off < OFF_TWSI0 + 0x20:
             return self.twsi0.read(off - OFF_TWSI0)
         if OFF_TWSI1 <= off < OFF_TWSI1 + 0x20:
             return self.twsi1.read(off - OFF_TWSI1)
+        if OFF_MPP <= off < OFF_MPP + 0x100:
+            return self.mpp_regs.get(off - OFF_MPP, 0)
         if OFF_GPIO0 <= off < OFF_GPIO0 + 0x40:
             sub = off - OFF_GPIO0
             if sub == GPIO_DATA_OUT:
@@ -366,16 +565,45 @@ class ArmadaXpMmioBus:
             if sub == GPIO_DATA_IN:
                 return self.gpio1_in
             return 0
-        if OFF_TIMERS <= off < OFF_TIMERS + 0x40:
+        if OFF_SAR_DEVID <= off < OFF_SAR_DEVID + 0x100:
+            sub = off - OFF_SAR_DEVID
+            if sub == 0x04:
+                return (self.soc_dev_id << 16) | 0x0002  # SoC Device ID + Rev
+            if sub == 0x30:
+                return 0x01010101  # Sample-at-Reset Low (1.6 GHz / DDR3)
+            if sub == 0x34:
+                return 0x00000001  # Sample-at-Reset High
+            return 0
+        if OFF_MBUS <= off < OFF_MBUS + 0x200:
+            sub = off - OFF_MBUS
+            if sub == 0x80:
+                return self.active_regs_base
+            return self.mbus_windows.get(sub, 0)
+        if OFF_CPU_FABRIC <= off < OFF_CPU_FABRIC + 0x100:
+            return self.cpu_fabric_regs.get(off - OFF_CPU_FABRIC, 0)
+        if OFF_TIMERS <= off < OFF_TIMERS + 0x100:
             self.timer_ticks = (self.timer_ticks + 1000) & 0xFFFFFFFF
             if off == OFF_TIMERS + 0x14:  # Timer0 current count
                 return (self.timer0_val - self.timer_ticks) & 0xFFFFFFFF
             return self.timer_ticks
-        if OFF_MVSATA <= off < OFF_MVSATA + 0x4000:
-            # SStatus register for virtual attached SATA bays (DET=3 device present, SPD=2 Gen2, IPM=1 active)
-            if off == OFF_MVSATA + 0x2300:
+        if OFF_MPIC_MAIN <= off < OFF_MPIC_MAIN + 0x400:
+            return self.mpic.read_main(off - OFF_MPIC_MAIN)
+        if OFF_LOCAL_TMR <= off < OFF_LOCAL_TMR + 0x100:
+            self.timer_ticks = (self.timer_ticks + 250) & 0xFFFFFFFF
+            return (self.local_timer_val - self.timer_ticks) & 0xFFFFFFFF
+        if OFF_MPIC_CPU <= off < OFF_MPIC_CPU + 0x100:
+            return self.mpic.read_cpu(off - OFF_MPIC_CPU)
+        if OFF_MVXOR <= off < OFF_MVXOR + 0x1000:
+            return self.mvxor_regs.get(off - OFF_MVXOR, 0)
+        if OFF_MVSATA <= off < OFF_MVSATA + 0x6000:
+            sub = off - OFF_MVSATA
+            if sub in (0x2300, 0x4300):  # Port 0 / Port 1 SStatus (Gen2 device present)
                 return 0x123 if self.sata_bay_count > 0 else 0x000
-            return self.sata_bay_count
+            if sub in (0x211C, 0x411C):  # ATA Status DRDY | DSC
+                return 0x50
+            if sub in (0x2034, 0x4034):  # EDMA Idle
+                return 0x01
+            return self.sata_regs.get(sub, self.sata_bay_count)
         if len(self.unhandled_offsets) < 64:
             self.unhandled_offsets.append(off)
         return 0
@@ -386,7 +614,9 @@ class ArmadaXpMmioBus:
         off = self.normalize_offset(addr)
         if off is None:
             return
-        if OFF_UART0 <= off < OFF_UART0 + 0x20:
+        if OFF_SDRAM <= off < OFF_SDRAM + 0x200:
+            self.sdram_regs[off - OFF_SDRAM] = val
+        elif OFF_UART0 <= off < OFF_UART0 + 0x20:
             self.uart0.write(off - OFF_UART0, val)
         elif OFF_UART1 <= off < OFF_UART1 + 0x20:
             self.uart1.write(off - OFF_UART1, val)
@@ -396,6 +626,8 @@ class ArmadaXpMmioBus:
             self.twsi0.write(off - OFF_TWSI0, val)
         elif OFF_TWSI1 <= off < OFF_TWSI1 + 0x20:
             self.twsi1.write(off - OFF_TWSI1, val)
+        elif OFF_MPP <= off < OFF_MPP + 0x100:
+            self.mpp_regs[off - OFF_MPP] = val
         elif OFF_GPIO0 <= off < OFF_GPIO0 + 0x40:
             sub = off - OFF_GPIO0
             if sub == GPIO_DATA_OUT:
@@ -408,9 +640,38 @@ class ArmadaXpMmioBus:
                 self.gpio1_out = val
             elif sub == GPIO_OUT_EN:
                 self.gpio1_oe = val
-        elif OFF_TIMERS <= off < OFF_TIMERS + 0x40:
+        elif OFF_MBUS <= off < OFF_MBUS + 0x200:
+            sub = off - OFF_MBUS
+            self.mbus_windows[sub] = val
+            if sub == 0x80 and (val & 0xFFF00000):
+                # Dynamic Marvell Armada XP Internal Register Base Remap (e.g., 0xD0000000 -> 0xF1000000)
+                new_base = val & 0xFFF00000
+                self.active_regs_base = new_base
+                self.remap_history.append(new_base)
+        elif OFF_CPU_FABRIC <= off < OFF_CPU_FABRIC + 0x100:
+            self.cpu_fabric_regs[off - OFF_CPU_FABRIC] = val
+        elif OFF_TIMERS <= off < OFF_TIMERS + 0x100:
             if off == OFF_TIMERS + 0x10:
                 self.timer0_val = val
+        elif OFF_MPIC_MAIN <= off < OFF_MPIC_MAIN + 0x400:
+            self.mpic.write_main(off - OFF_MPIC_MAIN, val)
+        elif OFF_LOCAL_TMR <= off < OFF_LOCAL_TMR + 0x100:
+            if off == OFF_LOCAL_TMR + 0x10:
+                self.local_timer_val = val
+        elif OFF_MPIC_CPU <= off < OFF_MPIC_CPU + 0x100:
+            self.mpic.write_cpu(off - OFF_MPIC_CPU, val)
+        elif OFF_MVXOR <= off < OFF_MVXOR + 0x1000:
+            sub = off - OFF_MVXOR
+            self.mvxor_regs[sub] = val
+            if sub == 0x20 and (val & 0x1):  # XOR activate -> complete immediately + raise IRQ
+                self.mvxor_regs[0x30] = self.mvxor_regs.get(0x30, 0) | 0x2
+                self.mpic.set_irq(IRQ_MVXOR0, True)
+        elif OFF_MVSATA <= off < OFF_MVSATA + 0x6000:
+            sub = off - OFF_MVSATA
+            self.sata_regs[sub] = val
+            if sub in (0x2014, 0x4014):  # EDMA REQ_IN -> complete to REQ_OUT + IRQ
+                self.sata_regs[sub + 4] = val
+                self.mpic.set_irq(IRQ_MVSATA, True)
         else:
             if len(self.unhandled_offsets) < 64:
                 self.unhandled_offsets.append(off)

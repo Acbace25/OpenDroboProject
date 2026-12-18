@@ -1,9 +1,11 @@
-# OpenDrobo Emulation Hub — Complete Guide for All 18 Drobo Models
+# OpenDrobo Emulation Hub — Complete Guide for All 21 Drobo Models
 
-**Emulate every Drobo ever built** — from the 4-bay **Drobo Gen2 / Mini / Gen3**, 5-bay **5N / 5N2 / 5D / 5D3 / 5C / FS / S**, 8-bay **8D / B800fs / B800i / B810n / B810i / DroboPro**, and 12-bay **MIPS64 B1200i**, to the **DroboShare ("Sled")** USB-to-NAS bridge — completely free, cross-platform (**Windows, macOS, Linux, Docker**), and with **zero external Python dependencies**.
+**Emulate every Drobo ever built** — from the 4-bay **Drobo Gen2 / Mini / Gen3**, 5-bay **5N / 5N2 / 5D / 5D3 / 5C / FS / S**, 8-bay **8D / 8N / B800fs / B800i / B810n / B810i / B820n / DroboPro / ProFS**, and 12-bay **MIPS64 B1200i**, to the **DroboShare ("Sled")** USB-to-NAS bridge — completely free, cross-platform (**Windows, macOS, Linux, Docker**), and with **zero external Python dependencies**.
 
 - **Desktop GUI & Launchers:** [`emulation/README.md`](../../emulation/README.md)
-- **VxWorks 6.8 & Tier 4 Armada XP Deep Dive:** [`vxworks-and-tier4-guide.md`](vxworks-and-tier4-guide.md)
+- **4-Tier Pre-Flash Firmware Verifier & Native SCSI / iSCSI (`TCP 3260`) Guide:** [`firmware-verification-and-scsi-guide.md`](firmware-verification-and-scsi-guide.md)
+- **VxWorks 6.8 & Tier 4 Armada XP (`+0x20000` MBus/MPIC + QEMU) Deep Dive:** [`vxworks-and-tier4-guide.md`](vxworks-and-tier4-guide.md)
+- **All-Models Firmware & SoC RE Atlas (21 Models):** [`../stock-firmware-analysis/all-models-firmware-and-soc-re-atlas.md`](../stock-firmware-analysis/all-models-firmware-and-soc-re-atlas.md)
 - **Engineering Feasibility & 4-Tier Matrix:** [`../research/emulation-feasibility.md`](../research/emulation-feasibility.md)
 - **Modern NAS / `OpenBeyondRAID` Appliance Guide:** [`../guides/openbeyondraid-nas-and-appliance.md`](../guides/openbeyondraid-nas-and-appliance.md)
 
