@@ -387,6 +387,22 @@ pub struct DasSlotInfo {
     pub status: BayStatus,
     pub make: String,
     pub drive_fw: String,
+    pub drive_serial: String,
+    pub drive_temp_c: Option<u8>,
+}
+
+fn format_vendor_model(vendor_raw: &[u8], model_raw: &[u8]) -> String {
+    let v = clean_ascii(vendor_raw);
+    let m = clean_ascii(model_raw);
+    if v.is_empty() {
+        m
+    } else if m.is_empty() {
+        v
+    } else if m.to_ascii_uppercase().starts_with(&v.to_ascii_uppercase()) {
+        m
+    } else {
+        format!("{v} {m}")
+    }
 }
 
 fn decode_slot_status(status_byte: u8, capacity: u64) -> BayStatus {
@@ -423,16 +439,26 @@ pub fn parse_slots_03(page: &[u8]) -> Vec<DasSlotInfo> {
         if rec_len < 20 || rec_end > page.len() {
             break;
         }
-        let slot_num = page[off + 2] as usize;
-        let phys_cap = be_u64(page, off + 3);
-        let status_b = page[off + 19];
-        let make = if rec_len >= 50 {
-            clean_ascii(&page[off + 20..rec_end.min(off + 52)])
-        } else {
-            String::new()
-        };
-        let drive_fw = if rec_len >= 66 {
-            clean_ascii(&page[off + 52..rec_end.min(off + 68)])
+        let rec = &page[off + 2..rec_end];
+        let slot_num = rec[0] as usize;
+        let phys_cap = be_u64(rec, 1);
+        let status_b = rec[17];
+        // Verified on real Drobo 5D firmware 4.2.3 (70-byte SlotInfo record):
+        //   rec[18..26]  = 8-byte vendor (often blank spaces on Seagate, e.g. "WDC     " on WD)
+        //   rec[26..42]  = 16-byte drive model (e.g. "ST4000VN000-1H41")
+        //   rec[42..58]  = 16-byte interface string (e.g. "SATA            ")
+        //   rec[58..70]  = 12-byte short model echo (not firmware)
+        let make = if rec.len() >= 42 {
+            let iface = if rec.len() >= 58 {
+                clean_ascii(&rec[42..58]).to_ascii_uppercase()
+            } else {
+                String::new()
+            };
+            if matches!(iface.as_str(), "SATA" | "SAS" | "MSATA" | "SSD" | "USB") {
+                format_vendor_model(&rec[18..26], &rec[26..42])
+            } else {
+                clean_ascii(&rec[18..rec.len().min(50)])
+            }
         } else {
             String::new()
         };
@@ -441,9 +467,53 @@ pub fn parse_slots_03(page: &[u8]) -> Vec<DasSlotInfo> {
             capacity_bytes: phys_cap,
             status: decode_slot_status(status_b, phys_cap),
             make,
-            drive_fw,
+            drive_fw: String::new(),
+            drive_serial: String::new(),
+            drive_temp_c: None,
         });
         off = rec_end;
+    }
+    out
+}
+
+/// Parse Subpage `0x35` (`ESASlotInfo2` — verified on real Drobo 5D FW 4.2.3: 12-byte header +
+/// 108-byte per-slot records containing per-drive temperature, vendor, model, firmware & serial).
+pub fn parse_slots_35(page: &[u8]) -> Vec<DasSlotInfo> {
+    if page.len() < 12 {
+        return Vec::new();
+    }
+    let count = (page[8] as usize).min(12);
+    let stride = page[9] as usize;
+    if stride < 100 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = 12 + i * stride;
+        let end = start + stride;
+        if end > page.len() {
+            break;
+        }
+        let rec = &page[start..end];
+        let slot_num = rec[0] as usize;
+        let status_b = rec[1];
+        let temp_raw = rec[11];
+        let phys_cap = be_u64(rec, 92);
+        let status = decode_slot_status(status_b, phys_cap);
+        let make = format_vendor_model(&rec[12..20], &rec[20..36]);
+        let drive_fw = clean_ascii(&rec[56..64]);
+        let drive_serial = clean_ascii(&rec[68..88]);
+        let drive_temp_c = (status != BayStatus::Empty && (1..100).contains(&temp_raw))
+            .then_some(temp_raw);
+        out.push(DasSlotInfo {
+            slot_num,
+            capacity_bytes: phys_cap,
+            status,
+            make,
+            drive_fw,
+            drive_serial,
+            drive_temp_c,
+        });
     }
     out
 }
@@ -658,7 +728,31 @@ impl PhysicalDrobo5dProvider {
 
         let cfg = parse_config_01(&self.query_mode_3a(0x01, 64));
         let cap = parse_capacity_02(&self.query_mode_3a(0x02, 128));
-        let raw_slots = parse_slots_03(&self.query_mode_3a(0x03, 1024));
+        let mut raw_slots = parse_slots_03(&self.query_mode_3a(0x03, 1024));
+        let ext_slots = parse_slots_35(&self.query_mode_3a(0x35, 1024));
+        // Enrich SlotInfo (`0x03`) with extended per-drive serial, firmware, and temp (`0x35`).
+        if !ext_slots.is_empty() {
+            if raw_slots.is_empty() {
+                raw_slots = ext_slots;
+            } else {
+                for ext in ext_slots {
+                    if let Some(base) = raw_slots.iter_mut().find(|s| s.slot_num == ext.slot_num) {
+                        if !ext.make.is_empty() {
+                            base.make = ext.make;
+                        }
+                        if !ext.drive_fw.is_empty() {
+                            base.drive_fw = ext.drive_fw;
+                        }
+                        if !ext.drive_serial.is_empty() {
+                            base.drive_serial = ext.drive_serial;
+                        }
+                        if ext.drive_temp_c.is_some() {
+                            base.drive_temp_c = ext.drive_temp_c;
+                        }
+                    }
+                }
+            }
+        }
         let dev_name = parse_settings_05_name(&self.query_mode_3a(0x05, 128));
         let fw = parse_firmware_08(&self.query_mode_3a(0x08, 512));
         let st09 = parse_status_09(&self.query_mode_3a(0x09, 64));
@@ -669,12 +763,31 @@ impl PhysicalDrobo5dProvider {
         let ddr = infer_ddr(&raw_slots, cap.total, ddr_flag);
         let redundancy = if ddr { 2usize } else { 1usize };
 
-        let slot_count = cfg.slot_count.clamp(4, 12);
-        let chassis = match slot_count {
-            0..=4 => ChassisKind::FourBay,
-            5 => ChassisKind::FiveBay,
-            6..=8 => ChassisKind::EightBay,
-            _ => ChassisKind::TwelveBay,
+        // Drobo 5D / 5D3 / 5N / 5N2 report `slot_count = 6`: 5 front SATA bays (`0..4`) +
+        // 1 underside mSATA accelerator slot (`5`). Render 5 front bays and report mSATA separately.
+        let prod_upper = inq.product.to_ascii_uppercase();
+        let is_five_bay_with_msata = cfg.slot_count == 6
+            || prod_upper.starts_with("5D")
+            || prod_upper.starts_with("5N")
+            || prod_upper.starts_with("5C")
+            || prod_upper.contains(" 5D");
+        let chassis = if is_five_bay_with_msata {
+            ChassisKind::FiveBay
+        } else {
+            match cfg.slot_count.clamp(4, 12) {
+                0..=4 => ChassisKind::FourBay,
+                5 => ChassisKind::FiveBay,
+                6..=8 => ChassisKind::EightBay,
+                _ => ChassisKind::TwelveBay,
+            }
+        };
+        let msata_bytes = if is_five_bay_with_msata {
+            raw_slots
+                .iter()
+                .find(|s| s.slot_num == 5 && s.capacity_bytes > 0)
+                .map(|s| s.capacity_bytes)
+        } else {
+            None
         };
 
         let mut bays = Vec::with_capacity(chassis.bay_count());
@@ -686,14 +799,21 @@ impl PhysicalDrobo5dProvider {
                 if matches!(s.status, BayStatus::Healthy | BayStatus::Warning) {
                     present_disks += 1;
                 }
-                let model = if !s.make.is_empty() {
-                    Some(s.make.clone())
-                } else {
-                    None
-                };
+                let model = (!s.make.is_empty()).then(|| s.make.clone());
+                let mut detail_parts = Vec::new();
+                if !s.drive_serial.is_empty() {
+                    detail_parts.push(format!("S/N {}", s.drive_serial));
+                }
+                if !s.drive_fw.is_empty() {
+                    detail_parts.push(format!("FW {}", s.drive_fw));
+                }
+                if let Some(t) = s.drive_temp_c {
+                    detail_parts.push(format!("{t} °C"));
+                }
+                let drive_detail = (!detail_parts.is_empty()).then(|| detail_parts.join(" · "));
                 bays.push(BaySlot {
                     index: idx,
-                    disk_uuid: (!s.drive_fw.is_empty()).then(|| format!("FW {}", s.drive_fw)),
+                    disk_uuid: drive_detail,
                     drive_model: model,
                     size_bytes: s.capacity_bytes,
                     total_chunks: 0,
@@ -748,6 +868,9 @@ impl PhysicalDrobo5dProvider {
             let hrs = (up % 86400) / 3600;
             tel_parts.push(format!("up {days}d {hrs}h"));
         }
+        if let Some(msata) = msata_bytes {
+            tel_parts.push(format!("mSATA {}", format_bytes(msata)));
+        }
         tel_parts.push(self.transport.device_label().to_string());
         let telemetry_summary = tel_parts.join(" · ");
 
@@ -790,17 +913,28 @@ impl PhysicalDrobo5dProvider {
             );
         }
 
-        let name = if !dev_name.is_empty() {
-            dev_name
-        } else if !inq.product.is_empty() {
-            inq.product.clone()
-        } else {
-            "Drobo 5D".to_string()
-        };
         let model_name = if !inq.product.is_empty() {
-            inq.product
+            if !inq.vendor.is_empty()
+                && !inq
+                    .product
+                    .to_ascii_uppercase()
+                    .starts_with(&inq.vendor.to_ascii_uppercase())
+            {
+                format!("{} {}", inq.vendor, inq.product)
+            } else {
+                inq.product
+            }
         } else {
             "Drobo 5D (DAS)".to_string()
+        };
+        let name = if !dev_name.is_empty() {
+            if dev_name.eq_ignore_ascii_case("Drobo") && model_name.starts_with("Drobo ") {
+                model_name.clone()
+            } else {
+                dev_name
+            }
+        } else {
+            model_name.clone()
         };
 
         let snap = PoolSnapshot {
@@ -927,7 +1061,7 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                 let body = match sub {
                     0x01 => {
                         let mut b = vec![0u8; 10];
-                        b[0] = 5;
+                        b[0] = 6; // 5 front SATA bays + 1 mSATA accelerator slot (matches real Drobo 5D)
                         b[1] = 1;
                         b[2..10].copy_from_slice(&(64u64 << 40).to_be_bytes());
                         b
@@ -981,6 +1115,33 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                         let mut b = vec![0u8; 12];
                         b[4..8].copy_from_slice(&self.uptime_s.to_be_bytes());
                         b[8..12].copy_from_slice(&self.temp_c.to_be_bytes());
+                        b
+                    }
+                    0x35 => {
+                        let mut b = vec![0u8; 8 + self.slots.len() * 108];
+                        b[4] = self.slots.len() as u8;
+                        b[5] = 108;
+                        for (idx, &(slot, cap, st, make, fw)) in self.slots.iter().enumerate() {
+                            let rec = &mut b[8 + idx * 108..8 + (idx + 1) * 108];
+                            rec[0] = slot;
+                            rec[1] = st;
+                            rec[11] = if cap > 0 { 29 } else { 0 };
+                            let (vendor, model) = make
+                                .split_once(' ')
+                                .map(|(v, m)| (v, m))
+                                .unwrap_or(("", make));
+                            let vb = vendor.as_bytes();
+                            rec[12..12 + vb.len().min(8)].copy_from_slice(&vb[..vb.len().min(8)]);
+                            let mb = model.as_bytes();
+                            rec[20..20 + mb.len().min(16)].copy_from_slice(&mb[..mb.len().min(16)]);
+                            let fb = fw.as_bytes();
+                            rec[56..56 + fb.len().min(8)].copy_from_slice(&fb[..fb.len().min(8)]);
+                            if cap > 0 {
+                                let sn = format!("SIM5D000{slot}");
+                                rec[68..68 + sn.len()].copy_from_slice(sn.as_bytes());
+                            }
+                            rec[92..100].copy_from_slice(&cap.to_be_bytes());
+                        }
                         b
                     }
                     _ => Vec::new(),

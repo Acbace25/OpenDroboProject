@@ -988,12 +988,15 @@ impl HardwareBenchView {
             rows.push(property("Drive model", model.clone(), Some(mono.clone())));
         }
         if let Some(ref du) = bay.disk_uuid {
-            let label = if pool.mode == PoolMode::PhysicalReadOnly {
-                "Drive FW"
+            if pool.mode == PoolMode::PhysicalReadOnly {
+                rows.push(property("Drive info", du.clone(), Some(mono.clone())));
             } else {
-                "Disk UUID"
-            };
-            rows.push(property(label, du[..du.len().min(16)].to_string(), Some(mono.clone())));
+                rows.push(property(
+                    "Disk UUID",
+                    du[..du.len().min(16)].to_string(),
+                    Some(mono.clone()),
+                ));
+            }
         }
         if bay.size_bytes > 0 {
             rows.push(property("Capacity", format_bytes(bay.size_bytes), None));
