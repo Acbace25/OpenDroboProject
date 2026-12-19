@@ -4,13 +4,19 @@ Native GPUI (`0.2.2`) desktop application built from the winning **Variant A ("H
 
 > The original three throwaway UI variants (`A`, `B`, `C`) and prototype switcher remain preserved on branch `prototype/gpui-3-variants`.
 
+## Screenshots
+
+![Physical Drobo 5D strictly read-only telemetry over Tailscale (Catppuccin Mocha)](docs/drobo-5d-readonly-mocha.png)
+
+![8-bay OBR2 Triple-Disk Redundancy pool with theme switcher (Catppuccin Latte)](docs/vault-8bay-obr2-latte-themes.png)
+
 ## Modes
 
 ### 1. Local Live Sandbox (default)
 ```bash
 cd rust && cargo run -p opendrobo-app
 ```
-Initializes four safe file-backed pools in `/tmp/opendrobo-live-bench` (never touches `/dev/*` or `/mnt/*`): **Studio** (`OBR2` 5-bay DDR with empty Bay 4), **Vault** (`OBR2` 8-bay TDR), **Gen3** (`OBR1` 4-bay SDR), and **Archive RO** (`OBR1` 5-bay Strict Read-Only).
+Initializes four safe file-backed pools in `~/.local/state/opendrobo-app-bench` (mode `0700`, never touches `/dev/*` or `/mnt/*`): **Studio** (`OBR2` 5-bay DDR with empty Bay 4), **Vault** (`OBR2` 8-bay TDR), **Gen3** (`OBR1` 4-bay SDR), and **Archive RO** (`OBR1` 5-bay Strict Read-Only).
 
 ### 2. Remote Host Over Tailscale (`opendrobo-daemon`)
 On `basement2` (bound strictly to its Tailscale IP with a bearer token):
