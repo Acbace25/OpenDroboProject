@@ -29,6 +29,8 @@ pub struct PoolSummary {
     pub present_disks: usize,
     pub known_disks: usize,
     pub allocated_stripes: usize,
+    #[serde(default)]
+    pub logical_allocated_bytes: u64,
     pub metadata_bytes: usize,
     pub per_disk_used_chunks: BTreeMap<String, u64>,
 }

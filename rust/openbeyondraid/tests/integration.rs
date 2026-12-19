@@ -91,8 +91,8 @@ with OpenBeyondRaidPool.create(disks, redundancy=2, block_size=4096, fsync=False
     //    writes new data, atomically relayouts DDR -> SDR, and adds a 6th disk!
     let mut reversed = disks.clone();
     reversed.reverse();
-    let mut pool = Obr1Pool::open(&reversed, Obr1OpenOptions::default()).unwrap();
-    assert_eq!(pool.redundancy, 2);
+    let mut pool = Obr1Pool::open(&reversed, Obr1OpenOptions::non_durable()).unwrap();
+    assert_eq!(pool.redundancy(), 2);
     assert_eq!(pool.read_stripe(0).unwrap().0, vec![vec![b'M'; 4096]]);
     let (healed, notes) = pool.read_stripe(1).unwrap();
     assert_eq!(healed, vec![vec![b'A'; 4096], vec![b'B'; 4096], vec![b'C'; 4096]]);
@@ -164,7 +164,7 @@ fn obr1_torn_header_every_boundary_and_fencing() {
 
     for size in 1..=32 {
         {
-            let mut opts = Obr1OpenOptions::default();
+            let mut opts = Obr1OpenOptions::non_durable();
             opts.write_hook = Some(Arc::new(move |kind, _, _| {
                 if kind == WriteKind::Superblock {
                     Ok(Some(size))
@@ -179,11 +179,11 @@ fn obr1_torn_header_every_boundary_and_fencing() {
             // Fenced handle must reject any further mutation immediately
             assert!(matches!(
                 pool.write_stripe(1, &[&vec![b'Z'; 4096]]),
-                Err(ObrError::Fenced(_))
+                Err(ObrError::AmbiguousCommit(_))
             ));
         }
         let reopened = Obr1Pool::open(&disks, Obr1OpenOptions::read_only()).unwrap();
-        assert_eq!(reopened.generation, 1);
+        assert_eq!(reopened.generation(), 1);
         assert_eq!(reopened.read_bytes(0, 4096).unwrap(), vec![b'A'; 4096]);
     }
     let _ = (OBR1_DATA_OFF, SB_SLOT_A_OFFSET, SB_SLOT_B_OFFSET);
@@ -246,7 +246,7 @@ fn obr2_twelve_bay_qdr_survives_four_simultaneous_drive_failures_and_relayout() 
 
     // Reopen all 12 drives, test live atomic relayout QDR(4) -> TDR(3) -> DDR(2) -> SDR(1) -> TDR(3)!
     {
-        let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::default()).unwrap();
+        let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::non_durable()).unwrap();
         for target in [3usize, 2, 1, 3] {
             let rep = pool.relayout_redundancy(target).unwrap();
             assert_eq!(rep.redundancy, target);
@@ -276,7 +276,7 @@ fn obr2_scales_far_past_obr1_64kb_json_limit() {
 
     // Reopen degraded (missing disk 0!) and verify metadata + data across the entire 5,000-stripe range!
     let reopened = Obr2Pool::open(&disks[1..], Obr2OpenOptions::read_only()).unwrap();
-    assert_eq!(reopened.stripes.len(), stripe_count as usize);
+    assert_eq!(reopened.stripe_count(), stripe_count as usize);
     for sample in [0u64, 1, 137, 2499, 4999] {
         assert_eq!(
             reopened.read_stripe(sample).unwrap().0[0],
@@ -340,7 +340,7 @@ fn obr2_150_cycle_power_cut_chaos_torture() {
             Ok(None)
         });
 
-        let mut opts = Obr2OpenOptions::default();
+        let mut opts = Obr2OpenOptions::non_durable();
         opts.write_hook = Some(hook);
         let mut pool = Obr2Pool::open(&disks, opts).unwrap();
 
@@ -353,7 +353,7 @@ fn obr2_150_cycle_power_cut_chaos_torture() {
         } else if op < 9 {
             pool.trim_stripe(blk_id).map(|_| ())
         } else {
-            let target = match pool.redundancy {
+            let target = match pool.redundancy() {
                 1 => 2,
                 2 => 3,
                 _ => 1,
@@ -384,7 +384,7 @@ fn obr2_150_cycle_power_cut_chaos_torture() {
                     if actual.as_deref() == Some(payload.as_slice()) {
                         committed.insert(blk_id, payload);
                     }
-                } else if op < 9 && !reopened.stripes.contains_key(&blk_id) {
+                } else if op < 9 && !reopened.stripe_ids().contains(&blk_id) {
                     committed.remove(&blk_id);
                 }
             }
@@ -522,7 +522,7 @@ fn obr2_scrub_and_rebuild_protect_metadata_and_manifest_replicas() {
 
     // Drop d2 (metadata-bearing disk) and reopen with only {d0, d1}.
     {
-        let mut pool = Obr2Pool::open(&[d0, d1], Obr2OpenOptions::default()).unwrap();
+        let mut pool = Obr2Pool::open(&[d0, d1], Obr2OpenOptions::non_durable()).unwrap();
         let scrub_before = pool.scrub(false).unwrap();
         assert!(
             scrub_before.missing_cols > 0,
@@ -550,19 +550,15 @@ fn obr2_scrub_and_rebuild_protect_metadata_and_manifest_replicas() {
 
     // Corrupt a metadata chunk on d0 and verify scrub detects & repairs it!
     {
-        let mut pool = Obr2Pool::open(&[d0, d1], Obr2OpenOptions::default()).unwrap();
-        let stripe0_d0_chunk = pool.stripes[&0]
-            .cols
-            .iter()
-            .find(|c| c.disk_slot == 0)
-            .map(|c| c.chunk);
+        let mut pool = Obr2Pool::open(&[d0, d1], Obr2OpenOptions::non_durable()).unwrap();
+        let stripe0_d0_chunk = pool.disk_chunk_for_stripe(0, d0);
         let mut f = std::fs::OpenOptions::new().read(true).write(true).open(d0).unwrap();
         use std::io::{Read, Seek, SeekFrom, Write};
         for ch in 0..8u64 {
             if Some(ch) == stripe0_d0_chunk {
                 continue;
             }
-            let pos = 16 * 1024 + ch * 4096;
+            let pos = OBR2_DATA_ARENA_OFFSET + ch * 4096;
             f.seek(SeekFrom::Start(pos)).unwrap();
             let mut b = [0u8; 1];
             f.read_exact(&mut b).unwrap();
@@ -622,10 +618,10 @@ fn obr1_legacy_ddr_superblock_without_redundancy_key_preserves_ddr() {
     }
 
     // Reopen and verify DDR (redundancy=2) is preserved across reads AND subsequent writes!
-    let mut pool = Obr1Pool::open(&[d0, d1, d2], Obr1OpenOptions::default()).unwrap();
-    assert_eq!(pool.redundancy, 2, "legacy OBR1SB00 DDR pool must not downgrade to SDR");
+    let mut pool = Obr1Pool::open(&[d0, d1, d2], Obr1OpenOptions::non_durable()).unwrap();
+    assert_eq!(pool.redundancy(), 2, "legacy OBR1SB00 DDR pool must not downgrade to SDR");
     pool.write_stripe(1, &[&pattern(9, 4096)]).unwrap();
-    assert_eq!(pool.state.stripes["1"].cols.len(), 3, "new stripe must keep 3 copies (DDR)");
+    assert_eq!(pool.stripe_col_count(1), Some(3), "new stripe must keep 3 copies (DDR)");
 }
 
 /// Regression for Council Sol B2 / Terra B2: NBD_CMD_FLAG_FUA must invoke `flush()` before replying
@@ -780,4 +776,131 @@ fn nbd_fua_flushes_on_write_trim_and_write_zeroes() {
         ),
         (NBD_SIMPLE_REPLY_MAGIC, NBD_OK, 7)
     );
+}
+
+#[test]
+fn open_options_default_to_durable_fsync() {
+    assert!(Obr1OpenOptions::default().fsync);
+    assert!(!Obr1OpenOptions::default().read_only);
+    assert!(!Obr1OpenOptions::non_durable().fsync);
+
+    assert!(Obr2OpenOptions::default().fsync);
+    assert!(!Obr2OpenOptions::default().read_only);
+    assert!(!Obr2OpenOptions::non_durable().fsync);
+}
+
+#[test]
+fn obr1_rebuild_repairs_stale_member_superblock_even_with_zero_stripes() {
+    let dir = tempfile::tempdir().unwrap();
+    let disks = make_disks(dir.path(), &[512, 512]);
+    let (d0, d1) = (&disks[0], &disks[1]);
+
+    // 1. Create 2-disk SDR pool and write stripe 0 on both drives.
+    {
+        let mut pool = Obr1Pool::create(&[d0, d1], 1, 4096, None, false).unwrap();
+        pool.write_stripe(0, &[&pattern(0x5A, 4096)]).unwrap();
+    }
+
+    // 2. Pull d1, trim stripe 0 on d0 (pool now has 0 stripes, gen advances).
+    {
+        let mut pool = Obr1Pool::open(&[d0], Obr1OpenOptions::non_durable()).unwrap();
+        assert!(pool.trim_stripe(0).unwrap());
+        assert_eq!(pool.stripe_count(), 0);
+    }
+
+    // 3. Reattach stale d1 alongside d0: summary must notice stale superblock, and
+    //    rebuild_degraded() must republish the latest superblock onto d1 even with 0 stripes.
+    {
+        let mut pool = Obr1Pool::open(&[d0, d1], Obr1OpenOptions::non_durable()).unwrap();
+        assert!(pool.has_stale_members());
+        assert_eq!(pool.summary().redundancy, 0);
+        let rep = pool.rebuild_degraded().unwrap();
+        assert_eq!(rep.rebuilt, 1);
+        assert!(!pool.has_stale_members());
+        assert_eq!(pool.summary().redundancy, 1);
+    }
+
+    // 4. Now lose d0 and open d1 alone: trimmed stripe 0 must stay gone (no resurrection!).
+    {
+        let lone = Obr1Pool::open(&[d1], Obr1OpenOptions::read_only()).unwrap();
+        assert_eq!(lone.stripe_count(), 0);
+        assert!(matches!(lone.read_stripe(0), Err(ObrError::Unallocated(0))));
+    }
+}
+
+#[test]
+fn malformed_metadata_and_truncated_backing_files_rejected_cleanly_at_open() {
+    // 1. Truncated OBR1 backing file rejected cleanly at open.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256]);
+        {
+            let _ = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+        }
+        let f = std::fs::OpenOptions::new().write(true).open(&disks[0]).unwrap();
+        f.set_len(OBR1_DATA_OFF + 4096).unwrap();
+        let err = Obr1Pool::open(&disks, Obr1OpenOptions::read_only())
+            .err()
+            .expect("truncated OBR1 disk must fail to open");
+        assert!(matches!(err, ObrError::InvalidFormat(_)));
+    }
+
+    // 2. Truncated OBR2 backing file rejected cleanly at open.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256]);
+        {
+            let _ = Obr2Pool::create(&disks, 1, 4096, None, false).unwrap();
+        }
+        let f = std::fs::OpenOptions::new().write(true).open(&disks[0]).unwrap();
+        f.set_len(OBR2_DATA_ARENA_OFFSET + 4096).unwrap();
+        let err = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())
+            .err()
+            .expect("truncated OBR2 disk must fail to open");
+        assert!(matches!(err, ObrError::InvalidFormat(_)));
+    }
+
+    // 3. OBR1 corrupted superblock with out-of-range chunk is rejected at open (never panics).
+    {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256]);
+        {
+            let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+            pool.write_stripe(0, &[&pattern(3, 4096)]).unwrap();
+        }
+        for path in &disks {
+            let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+            for slot_off in [SB_SLOT_A_OFFSET, SB_SLOT_B_OFFSET] {
+                let mut raw = vec![0u8; 65536];
+                f.seek(SeekFrom::Start(slot_off)).unwrap();
+                f.read_exact(&mut raw).unwrap();
+                if &raw[0..8] != b"OBR1SB01" {
+                    continue;
+                }
+                let gen_val = u64::from_le_bytes(raw[8..16].try_into().unwrap());
+                let plen = u32::from_le_bytes(raw[16..20].try_into().unwrap()) as usize;
+                let mut val: serde_json::Value =
+                    serde_json::from_slice(&raw[20..20 + plen]).unwrap();
+                if let Some(cols) = val["stripes"]["0"]["cols"].as_array_mut() {
+                    cols[0]["chunk"] = serde_json::json!(999_999u64);
+                }
+                let new_payload = serde_json::to_vec(&val).unwrap();
+                let mut sb = vec![0u8; 65536];
+                sb[0..8].copy_from_slice(b"OBR1SB01");
+                sb[8..16].copy_from_slice(&gen_val.to_le_bytes());
+                sb[16..20].copy_from_slice(&(new_payload.len() as u32).to_le_bytes());
+                sb[20..20 + new_payload.len()].copy_from_slice(&new_payload);
+                let crc = openbeyondraid::parity::crc32c(&sb[0..20 + new_payload.len()]);
+                sb[20 + new_payload.len()..24 + new_payload.len()]
+                    .copy_from_slice(&crc.to_le_bytes());
+                f.seek(SeekFrom::Start(slot_off)).unwrap();
+                f.write_all(&sb).unwrap();
+            }
+        }
+        let err = Obr1Pool::open(&disks, Obr1OpenOptions::read_only())
+            .err()
+            .expect("out-of-range OBR1 chunk must fail validation at open");
+        assert!(matches!(err, ObrError::InvalidFormat(_)));
+    }
 }

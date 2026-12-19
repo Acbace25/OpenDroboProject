@@ -1,6 +1,9 @@
 //! OpenDrobo Hardware Bench — native GPUI desktop app (local OBR1/OBR2 + remote `opendrobo-daemon`).
 
 mod bench_ui;
+mod chassis;
+mod inspector;
+mod titlebar;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -89,19 +92,19 @@ impl AppRoot {
             loop {
                 cx.background_executor().timer(TICK).await;
                 tick_count = tick_count.wrapping_add(1);
-                let client_opt = store.update(cx, |s, cx| {
+                let poll_opt = store.update(cx, |s, cx| {
                     s.tick();
                     cx.notify();
                     if tick_count.is_multiple_of(4) {
-                        s.remote_client()
+                        s.begin_remote_poll()
                     } else {
                         None
                     }
                 });
-                let Ok(maybe_client) = client_opt else {
+                let Ok(maybe_poll) = poll_opt else {
                     break;
                 };
-                if let Some(client) = maybe_client {
+                if let Some((epoch, client)) = maybe_poll {
                     let poll_res = cx
                         .background_executor()
                         .spawn(async move {
@@ -113,8 +116,9 @@ impl AppRoot {
                         })
                         .await;
                     let alive = store.update(cx, |s, cx| {
-                        s.apply_remote_poll(poll_res);
-                        cx.notify();
+                        if s.apply_remote_poll(epoch, poll_res) {
+                            cx.notify();
+                        }
                     });
                     if alive.is_err() {
                         break;

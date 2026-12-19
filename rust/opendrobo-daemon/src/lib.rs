@@ -7,8 +7,8 @@ pub mod server;
 
 pub use client::RemoteBenchClient;
 pub use drobo5d_ro::{
-    DiscoveredDroboSg, MockDrobo5dTransport, PhysicalDrobo5dProvider, ScsiReadOnlyTransport,
-    discover_linux_drobo_sg,
+    DiscoveredDroboSg, MockDrobo5dTransport, PhysicalDrobo5dProvider, ReadOnlyScsiCmd,
+    ScsiReadOnlyTransport, discover_linux_drobo_sg,
 };
 #[cfg(target_os = "linux")]
 pub use drobo5d_ro::LinuxSgIoReadOnly;

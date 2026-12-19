@@ -30,11 +30,57 @@ pub const DROBO_MODE_PAGE_SPF: u8 = 0x7A;
 const DROBO_VENDOR_MARKERS: [&str; 3] = ["DROBO", "TRUSTED", "DATAROB"];
 const CACHE_TTL: Duration = Duration::from_secs(2);
 
+/// Closed set of strictly read-only SCSI commands permitted by this provider.
+///
+/// By construction, no write, format, Mode Select (`0x55`), or vendor SysOp (`0xEA`) command
+/// can be represented or dispatched through [`ScsiReadOnlyTransport`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOnlyScsiCmd {
+    /// Standard SCSI `INQUIRY` (`0x12`, 96 bytes).
+    InquiryStandard,
+    /// SCSI `INQUIRY` VPD Page `0x80` Unit Serial Number (`0x12`, 128 bytes).
+    InquiryVpdSerial,
+    /// SCSI `MODE SENSE (10)` (`0x5A`) on Drobo read-only telemetry page `0x3A`.
+    ModeSense3a { subpage: u8, alloc_len: u16 },
+}
+
+impl ReadOnlyScsiCmd {
+    /// Return `(cdb_buffer, cdb_len, alloc_len)` for this read-only SCSI query.
+    pub fn to_cdb_and_len(self) -> ([u8; 10], u8, usize) {
+        match self {
+            Self::InquiryStandard => ([SCSI_OP_INQUIRY, 0, 0, 0, 96, 0, 0, 0, 0, 0], 6, 96),
+            Self::InquiryVpdSerial => {
+                ([SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0, 0, 0, 0, 0], 6, 128)
+            }
+            Self::ModeSense3a { subpage, alloc_len } => {
+                let capped = alloc_len.clamp(4, 16_384);
+                let [hi, lo] = capped.to_be_bytes();
+                (
+                    [
+                        SCSI_OP_MODE_SENSE_10,
+                        0,
+                        DROBO_MODE_PAGE,
+                        subpage,
+                        0,
+                        0,
+                        0,
+                        hi,
+                        lo,
+                        0,
+                    ],
+                    10,
+                    usize::from(capped),
+                )
+            }
+        }
+    }
+}
+
 /// Strictly read-only SCSI query transport (no write/data-out method exists on this trait).
 pub trait ScsiReadOnlyTransport: Send {
     fn device_label(&self) -> &str;
-    /// Issue a read-only SCSI CDB expecting up to `alloc_len` bytes from the device (`FROM_DEV`).
-    fn scsi_read(&self, cdb: &[u8], alloc_len: usize) -> io::Result<Vec<u8>>;
+    /// Issue a typed, read-only SCSI command expecting data strictly `FROM_DEV`.
+    fn execute(&self, cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>>;
 }
 
 // ---------------------------------------------------------------------------
@@ -96,44 +142,29 @@ impl ScsiReadOnlyTransport for LinuxSgIoReadOnly {
         &self.label
     }
 
-    fn scsi_read(&self, cdb: &[u8], alloc_len: usize) -> io::Result<Vec<u8>> {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
+    fn execute(&self, cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
 
-        // Enforce compile-time + runtime allowlist of ONLY read-only opcodes.
-        if cdb.is_empty() || cdb.len() > 16 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid CDB length"));
-        }
-        if cdb[0] != SCSI_OP_INQUIRY && cdb[0] != SCSI_OP_MODE_SENSE_10 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("blocked non-read-only SCSI opcode 0x{:02X}", cdb[0]),
-            ));
-        }
-        if alloc_len == 0 || alloc_len > 16_384 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid alloc_len"));
-        }
+        let (mut cdb_buf, cdb_len, alloc_len) = cmd.to_cdb_and_len();
+        debug_assert!(cdb_buf[0] == SCSI_OP_INQUIRY || cdb_buf[0] == SCSI_OP_MODE_SENSE_10);
 
-        let c_path = CString::new(self.path.as_os_str().as_bytes())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid device path"))?;
-        // Strictly O_RDONLY | O_NONBLOCK — never O_RDWR!
-        // SAFETY: `c_path` is a valid NUL-terminated path string.
-        let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        // Strictly O_RDONLY | O_NONBLOCK — never O_RDWR! File closes automatically on drop.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&self.path)?;
 
         const SG_IO: libc::c_ulong = 0x2285;
         const SG_DXFER_FROM_DEV: libc::c_int = -3;
 
-        let mut cdb_buf = cdb.to_vec();
         let mut data_buf = vec![0u8; alloc_len];
         let mut sense_buf = [0u8; 32];
 
         let mut hdr = SgIoHdr {
             interface_id: b'S' as libc::c_int,
             dxfer_direction: SG_DXFER_FROM_DEV,
-            cmd_len: cdb_buf.len() as libc::c_uchar,
+            cmd_len: cdb_len as libc::c_uchar,
             mx_sb_len: sense_buf.len() as libc::c_uchar,
             iovec_count: 0,
             dxfer_len: data_buf.len() as libc::c_uint,
@@ -155,19 +186,16 @@ impl ScsiReadOnlyTransport for LinuxSgIoReadOnly {
             info: 0,
         };
 
-        // SAFETY: `fd` is an open `/dev/sg*` descriptor; `hdr` pointers remain valid for ioctl duration.
-        let rc = unsafe { libc::ioctl(fd, SG_IO as _, &mut hdr) };
-        let last_err = io::Error::last_os_error();
-        // SAFETY: always close `fd`.
-        unsafe { libc::close(fd) };
-
+        // SAFETY: `file` owns a live `/dev/sg*` descriptor opened read-only; all buffers
+        // referenced by `hdr` remain live and exclusively owned for the duration of `ioctl`.
+        let rc = unsafe { libc::ioctl(file.as_raw_fd(), SG_IO as _, &mut hdr) };
         if rc < 0 {
-            return Err(last_err);
+            return Err(io::Error::last_os_error());
         }
         if hdr.status != 0 || hdr.host_status != 0 || hdr.driver_status != 0 {
             return Err(io::Error::other(format!(
-                "SG_IO error status=0x{:02X} host=0x{:04X} driver=0x{:04X} for CDB 0x{:02X}",
-                hdr.status, hdr.host_status, hdr.driver_status, cdb[0]
+                "SG_IO error status=0x{:02X} host=0x{:04X} driver=0x{:04X} for {cmd:?}",
+                hdr.status, hdr.host_status, hdr.driver_status
             )));
         }
         let resid = hdr.resid.max(0) as usize;
@@ -685,21 +713,11 @@ impl PhysicalDrobo5dProvider {
         }
     }
 
-    fn query_mode_3a(&self, subpage: u8, alloc_len: usize) -> Vec<u8> {
-        let [hi, lo] = (alloc_len as u16).to_be_bytes();
-        let cdb = [
-            SCSI_OP_MODE_SENSE_10,
-            0,
-            DROBO_MODE_PAGE,
-            subpage,
-            0,
-            0,
-            0,
-            hi,
-            lo,
-            0,
-        ];
-        match self.transport.scsi_read(&cdb, alloc_len) {
+    fn query_mode_3a(&self, subpage: u8, alloc_len: u16) -> Vec<u8> {
+        match self
+            .transport
+            .execute(ReadOnlyScsiCmd::ModeSense3a { subpage, alloc_len })
+        {
             Ok(raw) => extract_mode_page_3a(&raw, subpage),
             Err(_) => Vec::new(),
         }
@@ -713,16 +731,14 @@ impl PhysicalDrobo5dProvider {
             }
         }
         let t0 = Instant::now();
-        let inq_cdb = [SCSI_OP_INQUIRY, 0, 0, 0, 96, 0];
-        let inq_res = self.transport.scsi_read(&inq_cdb, 96);
+        let inq_res = self.transport.execute(ReadOnlyScsiCmd::InquiryStandard);
         let inq_ok = inq_res.is_ok();
         let inq = inq_res.map(|r| parse_inquiry(&r)).unwrap_or_default();
         // Fast-fail if INQUIRY itself errors (avoids waiting through 10+ Mode Sense timeouts on an offline unit).
         let (serial, p01, p02, p03, p35, p05, p08, p09, p0b, p33) = if inq_ok {
-            let vpd_cdb = [SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0];
             let serial = self
                 .transport
-                .scsi_read(&vpd_cdb, 128)
+                .execute(ReadOnlyScsiCmd::InquiryVpdSerial)
                 .map(|r| parse_vpd_serial(&r))
                 .unwrap_or_default();
             (
@@ -757,7 +773,8 @@ impl PhysicalDrobo5dProvider {
             || !p35.is_empty()
             || !p08.is_empty()
             || !p09.is_empty();
-        let scsi_unreachable = !inq_ok && !any_mode_ok;
+        let scsi_unreachable = !inq_ok;
+        let telemetry_missing = inq_ok && !any_mode_ok;
 
         let cfg = parse_config_01(&p01);
         let cap = parse_capacity_02(&p02);
@@ -915,6 +932,14 @@ impl PhysicalDrobo5dProvider {
                     self.transport.device_label()
                 ),
             )
+        } else if telemetry_missing {
+            (
+                HealthLevel::Critical,
+                format!(
+                    "Physical Drobo telemetry unavailable — Mode Page 0x3A read failed on {} (INQUIRY responded only).",
+                    self.transport.device_label()
+                ),
+            )
         } else if (st09.status_bits & 0x0000_0004) != 0 {
             (
                 HealthLevel::Critical,
@@ -984,6 +1009,7 @@ impl PhysicalDrobo5dProvider {
             pmu_name: format!("SCSI {}", fw.version),
             chassis,
             mode: PoolMode::PhysicalReadOnly,
+            allow_demo_actions: false,
             dir_display: self.transport.device_label().to_string(),
             bays,
             summary: PoolSummaryDto {
@@ -1002,6 +1028,7 @@ impl PhysicalDrobo5dProvider {
                 present_disks,
                 known_disks: present_disks,
                 allocated_stripes: 0,
+                logical_allocated_bytes: cap.used.min(cap.total),
                 metadata_bytes: 0,
                 per_disk_used_chunks: BTreeMap::new(),
             },
@@ -1082,23 +1109,22 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
         &self.label
     }
 
-    fn scsi_read(&self, cdb: &[u8], _alloc_len: usize) -> io::Result<Vec<u8>> {
-        match cdb.first().copied() {
-            Some(SCSI_OP_INQUIRY) => {
-                if cdb.get(1) == Some(&0x01) && cdb.get(2) == Some(&0x80) {
-                    let s = self.serial.as_bytes();
-                    let mut out = vec![0x00, 0x80, 0x00, s.len() as u8];
-                    out.extend_from_slice(s);
-                    return Ok(out);
-                }
+    fn execute(&self, cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>> {
+        match cmd {
+            ReadOnlyScsiCmd::InquiryVpdSerial => {
+                let s = self.serial.as_bytes();
+                let mut out = vec![0x00, 0x80, 0x00, s.len() as u8];
+                out.extend_from_slice(s);
+                Ok(out)
+            }
+            ReadOnlyScsiCmd::InquiryStandard => {
                 let mut out = vec![0u8; 96];
                 out[8..16].copy_from_slice(b"DROBO   ");
                 out[16..32].copy_from_slice(b"Drobo 5D        ");
                 out[32..36].copy_from_slice(b"4.23");
                 Ok(out)
             }
-            Some(SCSI_OP_MODE_SENSE_10) if cdb.get(2) == Some(&DROBO_MODE_PAGE) => {
-                let sub = *cdb.get(3).unwrap_or(&0);
+            ReadOnlyScsiCmd::ModeSense3a { subpage: sub, .. } => {
                 let body = match sub {
                     0x01 => {
                         let mut b = vec![0u8; 10];
@@ -1189,14 +1215,6 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                 };
                 Ok(Self::wrap_mode_sense(sub, &body))
             }
-            Some(other) => Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("read-only mock rejected opcode 0x{other:02X}"),
-            )),
-            None => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "empty CDB passed to mock transport",
-            )),
         }
     }
 }
@@ -1257,7 +1275,7 @@ mod tests {
         fn device_label(&self) -> &str {
             "/dev/sg-offline"
         }
-        fn scsi_read(&self, _cdb: &[u8], _alloc_len: usize) -> io::Result<Vec<u8>> {
+        fn execute(&self, _cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>> {
             Err(io::Error::new(io::ErrorKind::BrokenPipe, "USB disconnected"))
         }
     }
@@ -1268,5 +1286,39 @@ mod tests {
         let snap = prov.snapshot();
         assert_eq!(snap.health.level, HealthLevel::Critical);
         assert!(snap.health.headline.contains("OFFLINE"), "{}", snap.health.headline);
+    }
+
+    struct InquiryOnlyTransport;
+    impl ScsiReadOnlyTransport for InquiryOnlyTransport {
+        fn device_label(&self) -> &str {
+            "/dev/sg-mode-fail"
+        }
+        fn execute(&self, cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>> {
+            match cmd {
+                ReadOnlyScsiCmd::InquiryStandard => {
+                    let mut out = vec![0u8; 96];
+                    out[8..16].copy_from_slice(b"DROBO   ");
+                    out[16..32].copy_from_slice(b"Drobo 5D        ");
+                    out[32..36].copy_from_slice(b"4.23");
+                    Ok(out)
+                }
+                ReadOnlyScsiCmd::InquiryVpdSerial => Ok(vec![0x00, 0x80, 0x00, 0x04, b'S', b'N', b'0', b'1']),
+                ReadOnlyScsiCmd::ModeSense3a { .. } => {
+                    Err(io::Error::new(io::ErrorKind::TimedOut, "Mode Page 0x3A unsupported"))
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mode_sense_failure_after_inquiry_reports_critical_not_healthy() {
+        let mut prov = PhysicalDrobo5dProvider::new(Box::new(InquiryOnlyTransport));
+        let snap = prov.snapshot();
+        assert_eq!(snap.health.level, HealthLevel::Critical);
+        assert!(
+            snap.health.headline.contains("telemetry unavailable"),
+            "{}",
+            snap.health.headline
+        );
     }
 }

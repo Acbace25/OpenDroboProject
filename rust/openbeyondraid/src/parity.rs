@@ -143,14 +143,19 @@ pub fn gf_mul_add_slice(dst: &mut [u8], src: &[u8], coeff: u8) {
 unsafe fn gf_mul_add_ssse3(dst: &mut [u8], src: &[u8], lo: &[u8; 16], hi: &[u8; 16]) {
     use std::arch::x86_64::*;
 
-    // SAFETY: Caller verified SSSE3 and `dst.len() == src.len()`.
+    // SAFETY:
+    // 1. Caller verified `is_x86_feature_detected!("ssse3")`.
+    // 2. `lo` and `hi` are `&[u8; 16]`, so 16-byte unaligned loads from them are in bounds.
+    // 3. Caller verified `dst.len() == src.len() == n`.
+    // 4. Loop condition `i + 16 <= n` guarantees `src[i..i+16]` and `dst[i..i+16]` are in bounds.
+    // 5. Remaining tail (`< 16` bytes) uses safe slice iteration below.
+    let n = dst.len();
+    let mut i = 0usize;
     unsafe {
         let lo_tbl = _mm_loadu_si128(lo.as_ptr() as *const __m128i);
         let hi_tbl = _mm_loadu_si128(hi.as_ptr() as *const __m128i);
         let mask_0f = _mm_set1_epi8(0x0F);
 
-        let n = dst.len();
-        let mut i = 0usize;
         while i + 16 <= n {
             let v = _mm_loadu_si128(src.as_ptr().add(i) as *const __m128i);
             let cur = _mm_loadu_si128(dst.as_ptr().add(i) as *const __m128i);
@@ -164,11 +169,9 @@ unsafe fn gf_mul_add_ssse3(dst: &mut [u8], src: &[u8], lo: &[u8; 16], hi: &[u8; 
             _mm_storeu_si128(dst.as_mut_ptr().add(i) as *mut __m128i, out);
             i += 16;
         }
-        while i < n {
-            let b = *src.get_unchecked(i);
-            *dst.get_unchecked_mut(i) ^= lo[(b & 0x0F) as usize] ^ hi[(b >> 4) as usize];
-            i += 1;
-        }
+    }
+    for (d, &b) in dst[i..].iter_mut().zip(&src[i..]) {
+        *d ^= lo[(b & 0x0F) as usize] ^ hi[(b >> 4) as usize];
     }
 }
 
@@ -248,7 +251,9 @@ pub fn rs_recover_pq(
             Some(_) => {}
         }
     }
-    let n = block_len.ok_or_else(|| ObrError::InvalidArgument("No surviving blocks provided".into()))?;
+    if block_len.is_none() {
+        return Err(ObrError::InvalidArgument("No surviving blocks provided".into()));
+    }
 
     let mut out_d: Vec<Option<Vec<u8>>> = data_blocks.iter().map(|b| b.map(|s| s.to_vec())).collect();
 
@@ -317,7 +322,6 @@ pub fn rs_recover_pq(
     out_d[x] = Some(d_x);
     out_d[y] = Some(d_y);
     let d: Vec<Vec<u8>> = out_d.into_iter().map(|b| b.unwrap()).collect();
-    let _ = n;
     Ok((d, p_blk.to_vec(), q_blk.to_vec()))
 }
 
@@ -328,16 +332,31 @@ pub fn rs_recover_pq(
 /// Cauchy encoding matrix entry for parity row `r` (`0..t`) and data col `c` (`0..k`).
 ///
 /// Using disjoint domain sets `X = {0, 1, ..., t-1}` and `Y = {t, t+1, ..., t+k-1}`
-/// over `GF(2^8)` (valid for any `k + t <= 256`), `C[r, c] = inv(x_r ^ y_c)` guarantees
+/// over `GF(2^8)` (valid for any `k + t <= 255`), `C[r, c] = inv(x_r ^ y_c)` guarantees
 /// that EVERY square submatrix of `[I_k ; C]` is invertible (MDS property!).
 ///
 /// Note: For `t == 1`, row 0 is normalized to all 1s (pure XOR) so SDR stays pure XOR!
+fn validate_cauchy_dims(k: usize, parity_count: usize) -> Result<()> {
+    if k == 0 || parity_count == 0 {
+        return Err(ObrError::InvalidArgument(
+            "k and parity_count must both be >= 1".into(),
+        ));
+    }
+    if k.checked_add(parity_count).map_or(true, |sum| sum > 255) {
+        return Err(ObrError::InvalidArgument(
+            "k + parity_count must be <= 255 for GF(2^8) Cauchy RS".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[inline]
-pub fn cauchy_coeff(t: usize, r: usize, c: usize) -> u8 {
+fn cauchy_coeff(t: usize, r: usize, c: usize) -> u8 {
+    debug_assert!(r < t && t + c <= 255);
     if t == 1 {
         return 1;
     }
-    // x_r = r as u8, y_c = (t + c) as u8 -> x_r ^ y_c != 0 since r < t <= t + c
+    // x_r = r as u8, y_c = (t + c) as u8 -> x_r ^ y_c != 0 since r < t <= t + c <= 255
     let denom = (r as u8) ^ ((t + c) as u8);
     gf_inv(denom).expect("disjoint Cauchy sets never produce zero denominator")
 }
@@ -345,16 +364,7 @@ pub fn cauchy_coeff(t: usize, r: usize, c: usize) -> u8 {
 /// Encode `t` parity shards (`t >= 1`, `k + t <= 255`) from `k` equal-length data blocks.
 pub fn cauchy_encode(data_blocks: &[&[u8]], parity_count: usize) -> Result<Vec<Vec<u8>>> {
     let k = data_blocks.len();
-    if k == 0 || parity_count == 0 {
-        return Err(ObrError::InvalidArgument(
-            "k and parity_count must both be >= 1".into(),
-        ));
-    }
-    if k + parity_count > 255 {
-        return Err(ObrError::InvalidArgument(
-            "k + parity_count must be <= 255 for GF(2^8) Cauchy RS".into(),
-        ));
-    }
+    validate_cauchy_dims(k, parity_count)?;
     let n = data_blocks[0].len();
     if data_blocks.iter().any(|b| b.len() != n) {
         return Err(ObrError::InvalidArgument(
@@ -414,15 +424,16 @@ fn invert_gf_matrix(mut a: Vec<Vec<u8>>) -> Result<Vec<Vec<u8>>> {
     Ok(inv)
 }
 
-/// Recover all `k` data blocks + `t` parity blocks from any `>= k` surviving shards.
+/// Recover the `k` data blocks from any `>= k` surviving shards without recomputing parity.
 ///
 /// `shards` has length `k + t`: indices `0..k` are data shards, `k..k+t` are parity shards.
-pub fn cauchy_recover(
+pub fn cauchy_recover_data(
     shards: &[Option<&[u8]>],
     k: usize,
     parity_count: usize,
-) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>)> {
-    if shards.len() != k + parity_count || k == 0 || parity_count == 0 {
+) -> Result<Vec<Vec<u8>>> {
+    validate_cauchy_dims(k, parity_count)?;
+    if shards.len() != k + parity_count {
         return Err(ObrError::InvalidArgument(
             "shards length must equal k + parity_count".into(),
         ));
@@ -455,40 +466,45 @@ pub fn cauchy_recover(
     }
     let n = block_len.unwrap();
 
-    // Fast path: all k data shards are intact!
-    let all_data_present = (0..k).all(|i| shards[i].is_some());
-    let data_out: Vec<Vec<u8>> = if all_data_present {
-        (0..k).map(|i| shards[i].unwrap().to_vec()).collect()
-    } else {
-        // Build the k x k encoding submatrix for the k chosen surviving shards.
-        let mut sub = vec![vec![0u8; k]; k];
-        for (row, &shard_idx) in present_indices.iter().enumerate() {
-            if shard_idx < k {
-                sub[row][shard_idx] = 1;
-            } else {
-                let p_row = shard_idx - k;
-                for col in 0..k {
-                    sub[row][col] = cauchy_coeff(parity_count, p_row, col);
-                }
-            }
-        }
-        let inv = invert_gf_matrix(sub)?;
-        let mut recovered = vec![vec![0u8; n]; k];
-        for (d_idx, out_blk) in recovered.iter_mut().enumerate() {
-            if let Some(existing) = shards[d_idx] {
-                out_blk.copy_from_slice(existing);
-                continue;
-            }
-            for (row, &shard_idx) in present_indices.iter().enumerate() {
-                let coeff = inv[d_idx][row];
-                if coeff != 0 {
-                    gf_mul_add_slice(out_blk, shards[shard_idx].unwrap(), coeff);
-                }
-            }
-        }
-        recovered
-    };
+    if (0..k).all(|i| shards[i].is_some()) {
+        return Ok((0..k).map(|i| shards[i].unwrap().to_vec()).collect());
+    }
 
+    let mut sub = vec![vec![0u8; k]; k];
+    for (row, &shard_idx) in present_indices.iter().enumerate() {
+        if shard_idx < k {
+            sub[row][shard_idx] = 1;
+        } else {
+            let p_row = shard_idx - k;
+            for col in 0..k {
+                sub[row][col] = cauchy_coeff(parity_count, p_row, col);
+            }
+        }
+    }
+    let inv = invert_gf_matrix(sub)?;
+    let mut recovered = vec![vec![0u8; n]; k];
+    for (d_idx, out_blk) in recovered.iter_mut().enumerate() {
+        if let Some(existing) = shards[d_idx] {
+            out_blk.copy_from_slice(existing);
+            continue;
+        }
+        for (row, &shard_idx) in present_indices.iter().enumerate() {
+            let coeff = inv[d_idx][row];
+            if coeff != 0 {
+                gf_mul_add_slice(out_blk, shards[shard_idx].unwrap(), coeff);
+            }
+        }
+    }
+    Ok(recovered)
+}
+
+/// Recover all `k` data blocks + `t` parity blocks from any `>= k` surviving shards.
+pub fn cauchy_recover(
+    shards: &[Option<&[u8]>],
+    k: usize,
+    parity_count: usize,
+) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>)> {
+    let data_out = cauchy_recover_data(shards, k, parity_count)?;
     let data_refs: Vec<&[u8]> = data_out.iter().map(|v| v.as_slice()).collect();
     let parity_out = cauchy_encode(&data_refs, parity_count)?;
     Ok((data_out, parity_out))
@@ -613,5 +629,32 @@ mod tests {
             .map(|idx| if idx < 5 { None } else { Some(all[idx]) })
             .collect();
         assert!(cauchy_recover(&shards, k, t).is_err());
+    }
+
+    #[test]
+    fn gf_mul_add_simd_matches_scalar_across_all_coeffs_and_boundaries() {
+        // Test every GF(2^8) coefficient across boundary lengths around 16-byte SIMD width
+        // and unaligned sub-slice offsets.
+        let lengths = [0usize, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65];
+        for &len in &lengths {
+            let backing_src = make_pattern(0x5A, len + 7);
+            let backing_dst = make_pattern(0xA5, len + 7);
+            for offset in [0usize, 1, 3, 7] {
+                let src = &backing_src[offset..offset + len];
+                let init = &backing_dst[offset..offset + len];
+                for coeff in 0u8..=255 {
+                    let mut got = init.to_vec();
+                    gf_mul_add_slice(&mut got, src, coeff);
+                    let mut expected = init.to_vec();
+                    for (d, &s) in expected.iter_mut().zip(src.iter()) {
+                        *d ^= gf_mul(coeff, s);
+                    }
+                    assert_eq!(
+                        got, expected,
+                        "mismatch for len={len}, offset={offset}, coeff={coeff}"
+                    );
+                }
+            }
+        }
     }
 }

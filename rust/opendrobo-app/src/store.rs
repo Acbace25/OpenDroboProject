@@ -4,10 +4,11 @@
 //! [`LiveBenchManager`] or a remote `opendrobo-daemon` over Tailscale HTTP/JSON.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use opendrobo_daemon::{LiveBenchManager, RemoteBenchClient};
-use opendrobo_proto::{BenchAction, BenchSnapshotResponse, PoolSnapshot};
+use opendrobo_proto::{BenchAction, BenchSnapshotResponse};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -19,13 +20,16 @@ pub enum ConnectionState {
 enum BackendKind {
     Local {
         mgr: LiveBenchManager,
-        cached: BenchSnapshotResponse,
+        cached: Arc<BenchSnapshotResponse>,
     },
     Remote {
         client: RemoteBenchClient,
-        cached: BenchSnapshotResponse,
+        cached: Arc<BenchSnapshotResponse>,
         rtt_ms: u32,
         last_error: Option<String>,
+        /// Monotonic epoch bumped on every outgoing or completed remote action so
+        /// an older in-flight poll response can never overwrite newer action state.
+        poll_epoch: u64,
     },
 }
 
@@ -39,7 +43,7 @@ pub struct BenchStore {
 impl BenchStore {
     pub fn open_local_sandbox(root: &Path, reset: bool) -> Result<Self, String> {
         let mut mgr = LiveBenchManager::open_sandbox(root, reset).map_err(|e| e.to_string())?;
-        let cached = mgr.snapshot_response();
+        let cached = Arc::new(mgr.snapshot_response());
         Ok(Self {
             selected: mgr.selected,
             backend: BackendKind::Local { mgr, cached },
@@ -50,7 +54,7 @@ impl BenchStore {
     pub fn open_local_disks(paths: &[PathBuf], read_only: bool) -> Result<Self, String> {
         let mut mgr =
             LiveBenchManager::open_custom_disks(paths, read_only).map_err(|e| e.to_string())?;
-        let cached = mgr.snapshot_response();
+        let cached = Arc::new(mgr.snapshot_response());
         Ok(Self {
             selected: mgr.selected,
             backend: BackendKind::Local { mgr, cached },
@@ -61,7 +65,7 @@ impl BenchStore {
     pub fn connect_remote(base_url: &str, token: Option<String>) -> Result<Self, String> {
         let client = RemoteBenchClient::new(base_url, token)?;
         let t0 = Instant::now();
-        let cached = client.fetch_snapshot()?;
+        let cached = Arc::new(client.fetch_snapshot()?);
         let rtt_ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
         let selected = cached.selected;
         Ok(Self {
@@ -71,6 +75,7 @@ impl BenchStore {
                 cached,
                 rtt_ms,
                 last_error: None,
+                poll_epoch: 0,
             },
             ticks: 0,
         })
@@ -87,26 +92,64 @@ impl BenchStore {
         }
     }
 
+    /// Snapshot the current remote poll epoch and client handle before spawning a background poll.
+    pub fn begin_remote_poll(&self) -> Option<(u64, RemoteBenchClient)> {
+        match &self.backend {
+            BackendKind::Remote {
+                client, poll_epoch, ..
+            } => Some((*poll_epoch, client.clone())),
+            BackendKind::Local { .. } => None,
+        }
+    }
+
+    /// Advance the remote poll epoch before spawning an async action so any in-flight poll
+    /// started before this action is discarded when it completes.
+    pub fn begin_remote_action(&mut self) -> Option<RemoteBenchClient> {
+        match &mut self.backend {
+            BackendKind::Remote {
+                client, poll_epoch, ..
+            } => {
+                *poll_epoch = poll_epoch.wrapping_add(1);
+                Some(client.clone())
+            }
+            BackendKind::Local { .. } => None,
+        }
+    }
+
     /// Apply a snapshot fetched asynchronously on a background thread without blocking the UI.
-    pub fn apply_remote_poll(&mut self, result: Result<(BenchSnapshotResponse, u32), String>) {
+    /// Returns `true` if the poll was accepted, or `false` if discarded as stale.
+    pub fn apply_remote_poll(
+        &mut self,
+        epoch: u64,
+        result: Result<(BenchSnapshotResponse, u32), String>,
+    ) -> bool {
         let BackendKind::Remote {
             cached,
             rtt_ms,
             last_error,
+            poll_epoch,
             ..
         } = &mut self.backend
         else {
-            return;
+            return false;
         };
+        if epoch != *poll_epoch {
+            return false;
+        }
         match result {
             Ok((fresh, ms)) => {
+                if fresh.revision != 0 && fresh.revision < cached.revision {
+                    return false;
+                }
                 *rtt_ms = ms;
-                *cached = fresh;
+                *cached = Arc::new(fresh);
                 *last_error = None;
                 self.clamp_selected();
+                true
             }
             Err(err) => {
                 *last_error = Some(err);
+                true
             }
         }
     }
@@ -120,15 +163,17 @@ impl BenchStore {
             cached,
             rtt_ms,
             last_error,
+            poll_epoch,
             ..
         } = &mut self.backend
         else {
             return Err("not in remote mode".into());
         };
+        *poll_epoch = poll_epoch.wrapping_add(1);
         match result {
             Ok((resp, ms)) => {
                 *rtt_ms = ms;
-                *cached = resp.snapshot;
+                *cached = Arc::new(resp.snapshot);
                 *last_error = None;
                 self.clamp_selected();
                 if resp.ok {
@@ -165,29 +210,15 @@ impl BenchStore {
 
     /// Refresh snapshot from remote daemon (no-op for local mode).
     pub fn poll_remote(&mut self) {
-        let BackendKind::Remote {
-            client,
-            cached,
-            rtt_ms,
-            last_error,
-        } = &mut self.backend
-        else {
+        let Some((epoch, client)) = self.begin_remote_poll() else {
             return;
         };
         let t0 = Instant::now();
-        match client.fetch_snapshot() {
-            Ok(fresh) => {
-                *rtt_ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
-                *cached = fresh;
-                if self.selected >= cached.pools.len() && !cached.pools.is_empty() {
-                    self.selected = 0;
-                }
-                *last_error = None;
-            }
-            Err(err) => {
-                *last_error = Some(err);
-            }
-        }
+        let res = client.fetch_snapshot().map(|fresh| {
+            let ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
+            (fresh, ms)
+        });
+        self.apply_remote_poll(epoch, res);
     }
 
     pub fn connection_state(&self) -> ConnectionState {
@@ -200,6 +231,7 @@ impl BenchStore {
                 cached,
                 rtt_ms,
                 last_error,
+                ..
             } => match last_error {
                 None => ConnectionState::RemoteConnected {
                     host: cached.host.clone(),
@@ -214,13 +246,13 @@ impl BenchStore {
         }
     }
 
-    pub fn snapshots(&self) -> (usize, u64, ConnectionState, Vec<PoolSnapshot>) {
+    pub fn snapshots(&self) -> (usize, u64, ConnectionState, Arc<BenchSnapshotResponse>) {
         let conn = self.connection_state();
-        let pools = match &self.backend {
-            BackendKind::Local { cached, .. } => cached.pools.clone(),
-            BackendKind::Remote { cached, .. } => cached.pools.clone(),
+        let snapshot = match &self.backend {
+            BackendKind::Local { cached, .. } => Arc::clone(cached),
+            BackendKind::Remote { cached, .. } => Arc::clone(cached),
         };
-        (self.selected, self.ticks, conn, pools)
+        (self.selected, self.ticks, conn, snapshot)
     }
 
     pub fn apply(&mut self, action: BenchAction) -> Result<String, String> {
@@ -235,7 +267,7 @@ impl BenchStore {
             self.selected = ix;
             if let BackendKind::Local { mgr, cached } = &mut self.backend {
                 let _ = mgr.apply(Some(ix), BenchAction::SelectPool(ix));
-                *cached = mgr.snapshot_response();
+                *cached = Arc::new(mgr.snapshot_response());
             }
             return Ok(format!("Selected pool #{ix}"));
         }
@@ -246,7 +278,7 @@ impl BenchStore {
                 let res = mgr
                     .apply(Some(target_ix), action)
                     .map_err(|e| e.to_string());
-                *cached = mgr.snapshot_response();
+                *cached = Arc::new(mgr.snapshot_response());
                 res
             }
             BackendKind::Remote {
@@ -254,18 +286,16 @@ impl BenchStore {
                 cached,
                 rtt_ms,
                 last_error,
+                poll_epoch,
             } => {
+                *poll_epoch = poll_epoch.wrapping_add(1);
                 let t0 = Instant::now();
                 match client.send_action(Some(target_ix), action) {
                     Ok(resp) => {
                         *rtt_ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
-                        *cached = resp.snapshot;
+                        *cached = Arc::new(resp.snapshot);
                         *last_error = None;
-                        if cached.pools.is_empty() {
-                            self.selected = 0;
-                        } else if self.selected >= cached.pools.len() {
-                            self.selected = cached.pools.len() - 1;
-                        }
+                        self.clamp_selected();
                         if resp.ok {
                             Ok(resp.message)
                         } else {
@@ -314,11 +344,52 @@ mod tests {
         store
             .apply(BenchAction::InjectBitRot { bay: Some(0) })
             .unwrap();
-        assert_eq!(store.snapshots().3[0].bays[0].status, BayStatus::Warning);
+        assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Warning);
 
         let healed = store.apply(BenchAction::ScrubAndHeal).unwrap();
         assert!(healed.contains("healed 1"), "{healed}");
-        assert_eq!(store.snapshots().3[0].bays[0].status, BayStatus::Healthy);
+        assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Healthy);
+
+        daemon.shutdown();
+    }
+
+    #[test]
+    fn stale_remote_poll_cannot_overwrite_newer_action_snapshot() {
+        let td = tempfile::tempdir().unwrap();
+        let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+        let mut daemon = spawn_daemon(
+            "127.0.0.1:0",
+            Arc::new(Mutex::new(mgr)),
+            Some("poll-race-tok".into()),
+        )
+        .unwrap();
+
+        let mut store =
+            BenchStore::connect_remote(&daemon.base_url(), Some("poll-race-tok".into())).unwrap();
+
+        // 1. Start a poll before an action; capture its epoch and the pre-action snapshot.
+        let (stale_epoch, poll_client) = store.begin_remote_poll().unwrap();
+        let stale_snap = poll_client.fetch_snapshot().unwrap();
+        assert_eq!(stale_snap.pools[0].bays[0].status, BayStatus::Healthy);
+
+        // 2. User triggers an async remote action that mutates bay 0 to Warning and bumps revision.
+        let action_client = store.begin_remote_action().unwrap();
+        let action_resp = action_client
+            .send_action(Some(0), BenchAction::InjectBitRot { bay: Some(0) })
+            .unwrap();
+        store
+            .apply_remote_action_result(Ok((action_resp, 2)))
+            .unwrap();
+        assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Warning);
+
+        // 3. The older poll now completes: epoch mismatch must discard it!
+        assert!(!store.apply_remote_poll(stale_epoch, Ok((stale_snap.clone(), 5))));
+        assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Warning);
+
+        // 4. Even at the current epoch, a lower server revision must be discarded!
+        let (cur_epoch, _) = store.begin_remote_poll().unwrap();
+        assert!(!store.apply_remote_poll(cur_epoch, Ok((stale_snap, 5))));
+        assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Warning);
 
         daemon.shutdown();
     }

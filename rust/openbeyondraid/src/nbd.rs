@@ -242,103 +242,121 @@ impl<P: BlockPool + 'static> NbdServer<P> {
             };
 
             let ro = self.effective_read_only();
-            let mut pool = self.pool.lock().unwrap();
-            let vsize = pool.virtual_size();
-
-            match cmd {
-                NBD_CMD_READ => {
-                    if length > MAX_IO_CHUNK || offset.checked_add(u64::from(length)).map_or(true, |e| e > vsize) {
-                        send_simple_reply(&mut w, NBD_EINVAL, handle, &[])?;
-                    } else {
-                        match pool.read_bytes(offset, length as usize) {
-                            Ok(data) => send_simple_reply(&mut w, NBD_OK, handle, &data)?,
-                            Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,
-                        }
-                    }
-                }
-                NBD_CMD_WRITE => {
-                    if ro {
-                        send_simple_reply(&mut w, NBD_EPERM, handle, &[])?;
-                    } else if offset.checked_add(u64::from(length)).map_or(true, |e| e > vsize) {
-                        send_simple_reply(&mut w, NBD_ENOSPC, handle, &[])?;
-                    } else {
-                        let data = write_buf.as_deref().unwrap_or(&[]);
-                        let res = pool.write_bytes(offset, data).and_then(|()| {
-                            if (cflags & NBD_CMD_FLAG_FUA) != 0 {
-                                pool.flush()
-                            } else {
-                                Ok(())
-                            }
-                        });
-                        match res {
-                            Ok(()) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
-                            Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,
-                        }
-                    }
-                }
-                NBD_CMD_FLUSH => {
-                    if ro {
-                        send_simple_reply(&mut w, NBD_EPERM, handle, &[])?;
-                    } else if offset != 0 || length != 0 {
-                        send_simple_reply(&mut w, NBD_EINVAL, handle, &[])?;
-                    } else {
-                        match pool.flush() {
-                            Ok(()) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
-                            Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,
-                        }
-                    }
-                }
-                NBD_CMD_TRIM => {
-                    // Per NBD spec & Linux nbd.ko, TRIM has no payload and may exceed MAX_IO_CHUNK.
-                    if ro {
-                        send_simple_reply(&mut w, NBD_EPERM, handle, &[])?;
-                    } else if length == 0 || offset.checked_add(u64::from(length)).map_or(true, |e| e > vsize) {
-                        send_simple_reply(&mut w, NBD_EINVAL, handle, &[])?;
-                    } else {
-                        let res = pool.trim_bytes(offset, u64::from(length)).and_then(|_| {
-                            if (cflags & NBD_CMD_FLAG_FUA) != 0 {
-                                pool.flush()
-                            } else {
-                                Ok(())
-                            }
-                        });
-                        match res {
-                            Ok(()) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
-                            Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,
-                        }
-                    }
-                }
-                NBD_CMD_WRITE_ZEROES => {
-                    if ro {
-                        send_simple_reply(&mut w, NBD_EPERM, handle, &[])?;
-                    } else if length == 0 || length > MAX_IO_CHUNK || offset.checked_add(u64::from(length)).map_or(true, |e| e > vsize) {
-                        send_simple_reply(&mut w, NBD_EINVAL, handle, &[])?;
-                    } else {
-                        let no_hole = (cflags & NBD_CMD_FLAG_NO_HOLE) != 0;
-                        let bs = u64::from(pool.block_size());
-                        let res = if !no_hole && (offset % bs == 0) && (u64::from(length) % bs == 0) {
-                            pool.trim_bytes(offset, u64::from(length)).map(|_| ())
+            // Compute the reply while holding the pool lock, then drop the lock BEFORE socket I/O!
+            let (err_code, reply_data): (u32, Vec<u8>) = {
+                let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+                let vsize = pool.virtual_size();
+                match cmd {
+                    NBD_CMD_READ => {
+                        if length > MAX_IO_CHUNK
+                            || offset.checked_add(u64::from(length)).map_or(true, |e| e > vsize)
+                        {
+                            (NBD_EINVAL, Vec::new())
                         } else {
-                            let zeros = vec![0u8; length as usize];
-                            pool.write_bytes(offset, &zeros)
-                        }
-                        .and_then(|()| {
-                            if (cflags & NBD_CMD_FLAG_FUA) != 0 {
-                                pool.flush()
-                            } else {
-                                Ok(())
+                            match pool.read_bytes(offset, length as usize) {
+                                Ok(data) => (NBD_OK, data),
+                                Err(e) => (map_error(&e), Vec::new()),
                             }
-                        });
-                        match res {
-                            Ok(()) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
-                            Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,
                         }
                     }
+                    NBD_CMD_WRITE => {
+                        if ro {
+                            (NBD_EPERM, Vec::new())
+                        } else if offset
+                            .checked_add(u64::from(length))
+                            .map_or(true, |e| e > vsize)
+                        {
+                            (NBD_ENOSPC, Vec::new())
+                        } else {
+                            let data = write_buf.as_deref().unwrap_or(&[]);
+                            let res = pool.write_bytes(offset, data).and_then(|()| {
+                                if (cflags & NBD_CMD_FLAG_FUA) != 0 {
+                                    pool.flush()
+                                } else {
+                                    Ok(())
+                                }
+                            });
+                            match res {
+                                Ok(()) => (NBD_OK, Vec::new()),
+                                Err(e) => (map_error(&e), Vec::new()),
+                            }
+                        }
+                    }
+                    NBD_CMD_FLUSH => {
+                        if ro {
+                            (NBD_EPERM, Vec::new())
+                        } else if offset != 0 || length != 0 {
+                            (NBD_EINVAL, Vec::new())
+                        } else {
+                            match pool.flush() {
+                                Ok(()) => (NBD_OK, Vec::new()),
+                                Err(e) => (map_error(&e), Vec::new()),
+                            }
+                        }
+                    }
+                    NBD_CMD_TRIM => {
+                        // Per NBD spec & Linux nbd.ko, TRIM has no payload and may exceed MAX_IO_CHUNK.
+                        if ro {
+                            (NBD_EPERM, Vec::new())
+                        } else if length == 0
+                            || offset
+                                .checked_add(u64::from(length))
+                                .map_or(true, |e| e > vsize)
+                        {
+                            (NBD_EINVAL, Vec::new())
+                        } else {
+                            let res = pool.trim_bytes(offset, u64::from(length)).and_then(|_| {
+                                if (cflags & NBD_CMD_FLAG_FUA) != 0 {
+                                    pool.flush()
+                                } else {
+                                    Ok(())
+                                }
+                            });
+                            match res {
+                                Ok(()) => (NBD_OK, Vec::new()),
+                                Err(e) => (map_error(&e), Vec::new()),
+                            }
+                        }
+                    }
+                    NBD_CMD_WRITE_ZEROES => {
+                        if ro {
+                            (NBD_EPERM, Vec::new())
+                        } else if length == 0
+                            || length > MAX_IO_CHUNK
+                            || offset
+                                .checked_add(u64::from(length))
+                                .map_or(true, |e| e > vsize)
+                        {
+                            (NBD_EINVAL, Vec::new())
+                        } else {
+                            let no_hole = (cflags & NBD_CMD_FLAG_NO_HOLE) != 0;
+                            let bs = u64::from(pool.block_size());
+                            let res = if !no_hole
+                                && (offset % bs == 0)
+                                && (u64::from(length) % bs == 0)
+                            {
+                                pool.trim_bytes(offset, u64::from(length)).map(|_| ())
+                            } else {
+                                let zeros = vec![0u8; length as usize];
+                                pool.write_bytes(offset, &zeros)
+                            }
+                            .and_then(|()| {
+                                if (cflags & NBD_CMD_FLAG_FUA) != 0 {
+                                    pool.flush()
+                                } else {
+                                    Ok(())
+                                }
+                            });
+                            match res {
+                                Ok(()) => (NBD_OK, Vec::new()),
+                                Err(e) => (map_error(&e), Vec::new()),
+                            }
+                        }
+                    }
+                    _ => (NBD_EINVAL, Vec::new()),
                 }
-                _ => {
-                    send_simple_reply(&mut w, NBD_EINVAL, handle, &[])?;
-                }
-            }
+            };
+            send_simple_reply(&mut w, err_code, handle, &reply_data)?;
         }
         Ok(())
     }
@@ -347,15 +365,8 @@ impl<P: BlockPool + 'static> NbdServer<P> {
     pub fn serve_tcp(&self, addr: &str) -> Result<()> {
         let listener = TcpListener::bind(addr)?;
         for incoming in listener.incoming() {
-            match incoming {
-                Ok(stream) => {
-                    if let Err(err) = self.handle_tcp_client(stream) {
-                        eprintln!("openbeyondraid NBD client disconnected with error: {err}");
-                    }
-                }
-                Err(err) => {
-                    eprintln!("openbeyondraid NBD accept error: {err}");
-                }
+            if let Ok(stream) = incoming {
+                let _ = self.handle_tcp_client(stream);
             }
         }
         Ok(())
@@ -398,7 +409,8 @@ fn map_error(err: &ObrError) -> u32 {
     match err {
         ObrError::NoSpace(_) => NBD_ENOSPC,
         ObrError::InvalidArgument(_) | ObrError::MultiBlockOverlap { .. } => NBD_EINVAL,
-        ObrError::Fenced(_) => NBD_EIO,
+        ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => NBD_EPERM,
+        ObrError::AmbiguousCommit(_) | ObrError::Closed(_) => NBD_EIO,
         _ => NBD_EIO,
     }
 }

@@ -11,11 +11,24 @@ use opendrobo_proto::{
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RemoteBenchClient {
     pub base_url: String,
     host_port: String,
     bearer_token: Option<String>,
+}
+
+impl std::fmt::Debug for RemoteBenchClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteBenchClient")
+            .field("base_url", &self.base_url)
+            .field("host_port", &self.host_port)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 impl RemoteBenchClient {

@@ -243,10 +243,20 @@ fn custom_open_pools_fence_demo_actions() {
     ] {
         let err = mgr.apply(Some(0), demo).unwrap_err();
         assert!(
-            matches!(err, openbeyondraid::ObrError::Fenced(_)),
-            "custom --open pool must fence demo action: {err:?}"
+            matches!(err, openbeyondraid::ObrError::PolicyBlocked(_)),
+            "custom --open pool must block demo action via PolicyBlocked: {err:?}"
         );
     }
+    let snap = mgr.snapshot_response();
+    assert!(!snap.pools[0].allow_demo_actions);
+}
+
+#[test]
+fn remote_client_debug_redacts_bearer_token() {
+    let client = RemoteBenchClient::new("http://127.0.0.1:9085", Some("super-secret-bearer-999".into())).unwrap();
+    let dbg = format!("{client:?}");
+    assert!(!dbg.contains("super-secret-bearer-999"), "Debug must redact bearer token: {dbg}");
+    assert!(dbg.contains("<redacted>"), "Debug should show redaction marker: {dbg}");
 }
 
 #[test]

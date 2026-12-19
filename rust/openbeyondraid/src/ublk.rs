@@ -1,14 +1,32 @@
-//! Linux `ublk` (io_uring userspace block device) target geometry & command dispatcher.
+//! Pure-Rust Linux `ublk` geometry & command dispatcher over any [`BlockPool`].
 //!
-//! Maps Linux kernel `UBLK_IO_OP_*` requests cleanly onto any [`BlockPool`] (`OBR1` or `OBR2`)
-//! without requiring `/dev/ublk-control` or privileged kernel interaction during offline tests.
-//! On Linux kernels >= 6.0 with `ublk_drv`, this queue dispatcher plugs straight into `libublk`
-//! or `io-uring` `UBLK_U_CMD_*` queues for multi-gigabit zero-copy block I/O.
+//! Maps `UBLK_IO_OP_*`-style requests (`Read`, `Write`, `Flush`, `Discard`, `WriteZeroes`)
+//! onto an `OBR1` or `OBR2` [`BlockPool`] using checked 512-byte sector-to-byte arithmetic.
+//! This crate owns only the userspace command mapping; attaching a kernel `/dev/ublk-control`
+//! `io_uring` loop is left to a platform-specific daemon wrapper.
 
 use crate::block_pool::BlockPool;
-use crate::error::Result;
+use crate::error::{ObrError, Result};
 
-pub const UBLK_SECTOR_SHIFT: u32 = 9; // 512 B Linux sector unit
+pub const UBLK_SECTOR_BYTES: u64 = 512;
+
+fn sector_to_offset(start_sector: u64) -> Result<u64> {
+    start_sector
+        .checked_mul(UBLK_SECTOR_BYTES)
+        .ok_or_else(|| ObrError::InvalidArgument("ublk start_sector byte offset overflow".into()))
+}
+
+fn sectors_to_len_u64(nr_sectors: u32) -> Result<u64> {
+    u64::from(nr_sectors)
+        .checked_mul(UBLK_SECTOR_BYTES)
+        .ok_or_else(|| ObrError::InvalidArgument("ublk nr_sectors byte length overflow".into()))
+}
+
+fn sectors_to_len_usize(nr_sectors: u32) -> Result<usize> {
+    let bytes = sectors_to_len_u64(nr_sectors)?;
+    usize::try_from(bytes)
+        .map_err(|_| ObrError::InvalidArgument("ublk length exceeds usize".into()))
+}
 
 /// Configuration derived from a [`BlockPool`] for creating a Linux `ublk` device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,8 +46,8 @@ impl UblkDeviceGeometry {
     pub fn from_pool<P: BlockPool>(pool: &P, nr_hw_queues: u16, queue_depth: u16) -> Self {
         let bs = pool.block_size();
         Self {
-            dev_sectors: pool.virtual_size() >> UBLK_SECTOR_SHIFT,
-            logical_block_size: 512,
+            dev_sectors: pool.virtual_size() / UBLK_SECTOR_BYTES,
+            logical_block_size: UBLK_SECTOR_BYTES as u32,
             physical_block_size: bs,
             max_io_buf_bytes: 512 * 1024,
             nr_hw_queues: nr_hw_queues.max(1),
@@ -65,8 +83,8 @@ pub fn dispatch_ublk_op<P: BlockPool>(pool: &mut P, op: UblkOp<'_>) -> Result<Ub
             start_sector,
             nr_sectors,
         } => {
-            let off = start_sector << UBLK_SECTOR_SHIFT;
-            let len = (nr_sectors as usize) << UBLK_SECTOR_SHIFT;
+            let off = sector_to_offset(start_sector)?;
+            let len = sectors_to_len_usize(nr_sectors)?;
             Ok(UblkCompletion::ReadData(pool.read_bytes(off, len)?))
         }
         UblkOp::Write {
@@ -74,7 +92,7 @@ pub fn dispatch_ublk_op<P: BlockPool>(pool: &mut P, op: UblkOp<'_>) -> Result<Ub
             data,
             fua,
         } => {
-            let off = start_sector << UBLK_SECTOR_SHIFT;
+            let off = sector_to_offset(start_sector)?;
             pool.write_bytes(off, data)?;
             if fua {
                 pool.flush()?;
@@ -89,17 +107,19 @@ pub fn dispatch_ublk_op<P: BlockPool>(pool: &mut P, op: UblkOp<'_>) -> Result<Ub
             start_sector,
             nr_sectors,
         } => {
-            let off = start_sector << UBLK_SECTOR_SHIFT;
-            let len = u64::from(nr_sectors) << UBLK_SECTOR_SHIFT;
+            let off = sector_to_offset(start_sector)?;
+            let len = sectors_to_len_u64(nr_sectors)?;
             pool.trim_bytes(off, len)?;
-            Ok(UblkCompletion::BytesProcessed(len as usize))
+            let len_usize = usize::try_from(len)
+                .map_err(|_| ObrError::InvalidArgument("discard length exceeds usize".into()))?;
+            Ok(UblkCompletion::BytesProcessed(len_usize))
         }
         UblkOp::WriteZeroes {
             start_sector,
             nr_sectors,
         } => {
-            let off = start_sector << UBLK_SECTOR_SHIFT;
-            let len = (nr_sectors as usize) << UBLK_SECTOR_SHIFT;
+            let off = sector_to_offset(start_sector)?;
+            let len = sectors_to_len_usize(nr_sectors)?;
             let bs = u64::from(pool.block_size());
             if off % bs == 0 && (len as u64) % bs == 0 {
                 pool.trim_bytes(off, len as u64)?;

@@ -8,7 +8,7 @@
 //! - Mixed-size free-space-weighted allocation, `Mirror2`/`Mirror3`/`XOR`/`RS_PQ`, atomic SDR↔DDR relayout
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,7 +16,10 @@ use uuid::Uuid;
 use crate::block_pool::{
     BlockPool, PoolFormat, PoolSummary, RebalanceReport, RebuildReport, RelayoutReport, ScrubReport,
 };
-use crate::disk::{calc_usable_chunks, read_exact_file_at, write_all_file_at, FileIdentity, LockedMember, WriteHook, WriteKind};
+use crate::disk::{
+    BlockRangeIter, FileIdentity, LockedMember, WriteHook, WriteKind, calc_usable_chunks,
+    read_exact_file_at, short_id, validate_backing_geometry, write_all_file_at,
+};
 use crate::error::{ObrError, Result};
 use crate::parity::{crc32c, rs_encode_pq, rs_recover_pq, xor_into};
 
@@ -70,17 +73,34 @@ pub struct Obr1State {
 }
 
 /// Options for creating or opening an `Obr1Pool`.
-#[derive(Clone, Default)]
+///
+/// `Default::default()` opens a writable pool with durability barriers enabled (`fsync = true`).
+/// Use [`Obr1OpenOptions::non_durable`] explicitly for tests or ephemeral sandboxes.
+#[derive(Clone)]
 pub struct Obr1OpenOptions {
     pub fsync: bool,
     pub read_only: bool,
     pub write_hook: Option<WriteHook>,
 }
 
+impl Default for Obr1OpenOptions {
+    fn default() -> Self {
+        Self::durable()
+    }
+}
+
 impl Obr1OpenOptions {
     pub fn durable() -> Self {
         Self {
             fsync: true,
+            read_only: false,
+            write_hook: None,
+        }
+    }
+
+    pub fn non_durable() -> Self {
+        Self {
+            fsync: false,
             read_only: false,
             write_hook: None,
         }
@@ -143,7 +163,7 @@ pub fn parse_disk_header(raw: &[u8]) -> Result<Obr1DiskHeader> {
     let block_size = u32::from_le_bytes(raw[44..48].try_into().unwrap());
     let total_chunks = u32::from_le_bytes(raw[48..52].try_into().unwrap());
     let redundancy = u32::from_le_bytes(raw[52..56].try_into().unwrap());
-    if block_size == 0 || (block_size & (block_size - 1)) != 0 {
+    if !block_size.is_power_of_two() {
         return Err(ObrError::InvalidFormat(format!(
             "Invalid OBR1 block_size {block_size}"
         )));
@@ -223,15 +243,137 @@ fn uuid_from_hex(hex: &str) -> Result<[u8; 16]> {
     Ok(*parsed.as_bytes())
 }
 
+const MAX_OBR1_STRIPE_K: usize = 64;
+
+/// Validate committed OBR1 metadata invariants once at the format boundary so reads/scrubs
+/// cannot panic on malformed or hostile stripe descriptors.
+fn validate_obr1_state(state: &Obr1State, disk_chunks: &BTreeMap<String, u64>) -> Result<()> {
+    for (key, st) in &state.stripes {
+        if key.parse::<u64>().is_err() {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR1 stripe key '{key}' is not a valid u64"
+            )));
+        }
+        if st.k == 0 || st.k > MAX_OBR1_STRIPE_K {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR1 stripe {key} has invalid width k={}",
+                st.k
+            )));
+        }
+        if st.cols.is_empty() {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR1 stripe {key} has no columns"
+            )));
+        }
+        let mut seen_disks = HashSet::with_capacity(st.cols.len());
+        let mut seen_data = vec![false; st.k];
+        let mut mirror_count = 0usize;
+        let mut seen_p = false;
+        let mut seen_q = false;
+
+        for col in &st.cols {
+            let Some(&total_chunks) = disk_chunks.get(&col.disk) else {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 stripe {key} references unknown member disk '{}'",
+                    short_id(&col.disk, 8)
+                )));
+            };
+            if col.chunk >= total_chunks {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 stripe {key} chunk {} out of bounds (total {total_chunks})",
+                    col.chunk
+                )));
+            }
+            if !seen_disks.insert(col.disk.as_str()) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 stripe {key} places multiple columns on the same disk"
+                )));
+            }
+            if col.role == "M" {
+                mirror_count += 1;
+            } else if col.role == "P" {
+                if seen_p {
+                    return Err(ObrError::InvalidFormat(format!(
+                        "OBR1 stripe {key} has duplicate P column"
+                    )));
+                }
+                seen_p = true;
+            } else if col.role == "Q" {
+                if seen_q {
+                    return Err(ObrError::InvalidFormat(format!(
+                        "OBR1 stripe {key} has duplicate Q column"
+                    )));
+                }
+                seen_q = true;
+            } else if let Some(idx_str) = col.role.strip_prefix('D') {
+                let idx: usize = idx_str.parse().map_err(|_| {
+                    ObrError::InvalidFormat(format!(
+                        "OBR1 stripe {key} has invalid data role '{}'",
+                        col.role
+                    ))
+                })?;
+                if idx >= st.k {
+                    return Err(ObrError::InvalidFormat(format!(
+                        "OBR1 stripe {key} data role '{}' exceeds k={}",
+                        col.role, st.k
+                    )));
+                }
+                if seen_data[idx] {
+                    return Err(ObrError::InvalidFormat(format!(
+                        "OBR1 stripe {key} has duplicate data role '{}'",
+                        col.role
+                    )));
+                }
+                seen_data[idx] = true;
+            } else {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 stripe {key} has unrecognized role '{}'",
+                    col.role
+                )));
+            }
+        }
+
+        if st.mode.starts_with("Mirror") {
+            if st.k != 1 || mirror_count == 0 || mirror_count != st.cols.len() {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 mirror stripe {key} has invalid layout (k={}, cols={})",
+                    st.k,
+                    st.cols.len()
+                )));
+            }
+        } else if st.mode.starts_with("XOR") {
+            if !seen_data.iter().all(|&b| b) || !seen_p || seen_q || mirror_count > 0 {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 XOR stripe {key} is missing required data/P columns"
+                )));
+            }
+        } else if st.mode.starts_with("RS") {
+            if !seen_data.iter().all(|&b| b) || !seen_p || !seen_q || mirror_count > 0 {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 RS stripe {key} is missing required data/P/Q columns"
+                )));
+            }
+        } else {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR1 stripe {key} has unsupported mode '{}'",
+                st.mode
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// OpenBeyondRAID v1 (`OBR1`) Copy-on-Write mixed-drive-size storage pool.
 pub struct Obr1Pool {
-    pub pool_uuid: String,
-    pub block_size: u32,
-    pub redundancy: usize,
-    pub generation: u64,
-    pub state: Obr1State,
-    pub disks: BTreeMap<String, LockedMember>,
+    pool_uuid: String,
+    block_size: u32,
+    redundancy: usize,
+    generation: u64,
+    state: Obr1State,
+    disks: BTreeMap<String, LockedMember>,
     identities: HashSet<FileIdentity>,
+    has_stale_members: bool,
+    fresh_member_count: usize,
     fsync: bool,
     read_only: bool,
     fenced: bool,
@@ -252,7 +394,7 @@ impl Obr1Pool {
                 "OBR1 redundancy must be 1 (SDR) or 2 (DDR)".into(),
             ));
         }
-        if block_size == 0 || (block_size & (block_size - 1)) != 0 {
+        if !block_size.is_power_of_two() {
             return Err(ObrError::InvalidArgument(
                 "block_size must be a non-zero power of two".into(),
             ));
@@ -338,6 +480,7 @@ impl Obr1Pool {
             virtual_size: Some(vsize),
         };
 
+        let member_count = disks.len();
         let mut pool = Self {
             pool_uuid,
             block_size,
@@ -346,6 +489,8 @@ impl Obr1Pool {
             state: state.clone(),
             disks,
             identities,
+            has_stale_members: false,
+            fresh_member_count: member_count,
             fsync,
             read_only: false,
             fenced: false,
@@ -363,7 +508,7 @@ impl Obr1Pool {
 
         let mut identities = HashSet::new();
         let mut disks: BTreeMap<String, LockedMember> = BTreeMap::new();
-        let mut had_valid_sb: BTreeMap<String, bool> = BTreeMap::new();
+        let mut member_max_gen: BTreeMap<String, Option<u64>> = BTreeMap::new();
         let mut pool_uuid = String::new();
         let mut block_size = 0u32;
         let mut best_gen: Option<u64> = None;
@@ -373,7 +518,7 @@ impl Obr1Pool {
         let mut conflict = false;
 
         for p in disk_paths {
-            let (file, id, _file_len, canonical) =
+            let (file, id, file_len, canonical) =
                 LockedMember::open_locked(p.as_ref(), opts.read_only)?;
             if !identities.insert(id) {
                 return Err(ObrError::InvalidArgument(format!(
@@ -384,6 +529,13 @@ impl Obr1Pool {
             let mut raw_hdr = vec![0u8; DISK_HEADER_SIZE];
             read_exact_file_at(&file, 0, &mut raw_hdr)?;
             let info = parse_disk_header(&raw_hdr)?;
+            validate_backing_geometry(
+                &canonical,
+                file_len,
+                DATA_ARENA_OFFSET,
+                u64::from(info.total_chunks),
+                info.block_size,
+            )?;
             if disks.is_empty() {
                 pool_uuid = info.pool_uuid.clone();
                 block_size = info.block_size;
@@ -401,14 +553,14 @@ impl Obr1Pool {
                 )));
             }
 
-            let mut disk_has_sb = false;
+            let mut disk_max_gen: Option<u64> = None;
             for (idx, off) in [(0u64, SB_SLOT_A_OFFSET), (1u64, SB_SLOT_B_OFFSET)] {
                 let mut sb_raw = vec![0u8; SB_SLOT_SIZE];
                 if read_exact_file_at(&file, off, &mut sb_raw).is_err() {
                     continue;
                 }
                 if let Some((generation, state, canon_val)) = parse_superblock(&sb_raw, idx) {
-                    disk_has_sb = true;
+                    disk_max_gen = Some(disk_max_gen.map_or(generation, |g| g.max(generation)));
                     match best_gen {
                         None => {
                             best_gen = Some(generation);
@@ -433,7 +585,7 @@ impl Obr1Pool {
                     }
                 }
             }
-            had_valid_sb.insert(info.disk_uuid.clone(), disk_has_sb);
+            member_max_gen.insert(info.disk_uuid.clone(), disk_max_gen);
             disks.insert(
                 info.disk_uuid.clone(),
                 LockedMember::from_open(
@@ -471,7 +623,7 @@ impl Obr1Pool {
             .cloned()
             .collect();
         for du in uncommitted {
-            if *had_valid_sb.get(&du).unwrap_or(&false) {
+            if member_max_gen.get(&du).copied().flatten().is_some() {
                 return Err(ObrError::InvalidFormat(format!(
                     "Disk {du} has a valid superblock but is not a member of the committed pool"
                 )));
@@ -481,12 +633,24 @@ impl Obr1Pool {
             }
         }
 
+        validate_obr1_state(&state, &state.disks)?;
+
         let redundancy = if state.redundancy == 0 {
             state.redundancy = best_redundancy;
             best_redundancy
         } else {
             state.redundancy
         };
+
+        let mut fresh_member_count = 0usize;
+        let mut has_stale_members = false;
+        for du in disks.keys() {
+            if member_max_gen.get(du).copied().flatten() == Some(generation) {
+                fresh_member_count += 1;
+            } else {
+                has_stale_members = true;
+            }
+        }
 
         Ok(Self {
             pool_uuid,
@@ -496,11 +660,115 @@ impl Obr1Pool {
             state,
             disks,
             identities,
+            has_stale_members,
+            fresh_member_count,
             fsync: opts.fsync,
             read_only: opts.read_only,
-            fenced: opts.read_only,
+            fenced: false,
             write_hook: opts.write_hook,
         })
+    }
+
+    pub fn pool_uuid(&self) -> &str {
+        &self.pool_uuid
+    }
+
+    pub fn redundancy(&self) -> usize {
+        self.redundancy
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn has_stale_members(&self) -> bool {
+        self.has_stale_members
+    }
+
+    pub fn stripe_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .state
+            .stripes
+            .keys()
+            .filter_map(|k| k.parse::<u64>().ok())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn stripe_count(&self) -> usize {
+        self.state.stripes.len()
+    }
+
+    pub fn stripe_col_count(&self, stripe_id: u64) -> Option<usize> {
+        self.state
+            .stripes
+            .get(&stripe_id.to_string())
+            .map(|s| s.cols.len())
+    }
+
+    pub fn disk_total_chunks(&self, disk_uuid: &str) -> Option<u64> {
+        self.disks.get(disk_uuid).map(|d| d.total_chunks)
+    }
+
+    pub fn disk_info_by_path(&self, canonical_path: &Path) -> Option<(String, u64)> {
+        self.disks
+            .values()
+            .find(|m| m.path == canonical_path)
+            .map(|m| (m.disk_uuid.clone(), m.total_chunks))
+    }
+
+    pub fn sample_allocated_chunk(
+        &self,
+        target_disk_uuid: Option<&str>,
+    ) -> Option<(String, PathBuf, u64)> {
+        for st in self.state.stripes.values() {
+            for col in &st.cols {
+                if let Some(want) = target_disk_uuid {
+                    if col.disk != want {
+                        continue;
+                    }
+                }
+                if let Some(member) = self.disks.get(&col.disk) {
+                    return Some((col.disk.clone(), member.path.clone(), col.chunk));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn disk_path(&self, disk_uuid: &str) -> Option<&Path> {
+        self.disks.get(disk_uuid).map(|d| d.path.as_path())
+    }
+
+    /// Inspect a physical chunk location belonging to a committed stripe (for sandbox bit-rot tests).
+    pub fn first_stripe_chunk_location(
+        &self,
+        preferred_disk_uuid: Option<&str>,
+    ) -> Option<(String, u64, u64)> {
+        for stripe in self.state.stripes.values() {
+            for col in &stripe.cols {
+                if let Some(pref) = preferred_disk_uuid {
+                    if col.disk != pref {
+                        continue;
+                    }
+                }
+                if let Some(disk) = self.disks.get(&col.disk) {
+                    if let Ok(off) = disk.chunk_offset(col.chunk) {
+                        return Some((col.disk.clone(), col.chunk, off));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn logical_allocated_bytes(&self) -> u64 {
+        let bs = u64::from(self.block_size);
+        self.state
+            .stripes
+            .values()
+            .fold(0u64, |acc, s| acc.saturating_add((s.k as u64).saturating_mul(bs)))
     }
 
     pub fn set_write_hook(&mut self, hook: Option<WriteHook>) {
@@ -513,11 +781,11 @@ impl Obr1Pool {
 
     fn require_writable(&self) -> Result<()> {
         if self.read_only {
-            return Err(ObrError::Fenced("Pool opened read-only".into()));
+            return Err(ObrError::ReadOnly("OBR1 pool opened read-only".into()));
         }
         if self.fenced {
-            return Err(ObrError::Fenced(
-                "Pool fenced after partial publish; close and reopen before writing".into(),
+            return Err(ObrError::AmbiguousCommit(
+                "OBR1 pool fenced after partial publish; close and reopen before writing".into(),
             ));
         }
         Ok(())
@@ -623,7 +891,7 @@ impl Obr1Pool {
                 if let Some(t) = trunc {
                     return Err(ObrError::SimulatedPowerCut(format!(
                         "Simulated torn superblock write ({t} B) on {} gen {new_gen}",
-                        &du[..du.len().min(8)]
+                        short_id(du, 8)
                     )));
                 }
             }
@@ -641,7 +909,7 @@ impl Obr1Pool {
                 if let Some(t) = trunc {
                     return Err(ObrError::SimulatedPowerCut(format!(
                         "Simulated torn superblock write ({t} B) on joining {} gen {new_gen}",
-                        &disk.disk_uuid[..disk.disk_uuid.len().min(8)]
+                        short_id(&disk.disk_uuid, 8)
                     )));
                 }
             }
@@ -653,11 +921,17 @@ impl Obr1Pool {
                 self.redundancy = new_state.redundancy;
                 self.state = new_state;
                 self.generation = new_gen;
+                self.has_stale_members = false;
+                self.fresh_member_count = self.disks.len() + usize::from(joining.is_some());
                 Ok(())
             }
             Err(err) => {
                 if attempted {
                     self.fenced = true;
+                    return Err(match err {
+                        ObrError::SimulatedPowerCut(msg) => ObrError::SimulatedPowerCut(msg),
+                        other => ObrError::AmbiguousCommit(other.to_string()),
+                    });
                 }
                 Err(err)
             }
@@ -777,7 +1051,7 @@ impl Obr1Pool {
         let mut q_in: Option<Vec<u8>> = None;
 
         for col in &entry.cols {
-            let short = &col.disk[..col.disk.len().min(8)];
+            let short = short_id(&col.disk, 8);
             let Some(disk) = self.disks.get(&col.disk) else {
                 notes.push(format!("missing {} ({short})", col.role));
                 continue;
@@ -808,6 +1082,11 @@ impl Obr1Pool {
             }
         }
 
+        let expected_data_crc = |idx: usize| -> Option<u32> {
+            let role = format!("D{idx}");
+            entry.cols.iter().find(|c| c.role == role).map(|c| c.crc)
+        };
+
         if entry.mode.starts_with("Mirror") {
             return Err(ObrError::Integrity(format!(
                 "Stripe {stripe_id}: no intact mirror copy survived"
@@ -837,7 +1116,12 @@ impl Obr1Pool {
                     }
                 }
             }
-            if crc32c(&rec) != entry.cols[idx].crc {
+            let Some(exp_crc) = expected_data_crc(idx) else {
+                return Err(ObrError::InvalidFormat(format!(
+                    "Stripe {stripe_id}: missing column metadata for D{idx}"
+                )));
+            };
+            if crc32c(&rec) != exp_crc {
                 return Err(ObrError::Integrity(format!(
                     "Stripe {stripe_id}: reconstructed XOR block failed CRC32C"
                 )));
@@ -849,7 +1133,12 @@ impl Obr1Pool {
         let data_refs: Vec<Option<&[u8]>> = data_in.iter().map(|b| b.as_deref()).collect();
         let (recovered, _, _) = rs_recover_pq(&data_refs, p_in.as_deref(), q_in.as_deref())?;
         for (idx, blk) in recovered.iter().enumerate() {
-            if crc32c(blk) != entry.cols[idx].crc {
+            let Some(exp_crc) = expected_data_crc(idx) else {
+                return Err(ObrError::InvalidFormat(format!(
+                    "Stripe {stripe_id}: missing column metadata for D{idx}"
+                )));
+            };
+            if crc32c(blk) != exp_crc {
                 return Err(ObrError::Integrity(format!(
                     "Stripe {stripe_id}: reconstructed RS block D{idx} failed CRC32C"
                 )));
@@ -1028,7 +1317,9 @@ impl Obr1Pool {
                 };
                 for col in &corrupt_cols {
                     let good: &[u8] = if col.role == "M" {
-                        &data_blocks[0]
+                        data_blocks.first().ok_or_else(|| {
+                            ObrError::InvalidFormat(format!("Stripe {id}: empty data blocks"))
+                        })?
                     } else if col.role == "P" {
                         &p_blk
                     } else if col.role == "Q" {
@@ -1039,7 +1330,9 @@ impl Obr1Pool {
                             .strip_prefix('D')
                             .and_then(|s| s.parse().ok())
                             .ok_or_else(|| ObrError::InvalidFormat(format!("Bad role {}", col.role)))?;
-                        &data_blocks[idx]
+                        data_blocks.get(idx).ok_or_else(|| {
+                            ObrError::InvalidFormat(format!("Role {} out of bounds", col.role))
+                        })?
                     };
                     if crc32c(good) != col.crc {
                         return Err(ObrError::Integrity(format!(
@@ -1051,6 +1344,11 @@ impl Obr1Pool {
                     report.healed += 1;
                 }
             }
+        }
+        if repair && self.has_stale_members {
+            let new_state = self.state.clone();
+            self.commit_superblock(self.generation + 1, new_state, None)?;
+            report.healed += 1;
         }
         Ok(report)
     }
@@ -1100,6 +1398,14 @@ impl Obr1Pool {
             new_state.stripes.insert(key, new_entry);
             self.commit_superblock(self.generation + 1, new_state, None)?;
             rebuilt += 1;
+        }
+        // Repair stale member superblocks even when there are no data stripes to rebuild.
+        if self.has_stale_members {
+            let new_state = self.state.clone();
+            self.commit_superblock(self.generation + 1, new_state, None)?;
+            if rebuilt == 0 {
+                rebuilt = 1;
+            }
         }
         Ok(RebuildReport { rebuilt, healthy })
     }
@@ -1169,33 +1475,27 @@ impl BlockPool for Obr1Pool {
         if length == 0 {
             return Ok(Vec::new());
         }
-        let end = offset
-            .checked_add(length as u64)
-            .ok_or_else(|| ObrError::InvalidArgument("offset + length overflow".into()))?;
-        if end > self.virtual_size() {
-            return Err(ObrError::InvalidArgument(format!(
-                "Read beyond virtual_size ({end} > {})",
-                self.virtual_size()
-            )));
-        }
-        self.check_no_multiblock_overlap(offset, end)?;
+        let iter = BlockRangeIter::new(offset, length, self.block_size, self.virtual_size())
+            .map_err(|e| match e {
+                ObrError::NoSpace(msg) => ObrError::InvalidArgument(msg),
+                other => other,
+            })?;
+        self.check_no_multiblock_overlap(offset, iter.end())?;
 
         let bs = self.block_size as usize;
-        let bs_u64 = u64::from(self.block_size);
         let mut out = Vec::with_capacity(length);
-        let mut pos = offset;
         let zero_blk = vec![0u8; bs];
-        while pos < end {
-            let blk_idx = pos / bs_u64;
-            let in_blk = (pos % bs_u64) as usize;
-            let take = (bs - in_blk).min((end - pos) as usize);
-            if self.state.stripes.contains_key(&blk_idx.to_string()) {
-                let (blks, _) = self.read_stripe(blk_idx)?;
-                out.extend_from_slice(&blks[0][in_blk..in_blk + take]);
+        for slice in iter {
+            if self.state.stripes.contains_key(&slice.block_idx.to_string()) {
+                let (blks, _) = self.read_stripe(slice.block_idx)?;
+                out.extend_from_slice(
+                    &blks[0][slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
             } else {
-                out.extend_from_slice(&zero_blk[in_blk..in_blk + take]);
+                out.extend_from_slice(
+                    &zero_blk[slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
             }
-            pos += take as u64;
         }
         Ok(out)
     }
@@ -1205,46 +1505,28 @@ impl BlockPool for Obr1Pool {
         if data.is_empty() {
             return Ok(());
         }
-        let end = offset
-            .checked_add(data.len() as u64)
-            .ok_or_else(|| ObrError::InvalidArgument("offset + length overflow".into()))?;
-        if end > self.virtual_size() {
-            return Err(ObrError::NoSpace(format!(
-                "Write beyond virtual_size ({end} > {})",
-                self.virtual_size()
-            )));
-        }
-        self.check_no_multiblock_overlap(offset, end)?;
+        let iter = BlockRangeIter::new(offset, data.len(), self.block_size, self.virtual_size())?;
+        self.check_no_multiblock_overlap(offset, iter.end())?;
 
         let bs = self.block_size as usize;
-        let bs_u64 = u64::from(self.block_size);
-        let mut pos = offset;
-        let mut data_pos = 0usize;
         let mut staged: BTreeMap<String, Obr1Stripe> = BTreeMap::new();
         let mut extra_used: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
 
-        while pos < end {
-            let blk_idx = pos / bs_u64;
-            let in_blk = (pos % bs_u64) as usize;
-            let take = (bs - in_blk).min((end - pos) as usize);
-            let piece = &data[data_pos..data_pos + take];
-
-            let full_blk = if in_blk == 0 && take == bs {
-                piece.to_vec()
+        for slice in iter {
+            let piece = &data[slice.buf_offset..slice.buf_offset + slice.len];
+            let stripe = if slice.in_block_offset == 0 && slice.len == bs {
+                self.stage_stripe_chunks(&[piece], self.redundancy, Some(&mut extra_used))?
             } else {
-                let mut cur = if self.state.stripes.contains_key(&blk_idx.to_string()) {
-                    self.read_stripe(blk_idx)?.0.into_iter().next().unwrap()
+                let mut cur = if self.state.stripes.contains_key(&slice.block_idx.to_string()) {
+                    self.read_stripe(slice.block_idx)?.0.into_iter().next().unwrap()
                 } else {
                     vec![0u8; bs]
                 };
-                cur[in_blk..in_blk + take].copy_from_slice(piece);
-                cur
+                cur[slice.in_block_offset..slice.in_block_offset + slice.len]
+                    .copy_from_slice(piece);
+                self.stage_stripe_chunks(&[&cur], self.redundancy, Some(&mut extra_used))?
             };
-
-            let stripe = self.stage_stripe_chunks(&[&full_blk], self.redundancy, Some(&mut extra_used))?;
-            staged.insert(blk_idx.to_string(), stripe);
-            pos += take as u64;
-            data_pos += take;
+            staged.insert(slice.block_idx.to_string(), stripe);
         }
 
         let mut new_state = self.state.clone();
@@ -1269,7 +1551,7 @@ impl BlockPool for Obr1Pool {
         self.check_no_multiblock_overlap(offset, end)?;
 
         let bs = u64::from(self.block_size);
-        let start_blk = (offset + bs - 1) / bs;
+        let start_blk = offset.div_ceil(bs);
         let end_blk = end / bs;
         let mut trimmed = 0;
         let mut new_state = self.state.clone();
@@ -1301,7 +1583,7 @@ impl BlockPool for Obr1Pool {
 
     fn summary(&self) -> PoolSummary {
         let used = self.used_chunks_per_disk();
-        let raw_min = self
+        let stripe_min = self
             .state
             .stripes
             .values()
@@ -1315,6 +1597,8 @@ impl BlockPool for Obr1Pool {
             })
             .min()
             .unwrap_or(self.redundancy as i32);
+        let sb_red = (self.fresh_member_count as i32 - 1).min(self.redundancy as i32);
+        let raw_min = stripe_min.min(sb_red);
         let effective = if raw_min < 0 { -1 } else { raw_min };
         let redundancy_name = match effective {
             -1 => "FAILED (unrecoverable stripe(s))".into(),
@@ -1328,9 +1612,8 @@ impl BlockPool for Obr1Pool {
             .disks
             .keys()
             .map(|du| {
-                let short = du[..du.len().min(8)].to_string();
                 let cnt = used.get(du).map_or(0, BTreeSet::len) as u64;
-                (short, cnt)
+                (du.clone(), cnt)
             })
             .collect();
 
@@ -1347,6 +1630,7 @@ impl BlockPool for Obr1Pool {
             present_disks: self.disks.len(),
             known_disks: self.state.disks.len(),
             allocated_stripes: self.state.stripes.len(),
+            logical_allocated_bytes: self.logical_allocated_bytes(),
             metadata_bytes: meta_bytes,
             per_disk_used_chunks,
         }

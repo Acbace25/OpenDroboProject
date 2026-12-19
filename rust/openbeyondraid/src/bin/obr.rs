@@ -124,7 +124,7 @@ fn run_bench() {
     let t1 = Instant::now();
     let reopened = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
     let open_dt = t1.elapsed().as_secs_f64();
-    assert_eq!(reopened.stripes.len(), 10_000);
+    assert_eq!(reopened.stripe_count(), 10_000);
     assert_eq!(reopened.read_stripe(9_999).unwrap().0[0], blk);
     drop(reopened);
     let _ = std::fs::remove_dir_all(&tmp);
@@ -139,12 +139,22 @@ fn run_bench() {
 }
 
 fn main() {
+    if let Err(err) = run() {
+        eprintln!("obr: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> openbeyondraid::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
         usage();
     }
     match args[0].as_str() {
-        "bench" => run_bench(),
+        "bench" => {
+            run_bench();
+            Ok(())
+        }
         "create" => {
             let mut format = PoolFormat::Obr2;
             let mut redundancy = 1usize;
@@ -177,29 +187,23 @@ fn main() {
                 usage();
             }
             let summary = match format {
-                PoolFormat::Obr1 => Obr1Pool::create(&disks, redundancy, block_size, None, true)
-                    .expect("create OBR1 failed")
-                    .summary(),
-                PoolFormat::Obr2 => Obr2Pool::create(&disks, redundancy, block_size, None, true)
-                    .expect("create OBR2 failed")
-                    .summary(),
+                PoolFormat::Obr1 => Obr1Pool::create(&disks, redundancy, block_size, None, true)?.summary(),
+                PoolFormat::Obr2 => Obr2Pool::create(&disks, redundancy, block_size, None, true)?.summary(),
             };
-            println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+            Ok(())
         }
         "inspect" => {
             let disks: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
             if disks.is_empty() {
                 usage();
             }
-            let summary = match detect_disk_format(&disks[0]).expect("detect format failed") {
-                PoolFormat::Obr1 => Obr1Pool::open(&disks, Obr1OpenOptions::read_only())
-                    .expect("open OBR1 failed")
-                    .summary(),
-                PoolFormat::Obr2 => Obr2Pool::open(&disks, Obr2OpenOptions::read_only())
-                    .expect("open OBR2 failed")
-                    .summary(),
+            let summary = match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => Obr1Pool::open(&disks, Obr1OpenOptions::read_only())?.summary(),
+                PoolFormat::Obr2 => Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?.summary(),
             };
-            println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+            Ok(())
         }
         "scrub" => {
             let mut repair = false;
@@ -214,17 +218,18 @@ fn main() {
             if disks.is_empty() {
                 usage();
             }
-            let report = match detect_disk_format(&disks[0]).expect("detect format failed") {
+            let report = match detect_disk_format(&disks[0])? {
                 PoolFormat::Obr1 => {
                     let opts = if repair { Obr1OpenOptions::durable() } else { Obr1OpenOptions::read_only() };
-                    Obr1Pool::open(&disks, opts).expect("open OBR1").scrub(repair).expect("scrub OBR1")
+                    Obr1Pool::open(&disks, opts)?.scrub(repair)?
                 }
                 PoolFormat::Obr2 => {
                     let opts = if repair { Obr2OpenOptions::durable() } else { Obr2OpenOptions::read_only() };
-                    Obr2Pool::open(&disks, opts).expect("open OBR2").scrub(repair).expect("scrub OBR2")
+                    Obr2Pool::open(&disks, opts)?.scrub(repair)?
                 }
             };
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
         }
         "relayout" => {
             let mut redundancy = None;
@@ -243,17 +248,14 @@ fn main() {
             if disks.is_empty() {
                 usage();
             }
-            let report = match detect_disk_format(&disks[0]).expect("detect format failed") {
-                PoolFormat::Obr1 => Obr1Pool::open(&disks, Obr1OpenOptions::durable())
-                    .expect("open OBR1")
-                    .relayout_redundancy(target)
-                    .expect("relayout OBR1"),
-                PoolFormat::Obr2 => Obr2Pool::open(&disks, Obr2OpenOptions::durable())
-                    .expect("open OBR2")
-                    .relayout_redundancy(target)
-                    .expect("relayout OBR2"),
+            let report = match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => Obr1Pool::open(&disks, Obr1OpenOptions::durable())?
+                    .relayout_redundancy(target)?,
+                PoolFormat::Obr2 => Obr2Pool::open(&disks, Obr2OpenOptions::durable())?
+                    .relayout_redundancy(target)?,
             };
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
         }
         "serve-nbd" => {
             let mut addr = "127.0.0.1:10810".to_string();
@@ -279,20 +281,21 @@ fn main() {
             if disks.is_empty() {
                 usage();
             }
-            match detect_disk_format(&disks[0]).expect("detect format failed") {
+            match detect_disk_format(&disks[0])? {
                 PoolFormat::Obr1 => {
                     let opts = if read_only { Obr1OpenOptions::read_only() } else { Obr1OpenOptions::durable() };
-                    let pool = Arc::new(Mutex::new(Obr1Pool::open(&disks, opts).expect("open OBR1")));
+                    let pool = Arc::new(Mutex::new(Obr1Pool::open(&disks, opts)?));
                     println!("Serving OBR1 pool on nbd://{addr}/{export} (read_only={read_only})");
-                    NbdServer::new(pool, export, read_only).serve_tcp(&addr).expect("nbd failed");
+                    NbdServer::new(pool, export, read_only).serve_tcp(&addr)?;
                 }
                 PoolFormat::Obr2 => {
                     let opts = if read_only { Obr2OpenOptions::read_only() } else { Obr2OpenOptions::durable() };
-                    let pool = Arc::new(Mutex::new(Obr2Pool::open(&disks, opts).expect("open OBR2")));
+                    let pool = Arc::new(Mutex::new(Obr2Pool::open(&disks, opts)?));
                     println!("Serving OBR2 pool on nbd://{addr}/{export} (read_only={read_only})");
-                    NbdServer::new(pool, export, read_only).serve_tcp(&addr).expect("nbd failed");
+                    NbdServer::new(pool, export, read_only).serve_tcp(&addr)?;
                 }
             }
+            Ok(())
         }
         _ => usage(),
     }

@@ -224,6 +224,8 @@ pub struct PoolSummaryDto {
     pub present_disks: usize,
     pub known_disks: usize,
     pub allocated_stripes: usize,
+    #[serde(default)]
+    pub logical_allocated_bytes: u64,
     pub metadata_bytes: usize,
     pub per_disk_used_chunks: BTreeMap<String, u64>,
 }
@@ -236,6 +238,8 @@ pub struct PoolSnapshot {
     pub pmu_name: String,
     pub chassis: ChassisKind,
     pub mode: PoolMode,
+    #[serde(default)]
+    pub allow_demo_actions: bool,
     pub dir_display: String,
     pub bays: Vec<BaySlot>,
     pub summary: PoolSummaryDto,
@@ -301,6 +305,8 @@ pub struct HealthResponse {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BenchSnapshotResponse {
     pub host: String,
+    #[serde(default)]
+    pub revision: u64,
     pub selected: usize,
     pub pools: Vec<PoolSnapshot>,
 }

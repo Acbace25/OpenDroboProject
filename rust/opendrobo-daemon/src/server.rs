@@ -453,18 +453,22 @@ fn handle_connection(
 
     match (method, path) {
         ("GET", "/api/v1/health") => {
-            let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
-            let resp = HealthResponse {
-                status: "ok".into(),
-                host: mgr.host.clone(),
-                version: env!("CARGO_PKG_VERSION").into(),
-                pool_count: mgr.pools.len(),
+            let resp = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                HealthResponse {
+                    status: "ok".into(),
+                    host: mgr.host.clone(),
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    pool_count: mgr.pools.len(),
+                }
             };
             write_json(&mut stream, 200, "OK", &resp)
         }
         ("GET", "/api/v1/snapshot") => {
-            let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
-            let resp = mgr.snapshot_response();
+            let resp = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.snapshot_response()
+            };
             write_json(&mut stream, 200, "OK", &resp)
         }
         ("POST", "/api/v1/action") => {
@@ -479,9 +483,12 @@ fn handle_connection(
                     );
                 }
             };
-            let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
-            let result = mgr.apply(req.pool_index, req.action);
-            let snapshot = mgr.snapshot_response();
+            let (result, snapshot) = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                let result = mgr.apply(req.pool_index, req.action);
+                let snapshot = mgr.snapshot_response();
+                (result, snapshot)
+            };
             match result {
                 Ok(message) => {
                     let resp = ActionResponse {
@@ -493,7 +500,7 @@ fn handle_connection(
                 }
                 Err(err) => {
                     let (code, reason) = match &err {
-                        ObrError::Fenced(_) => (403, "Forbidden"),
+                        ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => (403, "Forbidden"),
                         ObrError::InvalidArgument(_) => (400, "Bad Request"),
                         _ => (500, "Internal Server Error"),
                     };
@@ -521,9 +528,16 @@ fn write_json<T: serde::Serialize>(
     reason: &str,
     payload: &T,
 ) -> io::Result<()> {
-    let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    let (status_code, status_reason, body) = match serde_json::to_vec(payload) {
+        Ok(b) => (code, reason, b),
+        Err(_) => (
+            500,
+            "Internal Server Error",
+            br#"{"error":"response serialization failed"}"#.to_vec(),
+        ),
+    };
     let header = format!(
-        "HTTP/1.1 {code} {reason}\r\n\
+        "HTTP/1.1 {status_code} {status_reason}\r\n\
          Content-Type: application/json\r\n\
          Content-Length: {}\r\n\
          Connection: close\r\n\r\n",

@@ -11,8 +11,14 @@ pub type Result<T> = std::result::Result<T, ObrError>;
 pub enum ObrError {
     /// Underlying filesystem / disk I/O error.
     Io(io::Error),
-    /// Pool handle is closed or fenced after an ambiguous/partial publish.
-    Fenced(String),
+    /// Pool handle was opened read-only and refuses mutations.
+    ReadOnly(String),
+    /// A superblock publication failed partway; on-disk state may be ambiguous until reopened.
+    AmbiguousCommit(String),
+    /// Operation prohibited by application policy (e.g., physical read-only or `--open` sandbox guard).
+    PolicyBlocked(String),
+    /// Pool handle is closed / unavailable.
+    Closed(String),
     /// One or more member disks are exclusively locked by another handle or process.
     Locked(String),
     /// Divergent metadata detected at the highest valid generation across disks.
@@ -33,11 +39,21 @@ pub enum ObrError {
     SimulatedPowerCut(String),
 }
 
+impl ObrError {
+    /// True if a mutation may have partially published a new root on at least one member disk.
+    pub fn is_ambiguous_commit(&self) -> bool {
+        matches!(self, Self::AmbiguousCommit(_) | Self::SimulatedPowerCut(_))
+    }
+}
+
 impl fmt::Display for ObrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "I/O error: {e}"),
-            Self::Fenced(msg) => write!(f, "pool fenced: {msg}"),
+            Self::ReadOnly(msg) => write!(f, "read-only pool: {msg}"),
+            Self::AmbiguousCommit(msg) => write!(f, "ambiguous commit (pool fenced): {msg}"),
+            Self::PolicyBlocked(msg) => write!(f, "blocked by policy: {msg}"),
+            Self::Closed(msg) => write!(f, "pool closed: {msg}"),
             Self::Locked(msg) => write!(f, "member already locked: {msg}"),
             Self::SplitBrain { generation, detail } => {
                 write!(f, "split-brain at generation {generation}: {detail}")

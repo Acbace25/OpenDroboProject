@@ -87,13 +87,17 @@ fn main() {
     }
 
     let mut mgr = if !open_disks.is_empty() {
-        LiveBenchManager::open_custom_disks(&open_disks, read_only)
-            .expect("failed to open OBR1/OBR2 disk images")
+        LiveBenchManager::open_custom_disks(&open_disks, read_only).unwrap_or_else(|e| {
+            eprintln!("error: failed to open OBR1/OBR2 disk images: {e}");
+            std::process::exit(1);
+        })
     } else if no_sandbox {
         LiveBenchManager::empty()
     } else {
-        LiveBenchManager::open_sandbox(&workspace, reset)
-            .expect("failed to initialize OBR1/OBR2 sandbox")
+        LiveBenchManager::open_sandbox(&workspace, reset).unwrap_or_else(|e| {
+            eprintln!("error: failed to initialize OBR1/OBR2 sandbox: {e}");
+            std::process::exit(1);
+        })
     };
 
     if demo_5d {
@@ -165,5 +169,8 @@ fn main() {
         if token.is_some() { " --token <token>" } else { "" }
     );
 
-    serve_blocking(&bind, Arc::new(Mutex::new(mgr)), token).expect("daemon server failed");
+    if let Err(e) = serve_blocking(&bind, Arc::new(Mutex::new(mgr)), token) {
+        eprintln!("error: daemon server failed: {e}");
+        std::process::exit(1);
+    }
 }
