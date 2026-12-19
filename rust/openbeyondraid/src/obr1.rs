@@ -572,6 +572,7 @@ impl Obr1Pool {
         let mut best_gen: Option<u64> = None;
         let mut best_state: Option<Obr1State> = None;
         let mut best_canonical: Option<serde_json::Value> = None;
+        let mut best_raw_sb: Option<Vec<u8>> = None;
         let mut best_redundancy = 1usize;
         let mut conflict = false;
 
@@ -624,6 +625,7 @@ impl Obr1Pool {
                             best_gen = Some(generation);
                             best_state = Some(state);
                             best_canonical = Some(canon_val);
+                            best_raw_sb = Some(sb_raw);
                             best_redundancy = info.redundancy as usize;
                             conflict = false;
                         }
@@ -631,6 +633,7 @@ impl Obr1Pool {
                             best_gen = Some(generation);
                             best_state = Some(state);
                             best_canonical = Some(canon_val);
+                            best_raw_sb = Some(sb_raw);
                             best_redundancy = info.redundancy as usize;
                             conflict = false;
                         }
@@ -727,15 +730,19 @@ impl Obr1Pool {
         // Roll forward any stale present members BEFORE returning a writable handle so
         // subsequent CoW chunk allocations cannot overwrite chunks still referenced by
         // an older fallback superblock before the next generation is published.
+        // Copy the exact winning validated superblock bytes verbatim (never re-serialize
+        // normalized state at the same generation, which would diverge from legacy OBR1SB00).
         if !opts.read_only && has_stale_members {
-            let sb_bytes = pack_superblock(generation, &state)?;
+            let sb_bytes = best_raw_sb.as_deref().ok_or_else(|| {
+                ObrError::InvalidFormat("Missing winning OBR1 superblock bytes".into())
+            })?;
             let slot_off = if (generation & 1) == 0 {
                 SB_SLOT_A_OFFSET
             } else {
                 SB_SLOT_B_OFFSET
             };
             for du in &stale_disks {
-                disks[du].write_all_at(slot_off, &sb_bytes, opts.fsync)?;
+                disks[du].write_all_at(slot_off, sb_bytes, opts.fsync)?;
             }
             fresh_member_count = disks.len();
             has_stale_members = false;

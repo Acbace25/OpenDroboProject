@@ -155,7 +155,7 @@ struct CliArgs {
 
 fn parse_args() -> CliArgs {
     let mut args = CliArgs {
-        workspace: opendrobo_daemon::default_sandbox_dir(),
+        workspace: opendrobo_daemon::default_sandbox_dir("app"),
         reset: false,
         pool: None,
         open_disks: Vec::new(),

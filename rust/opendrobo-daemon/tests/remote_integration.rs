@@ -11,7 +11,7 @@ use opendrobo_proto::{BayStatus, BenchAction, PoolMode};
 #[test]
 fn daemon_http_auth_snapshot_actions_and_ro_guard() {
     let td = tempfile::tempdir().unwrap();
-    let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
     let mut daemon = spawn_daemon(
         "127.0.0.1:0",
         Arc::new(Mutex::new(mgr)),
@@ -150,7 +150,7 @@ fn daemon_rejects_oversized_headers_csrf_and_huge_add_bay_without_poisoning() {
     use std::net::TcpStream;
 
     let td = tempfile::tempdir().unwrap();
-    let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
     let mut daemon = spawn_daemon(
         "127.0.0.1:0",
         Arc::new(Mutex::new(mgr)),
@@ -260,13 +260,26 @@ fn remote_client_debug_redacts_bearer_token() {
 }
 
 #[test]
+fn open_sandbox_rejects_world_writable_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let td = tempfile::tempdir().unwrap();
+    let shared = td.path().join("world_writable_sandbox");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let err = LiveBenchManager::open_sandbox(&shared, false)
+        .err()
+        .expect("world-writable sandbox directory must be rejected");
+    assert!(matches!(err, openbeyondraid::ObrError::PolicyBlocked(_)));
+}
+
+#[test]
 fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_token() {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::time::{Duration, Instant};
 
     let td = tempfile::tempdir().unwrap();
-    let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
     let mut daemon = opendrobo_daemon::spawn_daemon_with_deadline(
         "127.0.0.1:0",
         Arc::new(Mutex::new(mgr)),
@@ -319,7 +332,7 @@ fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_
     // 3. Unauthenticated loopback rejects arbitrary DNS Host headers (DNS rebinding guard).
     {
         let td2 = tempfile::tempdir().unwrap();
-        let mgr2 = LiveBenchManager::open_sandbox(td2.path(), true).unwrap();
+        let mgr2 = LiveBenchManager::open_sandbox(&td2.path().join("sandbox"), true).unwrap();
         let mut d2 = spawn_daemon("127.0.0.1:0", Arc::new(Mutex::new(mgr2)), None).unwrap();
         let mut s = TcpStream::connect(d2.local_addr).unwrap();
         let req = "GET /api/v1/health HTTP/1.1\r\nHost: evil.example:9085\r\n\r\n";

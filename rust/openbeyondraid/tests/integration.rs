@@ -990,15 +990,83 @@ fn disjoint_subsets_cannot_both_open_writable_without_quorum_override() {
 }
 
 #[test]
-fn obr1_rejects_stripe_wider_than_max_k_before_staging() {
+fn obr1_enforces_max_k_boundary_exact_64_allowed_and_65_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let disks = make_disks(dir.path(), &[256, 256, 256]);
+    let max_k = openbeyondraid::obr1::MAX_OBR1_STRIPE_K;
+    // 65 small disks so a 64-data + 1-parity (XOR65) stripe at the exact boundary fits!
+    let sizes = vec![256usize; max_k + 1];
+    let disks = make_disks(dir.path(), &sizes);
     let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
     let block = vec![0xAAu8; 4096];
-    let too_wide: Vec<&[u8]> = vec![block.as_slice(); openbeyondraid::obr1::MAX_OBR1_STRIPE_K + 1];
+
+    // k = 65 must be rejected BEFORE staging any chunks.
+    let too_wide: Vec<&[u8]> = vec![block.as_slice(); max_k + 1];
     let err = pool.write_stripe(0, &too_wide).unwrap_err();
     assert!(matches!(err, ObrError::InvalidArgument(_)));
     assert_eq!(pool.stripe_count(), 0);
+
+    // k = 64 (exact boundary) must succeed and reopen cleanly!
+    let at_limit: Vec<&[u8]> = vec![block.as_slice(); max_k];
+    pool.write_stripe(0, &at_limit).unwrap();
+    drop(pool);
+    let reopened = Obr1Pool::open(&disks, Obr1OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.read_stripe(0).unwrap().0.len(), max_k);
+}
+
+#[test]
+fn obr1_legacy_stale_member_roll_forward_does_not_cause_split_brain() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let disks = make_disks(dir.path(), &[256, 256, 256]);
+    {
+        let mut pool = Obr1Pool::create(&disks, 2, 4096, None, false).unwrap();
+        pool.write_stripe(0, &[&pattern(7, 4096)]).unwrap();
+    }
+    // Convert disks[0] and disks[1] to legacy OBR1SB00 WITHOUT `"redundancy"`, and leave
+    // disks[2] stale (wipe its gen-1 slot so it stays at gen 0)!
+    for (idx, path) in disks.iter().enumerate() {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+        for slot_off in [SB_SLOT_A_OFFSET, SB_SLOT_B_OFFSET] {
+            let mut raw = vec![0u8; 65536];
+            f.seek(SeekFrom::Start(slot_off)).unwrap();
+            f.read_exact(&mut raw).unwrap();
+            if &raw[0..8] != b"OBR1SB01" {
+                continue;
+            }
+            let gen_val = u64::from_le_bytes(raw[8..16].try_into().unwrap());
+            if idx == 2 && gen_val == 1 {
+                // Make disk 2 stale at gen 0.
+                f.seek(SeekFrom::Start(slot_off)).unwrap();
+                f.write_all(&vec![0u8; 65536]).unwrap();
+                continue;
+            }
+            let plen = u32::from_le_bytes(raw[16..20].try_into().unwrap()) as usize;
+            let mut val: serde_json::Value =
+                serde_json::from_slice(&raw[20..20 + plen]).unwrap();
+            val.as_object_mut().unwrap().remove("redundancy");
+            let new_payload = serde_json::to_vec(&val).unwrap();
+            let mut legacy = vec![0u8; 65536];
+            let crc = openbeyondraid::parity::crc32c(&new_payload);
+            legacy[0..8].copy_from_slice(b"OBR1SB00");
+            legacy[8..16].copy_from_slice(&gen_val.to_le_bytes());
+            legacy[16..20].copy_from_slice(&(new_payload.len() as u32).to_le_bytes());
+            legacy[20..24].copy_from_slice(&crc.to_le_bytes());
+            legacy[24..24 + new_payload.len()].copy_from_slice(&new_payload);
+            f.seek(SeekFrom::Start(slot_off)).unwrap();
+            f.write_all(&legacy).unwrap();
+        }
+    }
+
+    // Reopen writable (rolls disk 2 forward verbatim without writing any new generation) and close.
+    {
+        let pool = Obr1Pool::open(&disks, Obr1OpenOptions::non_durable()).unwrap();
+        assert_eq!(pool.redundancy(), 2);
+        assert!(!pool.has_stale_members());
+    }
+    // Next open across all 3 disks MUST succeed cleanly (no SplitBrain!).
+    let reopened = Obr1Pool::open(&disks, Obr1OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.redundancy(), 2);
+    assert_eq!(reopened.read_stripe(0).unwrap().0[0], pattern(7, 4096));
 }
 
 #[test]

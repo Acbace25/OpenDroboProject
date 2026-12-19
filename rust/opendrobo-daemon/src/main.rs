@@ -29,7 +29,7 @@ fn usage() -> ! {
 fn main() {
     let mut bind = "127.0.0.1:9085".to_string();
     let mut token = std::env::var("OPENDROBO_TOKEN").ok().filter(|s| !s.is_empty());
-    let mut workspace = default_sandbox_dir();
+    let mut workspace = default_sandbox_dir("daemon");
     let mut reset = false;
     let mut open_disks: Vec<PathBuf> = Vec::new();
     let mut drobo_sgs: Vec<PathBuf> = Vec::new();

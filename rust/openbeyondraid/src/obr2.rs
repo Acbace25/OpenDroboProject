@@ -37,6 +37,8 @@ pub const OBR2_SB_SLOT_B_OFFSET: u64 = 0x2000;
 pub const OBR2_DATA_ARENA_OFFSET: u64 = 0x3000; // 12 KiB
 
 pub const MAX_REDUNDANCY: usize = 4;
+/// Upper bound on OBR2 block size (16 MiB) to bound single-chunk metadata allocations on open.
+pub const MAX_OBR2_BLOCK_SIZE: u32 = 16 * 1024 * 1024;
 /// Upper bound on decompressed OBR2 extent-map metadata bytes (64 MiB).
 pub const MAX_OBR2_META_RAW_BYTES: u32 = 64 * 1024 * 1024;
 /// Upper bound on compressed OBR2 extent-map metadata bytes (64 MiB + 1 MiB framing slack).
@@ -244,9 +246,9 @@ pub fn parse_obr2_disk_header(raw: &[u8]) -> Result<Obr2DiskHeader> {
     let block_size = u32::from_le_bytes(raw[44..48].try_into().unwrap());
     let total_chunks = u64::from_le_bytes(raw[48..56].try_into().unwrap());
     let redundancy = raw[56];
-    if !block_size.is_power_of_two() || block_size < 4096 {
+    if !block_size.is_power_of_two() || block_size < 4096 || block_size > MAX_OBR2_BLOCK_SIZE {
         return Err(ObrError::InvalidFormat(format!(
-            "Invalid OBR2 block_size {block_size}"
+            "Invalid OBR2 block_size {block_size} (must be power of two in 4096..={MAX_OBR2_BLOCK_SIZE})"
         )));
     }
     if redundancy == 0 || redundancy as usize > MAX_REDUNDANCY {
@@ -481,13 +483,32 @@ fn encode_manifest(pages: &[Vec<ChunkReplica>]) -> Vec<u8> {
     out
 }
 
-fn decode_manifest(raw: &[u8]) -> Result<Vec<Vec<ChunkReplica>>> {
+fn encoded_stripe_map_len(stripes: &BTreeMap<u64, Obr2Stripe>) -> usize {
+    let mut total = 16usize; // 8-byte magic + 8-byte count
+    for st in stripes.values() {
+        total = total
+            .saturating_add(14)
+            .saturating_add(st.cols.len().saturating_mul(16));
+    }
+    total
+}
+
+fn encoded_stripe_entry_len(cols_len: usize) -> usize {
+    14usize.saturating_add(cols_len.saturating_mul(16))
+}
+
+fn decode_manifest(raw: &[u8], expected_pages: usize) -> Result<Vec<Vec<ChunkReplica>>> {
     let mut r = BinReader::new(raw);
     let magic = r.take(8)?;
     if magic != OBR2_MANIFEST_MAGIC {
         return Err(ObrError::InvalidFormat("Bad OBR2 manifest magic".into()));
     }
     let page_count = r.u32()? as usize;
+    if page_count != expected_pages {
+        return Err(ObrError::InvalidFormat(format!(
+            "OBR2 manifest page_count {page_count} does not match expected {expected_pages}"
+        )));
+    }
     // Minimum encoded size per page entry is 2 bytes (rep_count: u16).
     if page_count > r.remaining() / 2 {
         return Err(ObrError::InvalidFormat(format!(
@@ -784,10 +805,10 @@ impl Obr2Pool {
                 "OBR2 redundancy must be 1..={MAX_REDUNDANCY} (got {redundancy})"
             )));
         }
-        if block_size < 4096 || !block_size.is_power_of_two() {
-            return Err(ObrError::InvalidArgument(
-                "OBR2 block_size must be a power of two >= 4096".into(),
-            ));
+        if block_size < 4096 || block_size > MAX_OBR2_BLOCK_SIZE || !block_size.is_power_of_two() {
+            return Err(ObrError::InvalidArgument(format!(
+                "OBR2 block_size must be a power of two in 4096..={MAX_OBR2_BLOCK_SIZE}"
+            )));
         }
         if disk_paths.len() < redundancy + 1 {
             return Err(ObrError::InvalidArgument(format!(
@@ -1070,18 +1091,11 @@ impl Obr2Pool {
         validate_replica_list(&sb.manifest_replicas, &disk_table, "manifest")?;
 
         // Load replicated manifest chunk (survives up to `t` missing or bit-rotted drives!)
-        let manifest_bytes = read_replicated_chunk(&disks, &sb.manifest_replicas, "manifest")?;
-        let manifest_pages = decode_manifest(&manifest_bytes)?;
         let expected_pages = (sb.meta_compressed_bytes as usize)
             .div_ceil(block_size as usize)
             .max(1);
-        if manifest_pages.len() != expected_pages {
-            return Err(ObrError::InvalidFormat(format!(
-                "OBR2 manifest page count ({}) does not match expected ({expected_pages}) for {} compressed bytes",
-                manifest_pages.len(),
-                sb.meta_compressed_bytes
-            )));
-        }
+        let manifest_bytes = read_replicated_chunk(&disks, &sb.manifest_replicas, "manifest")?;
+        let manifest_pages = decode_manifest(&manifest_bytes, expected_pages)?;
 
         // Track every committed metadata chunk (manifest + pages) to protect them during CoW!
         let mut committed_meta_chunks = BTreeSet::new();
@@ -1577,6 +1591,23 @@ impl Obr2Pool {
 
     pub fn write_stripe(&mut self, stripe_id: u64, data_blocks: &[&[u8]]) -> Result<Obr2Stripe> {
         self.require_writable()?;
+        let cols_needed = if data_blocks.len() == 1 {
+            self.redundancy + 1
+        } else {
+            data_blocks.len().saturating_add(self.redundancy)
+        };
+        let old_len = self
+            .stripes
+            .get(&stripe_id)
+            .map_or(0, |st| encoded_stripe_entry_len(st.cols.len()));
+        let new_raw_len = encoded_stripe_map_len(&self.stripes)
+            .saturating_sub(old_len)
+            .saturating_add(encoded_stripe_entry_len(cols_needed));
+        if new_raw_len > MAX_OBR2_META_RAW_BYTES as usize {
+            return Err(ObrError::NoSpace(format!(
+                "OBR2 uncompressed metadata ({new_raw_len} B) would exceed maximum ({MAX_OBR2_META_RAW_BYTES} B)"
+            )));
+        }
         let mut alloc = SlotAllocator::from_pool(self, None);
         let entry = self.stage_stripe_with_alloc(data_blocks, self.redundancy, &mut alloc)?;
         let mut next_stripes = self.stripes.clone();
@@ -1591,11 +1622,36 @@ impl Obr2Pool {
         Ok(entry)
     }
 
-    /// Batch-write many stripes in ONE atomic CoW generation (O(1) amortized allocation per stripe).
+    /// Batch-write many stripes in ONE atomic CoW generation (`O(D log D)` allocation per stripe).
     pub fn write_stripes_batch(&mut self, batch: &[(u64, Vec<Vec<u8>>)]) -> Result<()> {
         self.require_writable()?;
         if batch.is_empty() {
             return Ok(());
+        }
+        // Pre-flight raw metadata size before staging any data chunks.
+        let mut projected_cols: BTreeMap<u64, usize> = BTreeMap::new();
+        for (stripe_id, blocks) in batch {
+            let cols_needed = if blocks.len() == 1 {
+                self.redundancy + 1
+            } else {
+                blocks.len().saturating_add(self.redundancy)
+            };
+            projected_cols.insert(*stripe_id, cols_needed);
+        }
+        let mut projected_len = encoded_stripe_map_len(&self.stripes);
+        for (&stripe_id, &cols_needed) in &projected_cols {
+            let old_len = self
+                .stripes
+                .get(&stripe_id)
+                .map_or(0, |st| encoded_stripe_entry_len(st.cols.len()));
+            projected_len = projected_len
+                .saturating_sub(old_len)
+                .saturating_add(encoded_stripe_entry_len(cols_needed));
+        }
+        if projected_len > MAX_OBR2_META_RAW_BYTES as usize {
+            return Err(ObrError::NoSpace(format!(
+                "OBR2 uncompressed metadata ({projected_len} B) would exceed maximum ({MAX_OBR2_META_RAW_BYTES} B)"
+            )));
         }
         let mut alloc = SlotAllocator::from_pool(self, None);
         let mut next_stripes = self.stripes.clone();

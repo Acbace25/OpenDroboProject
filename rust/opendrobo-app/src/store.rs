@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn bench_store_remote_mode_drives_live_daemon() {
         let td = tempfile::tempdir().unwrap();
-        let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+        let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
         let mut daemon = spawn_daemon(
             "127.0.0.1:0",
             Arc::new(Mutex::new(mgr)),
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn stale_remote_poll_cannot_overwrite_newer_action_snapshot() {
         let td = tempfile::tempdir().unwrap();
-        let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+        let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
         let mut daemon = spawn_daemon(
             "127.0.0.1:0",
             Arc::new(Mutex::new(mgr)),

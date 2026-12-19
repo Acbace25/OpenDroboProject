@@ -153,28 +153,28 @@ fn new_instance_id() -> String {
     format!("{:x}-{:x}-{:x}", std::process::id(), nanos, seq)
 }
 
-/// Return a private per-user default sandbox directory (avoiding predictable shared `/tmp` paths).
-pub fn default_sandbox_dir() -> PathBuf {
+/// Return a private per-user default sandbox directory for `app_role` (e.g. `"daemon"` or `"app"`),
+/// avoiding both predictable shared `/tmp` paths and lock collisions between local processes.
+pub fn default_sandbox_dir(app_role: &str) -> PathBuf {
+    let leaf = format!("opendrobo-{app_role}-bench");
     if let Ok(state_home) = std::env::var("XDG_STATE_HOME") {
         if !state_home.is_empty() {
-            return PathBuf::from(state_home).join("opendrobo-bench");
+            return PathBuf::from(state_home).join(&leaf);
         }
     }
     if let Ok(home) = std::env::var("HOME") {
         if !home.is_empty() {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("state")
-                .join("opendrobo-bench");
+            return PathBuf::from(home).join(".local").join("state").join(&leaf);
         }
     }
-    // Fallback: UID-scoped directory inside temp_dir (created mode 0700 and owner-verified).
+    // Fallback: UID-scoped directory inside temp_dir (created mode 0700 and owner+mode verified).
     // SAFETY: `geteuid()` has no preconditions and always succeeds.
     let uid = unsafe { libc::geteuid() };
-    std::env::temp_dir().join(format!("opendrobo-bench-{uid}"))
+    std::env::temp_dir().join(format!("{leaf}-{uid}"))
 }
 
-/// Ensure `dir` exists as a real (non-symlink) directory owned by the current user (`mode 0700`).
+/// Ensure `dir` exists as a private, real (non-symlink) directory owned by the current user
+/// with no group/other permissions (`mode & 0o077 == 0`).
 fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => {
@@ -197,6 +197,14 @@ fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
                     "Refusing sandbox directory {} not owned by current user (uid {} != {euid})",
                     dir.display(),
                     meta.uid()
+                )));
+            }
+            let perms = meta.mode() & 0o777;
+            if (perms & 0o077) != 0 {
+                return Err(ObrError::PolicyBlocked(format!(
+                    "Refusing sandbox directory {} with non-private permissions {:04o} (expected 0700)",
+                    dir.display(),
+                    perms
                 )));
             }
         }
