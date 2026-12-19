@@ -999,11 +999,19 @@ fn obr1_enforces_max_k_boundary_exact_64_allowed_and_65_rejected() {
     let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
     let block = vec![0xAAu8; 4096];
 
-    // k = 65 must be rejected BEFORE staging any chunks.
+    // k = 65 must be rejected BEFORE staging any chunks (assert 0 disk writes via write_hook).
+    let writes_seen = Arc::new(AtomicUsize::new(0));
+    let writes_c = Arc::clone(&writes_seen);
+    pool.set_write_hook(Some(Arc::new(move |_, _, _| {
+        writes_c.fetch_add(1, Ordering::SeqCst);
+        Ok(None)
+    })));
     let too_wide: Vec<&[u8]> = vec![block.as_slice(); max_k + 1];
     let err = pool.write_stripe(0, &too_wide).unwrap_err();
     assert!(matches!(err, ObrError::InvalidArgument(_)));
+    assert_eq!(writes_seen.load(Ordering::SeqCst), 0, "k=65 must fail before staging any chunk");
     assert_eq!(pool.stripe_count(), 0);
+    pool.set_write_hook(None);
 
     // k = 64 (exact boundary) must succeed and reopen cleanly!
     let at_limit: Vec<&[u8]> = vec![block.as_slice(); max_k];
