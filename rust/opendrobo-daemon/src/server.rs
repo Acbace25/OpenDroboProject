@@ -195,7 +195,7 @@ fn handle_connection(
             write_json(&mut stream, 200, "OK", &resp)
         }
         ("GET", "/api/v1/snapshot") => {
-            let mgr = manager.lock().unwrap();
+            let mut mgr = manager.lock().unwrap();
             let resp = mgr.snapshot_response();
             write_json(&mut stream, 200, "OK", &resp)
         }

@@ -17,7 +17,10 @@ pub enum ConnectionState {
 }
 
 enum BackendKind {
-    Local(LiveBenchManager),
+    Local {
+        mgr: LiveBenchManager,
+        cached: BenchSnapshotResponse,
+    },
     Remote {
         client: RemoteBenchClient,
         cached: BenchSnapshotResponse,
@@ -35,19 +38,22 @@ pub struct BenchStore {
 
 impl BenchStore {
     pub fn open_local_sandbox(root: &Path, reset: bool) -> Result<Self, String> {
-        let mgr = LiveBenchManager::open_sandbox(root, reset).map_err(|e| e.to_string())?;
+        let mut mgr = LiveBenchManager::open_sandbox(root, reset).map_err(|e| e.to_string())?;
+        let cached = mgr.snapshot_response();
         Ok(Self {
             selected: mgr.selected,
-            backend: BackendKind::Local(mgr),
+            backend: BackendKind::Local { mgr, cached },
             ticks: 0,
         })
     }
 
     pub fn open_local_disks(paths: &[PathBuf], read_only: bool) -> Result<Self, String> {
-        let mgr = LiveBenchManager::open_custom_disks(paths, read_only).map_err(|e| e.to_string())?;
+        let mut mgr =
+            LiveBenchManager::open_custom_disks(paths, read_only).map_err(|e| e.to_string())?;
+        let cached = mgr.snapshot_response();
         Ok(Self {
             selected: mgr.selected,
-            backend: BackendKind::Local(mgr),
+            backend: BackendKind::Local { mgr, cached },
             ticks: 0,
         })
     }
@@ -76,7 +82,7 @@ impl BenchStore {
 
     pub fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
-        if let BackendKind::Local(mgr) = &mut self.backend {
+        if let BackendKind::Local { mgr, .. } = &mut self.backend {
             mgr.tick();
         }
     }
@@ -110,7 +116,7 @@ impl BenchStore {
 
     pub fn connection_state(&self) -> ConnectionState {
         match &self.backend {
-            BackendKind::Local(mgr) => ConnectionState::Local {
+            BackendKind::Local { mgr, .. } => ConnectionState::Local {
                 host: mgr.host.clone(),
             },
             BackendKind::Remote {
@@ -135,7 +141,7 @@ impl BenchStore {
     pub fn snapshots(&self) -> (usize, u64, ConnectionState, Vec<PoolSnapshot>) {
         let conn = self.connection_state();
         let pools = match &self.backend {
-            BackendKind::Local(mgr) => mgr.snapshot_response().pools,
+            BackendKind::Local { cached, .. } => cached.pools.clone(),
             BackendKind::Remote { cached, .. } => cached.pools.clone(),
         };
         (self.selected, self.ticks, conn, pools)
@@ -144,24 +150,29 @@ impl BenchStore {
     pub fn apply(&mut self, action: BenchAction) -> Result<String, String> {
         if let BenchAction::SelectPool(ix) = action {
             let len = match &self.backend {
-                BackendKind::Local(mgr) => mgr.pools.len(),
+                BackendKind::Local { cached, .. } => cached.pools.len(),
                 BackendKind::Remote { cached, .. } => cached.pools.len(),
             };
             if ix >= len {
                 return Err(format!("No pool index {ix}"));
             }
             self.selected = ix;
-            if let BackendKind::Local(mgr) = &mut self.backend {
+            if let BackendKind::Local { mgr, cached } = &mut self.backend {
                 let _ = mgr.apply(Some(ix), BenchAction::SelectPool(ix));
+                *cached = mgr.snapshot_response();
             }
             return Ok(format!("Selected pool #{ix}"));
         }
 
         let target_ix = self.selected;
         match &mut self.backend {
-            BackendKind::Local(mgr) => mgr
-                .apply(Some(target_ix), action)
-                .map_err(|e| e.to_string()),
+            BackendKind::Local { mgr, cached } => {
+                let res = mgr
+                    .apply(Some(target_ix), action)
+                    .map_err(|e| e.to_string());
+                *cached = mgr.snapshot_response();
+                res
+            }
             BackendKind::Remote {
                 client,
                 cached,

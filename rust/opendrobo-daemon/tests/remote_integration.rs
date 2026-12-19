@@ -2,8 +2,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use opendrobo_daemon::{LiveBenchManager, RemoteBenchClient, spawn_daemon};
-use opendrobo_proto::{BayStatus, BenchAction};
+use opendrobo_daemon::{
+    LiveBenchManager, MockDrobo5dTransport, PhysicalDrobo5dProvider, RemoteBenchClient,
+    spawn_daemon,
+};
+use opendrobo_proto::{BayStatus, BenchAction, PoolMode};
 
 #[test]
 fn daemon_http_auth_snapshot_actions_and_ro_guard() {
@@ -89,6 +92,54 @@ fn daemon_http_auth_snapshot_actions_and_ro_guard() {
         .unwrap();
     assert!(!blocked.ok, "Archive RO must reject remote writes");
     assert_eq!(blocked.snapshot.pools[3].summary.generation, ro_gen_before);
+
+    daemon.shutdown();
+}
+
+#[test]
+fn physical_drobo_5d_over_http_is_strictly_read_only() {
+    let mut mgr = LiveBenchManager::empty();
+    mgr.attach_physical_5d(PhysicalDrobo5dProvider::new(Box::new(
+        MockDrobo5dTransport::sample_5d(),
+    )));
+    let mut daemon = spawn_daemon(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        Some("5d-ro-token".into()),
+    )
+    .unwrap();
+    let client = RemoteBenchClient::new(&daemon.base_url(), Some("5d-ro-token".into())).unwrap();
+
+    let snap = client.fetch_snapshot().unwrap();
+    assert_eq!(snap.pools.len(), 1);
+    let p5d = &snap.pools[0];
+    assert_eq!(p5d.mode, PoolMode::PhysicalReadOnly);
+    assert!(p5d.mode.is_read_only());
+    assert_eq!(p5d.bays.len(), 5);
+    assert_eq!(p5d.bays[0].drive_model.as_deref(), Some("WDC WD40EFRX-68WT0N0"));
+    assert_eq!(p5d.bays[4].status, BayStatus::Empty);
+
+    // Every single mutating action must be blocked with ok=false and logged as GUARD.
+    for action in [
+        BenchAction::PullBay(0),
+        BenchAction::ReinsertBay(0),
+        BenchAction::InjectBitRot { bay: Some(0) },
+        BenchAction::ScrubAndHeal,
+        BenchAction::WriteSampleData,
+        BenchAction::TrimSampleData,
+        BenchAction::SetRedundancy(2),
+    ] {
+        let resp = client.send_action(Some(0), action).unwrap();
+        assert!(!resp.ok, "physical 5D must reject every mutating action");
+        assert!(resp.message.contains("read-only"), "{}", resp.message);
+        assert!(
+            resp.snapshot.pools[0]
+                .events
+                .iter()
+                .any(|e| e.tag == "GUARD"),
+            "guard event must be logged"
+        );
+    }
 
     daemon.shutdown();
 }

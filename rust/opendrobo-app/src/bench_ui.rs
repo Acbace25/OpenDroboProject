@@ -163,6 +163,7 @@ fn mode_badge(mode: PoolMode) -> Div {
         PoolMode::Obr2Native => (GREEN, "OBR2 NATIVE R/W"),
         PoolMode::Obr1Compatible => (BLUE, "OBR1 COMPATIBLE"),
         PoolMode::ReadOnly => (RED, "STRICT READ-ONLY"),
+        PoolMode::PhysicalReadOnly => (RED, "PHYSICAL 5D · READ-ONLY"),
     };
     div()
         .flex()
@@ -374,12 +375,21 @@ impl HardwareBenchView {
                                         div()
                                             .text_size(px(10.))
                                             .text_color(rgb(FAINT))
-                                            .child(format!(
-                                                "{}-bay · {} · gen {}",
-                                                pool.bays.len(),
-                                                pool.mode.short(),
-                                                pool.summary.generation
-                                            )),
+                                            .child(if pool.mode == PoolMode::PhysicalReadOnly {
+                                                format!(
+                                                    "{}-bay · {} · poll #{}",
+                                                    pool.bays.len(),
+                                                    pool.mode.short(),
+                                                    pool.summary.generation
+                                                )
+                                            } else {
+                                                format!(
+                                                    "{}-bay · {} · gen {}",
+                                                    pool.bays.len(),
+                                                    pool.mode.short(),
+                                                    pool.summary.generation
+                                                )
+                                            }),
                                     ),
                             )
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -423,7 +433,13 @@ impl HardwareBenchView {
         let selected = self.selected_bay == Some((pool_ix, index));
         let locked = pool.mode.is_read_only();
         let present = matches!(bay.status, BayStatus::Healthy | BayStatus::Warning);
-        let (latch_label, latch_action, latch_inviting) = latch_for(bay);
+        let (mut latch_label, latch_action, latch_inviting) = latch_for(bay);
+        if pool.mode == PoolMode::PhysicalReadOnly {
+            latch_label = match bay.status {
+                BayStatus::Empty => "EMPTY",
+                _ => "LOCKED",
+            };
+        }
 
         let latch = div()
             .id(("latch", index))
@@ -484,6 +500,7 @@ impl HardwareBenchView {
             BayStatus::Empty => "empty bay".to_string(),
             BayStatus::Pulled => format!("{} · offline", format_bytes(bay.size_bytes)),
             BayStatus::Warning => format!("{} · {} bit-rot!", bay.short_uuid(), bay.bitrot_chunks),
+            BayStatus::Healthy if bay.total_chunks == 0 => bay.short_uuid(),
             BayStatus::Healthy => format!(
                 "{} · {}/{} ch",
                 bay.short_uuid(),
@@ -868,6 +885,10 @@ impl HardwareBenchView {
                 pool.summary.allocated_stripes,
                 format_bytes(pool.summary.metadata_bytes as u64)
             ),
+            PoolMode::PhysicalReadOnly => pool
+                .telemetry_summary
+                .clone()
+                .unwrap_or_else(|| format!("SCSI Mode Page 0x3A · {}", pool.dir_display)),
         };
 
         div()
@@ -920,6 +941,11 @@ impl HardwareBenchView {
             .filter(|(p, _)| *p == pool_ix)
             .and_then(|(_, b)| pool.bays.get(b));
         let Some(bay) = bay else {
+            let hint = if pool.mode == PoolMode::PhysicalReadOnly {
+                "Click a bay on the chassis to inspect its physical drive model, firmware revision, and capacity. Hardware telemetry is strictly read-only."
+            } else {
+                "Click a bay on the chassis to inspect its real disk image, chunk usage, and UUID. Use each bay's latch to pull, reinsert, or add a drive."
+            };
             return div()
                 .flex()
                 .flex_col()
@@ -929,7 +955,7 @@ impl HardwareBenchView {
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
-                        .child("Click a bay on the chassis to inspect its real disk image, chunk usage, and UUID. Use each bay's latch to pull, reinsert, or add a drive."),
+                        .child(hint),
                 );
         };
 
@@ -958,9 +984,21 @@ impl HardwareBenchView {
                 ),
         ];
 
+        if let Some(ref model) = bay.drive_model {
+            rows.push(property("Drive model", model.clone(), Some(mono.clone())));
+        }
         if let Some(ref du) = bay.disk_uuid {
-            rows.push(property("Disk UUID", du[..du.len().min(16)].to_string(), Some(mono.clone())));
-            rows.push(property("Image size", format_bytes(bay.size_bytes), None));
+            let label = if pool.mode == PoolMode::PhysicalReadOnly {
+                "Drive FW"
+            } else {
+                "Disk UUID"
+            };
+            rows.push(property(label, du[..du.len().min(16)].to_string(), Some(mono.clone())));
+        }
+        if bay.size_bytes > 0 {
+            rows.push(property("Capacity", format_bytes(bay.size_bytes), None));
+        }
+        if bay.total_chunks > 0 {
             rows.push(property(
                 "Chunks",
                 format!("{} used / {} total", bay.used_chunks, bay.total_chunks),
@@ -974,45 +1012,47 @@ impl HardwareBenchView {
         }
 
         let mut actions: Vec<Stateful<Div>> = Vec::new();
-        let mut push = |id: &'static str, label: &'static str, accent: u32, action: BenchAction| {
-            actions.push(
-                bench_button((id, index), label, None, accent, locked).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| this.dispatch(action.clone(), cx),
-                )),
-            );
-        };
-        match bay.status {
-            BayStatus::Empty => {
-                push(
-                    "add-1m",
-                    "Add 1 MiB drive",
-                    BRASS,
-                    BenchAction::AddBay {
-                        bay: Some(index),
-                        size_kb: 1024,
-                    },
+        if pool.mode != PoolMode::PhysicalReadOnly {
+            let mut push = |id: &'static str, label: &'static str, accent: u32, action: BenchAction| {
+                actions.push(
+                    bench_button((id, index), label, None, accent, locked).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| this.dispatch(action.clone(), cx),
+                    )),
                 );
-                push(
-                    "add-2m",
-                    "Add 2 MiB drive",
-                    BRASS,
-                    BenchAction::AddBay {
-                        bay: Some(index),
-                        size_kb: 2048,
-                    },
-                );
-            }
-            BayStatus::Pulled => {
-                push("reinsert", "Reinsert & rebuild", BRASS, BenchAction::ReinsertBay(index));
-            }
-            BayStatus::Healthy | BayStatus::Warning => {
-                push("pull", "Pull drive", AMBER, BenchAction::PullBay(index));
-                push(
-                    "rot-here",
-                    "Bit-rot test here",
-                    0xc58bff,
-                    BenchAction::InjectBitRot { bay: Some(index) },
-                );
+            };
+            match bay.status {
+                BayStatus::Empty => {
+                    push(
+                        "add-1m",
+                        "Add 1 MiB drive",
+                        BRASS,
+                        BenchAction::AddBay {
+                            bay: Some(index),
+                            size_kb: 1024,
+                        },
+                    );
+                    push(
+                        "add-2m",
+                        "Add 2 MiB drive",
+                        BRASS,
+                        BenchAction::AddBay {
+                            bay: Some(index),
+                            size_kb: 2048,
+                        },
+                    );
+                }
+                BayStatus::Pulled => {
+                    push("reinsert", "Reinsert & rebuild", BRASS, BenchAction::ReinsertBay(index));
+                }
+                BayStatus::Healthy | BayStatus::Warning => {
+                    push("pull", "Pull drive", AMBER, BenchAction::PullBay(index));
+                    push(
+                        "rot-here",
+                        "Bit-rot test here",
+                        0xc58bff,
+                        BenchAction::InjectBitRot { bay: Some(index) },
+                    );
+                }
             }
         }
 
@@ -1077,10 +1117,16 @@ impl HardwareBenchView {
             this.dispatch(BenchAction::InjectBitRot { bay: None }, cx)
         }));
 
+        let is_physical = pool.mode == PoolMode::PhysicalReadOnly;
+
         let write_btn = bench_button(
             "bench-write",
             "Write +4 stripes",
-            Some(format!("{} allocated", pool.summary.allocated_stripes)),
+            Some(if is_physical {
+                "writes locked off".to_string()
+            } else {
+                format!("{} allocated", pool.summary.allocated_stripes)
+            }),
             BLUE,
             locked,
         )
@@ -1092,7 +1138,11 @@ impl HardwareBenchView {
             bench_button(
                 "bench-add",
                 "Add bay (+2 MiB)",
-                Some("expand & rebalance".to_string()),
+                Some(if is_physical {
+                    "physical chassis locked".to_string()
+                } else {
+                    "expand & rebalance".to_string()
+                }),
                 BRASS,
                 locked,
             )
@@ -1109,7 +1159,11 @@ impl HardwareBenchView {
             bench_button(
                 "bench-trim",
                 "TRIM stripes",
-                Some("reclaim CoW chunks".to_string()),
+                Some(if is_physical {
+                    "physical chassis locked".to_string()
+                } else {
+                    "reclaim CoW chunks".to_string()
+                }),
                 BRASS,
                 locked,
             )
@@ -1166,7 +1220,9 @@ impl HardwareBenchView {
                         div()
                             .text_size(px(10.))
                             .text_color(rgb(if reachable || current { MUTED } else { FAINT }))
-                            .child(if t > max_t && !locked {
+                            .child(if is_physical && !current {
+                                "read-only".to_string()
+                            } else if t > max_t && !locked {
                                 "OBR2 only".to_string()
                             } else if !cap.supported {
                                 format!("needs {}", t + 1)
@@ -1219,8 +1275,16 @@ impl HardwareBenchView {
                     .justify_between()
                     .text_size(px(11.))
                     .text_color(rgb(MUTED))
-                    .child("Atomic live relayout")
-                    .child(div().text_color(rgb(FAINT)).child("single CoW generation")),
+                    .child(if is_physical {
+                        "Hardware redundancy"
+                    } else {
+                        "Atomic live relayout"
+                    })
+                    .child(div().text_color(rgb(FAINT)).child(if is_physical {
+                        "locked read-only"
+                    } else {
+                        "single CoW generation"
+                    })),
             )
             .child(relayout)
             .when_some(self.notice.clone(), |bench, (ok, message)| {
@@ -1377,13 +1441,22 @@ impl Render for HardwareBenchView {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(MUTED))
-                            .child(format!(
-                                "{} · {} (t={}) · block {} B · real disk I/O",
-                                pool.model_name,
-                                redundancy_name(pool.summary.configured_redundancy),
-                                pool.summary.configured_redundancy,
-                                pool.summary.block_size
-                            )),
+                            .child(if pool.mode == PoolMode::PhysicalReadOnly {
+                                format!(
+                                    "{} · {} (t={}) · SCSI SG_IO · read-only",
+                                    pool.model_name,
+                                    redundancy_name(pool.summary.configured_redundancy),
+                                    pool.summary.configured_redundancy,
+                                )
+                            } else {
+                                format!(
+                                    "{} · {} (t={}) · block {} B · real disk I/O",
+                                    pool.model_name,
+                                    redundancy_name(pool.summary.configured_redundancy),
+                                    pool.summary.configured_redundancy,
+                                    pool.summary.block_size
+                                )
+                            }),
                     )
                     .child(
                         div()

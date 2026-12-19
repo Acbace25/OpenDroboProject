@@ -3482,6 +3482,7 @@ dependencies = [
 name = "opendrobo-daemon"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "openbeyondraid",
  "opendrobo-proto",
  "serde",

@@ -49,6 +49,7 @@ pub enum PoolMode {
     Obr2Native,
     Obr1Compatible,
     ReadOnly,
+    PhysicalReadOnly,
 }
 
 impl PoolMode {
@@ -57,6 +58,7 @@ impl PoolMode {
             Self::Obr2Native => "OBR2 Native R/W Pool",
             Self::Obr1Compatible => "OBR1 Compatible Pool",
             Self::ReadOnly => "OBR1 · STRICT READ-ONLY",
+            Self::PhysicalReadOnly => "Physical Drobo DAS · STRICT READ-ONLY",
         }
     }
 
@@ -65,18 +67,19 @@ impl PoolMode {
             Self::Obr2Native => "OBR2 R/W",
             Self::Obr1Compatible => "OBR1 R/W",
             Self::ReadOnly => "Read-Only",
+            Self::PhysicalReadOnly => "Physical RO",
         }
     }
 
     pub fn is_read_only(self) -> bool {
-        matches!(self, Self::ReadOnly)
+        matches!(self, Self::ReadOnly | Self::PhysicalReadOnly)
     }
 
     pub fn max_redundancy(self) -> usize {
         match self {
             Self::Obr2Native => 4,
             Self::Obr1Compatible => 2,
-            Self::ReadOnly => 0,
+            Self::ReadOnly | Self::PhysicalReadOnly => 0,
         }
     }
 }
@@ -170,6 +173,8 @@ pub struct LogEvent {
 pub struct BaySlot {
     pub index: usize,
     pub disk_uuid: Option<String>,
+    #[serde(default)]
+    pub drive_model: Option<String>,
     pub size_bytes: u64,
     pub total_chunks: u64,
     pub used_chunks: u64,
@@ -180,6 +185,11 @@ pub struct BaySlot {
 
 impl BaySlot {
     pub fn short_uuid(&self) -> String {
+        if let Some(ref model) = self.drive_model {
+            if !model.is_empty() {
+                return model.clone();
+            }
+        }
         match &self.disk_uuid {
             Some(u) => format!("UUID {}", &u[..u.len().min(12)]),
             None => "empty bay".into(),
@@ -234,6 +244,8 @@ pub struct PoolSnapshot {
     pub total_rot_healed: usize,
     pub last_scrub_chunks: usize,
     pub last_op_ms: Option<f64>,
+    #[serde(default)]
+    pub telemetry_summary: Option<String>,
     pub events: Vec<LogEvent>,
 }
 

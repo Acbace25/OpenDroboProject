@@ -17,7 +17,45 @@ use opendrobo_proto::{
     format_bytes, redundancy_name,
 };
 
+use crate::drobo5d_ro::PhysicalDrobo5dProvider;
+
 pub const BLOCK_SIZE: u32 = 4096;
+
+/// One chassis entry managed by `LiveBenchManager` — either a local `OBR1`/`OBR2` pool
+/// or a strictly read-only physical Drobo DAS unit (`SG_IO` Mode Page `0x3A`).
+pub enum BenchTarget {
+    Obr(LiveBenchPool),
+    Physical5d(PhysicalDrobo5dProvider),
+}
+
+impl BenchTarget {
+    pub fn name(&self) -> String {
+        match self {
+            Self::Obr(p) => p.name.clone(),
+            Self::Physical5d(p) => p.display_name(),
+        }
+    }
+
+    pub fn snapshot(&mut self) -> PoolSnapshot {
+        match self {
+            Self::Obr(p) => p.snapshot(),
+            Self::Physical5d(p) => p.snapshot(),
+        }
+    }
+
+    pub fn apply(&mut self, action: BenchAction) -> Result<String> {
+        match self {
+            Self::Obr(p) => p.apply(action),
+            Self::Physical5d(p) => {
+                let desc = format!("{action:?}");
+                p.log_guard_block(&desc);
+                Err(ObrError::Fenced(format!(
+                    "Blocked {desc}: physical Drobo 5D provider is strictly read-only (zero write/reset SCSI commands)."
+                )))
+            }
+        }
+    }
+}
 
 enum LiveHandle {
     Obr1(Obr1Pool),
@@ -75,11 +113,11 @@ pub struct LiveBenchPool {
     next_stripe_id: u64,
 }
 
-/// Top-level storage manager holding all live `OBR1`/`OBR2` pools.
+/// Top-level storage manager holding all live `OBR1`/`OBR2` pools and read-only physical Drobos.
 pub struct LiveBenchManager {
     pub host: String,
     pub sandbox_root: PathBuf,
-    pub pools: Vec<LiveBenchPool>,
+    pub pools: Vec<BenchTarget>,
     pub selected: usize,
     pub ticks: u64,
 }
@@ -97,6 +135,24 @@ pub fn local_hostname() -> String {
 }
 
 impl LiveBenchManager {
+    /// Start with an empty manager (for `--no-sandbox` with `--drobo-sg` / `--discover-das`).
+    pub fn empty() -> Self {
+        Self {
+            host: local_hostname(),
+            sandbox_root: PathBuf::new(),
+            pools: Vec::new(),
+            selected: 0,
+            ticks: 0,
+        }
+    }
+
+    /// Attach a strictly read-only physical Drobo DAS provider at the front of the bench.
+    pub fn attach_physical_5d(&mut self, mut provider: PhysicalDrobo5dProvider) {
+        let _ = provider.snapshot(); // prime initial read-only telemetry
+        self.pools.insert(0, BenchTarget::Physical5d(provider));
+        self.selected = 0;
+    }
+
     /// Provision (or reopen) the four real sandboxed `OBR1`/`OBR2` pools inside `root`.
     pub fn open_sandbox(root: &Path, reset: bool) -> Result<Self> {
         if reset && root.exists() {
@@ -148,7 +204,12 @@ impl LiveBenchManager {
         Ok(Self {
             host: local_hostname(),
             sandbox_root: root.to_path_buf(),
-            pools: vec![studio, vault, gen3, archive_ro],
+            pools: vec![
+                BenchTarget::Obr(studio),
+                BenchTarget::Obr(vault),
+                BenchTarget::Obr(gen3),
+                BenchTarget::Obr(archive_ro),
+            ],
             selected: 0,
             ticks: 0,
         })
@@ -197,7 +258,7 @@ impl LiveBenchManager {
         Ok(Self {
             host: local_hostname(),
             sandbox_root: dir,
-            pools: vec![pool],
+            pools: vec![BenchTarget::Obr(pool)],
             selected: 0,
             ticks: 0,
         })
@@ -207,11 +268,11 @@ impl LiveBenchManager {
         self.ticks = self.ticks.wrapping_add(1);
     }
 
-    pub fn snapshot_response(&self) -> BenchSnapshotResponse {
+    pub fn snapshot_response(&mut self) -> BenchSnapshotResponse {
         BenchSnapshotResponse {
             host: self.host.clone(),
             selected: self.selected,
-            pools: self.pools.iter().map(LiveBenchPool::snapshot).collect(),
+            pools: self.pools.iter_mut().map(BenchTarget::snapshot).collect(),
         }
     }
 
@@ -221,7 +282,7 @@ impl LiveBenchManager {
                 return Err(ObrError::InvalidArgument(format!("No pool index {ix}")));
             }
             self.selected = ix;
-            return Ok(format!("Switched bench to {}", self.pools[ix].name));
+            return Ok(format!("Switched bench to {}", self.pools[ix].name()));
         }
         let target_ix = pool_index.unwrap_or(self.selected);
         if target_ix >= self.pools.len() {
@@ -272,6 +333,7 @@ impl LiveBenchPool {
             total_rot_healed: self.total_rot_healed,
             last_scrub_chunks: self.last_scrub_chunks,
             last_op_ms: self.last_op_ms,
+            telemetry_summary: None,
             events: self.events.clone(),
         }
     }
@@ -425,7 +487,9 @@ impl LiveBenchPool {
     fn reopen_active(&mut self) -> Result<()> {
         let fmt = match self.mode {
             PoolMode::Obr2Native => PoolFormat::Obr2,
-            PoolMode::Obr1Compatible | PoolMode::ReadOnly => PoolFormat::Obr1,
+            PoolMode::Obr1Compatible | PoolMode::ReadOnly | PoolMode::PhysicalReadOnly => {
+                PoolFormat::Obr1
+            }
         };
         let paths = self.active_disk_paths();
         if paths.is_empty() {
@@ -917,7 +981,9 @@ fn init_or_open_sandbox_pool(
 
     let fmt = match mode {
         PoolMode::Obr2Native => PoolFormat::Obr2,
-        PoolMode::Obr1Compatible | PoolMode::ReadOnly => PoolFormat::Obr1,
+        PoolMode::Obr1Compatible | PoolMode::ReadOnly | PoolMode::PhysicalReadOnly => {
+            PoolFormat::Obr1
+        }
     };
 
     let (disk_paths, handle) = if !existing.is_empty() && detect_disk_format(&existing[0]).is_ok() {
@@ -956,7 +1022,7 @@ fn init_or_open_sandbox_pool(
                 }
                 LiveHandle::Obr1(p)
             }
-            PoolMode::ReadOnly => {
+            PoolMode::ReadOnly | PoolMode::PhysicalReadOnly => {
                 {
                     let mut p = Obr1Pool::create(&paths, redundancy, BLOCK_SIZE, None, false)?;
                     let bs = BLOCK_SIZE as usize;
@@ -1026,6 +1092,7 @@ fn build_live_pool(
                 slot: BaySlot {
                     index: idx,
                     disk_uuid: du,
+                    drive_model: None,
                     size_bytes,
                     total_chunks,
                     used_chunks,
@@ -1040,6 +1107,7 @@ fn build_live_pool(
                 slot: BaySlot {
                     index: idx,
                     disk_uuid: None,
+                    drive_model: None,
                     size_bytes: 0,
                     total_chunks: 0,
                     used_chunks: 0,
@@ -1074,7 +1142,7 @@ fn build_live_pool(
             "OBR2 zstd CoW metadata ({})",
             format_bytes(summary.metadata_bytes as u64)
         ),
-        PoolMode::Obr1Compatible | PoolMode::ReadOnly => format!(
+        PoolMode::Obr1Compatible | PoolMode::ReadOnly | PoolMode::PhysicalReadOnly => format!(
             "OBR1SB01 JSON ({} / 64 KiB)",
             format_bytes(summary.metadata_bytes as u64)
         ),

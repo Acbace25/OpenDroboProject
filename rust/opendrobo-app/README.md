@@ -19,6 +19,23 @@ cd rust && cargo run -p opendrobo-daemon -- \
   --bind <basement2-tailscale-ip>:9085 \
   --token "<your-secret-token>"
 ```
+Attach a physical Linux Drobo DAS strictly read-only (`O_RDONLY` + `SG_IO` `INQUIRY` / `MODE SENSE 0x3A` only — zero write/reset SCSI opcodes exist in the binary):
+```bash
+# Auto-discover Drobo /dev/sg* via sysfs (strictly read-only):
+cd rust && cargo run -p opendrobo-daemon -- \
+  --bind <basement2-tailscale-ip>:9085 \
+  --token "<your-secret-token>" \
+  --discover-das
+
+# Or attach an explicit /dev/sgX node (add --no-sandbox to hide simulated pools):
+cd rust && cargo run -p opendrobo-daemon -- \
+  --bind <basement2-tailscale-ip>:9085 \
+  --token "<your-secret-token>" \
+  --drobo-sg /dev/sg2 --no-sandbox
+
+# Offline simulated Drobo 5D Mode Page 0x3A responder (touches no hardware):
+cd rust && cargo run -p opendrobo-daemon -- --demo-5d
+```
 On your MacBook / Mac mini:
 ```bash
 cd rust && cargo run -p opendrobo-app -- \
