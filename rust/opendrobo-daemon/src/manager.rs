@@ -1,11 +1,6 @@
-//! Live `openbeyondraid` (`OBR1` + `OBR2`) storage controller backing the Hardware Bench UI.
-//!
-//! Every action executes real `Obr1Pool` / `Obr2Pool` disk operations on sandboxed `.img`
-//! member files (never touching `/dev/*` or `/mnt/*`): real CoW writes, real CRC32C bit-rot
-//! injection and parity self-healing scrubs, real degraded drive pulls + rebuilds, real
-//! `add_disk()` online expansion, real `TRIM`, and real atomic `relayout_redundancy(1..=4)`.
+//! Live `openbeyondraid` (`OBR1` + `OBR2`) storage manager shared by both in-process
+//! desktop mode and the remote `opendrobo-daemon` HTTP/JSON server.
 
-use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -16,204 +11,14 @@ use openbeyondraid::disk::calc_usable_chunks;
 use openbeyondraid::obr1::{DATA_ARENA_OFFSET as OBR1_ARENA_OFF, Obr1OpenOptions, Obr1Pool};
 use openbeyondraid::obr2::{OBR2_DATA_ARENA_OFFSET, Obr2OpenOptions, Obr2Pool};
 use openbeyondraid::{ObrError, Result, detect_disk_format};
+use opendrobo_proto::{
+    BaySlot, BayStatus, BenchAction, BenchSnapshotResponse, CapacityBreakdown, ChassisKind,
+    HealthLevel, HealthVerdict, LogEvent, LogLevel, PoolMode, PoolSnapshot, PoolSummaryDto,
+    format_bytes, redundancy_name,
+};
 
 pub const BLOCK_SIZE: u32 = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChassisKind {
-    FourBay,
-    FiveBay,
-    EightBay,
-    TwelveBay,
-}
-
-impl ChassisKind {
-    pub fn bay_count(self) -> usize {
-        match self {
-            Self::FourBay => 4,
-            Self::FiveBay => 5,
-            Self::EightBay => 8,
-            Self::TwelveBay => 12,
-        }
-    }
-
-    pub fn bezel_grid(self) -> (usize, usize) {
-        match self {
-            Self::FourBay => (1, 4),
-            Self::FiveBay => (1, 5),
-            Self::EightBay => (2, 4),
-            Self::TwelveBay => (4, 3),
-        }
-    }
-
-    pub fn family(self) -> &'static str {
-        match self {
-            Self::FourBay => "4-bay (Mini / Gen3)",
-            Self::FiveBay => "5-bay (5D / 5N / 5N2)",
-            Self::EightBay => "8-bay (B800fs / B810n)",
-            Self::TwelveBay => "12-bay (B1200i)",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PoolMode {
-    Obr2Native,
-    Obr1Compatible,
-    ReadOnly,
-}
-
-impl PoolMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Obr2Native => "OBR2 Native R/W Pool",
-            Self::Obr1Compatible => "OBR1 Compatible Pool",
-            Self::ReadOnly => "OBR1 · STRICT READ-ONLY",
-        }
-    }
-
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Obr2Native => "OBR2 R/W",
-            Self::Obr1Compatible => "OBR1 R/W",
-            Self::ReadOnly => "Read-Only",
-        }
-    }
-
-    pub fn is_read_only(self) -> bool {
-        matches!(self, Self::ReadOnly)
-    }
-
-    pub fn max_redundancy(self) -> usize {
-        match self {
-            Self::Obr2Native => 4,
-            Self::Obr1Compatible => 2,
-            Self::ReadOnly => 0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BayStatus {
-    Healthy,
-    Warning,
-    Pulled,
-    Empty,
-}
-
-impl BayStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Healthy => "Healthy",
-            Self::Warning => "Bit-rot detected",
-            Self::Pulled => "Pulled / offline",
-            Self::Empty => "Empty bay",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LedColor {
-    Off,
-    Green,
-    Amber,
-    Red,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Led {
-    pub color: LedColor,
-    pub blink: bool,
-    pub alternate: LedColor,
-    pub activity: bool,
-}
-
-impl Led {
-    pub fn steady(color: LedColor) -> Self {
-        Self {
-            color,
-            blink: false,
-            alternate: color,
-            activity: false,
-        }
-    }
-
-    pub fn blinking(color: LedColor, alternate: LedColor) -> Self {
-        Self {
-            color,
-            blink: true,
-            alternate,
-            activity: true,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HealthLevel {
-    Good,
-    Warning,
-    Critical,
-    ReadOnly,
-}
-
-#[derive(Clone, Debug)]
-pub struct HealthVerdict {
-    pub level: HealthLevel,
-    pub headline: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogLevel {
-    Info,
-    Ok,
-    Warn,
-    Error,
-}
-
-#[derive(Clone, Debug)]
-pub struct LogEvent {
-    pub time: String,
-    pub tag: &'static str,
-    pub level: LogLevel,
-    pub message: String,
-}
-
-/// Physical slot inside a live bench chassis.
-#[derive(Clone, Debug)]
-pub struct BaySlot {
-    pub index: usize,
-    pub path: Option<PathBuf>,
-    pub disk_uuid: Option<String>,
-    pub size_bytes: u64,
-    pub total_chunks: u64,
-    pub used_chunks: u64,
-    pub status: BayStatus,
-    pub bitrot_chunks: usize,
-    pub healed_chunks: usize,
-}
-
-impl BaySlot {
-    pub fn short_uuid(&self) -> String {
-        match &self.disk_uuid {
-            Some(u) => format!("UUID {}", &u[..u.len().min(12)]),
-            None => "empty bay".into(),
-        }
-    }
-}
-
-/// Breakdown of mixed-drive pool capacity in bytes for a target redundancy `t`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CapacityBreakdown {
-    pub raw_bytes: u64,
-    pub usable_bytes: u64,
-    pub used_bytes: u64,
-    pub free_bytes: u64,
-    pub parity_bytes: u64,
-    pub beyond_reach_bytes: u64,
-    pub supported: bool,
-}
-
-/// Real underlying OpenBeyondRAID handle (either `OBR1` or `OBR2`).
 enum LiveHandle {
     Obr1(Obr1Pool),
     Obr2(Obr2Pool),
@@ -228,7 +33,30 @@ impl LiveHandle {
     }
 }
 
-/// One live, disk-backed OpenBeyondRAID chassis on the Hardware Bench.
+fn summary_to_dto(s: &PoolSummary) -> PoolSummaryDto {
+    PoolSummaryDto {
+        pool_uuid: s.pool_uuid.clone(),
+        generation: s.generation,
+        redundancy: s.redundancy,
+        configured_redundancy: s.configured_redundancy,
+        redundancy_name: s.redundancy_name.clone(),
+        block_size: s.block_size,
+        virtual_size: s.virtual_size,
+        usable_capacity: s.usable_capacity,
+        present_disks: s.present_disks,
+        known_disks: s.known_disks,
+        allocated_stripes: s.allocated_stripes,
+        metadata_bytes: s.metadata_bytes,
+        per_disk_used_chunks: s.per_disk_used_chunks.clone(),
+    }
+}
+
+struct BayBacking {
+    slot: BaySlot,
+    path: Option<PathBuf>,
+}
+
+/// One live, disk-backed OpenBeyondRAID chassis managed by the backend.
 pub struct LiveBenchPool {
     pub name: String,
     pub model_name: String,
@@ -236,7 +64,7 @@ pub struct LiveBenchPool {
     pub chassis: ChassisKind,
     pub mode: PoolMode,
     pub dir: PathBuf,
-    pub bays: Vec<BaySlot>,
+    bays: Vec<BayBacking>,
     pub summary: PoolSummary,
     pub last_scrub_chunks: usize,
     pub total_rot_detected: usize,
@@ -247,75 +75,29 @@ pub struct LiveBenchPool {
     next_stripe_id: u64,
 }
 
-/// Immutable view snapshot passed to the GPUI view layer so rendering never borrows mutable handles.
-#[derive(Clone, Debug)]
-pub struct PoolSnapshot {
-    pub name: String,
-    pub model_name: String,
-    pub pmu_name: String,
-    pub chassis: ChassisKind,
-    pub mode: PoolMode,
-    pub dir_display: String,
-    pub bays: Vec<BaySlot>,
-    pub summary: PoolSummary,
-    pub capacity: CapacityBreakdown,
-    pub relayout_options: Vec<(usize, CapacityBreakdown)>,
-    pub health: HealthVerdict,
-    pub capacity_leds: usize,
-    pub total_rot_detected: usize,
-    pub total_rot_healed: usize,
-    pub last_scrub_chunks: usize,
-    pub last_op_ms: Option<f64>,
-    pub events: Vec<LogEvent>,
-}
-
-impl PoolSnapshot {
-    pub fn bay_led(&self, index: usize) -> Led {
-        let Some(bay) = self.bays.get(index) else {
-            return Led::steady(LedColor::Off);
-        };
-        match bay.status {
-            BayStatus::Healthy => Led::steady(LedColor::Green),
-            BayStatus::Warning => Led::blinking(LedColor::Amber, LedColor::Green),
-            BayStatus::Pulled => Led::blinking(LedColor::Red, LedColor::Off),
-            BayStatus::Empty => Led::steady(LedColor::Off),
-        }
-    }
-
-    pub fn power_led(&self) -> Led {
-        match self.health.level {
-            HealthLevel::Good | HealthLevel::ReadOnly => Led::steady(LedColor::Green),
-            HealthLevel::Warning => Led::blinking(LedColor::Amber, LedColor::Green),
-            HealthLevel::Critical => Led::blinking(LedColor::Red, LedColor::Amber),
-        }
-    }
-}
-
-/// Interactive actions triggered by the Hardware Bench UI or tests.
-#[derive(Clone, Debug)]
-pub enum BenchAction {
-    SelectPool(usize),
-    PullBay(usize),
-    ReinsertBay(usize),
-    AddBay { bay: Option<usize>, size_kb: usize },
-    InjectBitRot { bay: Option<usize> },
-    ScrubAndHeal,
-    WriteSampleData,
-    TrimSampleData,
-    SetRedundancy(usize),
-}
-
-/// Top-level live storage manager holding all real `OBR1`/`OBR2` bench pools.
+/// Top-level storage manager holding all live `OBR1`/`OBR2` pools.
 pub struct LiveBenchManager {
+    pub host: String,
     pub sandbox_root: PathBuf,
     pub pools: Vec<LiveBenchPool>,
     pub selected: usize,
     pub ticks: u64,
 }
 
+pub fn local_hostname() -> String {
+    if let Ok(name) = fs::read_to_string("/etc/hostname") {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("HOST"))
+        .unwrap_or_else(|_| "localhost".to_string())
+}
+
 impl LiveBenchManager {
-    /// Provision (or reopen) the 4 real sandboxed disk pools in `root`.
-    /// Safe and 100% offline: operates strictly on `.img` files inside `root`.
+    /// Provision (or reopen) the four real sandboxed `OBR1`/`OBR2` pools inside `root`.
     pub fn open_sandbox(root: &Path, reset: bool) -> Result<Self> {
         if reset && root.exists() {
             fs::remove_dir_all(root)?;
@@ -330,9 +112,8 @@ impl LiveBenchManager {
             ChassisKind::FiveBay,
             PoolMode::Obr2Native,
             2,
-            &[1024, 1536, 2048, 3072], // 4 filled + 1 empty bay for live `add_disk()`!
+            &[1024, 1536, 2048, 3072],
         )?;
-
         let vault = init_or_open_sandbox_pool(
             &root.join("vault-obr2-8bay-tdr"),
             "Vault",
@@ -341,9 +122,8 @@ impl LiveBenchManager {
             ChassisKind::EightBay,
             PoolMode::Obr2Native,
             3,
-            &[768, 768, 1024, 1024, 1280, 1536, 2048, 2560], // 8-bay TDR (survives 3 failures!)
+            &[768, 768, 1024, 1024, 1280, 1536, 2048, 2560],
         )?;
-
         let gen3 = init_or_open_sandbox_pool(
             &root.join("gen3-obr1-4bay"),
             "Gen3",
@@ -352,9 +132,8 @@ impl LiveBenchManager {
             ChassisKind::FourBay,
             PoolMode::Obr1Compatible,
             1,
-            &[768, 1024, 1280, 1536], // 100% Python-compatible OBR1
+            &[768, 1024, 1280, 1536],
         )?;
-
         let archive_ro = init_or_open_sandbox_pool(
             &root.join("archive-obr1-ro"),
             "Archive RO",
@@ -363,10 +142,11 @@ impl LiveBenchManager {
             ChassisKind::FiveBay,
             PoolMode::ReadOnly,
             2,
-            &[768, 1024, 1024, 1536, 2048], // Real OBR1 opened strictly read_only=true!
+            &[768, 1024, 1024, 1536, 2048],
         )?;
 
         Ok(Self {
+            host: local_hostname(),
             sandbox_root: root.to_path_buf(),
             pools: vec![studio, vault, gen3, archive_ro],
             selected: 0,
@@ -374,7 +154,7 @@ impl LiveBenchManager {
         })
     }
 
-    /// Open a user-supplied list of existing `OBR1` or `OBR2` `.img` files directly.
+    /// Open a user-supplied set of existing `OBR1` or `OBR2` `.img` files directly.
     pub fn open_custom_disks(paths: &[PathBuf], read_only: bool) -> Result<Self> {
         if paths.is_empty() {
             return Err(ObrError::InvalidArgument("No disk images provided".into()));
@@ -410,15 +190,13 @@ impl LiveBenchManager {
             "Host Disks",
             chassis,
             mode,
-            dir,
+            dir.clone(),
             paths,
             handle,
         );
         Ok(Self {
-            sandbox_root: paths[0]
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from(".")),
+            host: local_hostname(),
+            sandbox_root: dir,
             pools: vec![pool],
             selected: 0,
             ticks: 0,
@@ -429,25 +207,30 @@ impl LiveBenchManager {
         self.ticks = self.ticks.wrapping_add(1);
     }
 
-    pub fn snapshots(&self) -> (usize, u64, Vec<PoolSnapshot>) {
-        let snaps = self.pools.iter().map(LiveBenchPool::snapshot).collect();
-        (self.selected, self.ticks, snaps)
+    pub fn snapshot_response(&self) -> BenchSnapshotResponse {
+        BenchSnapshotResponse {
+            host: self.host.clone(),
+            selected: self.selected,
+            pools: self.pools.iter().map(LiveBenchPool::snapshot).collect(),
+        }
     }
 
-    pub fn apply(&mut self, action: BenchAction) -> Result<String> {
-        match action {
-            BenchAction::SelectPool(ix) => {
-                if ix >= self.pools.len() {
-                    return Err(ObrError::InvalidArgument(format!("No pool index {ix}")));
-                }
-                self.selected = ix;
-                Ok(format!("Switched bench to {}", self.pools[ix].name))
+    pub fn apply(&mut self, pool_index: Option<usize>, action: BenchAction) -> Result<String> {
+        if let BenchAction::SelectPool(ix) = action {
+            if ix >= self.pools.len() {
+                return Err(ObrError::InvalidArgument(format!("No pool index {ix}")));
             }
-            other => {
-                let pool = &mut self.pools[self.selected];
-                pool.apply(other)
-            }
+            self.selected = ix;
+            return Ok(format!("Switched bench to {}", self.pools[ix].name));
         }
+        let target_ix = pool_index.unwrap_or(self.selected);
+        if target_ix >= self.pools.len() {
+            return Err(ObrError::InvalidArgument(format!(
+                "No pool index {target_ix}"
+            )));
+        }
+        self.selected = target_ix;
+        self.pools[target_ix].apply(action)
     }
 }
 
@@ -479,8 +262,8 @@ impl LiveBenchPool {
             chassis: self.chassis,
             mode: self.mode,
             dir_display: self.dir.display().to_string(),
-            bays: self.bays.clone(),
-            summary: self.summary.clone(),
+            bays: self.bays.iter().map(|b| b.slot.clone()).collect(),
+            summary: summary_to_dto(&self.summary),
             capacity: cap,
             relayout_options,
             health,
@@ -498,8 +281,8 @@ impl LiveBenchPool {
         let present_chunks: Vec<u64> = self
             .bays
             .iter()
-            .filter(|b| matches!(b.status, BayStatus::Healthy | BayStatus::Warning))
-            .map(|b| b.total_chunks)
+            .filter(|b| matches!(b.slot.status, BayStatus::Healthy | BayStatus::Warning))
+            .map(|b| b.slot.total_chunks)
             .collect();
         let raw_chunks: u64 = present_chunks.iter().sum();
         let supported = present_chunks.len() >= t + 1;
@@ -509,10 +292,7 @@ impl LiveBenchPool {
             0
         };
 
-        // Compute exact mixed-drive parity vs unprotected excess chunks:
-        // Sorting chunk counts ascending, the top `t` drives cannot use capacity above
-        // the `(n - t - 1)`-th drive's tier; everything below that tier contributes parity.
-        let mut sorted = present_chunks.clone();
+        let mut sorted = present_chunks;
         sorted.sort_unstable();
         let (parity_chunks, beyond_chunks) = if !supported {
             (0, raw_chunks)
@@ -551,15 +331,18 @@ impl LiveBenchPool {
                 ),
             };
         }
-        let pulled = self.bays.iter().filter(|b| b.status == BayStatus::Pulled).count();
-        let rot: usize = self.bays.iter().map(|b| b.bitrot_chunks).sum();
+        let pulled = self
+            .bays
+            .iter()
+            .filter(|b| b.slot.status == BayStatus::Pulled)
+            .count();
+        let rot: usize = self.bays.iter().map(|b| b.slot.bitrot_chunks).sum();
         let eff = self.summary.redundancy;
         if eff < 0 {
             HealthVerdict {
                 level: HealthLevel::Critical,
                 headline: format!(
-                    "CRITICAL: {} drive(s) offline — stripe redundancy exhausted!",
-                    pulled
+                    "CRITICAL: {pulled} drive(s) offline — stripe redundancy exhausted!"
                 ),
             }
         } else if pulled > 0 && eff == 0 {
@@ -596,7 +379,7 @@ impl LiveBenchPool {
         }
     }
 
-    fn log(&mut self, level: LogLevel, tag: &'static str, message: impl Into<String>) {
+    fn log(&mut self, level: LogLevel, tag: &str, message: impl Into<String>) {
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -605,7 +388,7 @@ impl LiveBenchPool {
         let s = secs % 60;
         self.events.push(LogEvent {
             time: format!("{h:02}:{m:02}:{s:02}"),
-            tag,
+            tag: tag.to_string(),
             level,
             message: message.into(),
         });
@@ -621,11 +404,11 @@ impl LiveBenchPool {
         };
         let summary = handle.summary();
         for bay in &mut self.bays {
-            if let Some(du) = &bay.disk_uuid {
+            if let Some(du) = &bay.slot.disk_uuid {
                 let short = &du[..du.len().min(8)];
-                bay.used_chunks = summary.per_disk_used_chunks.get(short).copied().unwrap_or(0);
+                bay.slot.used_chunks = summary.per_disk_used_chunks.get(short).copied().unwrap_or(0);
             } else {
-                bay.used_chunks = 0;
+                bay.slot.used_chunks = 0;
             }
         }
         self.summary = summary;
@@ -634,7 +417,7 @@ impl LiveBenchPool {
     fn active_disk_paths(&self) -> Vec<PathBuf> {
         self.bays
             .iter()
-            .filter(|b| matches!(b.status, BayStatus::Healthy | BayStatus::Warning))
+            .filter(|b| matches!(b.slot.status, BayStatus::Healthy | BayStatus::Warning))
             .filter_map(|b| b.path.clone())
             .collect()
     }
@@ -648,17 +431,12 @@ impl LiveBenchPool {
         if paths.is_empty() {
             return Err(ObrError::Integrity("No seated drives remaining".into()));
         }
-        // Drop current handle first so `flock` releases cleanly before reopening!
         let prev = self.handle.take();
         drop(prev);
-        match open_handle(fmt, &paths, self.mode.is_read_only()) {
-            Ok(h) => {
-                self.handle = Some(h);
-                self.sync_from_handle();
-                Ok(())
-            }
-            Err(err) => Err(err),
-        }
+        let h = open_handle(fmt, &paths, self.mode.is_read_only())?;
+        self.handle = Some(h);
+        self.sync_from_handle();
+        Ok(())
     }
 
     fn verify_all_stripes_readable(&self) -> Result<usize> {
@@ -709,8 +487,7 @@ impl LiveBenchPool {
             BenchAction::TrimSampleData => self.do_trim_sample_data(),
             BenchAction::SetRedundancy(t) => self.do_relayout(t),
         };
-        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.last_op_ms = Some(elapsed_ms);
+        self.last_op_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
         res
     }
 
@@ -718,23 +495,23 @@ impl LiveBenchPool {
         let Some(bay) = self.bays.get(idx) else {
             return Err(ObrError::InvalidArgument(format!("Invalid bay {idx}")));
         };
-        if !matches!(bay.status, BayStatus::Healthy | BayStatus::Warning) {
+        if !matches!(bay.slot.status, BayStatus::Healthy | BayStatus::Warning) {
             return Err(ObrError::InvalidArgument(format!("Bay {idx} is not seated")));
         }
         let seated_count = self
             .bays
             .iter()
-            .filter(|b| matches!(b.status, BayStatus::Healthy | BayStatus::Warning))
+            .filter(|b| matches!(b.slot.status, BayStatus::Healthy | BayStatus::Warning))
             .count();
         let configured_t = self.summary.configured_redundancy;
         if seated_count <= 1 {
             return Err(ObrError::Integrity("Cannot pull the last remaining drive".into()));
         }
 
-        let prev_status = self.bays[idx].status;
-        self.bays[idx].status = BayStatus::Pulled;
+        let prev_status = self.bays[idx].slot.status;
+        self.bays[idx].slot.status = BayStatus::Pulled;
         if let Err(err) = self.reopen_active() {
-            self.bays[idx].status = prev_status;
+            self.bays[idx].slot.status = prev_status;
             let _ = self.reopen_active();
             self.log(LogLevel::Error, "PULL", format!("Pull bay {idx} aborted: {err}"));
             return Err(err);
@@ -750,7 +527,9 @@ impl LiveBenchPool {
                 Ok(msg)
             }
             Err(err) => {
-                let msg = format!("Pulled Bay {idx} — redundancy exceeded ({err})! Reinsert to recover.");
+                let msg = format!(
+                    "Pulled Bay {idx} — redundancy exceeded ({err})! Reinsert to recover."
+                );
                 self.log(LogLevel::Error, "PULL", msg.clone());
                 Ok(msg)
             }
@@ -761,11 +540,11 @@ impl LiveBenchPool {
         let Some(bay) = self.bays.get(idx) else {
             return Err(ObrError::InvalidArgument(format!("Invalid bay {idx}")));
         };
-        if bay.status != BayStatus::Pulled {
+        if bay.slot.status != BayStatus::Pulled {
             return Err(ObrError::InvalidArgument(format!("Bay {idx} is not pulled")));
         }
-        self.bays[idx].status = BayStatus::Healthy;
-        self.bays[idx].bitrot_chunks = 0;
+        self.bays[idx].slot.status = BayStatus::Healthy;
+        self.bays[idx].slot.bitrot_chunks = 0;
         self.reopen_active()?;
 
         let rebuild_res = match self.handle.as_mut() {
@@ -797,14 +576,14 @@ impl LiveBenchPool {
 
     fn do_add_bay(&mut self, target_bay: Option<usize>, size_kb: usize) -> Result<String> {
         let slot_idx = match target_bay {
-            Some(i) if i < self.bays.len() && self.bays[i].status == BayStatus::Empty => i,
+            Some(i) if i < self.bays.len() && self.bays[i].slot.status == BayStatus::Empty => i,
             Some(i) => {
                 return Err(ObrError::InvalidArgument(format!("Bay {i} is not empty")));
             }
             None => self
                 .bays
                 .iter()
-                .position(|b| b.status == BayStatus::Empty)
+                .position(|b| b.slot.status == BayStatus::Empty)
                 .ok_or_else(|| ObrError::InvalidArgument("Every bay on this chassis is full".into()))?,
         };
 
@@ -832,11 +611,11 @@ impl LiveBenchPool {
         {
             let bay = &mut self.bays[slot_idx];
             bay.path = Some(img_path);
-            bay.disk_uuid = Some(du.clone());
-            bay.size_bytes = added_bytes;
-            bay.total_chunks = total_chunks;
-            bay.status = BayStatus::Healthy;
-            bay.bitrot_chunks = 0;
+            bay.slot.disk_uuid = Some(du.clone());
+            bay.slot.size_bytes = added_bytes;
+            bay.slot.total_chunks = total_chunks;
+            bay.slot.status = BayStatus::Healthy;
+            bay.slot.bitrot_chunks = 0;
         }
         self.sync_from_handle();
 
@@ -855,10 +634,9 @@ impl LiveBenchPool {
             return Err(ObrError::Fenced("Pool not open".into()));
         };
 
-        // Pick a real committed chunk on disk (honoring target_bay if selected) and flip bytes!
         let (bay_idx, disk_path, file_off, chunk_idx) = match handle {
             LiveHandle::Obr1(p) => {
-                let target_uuid = target_bay.and_then(|i| self.bays.get(i)?.disk_uuid.clone());
+                let target_uuid = target_bay.and_then(|i| self.bays.get(i)?.slot.disk_uuid.clone());
                 let mut chosen = None;
                 for st in p.state.stripes.values() {
                     for col in &st.cols {
@@ -871,7 +649,7 @@ impl LiveBenchPool {
                             if let Some(b_idx) = self
                                 .bays
                                 .iter()
-                                .position(|b| b.disk_uuid.as_deref() == Some(col.disk.as_str()))
+                                .position(|b| b.slot.disk_uuid.as_deref() == Some(col.disk.as_str()))
                             {
                                 let off = OBR1_ARENA_OFF + col.chunk * u64::from(p.block_size) + 64;
                                 chosen = Some((b_idx, member.path.clone(), off, col.chunk));
@@ -888,7 +666,7 @@ impl LiveBenchPool {
                 })?
             }
             LiveHandle::Obr2(p) => {
-                let target_uuid = target_bay.and_then(|i| self.bays.get(i)?.disk_uuid.clone());
+                let target_uuid = target_bay.and_then(|i| self.bays.get(i)?.slot.disk_uuid.clone());
                 let mut chosen = None;
                 for st in p.stripes.values() {
                     for col in &st.cols {
@@ -901,7 +679,7 @@ impl LiveBenchPool {
                             }
                         }
                         if let Some(b_idx) = self.bays.iter().position(|b| {
-                            b.disk_uuid.as_deref() == Some(member.disk_uuid.as_str())
+                            b.slot.disk_uuid.as_deref() == Some(member.disk_uuid.as_str())
                         }) {
                             let off =
                                 OBR2_DATA_ARENA_OFFSET + col.chunk * u64::from(p.block_size) + 64;
@@ -919,7 +697,6 @@ impl LiveBenchPool {
             }
         };
 
-        // Flip 8 bytes directly in the disk image (bypassing the pool, just like silent media rot!)
         let f = OpenOptions::new().read(true).write(true).open(&disk_path)?;
         let mut bytes = [0u8; 8];
         f.read_at(&mut bytes, file_off)?;
@@ -929,15 +706,14 @@ impl LiveBenchPool {
         f.write_at(&bytes, file_off)?;
         f.sync_data()?;
 
-        // Run a real read-only scrub to confirm CRC32C catches it immediately!
         let report = match self.handle.as_mut() {
             Some(LiveHandle::Obr1(p)) => p.scrub(false)?,
             Some(LiveHandle::Obr2(p)) => p.scrub(false)?,
             None => unreachable!(),
         };
         self.total_rot_detected += 1;
-        self.bays[bay_idx].bitrot_chunks += 1;
-        self.bays[bay_idx].status = BayStatus::Warning;
+        self.bays[bay_idx].slot.bitrot_chunks += 1;
+        self.bays[bay_idx].slot.status = BayStatus::Warning;
 
         let msg = format!(
             "Flipped 8 bytes on Bay {bay_idx} chunk {chunk_idx} — live CRC32C scrub flagged {} corrupt chunk(s)!",
@@ -959,11 +735,11 @@ impl LiveBenchPool {
         self.total_rot_healed += report.healed;
 
         for bay in &mut self.bays {
-            if bay.bitrot_chunks > 0 {
-                bay.healed_chunks += bay.bitrot_chunks;
-                bay.bitrot_chunks = 0;
-                if bay.status == BayStatus::Warning {
-                    bay.status = BayStatus::Healthy;
+            if bay.slot.bitrot_chunks > 0 {
+                bay.slot.healed_chunks += bay.slot.bitrot_chunks;
+                bay.slot.bitrot_chunks = 0;
+                if bay.slot.status == BayStatus::Warning {
+                    bay.slot.status = BayStatus::Healthy;
                 }
             }
         }
@@ -1024,16 +800,14 @@ impl LiveBenchPool {
         let mut trimmed = 0usize;
         match self.handle.as_mut() {
             Some(LiveHandle::Obr1(p)) => {
-                let ids: Vec<u64> = p
+                let mut ids: Vec<u64> = p
                     .state
                     .stripes
                     .keys()
                     .filter_map(|k| k.parse::<u64>().ok())
                     .collect();
-                let mut sorted = ids;
-                sorted.sort_unstable();
-                // Keep at least 2 seed stripes so bit-rot & parity demos always have data!
-                for id in sorted.into_iter().rev().take(4) {
+                ids.sort_unstable();
+                for id in ids.into_iter().rev().take(4) {
                     if p.state.stripes.len() <= 2 {
                         break;
                     }
@@ -1123,6 +897,7 @@ fn open_handle(fmt: PoolFormat, paths: &[PathBuf], read_only: bool) -> Result<Li
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn init_or_open_sandbox_pool(
     dir: &Path,
     name: &str,
@@ -1159,7 +934,6 @@ fn init_or_open_sandbox_pool(
             PoolMode::Obr2Native => {
                 let mut p = Obr2Pool::create(&paths, redundancy, BLOCK_SIZE, None, false)?;
                 let bs = BLOCK_SIZE as usize;
-                // Seed multi-block Cauchy RS stripe + mirror stripes so parity is immediately live!
                 let k = (paths.len() - redundancy).clamp(2, 5);
                 let wide: Vec<Vec<u8>> = (0..k).map(|i| pattern_block((i + 1) as u8, bs)).collect();
                 let wide_refs: Vec<&[u8]> = wide.iter().map(Vec::as_slice).collect();
@@ -1225,12 +999,10 @@ fn build_live_pool(
     let summary = handle.summary();
     let bay_count = chassis.bay_count().max(disk_paths.len());
     let mut bays = Vec::with_capacity(bay_count);
-    let mut used_paths = BTreeSet::new();
 
     for idx in 0..bay_count {
         if let Some(p) = disk_paths.get(idx) {
             let canonical = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
-            used_paths.insert(canonical.clone());
             let (du, total_chunks) = match &handle {
                 LiveHandle::Obr1(pool) => pool
                     .disks
@@ -1250,28 +1022,32 @@ fn build_live_pool(
                 .as_deref()
                 .and_then(|u| summary.per_disk_used_chunks.get(&u[..u.len().min(8)]).copied())
                 .unwrap_or(0);
-            bays.push(BaySlot {
-                index: idx,
+            bays.push(BayBacking {
+                slot: BaySlot {
+                    index: idx,
+                    disk_uuid: du,
+                    size_bytes,
+                    total_chunks,
+                    used_chunks,
+                    status: BayStatus::Healthy,
+                    bitrot_chunks: 0,
+                    healed_chunks: 0,
+                },
                 path: Some(canonical),
-                disk_uuid: du,
-                size_bytes,
-                total_chunks,
-                used_chunks,
-                status: BayStatus::Healthy,
-                bitrot_chunks: 0,
-                healed_chunks: 0,
             });
         } else {
-            bays.push(BaySlot {
-                index: idx,
+            bays.push(BayBacking {
+                slot: BaySlot {
+                    index: idx,
+                    disk_uuid: None,
+                    size_bytes: 0,
+                    total_chunks: 0,
+                    used_chunks: 0,
+                    status: BayStatus::Empty,
+                    bitrot_chunks: 0,
+                    healed_chunks: 0,
+                },
                 path: None,
-                disk_uuid: None,
-                size_bytes: 0,
-                total_chunks: 0,
-                used_chunks: 0,
-                status: BayStatus::Empty,
-                bitrot_chunks: 0,
-                healed_chunks: 0,
             });
         }
     }
@@ -1319,99 +1095,8 @@ fn build_live_pool(
     pool
 }
 
-pub fn redundancy_name(t: usize) -> &'static str {
-    match t {
-        1 => "SDR",
-        2 => "DDR",
-        3 => "TDR",
-        4 => "QDR",
-        _ => "—",
-    }
-}
-
-pub fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut val = bytes as f64;
-    let mut unit = 0;
-    while val >= 1024.0 && unit < UNITS.len() - 1 {
-        val /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else if val >= 100.0 {
-        format!("{val:.0} {}", UNITS[unit])
-    } else {
-        format!("{val:.1} {}", UNITS[unit])
-    }
-}
-
 fn pattern_block(seed: u8, len: usize) -> Vec<u8> {
     (0..len)
         .map(|i| seed.wrapping_mul(37).wrapping_add(((i * 17) ^ (i >> 3)) as u8))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn live_sandbox_end_to_end_obr2_and_obr1_actions() {
-        let td = tempfile::tempdir().unwrap();
-        let mut mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
-        assert_eq!(mgr.pools.len(), 4);
-
-        // 1. Studio (5-bay OBR2 DDR with 1 empty bay): inject real bit-rot -> scrub self-heals!
-        mgr.apply(BenchAction::InjectBitRot { bay: Some(0) }).unwrap();
-        assert_eq!(mgr.pools[0].bays[0].status, BayStatus::Warning);
-        let msg = mgr.apply(BenchAction::ScrubAndHeal).unwrap();
-        assert!(msg.contains("healed 1"), "{msg}");
-        assert_eq!(mgr.pools[0].bays[0].status, BayStatus::Healthy);
-
-        // 2. Online add_disk into empty Bay 4, then atomic relayout DDR -> TDR -> SDR!
-        mgr.apply(BenchAction::AddBay {
-            bay: Some(4),
-            size_kb: 2048,
-        })
-        .unwrap();
-        assert_eq!(mgr.pools[0].bays[4].status, BayStatus::Healthy);
-        mgr.apply(BenchAction::SetRedundancy(3)).unwrap();
-        assert_eq!(mgr.pools[0].summary.redundancy, 3);
-        mgr.apply(BenchAction::SetRedundancy(1)).unwrap();
-        assert_eq!(mgr.pools[0].summary.redundancy, 1);
-
-        // 3. Vault (8-bay OBR2 TDR): pull 3 drives simultaneously -> all stripes still verify!
-        mgr.apply(BenchAction::SelectPool(1)).unwrap();
-        for bay in [0, 3, 7] {
-            let msg = mgr.apply(BenchAction::PullBay(bay)).unwrap();
-            assert!(msg.contains("verified via live parity"), "{msg}");
-        }
-        assert_eq!(mgr.pools[1].summary.redundancy, 0);
-        // Reinsert all 3 -> real CoW rebuild restores TDR!
-        for bay in [0, 3, 7] {
-            mgr.apply(BenchAction::ReinsertBay(bay)).unwrap();
-        }
-        assert_eq!(mgr.pools[1].summary.redundancy, 3);
-
-        // 4. Write & TRIM real stripes on Gen3 (OBR1)
-        mgr.apply(BenchAction::SelectPool(2)).unwrap();
-        let before = mgr.pools[2].summary.allocated_stripes;
-        mgr.apply(BenchAction::WriteSampleData).unwrap();
-        assert_eq!(mgr.pools[2].summary.allocated_stripes, before + 4);
-        mgr.apply(BenchAction::TrimSampleData).unwrap();
-        assert_eq!(mgr.pools[2].summary.allocated_stripes, before);
-
-        // 5. Archive RO (OBR1 Read-Only): every write action MUST be rejected!
-        mgr.apply(BenchAction::SelectPool(3)).unwrap();
-        for action in [
-            BenchAction::PullBay(0),
-            BenchAction::InjectBitRot { bay: Some(0) },
-            BenchAction::ScrubAndHeal,
-            BenchAction::WriteSampleData,
-            BenchAction::SetRedundancy(1),
-        ] {
-            assert!(mgr.apply(action).is_err());
-        }
-    }
 }

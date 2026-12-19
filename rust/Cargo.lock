@@ -3473,8 +3473,27 @@ name = "opendrobo-app"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "openbeyondraid",
+ "opendrobo-daemon",
+ "opendrobo-proto",
  "tempfile",
+]
+
+[[package]]
+name = "opendrobo-daemon"
+version = "0.1.0"
+dependencies = [
+ "openbeyondraid",
+ "opendrobo-proto",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "opendrobo-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

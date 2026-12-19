@@ -1,0 +1,175 @@
+//! Lightweight stdlib HTTP/1.1 JSON client for connecting `opendrobo-app` to a remote `opendrobo-daemon`.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
+
+use opendrobo_proto::{
+    ActionRequest, ActionResponse, BenchAction, BenchSnapshotResponse, HealthResponse,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Debug)]
+pub struct RemoteBenchClient {
+    pub base_url: String,
+    host_port: String,
+    bearer_token: Option<String>,
+}
+
+impl RemoteBenchClient {
+    /// Parse `http://host:port` (or `host:port`) into a remote client.
+    pub fn new(base_url: &str, bearer_token: Option<String>) -> Result<Self, String> {
+        let trimmed = base_url.trim().trim_end_matches('/');
+        let without_scheme = if let Some(rest) = trimmed.strip_prefix("http://") {
+            rest
+        } else if trimmed.starts_with("https://") {
+            return Err("HTTPS direct client not yet enabled; connect over Tailscale http://<ip>:9085".into());
+        } else {
+            trimmed
+        };
+        let host_port = without_scheme
+            .split('/')
+            .next()
+            .unwrap_or(without_scheme)
+            .to_string();
+        if host_port.is_empty() {
+            return Err(format!("invalid remote address: {base_url}"));
+        }
+        let host_port = if host_port.contains(':') {
+            host_port
+        } else {
+            format!("{host_port}:9085")
+        };
+        Ok(Self {
+            base_url: format!("http://{host_port}"),
+            host_port,
+            bearer_token,
+        })
+    }
+
+    pub fn health(&self) -> Result<HealthResponse, String> {
+        let (status, body) = self.request("GET", "/api/v1/health", None)?;
+        if status != 200 {
+            return Err(format!("daemon health returned HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("bad health JSON: {e}"))
+    }
+
+    pub fn fetch_snapshot(&self) -> Result<BenchSnapshotResponse, String> {
+        let (status, body) = self.request("GET", "/api/v1/snapshot", None)?;
+        if status == 401 {
+            return Err("unauthorized (check --token / OPENDROBO_TOKEN)".into());
+        }
+        if status != 200 {
+            return Err(format!("snapshot returned HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("bad snapshot JSON: {e}"))
+    }
+
+    pub fn send_action(
+        &self,
+        pool_index: Option<usize>,
+        action: BenchAction,
+    ) -> Result<ActionResponse, String> {
+        let req = ActionRequest { pool_index, action };
+        let payload = serde_json::to_vec(&req).map_err(|e| format!("encode action: {e}"))?;
+        let (status, body) = self.request("POST", "/api/v1/action", Some(&payload))?;
+        if status == 401 {
+            return Err("unauthorized (check --token / OPENDROBO_TOKEN)".into());
+        }
+        serde_json::from_slice(&body)
+            .map_err(|e| format!("HTTP {status} invalid action response ({e}): {}", String::from_utf8_lossy(&body)))
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), String> {
+        let addr = self
+            .host_port
+            .to_socket_addrs()
+            .map_err(|e| format!("resolve {}: {e}", self.host_port))?
+            .next()
+            .ok_or_else(|| format!("no address resolved for {}", self.host_port))?;
+
+        let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+            .map_err(|e| format!("connect {}: {e}", self.host_port))?;
+        stream
+            .set_read_timeout(Some(IO_TIMEOUT))
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(Some(IO_TIMEOUT))
+            .map_err(|e| e.to_string())?;
+
+        let payload = body.unwrap_or(&[]);
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\n\
+             Host: {}\r\n\
+             Connection: close\r\n",
+            self.host_port
+        );
+        if let Some(ref tok) = self.bearer_token {
+            req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+        }
+        if body.is_some() {
+            req.push_str("Content-Type: application/json\r\n");
+            req.push_str(&format!("Content-Length: {}\r\n", payload.len()));
+        }
+        req.push_str("\r\n");
+
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| format!("write header: {e}"))?;
+        if !payload.is_empty() {
+            stream
+                .write_all(payload)
+                .map_err(|e| format!("write body: {e}"))?;
+        }
+        stream.flush().map_err(|e| format!("flush: {e}"))?;
+
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader
+            .read_line(&mut status_line)
+            .map_err(|e| format!("read status: {e}"))?;
+        let status: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("malformed HTTP response: {status_line:?}"))?;
+
+        let mut content_length: Option<usize> = None;
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+            if n == 0 || line.trim().is_empty() {
+                break;
+            }
+            if let Some((k, v)) = line.trim().split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    content_length = v.trim().parse().ok();
+                }
+            }
+        }
+
+        let mut resp_body = Vec::new();
+        match content_length {
+            Some(len) => {
+                resp_body.resize(len, 0);
+                reader
+                    .read_exact(&mut resp_body)
+                    .map_err(|e| format!("read body: {e}"))?;
+            }
+            None => {
+                reader
+                    .read_to_end(&mut resp_body)
+                    .map_err(|e| format!("read body: {e}"))?;
+            }
+        }
+        Ok((status, resp_body))
+    }
+}

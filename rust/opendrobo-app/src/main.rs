@@ -1,4 +1,4 @@
-//! OpenDrobo Hardware Bench — native GPUI desktop application powered by `openbeyondraid`.
+//! OpenDrobo Hardware Bench — native GPUI desktop app (local OBR1/OBR2 + remote `opendrobo-daemon`).
 
 mod bench_ui;
 
@@ -9,7 +9,8 @@ use gpui::{
     App, Application, Bounds, Context, Entity, Focusable, Global, KeyBinding, SharedString, Task,
     TitlebarOptions, Window, WindowBounds, WindowOptions, actions, font, prelude::*, px, size,
 };
-use opendrobo_app_core::engine::{BenchAction, LiveBenchManager};
+use opendrobo_app_core::store::BenchStore;
+use opendrobo_proto::BenchAction;
 
 use bench_ui::HardwareBenchView;
 
@@ -73,13 +74,18 @@ struct AppRoot {
 }
 
 impl AppRoot {
-    fn new(manager: Entity<LiveBenchManager>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bench = cx.new(|cx| HardwareBenchView::new(manager.clone(), cx));
+    fn new(store: Entity<BenchStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let bench = cx.new(|cx| HardwareBenchView::new(store.clone(), cx));
         let ticker = cx.spawn(async move |_, cx| {
+            let mut tick_count: u64 = 0;
             loop {
                 cx.background_executor().timer(TICK).await;
-                let alive = manager.update(cx, |mgr, cx| {
-                    mgr.tick();
+                tick_count = tick_count.wrapping_add(1);
+                let alive = store.update(cx, |s, cx| {
+                    s.tick();
+                    if s.is_remote() && tick_count.is_multiple_of(4) {
+                        s.poll_remote();
+                    }
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -108,6 +114,8 @@ struct CliArgs {
     pool: Option<usize>,
     open_disks: Vec<PathBuf>,
     read_only: bool,
+    remote: Option<String>,
+    token: Option<String>,
     size: (f32, f32),
 }
 
@@ -118,6 +126,12 @@ fn parse_args() -> CliArgs {
         pool: None,
         open_disks: Vec::new(),
         read_only: false,
+        remote: std::env::var("OPENDROBO_REMOTE")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        token: std::env::var("OPENDROBO_TOKEN")
+            .ok()
+            .filter(|s| !s.is_empty()),
         size: (1440., 900.),
     };
     let mut argv = std::env::args().skip(1);
@@ -128,13 +142,13 @@ fn parse_args() -> CliArgs {
         };
         let mut value = || inline.clone().or_else(|| argv.next()).unwrap_or_default();
         match flag.as_str() {
+            "--remote" | "-r" => args.remote = Some(value()).filter(|s| !s.is_empty()),
+            "--token" | "-t" => args.token = Some(value()).filter(|s| !s.is_empty()),
             "--workspace" | "-w" => args.workspace = PathBuf::from(value()),
             "--reset" => args.reset = true,
             "--pool" | "-p" => args.pool = value().parse().ok(),
             "--read-only" => args.read_only = true,
-            "--open" => {
-                args.open_disks.push(PathBuf::from(value()));
-            }
+            "--open" => args.open_disks.push(PathBuf::from(value())),
             "--size" => {
                 let raw = value();
                 if let Some((Ok(w), Ok(h))) = raw
@@ -146,9 +160,10 @@ fn parse_args() -> CliArgs {
             }
             "--help" | "-h" => {
                 println!(
-                    "OpenDrobo Hardware Bench (GPUI + live Rust OBR1/OBR2 engine)\n\n\
+                    "OpenDrobo Hardware Bench (GPUI + local/remote Rust OBR1/OBR2)\n\n\
                      USAGE:\n\
                      \topendrobo-app [--workspace DIR] [--reset] [--pool 0-3] [--size 1440x900]\n\
+                     \topendrobo-app --remote http://<tailscale-ip>:9085 [--token SECRET]\n\
                      \topendrobo-app --open disk0.img --open disk1.img ... [--read-only]"
                 );
                 std::process::exit(0);
@@ -163,19 +178,28 @@ fn parse_args() -> CliArgs {
 fn main() {
     let args = parse_args();
 
-    let mut mgr = if !args.open_disks.is_empty() {
-        LiveBenchManager::open_custom_disks(&args.open_disks, args.read_only)
+    let mut store = if let Some(ref url) = args.remote {
+        BenchStore::connect_remote(url, args.token.clone())
+            .unwrap_or_else(|e| panic!("failed to connect to remote daemon at {url}: {e}"))
+    } else if !args.open_disks.is_empty() {
+        BenchStore::open_local_disks(&args.open_disks, args.read_only)
             .expect("failed to open OBR1/OBR2 disk images")
     } else {
-        LiveBenchManager::open_sandbox(&args.workspace, args.reset)
+        BenchStore::open_local_sandbox(&args.workspace, args.reset)
             .expect("failed to initialize live OBR1/OBR2 sandbox")
     };
 
     if let Some(ix) = args.pool {
-        if let Err(err) = mgr.apply(BenchAction::SelectPool(ix)) {
+        if let Err(err) = store.apply(BenchAction::SelectPool(ix)) {
             eprintln!("--pool: {err}");
         }
     }
+
+    let window_title = if let Some(ref url) = args.remote {
+        format!("OpenDrobo — Hardware Bench (Remote {url})")
+    } else {
+        "OpenDrobo — Hardware Bench (Live OBR1 / OBR2)".to_string()
+    };
 
     Application::new().run(move |cx: &mut App| {
         cx.set_global(Fonts::detect(cx));
@@ -185,19 +209,19 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
 
-        let manager = cx.new(|_| mgr);
+        let store_entity = cx.new(|_| store);
         let bounds = Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(1180.), px(760.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("OpenDrobo — Hardware Bench (Live OBR1 / OBR2)".into()),
+                    title: Some(window_title.into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| AppRoot::new(manager, window, cx)),
+            |window, cx| cx.new(|cx| AppRoot::new(store_entity, window, cx)),
         )
         .expect("failed to open Hardware Bench window");
 
