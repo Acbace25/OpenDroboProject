@@ -131,9 +131,14 @@ impl RemoteBenchClient {
         }
         stream.flush().map_err(|e| format!("flush: {e}"))?;
 
+        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+        const MAX_RESP_HEADER_BYTES: usize = 32 * 1024;
+
         let mut reader = BufReader::new(stream);
         let mut status_line = String::new();
         reader
+            .by_ref()
+            .take(4096)
             .read_line(&mut status_line)
             .map_err(|e| format!("read status: {e}"))?;
         let status: u16 = status_line
@@ -143,11 +148,21 @@ impl RemoteBenchClient {
             .ok_or_else(|| format!("malformed HTTP response: {status_line:?}"))?;
 
         let mut content_length: Option<usize> = None;
+        let mut header_total = status_line.len();
         loop {
             let mut line = String::new();
-            let n = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+            let cap = MAX_RESP_HEADER_BYTES.saturating_sub(header_total).max(1);
+            let n = reader
+                .by_ref()
+                .take(cap as u64)
+                .read_line(&mut line)
+                .map_err(|e| e.to_string())?;
             if n == 0 || line.trim().is_empty() {
                 break;
+            }
+            header_total += n;
+            if header_total > MAX_RESP_HEADER_BYTES {
+                return Err("remote HTTP response headers exceed 32 KiB".into());
             }
             if let Some((k, v)) = line.trim().split_once(':') {
                 if k.trim().eq_ignore_ascii_case("content-length") {
@@ -158,6 +173,11 @@ impl RemoteBenchClient {
 
         let mut resp_body = Vec::new();
         match content_length {
+            Some(len) if len > MAX_RESPONSE_BYTES => {
+                return Err(format!(
+                    "remote HTTP response Content-Length ({len} B) exceeds {MAX_RESPONSE_BYTES} B cap"
+                ));
+            }
             Some(len) => {
                 resp_body.resize(len, 0);
                 reader
@@ -166,8 +186,15 @@ impl RemoteBenchClient {
             }
             None => {
                 reader
+                    .by_ref()
+                    .take((MAX_RESPONSE_BYTES + 1) as u64)
                     .read_to_end(&mut resp_body)
                     .map_err(|e| format!("read body: {e}"))?;
+                if resp_body.len() > MAX_RESPONSE_BYTES {
+                    return Err(format!(
+                        "remote HTTP response body exceeds {MAX_RESPONSE_BYTES} B cap"
+                    ));
+                }
             }
         }
         Ok((status, resp_body))

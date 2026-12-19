@@ -191,7 +191,10 @@ impl BaySlot {
             }
         }
         match &self.disk_uuid {
-            Some(u) => format!("UUID {}", &u[..u.len().min(12)]),
+            Some(u) => {
+                let short: String = u.chars().take(12).collect();
+                format!("UUID {short}")
+            }
             None => "empty bay".into(),
         }
     }

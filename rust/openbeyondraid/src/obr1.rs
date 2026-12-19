@@ -62,15 +62,11 @@ pub struct Obr1Stripe {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Obr1State {
     pub disks: BTreeMap<String, u64>,
-    #[serde(default = "default_redundancy")]
+    #[serde(default)]
     pub redundancy: usize,
     pub stripes: BTreeMap<String, Obr1Stripe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtual_size: Option<u64>,
-}
-
-fn default_redundancy() -> usize {
-    1
 }
 
 /// Options for creating or opening an `Obr1Pool`.

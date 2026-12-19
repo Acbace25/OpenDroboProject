@@ -519,6 +519,9 @@ pub struct Obr2Pool {
     pub stripes: BTreeMap<u64, Obr2Stripe>,
     /// Currently committed CoW metadata chunks (manifest + pages) so new allocations never overwrite them!
     committed_meta_chunks: BTreeSet<(u16, u64)>,
+    manifest_replicas: Vec<ChunkReplica>,
+    page_replicas: Vec<Vec<ChunkReplica>>,
+    has_stale_members: bool,
     last_meta_compressed_bytes: usize,
     identities: HashSet<FileIdentity>,
     fsync: bool,
@@ -640,6 +643,9 @@ impl Obr2Pool {
             disks,
             stripes: BTreeMap::new(),
             committed_meta_chunks: BTreeSet::new(),
+            manifest_replicas: Vec::new(),
+            page_replicas: Vec::new(),
+            has_stale_members: false,
             last_meta_compressed_bytes: 0,
             identities,
             fsync,
@@ -658,7 +664,8 @@ impl Obr2Pool {
         }
 
         let mut identities = HashSet::new();
-        let mut raw_members: BTreeMap<String, (Obr2DiskHeader, LockedMember, bool)> = BTreeMap::new();
+        let mut raw_members: BTreeMap<String, (Obr2DiskHeader, LockedMember, Option<u64>)> =
+            BTreeMap::new();
         let mut pool_uuid = String::new();
         let mut block_size = 0u32;
         let mut best_sb: Option<Obr2RootSuperblock> = None;
@@ -692,14 +699,15 @@ impl Obr2Pool {
                 )));
             }
 
-            let mut had_sb = false;
+            let mut member_max_gen: Option<u64> = None;
             for (idx, off) in [(0u64, OBR2_SB_SLOT_A_OFFSET), (1u64, OBR2_SB_SLOT_B_OFFSET)] {
                 let mut sb_raw = vec![0u8; OBR2_SB_SLOT_SIZE];
                 if read_exact_file_at(&file, off, &mut sb_raw).is_err() {
                     continue;
                 }
                 if let Some(sb) = parse_obr2_superblock(&sb_raw, idx) {
-                    had_sb = true;
+                    member_max_gen =
+                        Some(member_max_gen.map_or(sb.generation, |g| g.max(sb.generation)));
                     match &best_sb {
                         None => {
                             best_sb = Some(sb);
@@ -729,7 +737,7 @@ impl Obr2Pool {
                 file,
                 opts.read_only,
             );
-            raw_members.insert(info.disk_uuid.clone(), (info, member, had_sb));
+            raw_members.insert(info.disk_uuid.clone(), (info, member, member_max_gen));
         }
 
         let sb = best_sb.ok_or_else(|| {
@@ -751,11 +759,15 @@ impl Obr2Pool {
 
         let mut disks = BTreeMap::new();
         let mut kept_identities = HashSet::new();
-        for (du, (_hdr, member, had_sb)) in raw_members {
+        let mut has_stale_members = false;
+        for (du, (_hdr, member, member_max_gen)) in raw_members {
             if let Some(&slot) = uuid_to_slot.get(&du) {
+                if member_max_gen != Some(sb.generation) {
+                    has_stale_members = true;
+                }
                 kept_identities.insert(member.identity);
                 disks.insert(slot, member);
-            } else if had_sb {
+            } else if member_max_gen.is_some() {
                 return Err(ObrError::InvalidFormat(format!(
                     "Disk {du} has a valid OBR2 superblock but is not in committed membership"
                 )));
@@ -808,6 +820,9 @@ impl Obr2Pool {
             disks,
             stripes,
             committed_meta_chunks,
+            manifest_replicas: sb.manifest_replicas,
+            page_replicas: manifest_pages,
+            has_stale_members,
             last_meta_compressed_bytes: sb.meta_compressed_bytes as usize,
             identities: kept_identities,
             fsync: opts.fsync,
@@ -973,7 +988,7 @@ impl Obr2Pool {
             meta_compressed_bytes: compressed.len() as u32,
             meta_crc32c: meta_crc,
             disks: new_disk_table.values().cloned().collect(),
-            manifest_replicas,
+            manifest_replicas: manifest_replicas.clone(),
         };
         let sb_bytes = pack_obr2_superblock(&sb)?;
         let slot_off = if (new_gen & 1) == 0 {
@@ -1030,6 +1045,9 @@ impl Obr2Pool {
                 self.stripes = new_stripes;
                 self.disk_table = new_disk_table;
                 self.committed_meta_chunks = new_meta_chunks;
+                self.manifest_replicas = manifest_replicas;
+                self.page_replicas = page_pointers;
+                self.has_stale_members = false;
                 self.last_meta_compressed_bytes = compressed.len();
                 Ok(())
             }
@@ -1362,11 +1380,74 @@ impl Obr2Pool {
         })
     }
 
+    fn check_meta_replica_set(
+        &self,
+        reps: &[ChunkReplica],
+        target_replicas: usize,
+        report: &mut ScrubReport,
+    ) -> usize {
+        let mut issues = 0usize;
+        let mut healthy_present = 0usize;
+        for rep in reps {
+            report.chunks_checked += 1;
+            let Some(disk) = self.disks.get(&rep.disk_slot) else {
+                report.missing_cols += 1;
+                issues += 1;
+                continue;
+            };
+            match disk.read_chunk(rep.chunk) {
+                Err(_) => {
+                    report.read_errors += 1;
+                    issues += 1;
+                }
+                Ok(raw) if crc32c(&raw) != rep.crc => {
+                    report.bitrot_detected += 1;
+                    issues += 1;
+                }
+                Ok(_) => {
+                    healthy_present += 1;
+                }
+            }
+        }
+        if healthy_present < target_replicas {
+            issues = issues.max(target_replicas - healthy_present);
+        }
+        issues
+    }
+
+    fn meta_needs_rebuild(&self) -> bool {
+        let target_replicas = self.disks.len().min(self.redundancy + 1).max(1);
+        let check_set = |reps: &[ChunkReplica]| -> bool {
+            let mut healthy_present = 0usize;
+            for rep in reps {
+                let Some(disk) = self.disks.get(&rep.disk_slot) else {
+                    return true;
+                };
+                match disk.read_chunk(rep.chunk) {
+                    Ok(raw) if crc32c(&raw) == rep.crc => healthy_present += 1,
+                    _ => return true,
+                }
+            }
+            healthy_present < target_replicas
+        };
+        if check_set(&self.manifest_replicas) {
+            return true;
+        }
+        self.page_replicas.iter().any(|reps| check_set(reps))
+    }
+
     pub fn scrub(&mut self, repair: bool) -> Result<ScrubReport> {
         if repair {
             self.require_writable()?;
         }
         let mut report = ScrubReport::default();
+        let target_meta_replicas = self.disks.len().min(self.redundancy + 1).max(1);
+        let mut meta_issues =
+            self.check_meta_replica_set(&self.manifest_replicas, target_meta_replicas, &mut report);
+        for page_reps in &self.page_replicas {
+            meta_issues += self.check_meta_replica_set(page_reps, target_meta_replicas, &mut report);
+        }
+
         let ids: Vec<u64> = self.stripes.keys().copied().collect();
         for id in ids {
             report.stripes_checked += 1;
@@ -1418,6 +1499,16 @@ impl Obr2Pool {
                 }
             }
         }
+        if repair && (meta_issues > 0 || self.has_stale_members) {
+            self.commit_generation(
+                self.generation + 1,
+                self.stripes.clone(),
+                self.redundancy,
+                self.disk_table.clone(),
+                None,
+            )?;
+            report.healed += meta_issues;
+        }
         Ok(report)
     }
 
@@ -1460,7 +1551,8 @@ impl Obr2Pool {
             next_stripes.insert(id, staged);
             rebuilt += 1;
         }
-        if rebuilt > 0 {
+        let needs_meta = self.meta_needs_rebuild();
+        if rebuilt > 0 || needs_meta || self.has_stale_members {
             self.commit_generation(
                 self.generation + 1,
                 next_stripes,
@@ -1468,6 +1560,9 @@ impl Obr2Pool {
                 self.disk_table.clone(),
                 None,
             )?;
+            if rebuilt == 0 && needs_meta {
+                rebuilt = 1;
+            }
         }
         Ok(RebuildReport { rebuilt, healthy })
     }
@@ -1693,7 +1788,7 @@ impl BlockPool for Obr2Pool {
 
     fn summary(&self) -> PoolSummary {
         let used = self.used_chunks_per_slot();
-        let raw_min = self
+        let stripe_min = self
             .stripes
             .values()
             .map(|entry| {
@@ -1706,6 +1801,19 @@ impl BlockPool for Obr2Pool {
             })
             .min()
             .unwrap_or(self.redundancy as i32);
+        let meta_min = std::iter::once(&self.manifest_replicas)
+            .chain(self.page_replicas.iter())
+            .filter(|reps| !reps.is_empty())
+            .map(|reps| {
+                let present = reps
+                    .iter()
+                    .filter(|r| self.disks.contains_key(&r.disk_slot))
+                    .count() as i32;
+                present - 1
+            })
+            .min()
+            .unwrap_or(self.redundancy as i32);
+        let raw_min = stripe_min.min(meta_min);
         let effective = if raw_min < 0 { -1 } else { raw_min };
         let redundancy_name = match effective {
             -1 => "FAILED (unrecoverable stripe(s))".into(),

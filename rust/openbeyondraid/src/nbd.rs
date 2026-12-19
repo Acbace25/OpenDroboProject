@@ -332,9 +332,17 @@ impl<P: BlockPool + 'static> NbdServer<P> {
     /// Listen on `addr` (e.g. `"127.0.0.1:10810"`) and serve NBD clients over TCP.
     pub fn serve_tcp(&self, addr: &str) -> Result<()> {
         let listener = TcpListener::bind(addr)?;
-        for stream in listener.incoming() {
-            let stream = stream?;
-            self.handle_tcp_client(stream)?;
+        for incoming in listener.incoming() {
+            match incoming {
+                Ok(stream) => {
+                    if let Err(err) = self.handle_tcp_client(stream) {
+                        eprintln!("openbeyondraid NBD client disconnected with error: {err}");
+                    }
+                }
+                Err(err) => {
+                    eprintln!("openbeyondraid NBD accept error: {err}");
+                }
+            }
         }
         Ok(())
     }

@@ -80,6 +80,49 @@ impl BenchStore {
         matches!(self.backend, BackendKind::Remote { .. })
     }
 
+    pub fn remote_client(&self) -> Option<RemoteBenchClient> {
+        match &self.backend {
+            BackendKind::Remote { client, .. } => Some(client.clone()),
+            BackendKind::Local { .. } => None,
+        }
+    }
+
+    /// Apply a snapshot fetched asynchronously on a background thread without blocking the UI.
+    pub fn apply_remote_poll(&mut self, result: Result<(BenchSnapshotResponse, u32), String>) {
+        let BackendKind::Remote {
+            cached,
+            rtt_ms,
+            last_error,
+            ..
+        } = &mut self.backend
+        else {
+            return;
+        };
+        match result {
+            Ok((fresh, ms)) => {
+                *rtt_ms = ms;
+                *cached = fresh;
+                *last_error = None;
+                self.clamp_selected();
+            }
+            Err(err) => {
+                *last_error = Some(err);
+            }
+        }
+    }
+
+    fn clamp_selected(&mut self) {
+        let len = match &self.backend {
+            BackendKind::Local { cached, .. } => cached.pools.len(),
+            BackendKind::Remote { cached, .. } => cached.pools.len(),
+        };
+        if len == 0 {
+            self.selected = 0;
+        } else if self.selected >= len {
+            self.selected = len - 1;
+        }
+    }
+
     pub fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
         if let BackendKind::Local { mgr, .. } = &mut self.backend {
@@ -185,6 +228,11 @@ impl BenchStore {
                         *rtt_ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
                         *cached = resp.snapshot;
                         *last_error = None;
+                        if cached.pools.is_empty() {
+                            self.selected = 0;
+                        } else if self.selected >= cached.pools.len() {
+                            self.selected = cached.pools.len() - 1;
+                        }
                         if resp.ok {
                             Ok(resp.message)
                         } else {

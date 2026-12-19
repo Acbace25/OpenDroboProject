@@ -102,6 +102,8 @@ pub struct LiveBenchPool {
     pub chassis: ChassisKind,
     pub mode: PoolMode,
     pub dir: PathBuf,
+    is_sandbox: bool,
+    durable: bool,
     bays: Vec<BayBacking>,
     pub summary: PoolSummary,
     pub last_scrub_chunks: usize,
@@ -111,6 +113,7 @@ pub struct LiveBenchPool {
     pub events: Vec<LogEvent>,
     handle: Option<LiveHandle>,
     next_stripe_id: u64,
+    next_bay_seq: u64,
 }
 
 /// Top-level storage manager holding all live `OBR1`/`OBR2` pools and read-only physical Drobos.
@@ -155,8 +158,20 @@ impl LiveBenchManager {
 
     /// Provision (or reopen) the four real sandboxed `OBR1`/`OBR2` pools inside `root`.
     pub fn open_sandbox(root: &Path, reset: bool) -> Result<Self> {
+        const SANDBOX_DIRS: [&str; 4] = [
+            "studio-obr2-5bay",
+            "vault-obr2-8bay-tdr",
+            "gen3-obr1-4bay",
+            "archive-obr1-ro",
+        ];
         if reset && root.exists() {
-            fs::remove_dir_all(root)?;
+            // Never delete arbitrary user directories — remove only our four known sandbox subdirs.
+            for sub in SANDBOX_DIRS {
+                let p = root.join(sub);
+                if p.exists() {
+                    fs::remove_dir_all(p)?;
+                }
+            }
         }
         fs::create_dir_all(root)?;
 
@@ -235,7 +250,9 @@ impl LiveBenchManager {
             6..=8 => ChassisKind::EightBay,
             _ => ChassisKind::TwelveBay,
         };
-        let handle = open_handle(fmt, paths, read_only)?;
+        // Always open user-supplied `--open` pools with durable fsync enabled.
+        let durable = !read_only;
+        let handle = open_handle(fmt, paths, read_only, durable)?;
         let dir = paths[0]
             .parent()
             .map(Path::to_path_buf)
@@ -254,6 +271,8 @@ impl LiveBenchManager {
             dir.clone(),
             paths,
             handle,
+            false,
+            durable,
         );
         Ok(Self {
             host: local_hostname(),
@@ -497,7 +516,7 @@ impl LiveBenchPool {
         }
         let prev = self.handle.take();
         drop(prev);
-        let h = open_handle(fmt, &paths, self.mode.is_read_only())?;
+        let h = open_handle(fmt, &paths, self.mode.is_read_only(), self.durable)?;
         self.handle = Some(h);
         self.sync_from_handle();
         Ok(())
@@ -534,6 +553,23 @@ impl LiveBenchPool {
             let msg = format!(
                 "Blocked {action:?}: {} is opened strictly read-only (Obr1OpenOptions::read_only).",
                 self.name
+            );
+            self.log(LogLevel::Error, "GUARD", msg.clone());
+            return Err(ObrError::Fenced(msg));
+        }
+        if !self.is_sandbox
+            && matches!(
+                action,
+                BenchAction::WriteSampleData
+                    | BenchAction::TrimSampleData
+                    | BenchAction::InjectBitRot { .. }
+                    | BenchAction::AddBay { .. }
+                    | BenchAction::PullBay(_)
+                    | BenchAction::ReinsertBay(_)
+            )
+        {
+            let msg = format!(
+                "Blocked {action:?}: demo/simulation bench actions are disabled on user-supplied --open pools to protect real data."
             );
             self.log(LogLevel::Error, "GUARD", msg.clone());
             return Err(ObrError::Fenced(msg));
@@ -639,6 +675,17 @@ impl LiveBenchPool {
     }
 
     fn do_add_bay(&mut self, target_bay: Option<usize>, size_kb: usize) -> Result<String> {
+        const MIN_BAY_KB: usize = 256;
+        const MAX_BAY_KB: usize = 65_536; // 64 MiB cap for sandbox bench drives
+        if !(MIN_BAY_KB..=MAX_BAY_KB).contains(&size_kb) {
+            return Err(ObrError::InvalidArgument(format!(
+                "size_kb ({size_kb}) must be between {MIN_BAY_KB} and {MAX_BAY_KB} KiB"
+            )));
+        }
+        let added_bytes: u64 = (size_kb as u64)
+            .checked_mul(1024)
+            .ok_or_else(|| ObrError::InvalidArgument("size_kb overflow".into()))?;
+
         let slot_idx = match target_bay {
             Some(i) if i < self.bays.len() && self.bays[i].slot.status == BayStatus::Empty => i,
             Some(i) => {
@@ -651,27 +698,58 @@ impl LiveBenchPool {
                 .ok_or_else(|| ObrError::InvalidArgument("Every bay on this chassis is full".into()))?,
         };
 
-        let img_path = self.dir.join(format!("bay_{slot_idx}_{size_kb}k.img"));
-        fs::write(&img_path, vec![0u8; size_kb * 1024])?;
+        // Pick a fresh, non-colliding filename and create exclusively (never truncate an existing member!).
+        let mut img_path = None;
+        for _ in 0..64 {
+            let seq = self.next_bay_seq;
+            self.next_bay_seq = self.next_bay_seq.wrapping_add(1);
+            let candidate = self
+                .dir
+                .join(format!("bay_{slot_idx}_{size_kb}k_{seq}.img"));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => {
+                    if let Err(err) = file.set_len(added_bytes) {
+                        drop(file);
+                        let _ = fs::remove_file(&candidate);
+                        return Err(err.into());
+                    }
+                    img_path = Some(candidate);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let img_path = img_path.ok_or_else(|| {
+            ObrError::InvalidArgument("Could not allocate a unique filename for new bay".into())
+        })?;
 
-        let (du, total_chunks) = match self.handle.as_mut() {
-            Some(LiveHandle::Obr1(p)) => {
-                let du = p.add_disk(&img_path)?;
+        let add_res: Result<(String, u64)> = match self.handle.as_mut() {
+            Some(LiveHandle::Obr1(p)) => p.add_disk(&img_path).map(|du| {
                 let total = p.disks[&du].total_chunks;
                 let _ = p.rebalance();
                 (du, total)
-            }
-            Some(LiveHandle::Obr2(p)) => {
-                let du = p.add_disk(&img_path)?;
+            }),
+            Some(LiveHandle::Obr2(p)) => p.add_disk(&img_path).map(|du| {
                 let slot = p.uuid_to_slot[&du];
                 let total = p.disks[&slot].total_chunks;
                 let _ = p.rebalance();
                 (du, total)
-            }
-            None => return Err(ObrError::Fenced("Pool not open".into())),
+            }),
+            None => Err(ObrError::Fenced("Pool not open".into())),
         };
-
-        let added_bytes = (size_kb as u64) * 1024;
+        let (du, total_chunks) = match add_res {
+            Ok(v) => v,
+            Err(err) => {
+                // Remove orphan unformatted image so subsequent startups never choke on it.
+                let _ = fs::remove_file(&img_path);
+                return Err(err);
+            }
+        };
         {
             let bay = &mut self.bays[slot_idx];
             bay.path = Some(img_path);
@@ -938,24 +1016,33 @@ impl LiveBenchPool {
     }
 }
 
-fn open_handle(fmt: PoolFormat, paths: &[PathBuf], read_only: bool) -> Result<LiveHandle> {
+fn open_handle(
+    fmt: PoolFormat,
+    paths: &[PathBuf],
+    read_only: bool,
+    durable: bool,
+) -> Result<LiveHandle> {
     match fmt {
         PoolFormat::Obr1 => {
             let mut opts = if read_only {
                 Obr1OpenOptions::read_only()
+            } else if durable {
+                Obr1OpenOptions::durable()
             } else {
                 Obr1OpenOptions::default()
             };
-            opts.fsync = false;
+            opts.fsync = durable && !read_only;
             Ok(LiveHandle::Obr1(Obr1Pool::open(paths, opts)?))
         }
         PoolFormat::Obr2 => {
             let mut opts = if read_only {
                 Obr2OpenOptions::read_only()
+            } else if durable {
+                Obr2OpenOptions::durable()
             } else {
                 Obr2OpenOptions::default()
             };
-            opts.fsync = false;
+            opts.fsync = durable && !read_only;
             Ok(LiveHandle::Obr2(Obr2Pool::open(paths, opts)?))
         }
     }
@@ -986,14 +1073,19 @@ fn init_or_open_sandbox_pool(
         }
     };
 
-    let (disk_paths, handle) = if !existing.is_empty() && detect_disk_format(&existing[0]).is_ok() {
-        let h = open_handle(fmt, &existing, mode.is_read_only())?;
+    let (disk_paths, handle) = if !existing.is_empty() {
+        let detected = detect_disk_format(&existing[0])?;
+        let h = open_handle(detected, &existing, mode.is_read_only(), false)?;
         (existing, h)
     } else {
         let mut paths = Vec::with_capacity(sizes_kb.len());
         for (i, &kb) in sizes_kb.iter().enumerate() {
             let p = dir.join(format!("bay_{i}_{kb}k.img"));
-            fs::write(&p, vec![0u8; kb * 1024])?;
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&p)?;
+            file.set_len((kb as u64) * 1024)?;
             paths.push(p);
         }
         let handle = match mode {
@@ -1033,12 +1125,13 @@ fn init_or_open_sandbox_pool(
                         p.write_stripe(id, &[&pattern_block((id & 0xFF) as u8, bs)])?;
                     }
                 }
-                open_handle(PoolFormat::Obr1, &paths, true)?
+                open_handle(PoolFormat::Obr1, &paths, true, false)?
             }
         };
         (paths, handle)
     };
 
+    let _ = fmt;
     Ok(build_live_pool(
         name,
         model_name,
@@ -1048,6 +1141,8 @@ fn init_or_open_sandbox_pool(
         dir.to_path_buf(),
         &disk_paths,
         handle,
+        true,
+        false,
     ))
 }
 
@@ -1061,6 +1156,8 @@ fn build_live_pool(
     dir: PathBuf,
     disk_paths: &[PathBuf],
     handle: LiveHandle,
+    is_sandbox: bool,
+    durable: bool,
 ) -> LiveBenchPool {
     let summary = handle.summary();
     let bay_count = chassis.bay_count().max(disk_paths.len());
@@ -1120,6 +1217,22 @@ fn build_live_pool(
         }
     }
 
+    let next_stripe_id = match &handle {
+        LiveHandle::Obr1(p) => p
+            .state
+            .stripes
+            .keys()
+            .filter_map(|k| k.parse::<u64>().ok())
+            .max()
+            .map_or(100, |m| m.saturating_add(1).max(100)),
+        LiveHandle::Obr2(p) => p
+            .stripes
+            .keys()
+            .copied()
+            .max()
+            .map_or(100, |m| m.saturating_add(1).max(100)),
+    };
+
     let mut pool = LiveBenchPool {
         name: name.to_string(),
         model_name: model_name.to_string(),
@@ -1127,6 +1240,8 @@ fn build_live_pool(
         chassis,
         mode,
         dir,
+        is_sandbox,
+        durable,
         bays,
         summary: summary.clone(),
         last_scrub_chunks: 0,
@@ -1135,7 +1250,8 @@ fn build_live_pool(
         last_op_ms: None,
         events: Vec::new(),
         handle: Some(handle),
-        next_stripe_id: 100,
+        next_stripe_id,
+        next_bay_seq: 1,
     };
     let meta_desc = match pool.mode {
         PoolMode::Obr2Native => format!(

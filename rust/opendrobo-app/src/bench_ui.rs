@@ -1659,8 +1659,31 @@ impl HardwareBenchView {
 impl Render for HardwareBenchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let (pool_ix, ticks, conn, pools) = self.store.read(cx).snapshots();
+        let (raw_ix, ticks, conn, pools) = self.store.read(cx).snapshots();
         let Fonts { ui, mono } = cx.global::<Fonts>().clone();
+        if pools.is_empty() {
+            return div()
+                .id("opendrobo-hardware-bench")
+                .key_context("HardwareBench")
+                .track_focus(&self.focus)
+                .flex()
+                .flex_col()
+                .size_full()
+                .font_family(ui)
+                .text_color(rgb(t.ink))
+                .bg(rgb(t.bench_top))
+                .child(self.render_titlebar(&mono, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(t.muted))
+                        .child("No pools available on this host."),
+                );
+        }
+        let pool_ix = raw_ix.min(pools.len() - 1);
         let pool = &pools[pool_ix];
         let blink_on = ticks.is_multiple_of(2);
 

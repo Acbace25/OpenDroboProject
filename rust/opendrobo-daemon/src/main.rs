@@ -72,13 +72,14 @@ fn main() {
         eprintln!("Invalid --bind address '{bind}': {e}");
         std::process::exit(2);
     });
-    if parsed.ip().is_unspecified() && !allow_wildcard {
+    let canonical_ip = parsed.ip().to_canonical();
+    if canonical_ip.is_unspecified() && !allow_wildcard {
         eprintln!(
             "Refusing wildcard bind '{bind}'. Bind specifically to 127.0.0.1 or your Tailscale IP (or pass --allow-wildcard-bind)."
         );
         std::process::exit(2);
     }
-    if !parsed.ip().is_loopback() && token.is_none() && !allow_unauth {
+    if !canonical_ip.is_loopback() && token.is_none() && !allow_unauth {
         eprintln!(
             "Refusing non-loopback bind '{bind}' without a bearer token. Pass --token <secret> or set OPENDROBO_TOKEN."
         );

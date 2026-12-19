@@ -143,3 +143,108 @@ fn physical_drobo_5d_over_http_is_strictly_read_only() {
 
     daemon.shutdown();
 }
+
+#[test]
+fn daemon_rejects_oversized_headers_csrf_and_huge_add_bay_without_poisoning() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let td = tempfile::tempdir().unwrap();
+    let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+    let mut daemon = spawn_daemon(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        None, // loopback no-token mode to test CSRF & pre-auth guards
+    )
+    .unwrap();
+    let addr = daemon.local_addr;
+
+    // 1. Oversized newline-less header must get 413 cleanly (no OOM).
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let huge = format!("GET /api/v1/health HTTP/1.1\r\nX-Pad: {}", "A".repeat(24 * 1024));
+        let _ = s.write_all(huge.as_bytes());
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.contains("413"), "expected 413 for >16 KiB header, got: {resp}");
+    }
+
+    // 2. Cross-origin browser CSRF POST (Origin header + text/plain) must get 403.
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let body = r#"{"pool_index":0,"action":"TrimSampleData"}"#;
+        let req = format!(
+            "POST /api/v1/action HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.contains("403"), "expected 403 for Origin CSRF, got: {resp}");
+    }
+
+    // 3. POST without Content-Type: application/json must get 415.
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let body = r#"{"pool_index":0,"action":"TrimSampleData"}"#;
+        let req = format!(
+            "POST /api/v1/action HTTP/1.1\r\nHost: {addr}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.contains("415"), "expected 415 for text/plain POST, got: {resp}");
+    }
+
+    // 4. Huge AddBay size_kb must return ok=false (400) without panicking or poisoning the lock!
+    let client = RemoteBenchClient::new(&daemon.base_url(), None).unwrap();
+    let bad = client
+        .send_action(
+            Some(0),
+            BenchAction::AddBay {
+                bay: None,
+                size_kb: usize::MAX,
+            },
+        )
+        .unwrap();
+    assert!(!bad.ok, "huge AddBay must be rejected");
+    assert_eq!(client.health().unwrap().status, "ok", "daemon must remain healthy");
+
+    daemon.shutdown();
+}
+
+#[test]
+fn custom_open_pools_fence_demo_actions() {
+    use openbeyondraid::Obr2Pool;
+
+    let td = tempfile::tempdir().unwrap();
+    let mut paths = Vec::new();
+    for i in 0..3 {
+        let p = td.path().join(format!("user_disk_{i}.img"));
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(512 * 1024).unwrap();
+        paths.push(p);
+    }
+    {
+        let mut pool = Obr2Pool::create(&paths, 1, 4096, None, false).unwrap();
+        pool.write_stripe(100, &[&vec![0xAB; 4096]]).unwrap();
+    }
+
+    let mut mgr = LiveBenchManager::open_custom_disks(&paths, false).unwrap();
+    for demo in [
+        BenchAction::WriteSampleData,
+        BenchAction::TrimSampleData,
+        BenchAction::InjectBitRot { bay: Some(0) },
+        BenchAction::AddBay {
+            bay: None,
+            size_kb: 1024,
+        },
+    ] {
+        let err = mgr.apply(Some(0), demo).unwrap_err();
+        assert!(
+            matches!(err, openbeyondraid::ObrError::Fenced(_)),
+            "custom --open pool must fence demo action: {err:?}"
+        );
+    }
+}

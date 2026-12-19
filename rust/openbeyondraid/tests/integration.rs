@@ -503,3 +503,127 @@ fn nbd_and_ublk_roundtrip_on_obr2() {
     );
     let _ = NBD_OK;
 }
+
+/// Regression for Council Opus B1: OBR2 scrub, rebuild_degraded, and summary().redundancy must
+/// verify and restore metadata & manifest replicas when a metadata-bearing disk fails or rots.
+#[test]
+fn obr2_scrub_and_rebuild_protect_metadata_and_manifest_replicas() {
+    let dir = tempfile::tempdir().unwrap();
+    let disks = make_disks(dir.path(), &[512, 512, 512]);
+    let (d0, d1, d2) = (&disks[0], &disks[1], &disks[2]);
+
+    let blk = pattern(0x42, 4096);
+    {
+        let mut pool = Obr2Pool::create(&[d0, d1], 1, 4096, None, false).unwrap();
+        pool.write_stripe(0, &[&blk]).unwrap();
+        // Expand with a third disk so the fresh generation's metadata/manifest lands on d2.
+        pool.add_disk(d2).unwrap();
+    }
+
+    // Drop d2 (metadata-bearing disk) and reopen with only {d0, d1}.
+    {
+        let mut pool = Obr2Pool::open(&[d0, d1], Obr2OpenOptions::default()).unwrap();
+        let scrub_before = pool.scrub(false).unwrap();
+        assert!(
+            scrub_before.missing_cols > 0,
+            "scrub must detect missing metadata/manifest replica on lost d2"
+        );
+        assert_eq!(
+            pool.summary().redundancy,
+            0,
+            "effective redundancy must reflect degraded metadata replica"
+        );
+        let rep = pool.rebuild_degraded().unwrap();
+        assert!(
+            rep.rebuilt >= 1,
+            "rebuild_degraded must commit fresh metadata/manifest replicas across surviving disks"
+        );
+        assert_eq!(pool.summary().redundancy, 1);
+    }
+
+    // Now EITHER surviving disk alone must open the pool cleanly and return stripe 0 intact!
+    for lone in [d0, d1] {
+        let pool = Obr2Pool::open(&[lone], Obr2OpenOptions::read_only()).unwrap();
+        let (got, _) = pool.read_stripe(0).unwrap();
+        assert_eq!(got[0], blk);
+    }
+
+    // Corrupt a metadata chunk on d0 and verify scrub detects & repairs it!
+    {
+        let mut pool = Obr2Pool::open(&[d0, d1], Obr2OpenOptions::default()).unwrap();
+        let stripe0_d0_chunk = pool.stripes[&0]
+            .cols
+            .iter()
+            .find(|c| c.disk_slot == 0)
+            .map(|c| c.chunk);
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(d0).unwrap();
+        use std::io::{Read, Seek, SeekFrom, Write};
+        for ch in 0..8u64 {
+            if Some(ch) == stripe0_d0_chunk {
+                continue;
+            }
+            let pos = 16 * 1024 + ch * 4096;
+            f.seek(SeekFrom::Start(pos)).unwrap();
+            let mut b = [0u8; 1];
+            f.read_exact(&mut b).unwrap();
+            b[0] ^= 0xFF;
+            f.seek(SeekFrom::Start(pos)).unwrap();
+            f.write_all(&b).unwrap();
+        }
+        let s1 = pool.scrub(false).unwrap();
+        assert!(s1.bitrot_detected > 0, "scrub must catch bit-rot in OBR2 metadata chunks");
+        let s2 = pool.scrub(true).unwrap();
+        assert!(s2.healed > 0, "scrub(repair=true) must heal OBR2 metadata bit-rot");
+        let s3 = pool.scrub(false).unwrap();
+        assert_eq!(s3.bitrot_detected, 0);
+    }
+}
+
+/// Regression for Council Opus B2 / Sol B5 / Fable S3: legacy OBR1SB00 DDR pools whose JSON
+/// omits the `"redundancy"` key must inherit redundancy=2 from the disk header, not downgrade to 1.
+#[test]
+fn obr1_legacy_ddr_superblock_without_redundancy_key_preserves_ddr() {
+    let dir = tempfile::tempdir().unwrap();
+    let disks = make_disks(dir.path(), &[512, 512, 512]);
+    let (d0, d1, d2) = (&disks[0], &disks[1], &disks[2]);
+
+    {
+        let mut pool = Obr1Pool::create(&[d0, d1, d2], 2, 4096, None, false).unwrap();
+        pool.write_stripe(0, &[&pattern(7, 4096)]).unwrap();
+    }
+
+    // Rewrite every member's active superblock slot as legacy OBR1SB00 WITHOUT `"redundancy"` key!
+    for path in [d0, d1, d2] {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+        for slot_off in [4096u64, 4096 + 65536] {
+            let mut raw = vec![0u8; 65536];
+            f.seek(SeekFrom::Start(slot_off)).unwrap();
+            f.read_exact(&mut raw).unwrap();
+            if &raw[0..8] != b"OBR1SB01" {
+                continue;
+            }
+            let gen_val = u64::from_le_bytes(raw[8..16].try_into().unwrap());
+            let plen = u32::from_le_bytes(raw[16..20].try_into().unwrap()) as usize;
+            let mut val: serde_json::Value =
+                serde_json::from_slice(&raw[20..20 + plen]).unwrap();
+            val.as_object_mut().unwrap().remove("redundancy");
+            let new_payload = serde_json::to_vec(&val).unwrap();
+            let mut legacy = vec![0u8; 65536];
+            let crc = openbeyondraid::parity::crc32c(&new_payload);
+            legacy[0..8].copy_from_slice(b"OBR1SB00");
+            legacy[8..16].copy_from_slice(&gen_val.to_le_bytes());
+            legacy[16..20].copy_from_slice(&(new_payload.len() as u32).to_le_bytes());
+            legacy[20..24].copy_from_slice(&crc.to_le_bytes());
+            legacy[24..24 + new_payload.len()].copy_from_slice(&new_payload);
+            f.seek(SeekFrom::Start(slot_off)).unwrap();
+            f.write_all(&legacy).unwrap();
+        }
+    }
+
+    // Reopen and verify DDR (redundancy=2) is preserved across reads AND subsequent writes!
+    let mut pool = Obr1Pool::open(&[d0, d1, d2], Obr1OpenOptions::default()).unwrap();
+    assert_eq!(pool.redundancy, 2, "legacy OBR1SB00 DDR pool must not downgrade to SDR");
+    pool.write_stripe(1, &[&pattern(9, 4096)]).unwrap();
+    assert_eq!(pool.state.stripes["1"].cols.len(), 3, "new stripe must keep 3 copies (DDR)");
+}

@@ -89,15 +89,36 @@ impl AppRoot {
             loop {
                 cx.background_executor().timer(TICK).await;
                 tick_count = tick_count.wrapping_add(1);
-                let alive = store.update(cx, |s, cx| {
+                let client_opt = store.update(cx, |s, cx| {
                     s.tick();
-                    if s.is_remote() && tick_count.is_multiple_of(4) {
-                        s.poll_remote();
-                    }
                     cx.notify();
+                    if tick_count.is_multiple_of(4) {
+                        s.remote_client()
+                    } else {
+                        None
+                    }
                 });
-                if alive.is_err() {
+                let Ok(maybe_client) = client_opt else {
                     break;
+                };
+                if let Some(client) = maybe_client {
+                    let poll_res = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let t0 = std::time::Instant::now();
+                            client.fetch_snapshot().map(|snap| {
+                                let ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
+                                (snap, ms)
+                            })
+                        })
+                        .await;
+                    let alive = store.update(cx, |s, cx| {
+                        s.apply_remote_poll(poll_res);
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
                 }
             }
         });
@@ -196,14 +217,20 @@ fn main() {
     let args = parse_args();
 
     let mut store = if let Some(ref url) = args.remote {
-        BenchStore::connect_remote(url, args.token.clone())
-            .unwrap_or_else(|e| panic!("failed to connect to remote daemon at {url}: {e}"))
+        BenchStore::connect_remote(url, args.token.clone()).unwrap_or_else(|e| {
+            eprintln!("error: failed to connect to remote daemon at {url}: {e}");
+            std::process::exit(1);
+        })
     } else if !args.open_disks.is_empty() {
-        BenchStore::open_local_disks(&args.open_disks, args.read_only)
-            .expect("failed to open OBR1/OBR2 disk images")
+        BenchStore::open_local_disks(&args.open_disks, args.read_only).unwrap_or_else(|e| {
+            eprintln!("error: failed to open OBR1/OBR2 disk images: {e}");
+            std::process::exit(1);
+        })
     } else {
-        BenchStore::open_local_sandbox(&args.workspace, args.reset)
-            .expect("failed to initialize live OBR1/OBR2 sandbox")
+        BenchStore::open_local_sandbox(&args.workspace, args.reset).unwrap_or_else(|e| {
+            eprintln!("error: failed to initialize live OBR1/OBR2 sandbox: {e}");
+            std::process::exit(1);
+        })
     };
 
     if let Some(ix) = args.pool {

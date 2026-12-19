@@ -1,11 +1,11 @@
 //! Minimal, hardened stdlib HTTP/1.1 JSON server exposing `LiveBenchManager` over loopback or Tailscale.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openbeyondraid::ObrError;
 use opendrobo_proto::{ActionRequest, ActionResponse, HealthResponse};
@@ -14,7 +14,36 @@ use crate::manager::LiveBenchManager;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
-const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CONCURRENT_CONNS: usize = 32;
+const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
+
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl ConnGuard {
+    fn try_acquire(counter: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut cur = counter.load(Ordering::Relaxed);
+        loop {
+            if cur >= MAX_CONCURRENT_CONNS {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(counter))),
+                Err(next) => cur = next,
+            }
+        }
+    }
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Running HTTP daemon handle; stops cleanly on `shutdown()`.
 pub struct RunningDaemon {
@@ -54,19 +83,31 @@ pub fn spawn_daemon(
     let local_addr = listener.local_addr()?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = Arc::clone(&stop);
+    let active_conns = Arc::new(AtomicUsize::new(0));
 
     let join = thread::spawn(move || {
         for incoming in listener.incoming() {
             if stop_bg.load(Ordering::SeqCst) {
                 break;
             }
-            let Ok(stream) = incoming else {
+            let Ok(mut stream) = incoming else {
+                continue;
+            };
+            let Some(guard) = ConnGuard::try_acquire(&active_conns) else {
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                let _ = write_json(
+                    &mut stream,
+                    503,
+                    "Service Unavailable",
+                    &serde_json::json!({"error": "too many concurrent connections"}),
+                );
                 continue;
             };
             let mgr = Arc::clone(&manager);
             let tok = bearer_token.clone();
             thread::spawn(move || {
-                let _ = handle_connection(stream, &mgr, tok.as_deref());
+                let _guard = guard;
+                let _ = handle_connection(stream, local_addr, &mgr, tok.as_deref());
             });
         }
     });
@@ -85,14 +126,27 @@ pub fn serve_blocking(
     bearer_token: Option<String>,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(addr)?;
+    let local_addr = listener.local_addr()?;
+    let active_conns = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
-        let Ok(stream) = incoming else {
+        let Ok(mut stream) = incoming else {
+            continue;
+        };
+        let Some(guard) = ConnGuard::try_acquire(&active_conns) else {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+            let _ = write_json(
+                &mut stream,
+                503,
+                "Service Unavailable",
+                &serde_json::json!({"error": "too many concurrent connections"}),
+            );
             continue;
         };
         let mgr = Arc::clone(&manager);
         let tok = bearer_token.clone();
         thread::spawn(move || {
-            let _ = handle_connection(stream, &mgr, tok.as_deref());
+            let _guard = guard;
+            let _ = handle_connection(stream, local_addr, &mgr, tok.as_deref());
         });
     }
     Ok(())
@@ -109,40 +163,144 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn extract_bearer_token(header: &str) -> Option<&str> {
+    let (scheme, token) = header.trim().split_once(' ')?;
+    if scheme.eq_ignore_ascii_case("bearer") {
+        Some(token.trim())
+    } else {
+        None
+    }
+}
+
+fn host_matches_listener(host_header: &str, local_addr: SocketAddr) -> bool {
+    let raw = host_header.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let host_only = if let Some(rest) = raw.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        raw.split(':').next().unwrap_or("")
+    };
+    let bound_ip = local_addr.ip().to_canonical();
+    if bound_ip.is_loopback() && host_only.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(parsed_ip) = host_only.parse::<IpAddr>() {
+        let parsed = parsed_ip.to_canonical();
+        if bound_ip.is_unspecified() {
+            return true;
+        }
+        return parsed == bound_ip || (bound_ip.is_loopback() && parsed.is_loopback());
+    }
+    false
+}
+
+/// Read one `\n`-terminated line without ever buffering more than `max_bytes`.
+fn read_line_bounded<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<Option<(String, usize)>> {
+    let mut buf = Vec::with_capacity(256.min(max_bytes));
+    let mut limited = reader.by_ref().take((max_bytes + 1) as u64);
+    let n = limited.read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if n > max_bytes || (n == max_bytes && !buf.ends_with(b"\n")) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "header line exceeds limit",
+        ));
+    }
+    let line = String::from_utf8(buf)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF-8 HTTP header"))?;
+    Ok(Some((line, n)))
+}
+
+fn apply_remaining_timeout(stream: &TcpStream, deadline: Instant) -> io::Result<()> {
+    let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "request deadline exceeded",
+        ));
+    };
+    stream.set_read_timeout(Some(rem.max(Duration::from_millis(1))))
+}
+
 fn handle_connection(
     mut stream: TcpStream,
+    local_addr: SocketAddr,
     manager: &Arc<Mutex<LiveBenchManager>>,
     expected_token: Option<&str>,
 ) -> io::Result<()> {
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    let deadline = Instant::now() + REQUEST_DEADLINE;
+    stream.set_read_timeout(Some(REQUEST_DEADLINE))?;
+    stream.set_write_timeout(Some(REQUEST_DEADLINE))?;
 
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line)? == 0 {
-        return Ok(());
-    }
+    let mut header_remaining = MAX_HEADER_BYTES;
+
+    let req_line = match read_line_bounded(&mut reader, header_remaining) {
+        Ok(Some((line, n))) => {
+            header_remaining = header_remaining.saturating_sub(n);
+            line
+        }
+        Ok(None) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            return write_json(
+                &mut stream,
+                413,
+                "Payload Too Large",
+                &serde_json::json!({"error": "request line too large or invalid"}),
+            );
+        }
+        Err(e) => return Err(e),
+    };
+
     let parts: Vec<&str> = req_line.trim().split_whitespace().collect();
     if parts.len() < 2 {
-        return write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": "malformed request line"}));
+        return write_json(
+            &mut stream,
+            400,
+            "Bad Request",
+            &serde_json::json!({"error": "malformed request line"}),
+        );
     }
     let method = parts[0];
     let path = parts[1].split('?').next().unwrap_or(parts[1]);
 
-    let mut header_bytes = req_line.len();
     let mut auth_header: Option<String> = None;
+    let mut host_header: Option<String> = None;
+    let mut origin_header: Option<String> = None;
+    let mut content_type: Option<String> = None;
     let mut content_length: usize = 0;
 
     loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            break;
+        if apply_remaining_timeout(reader.get_ref(), deadline).is_err() {
+            return write_json(
+                &mut stream,
+                408,
+                "Request Timeout",
+                &serde_json::json!({"error": "request deadline exceeded"}),
+            );
         }
-        header_bytes += n;
-        if header_bytes > MAX_HEADER_BYTES {
-            return write_json(&mut stream, 413, "Payload Too Large", &serde_json::json!({"error": "headers too large"}));
-        }
+        let line = match read_line_bounded(&mut reader, header_remaining) {
+            Ok(Some((line, n))) => {
+                header_remaining = header_remaining.saturating_sub(n);
+                line
+            }
+            Ok(None) => break,
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                return write_json(
+                    &mut stream,
+                    413,
+                    "Payload Too Large",
+                    &serde_json::json!({"error": "headers exceed 16 KiB limit"}),
+                );
+            }
+            Err(e) => return Err(e),
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
@@ -150,28 +308,42 @@ fn handle_connection(
         if let Some((k, v)) = trimmed.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim();
-            if key == "authorization" {
-                auth_header = Some(val.to_string());
-            } else if key == "content-length" {
-                content_length = val.parse().unwrap_or(usize::MAX);
+            match key.as_str() {
+                "authorization" => auth_header = Some(val.to_string()),
+                "host" => host_header = Some(val.to_string()),
+                "origin" => origin_header = Some(val.to_string()),
+                "content-type" => content_type = Some(val.to_string()),
+                "content-length" => content_length = val.parse().unwrap_or(usize::MAX),
+                _ => {}
             }
         }
     }
 
-    if content_length > MAX_BODY_BYTES {
-        return write_json(&mut stream, 413, "Payload Too Large", &serde_json::json!({"error": "body exceeds 64 KiB"}));
+    // Reject browser cross-origin requests (CSRF) on all bindings, including unauthenticated loopback.
+    if origin_header.is_some() {
+        return write_json(
+            &mut stream,
+            403,
+            "Forbidden",
+            &serde_json::json!({"error": "browser cross-origin requests are rejected"}),
+        );
+    }
+    if let Some(ref host) = host_header {
+        if !host_matches_listener(host, local_addr) {
+            return write_json(
+                &mut stream,
+                403,
+                "Forbidden",
+                &serde_json::json!({"error": "Host header does not match daemon listener"}),
+            );
+        }
     }
 
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body)?;
-    }
-
-    // Enforce bearer token on EVERY endpoint when configured.
+    // Enforce bearer token BEFORE reading request body.
     if let Some(expected) = expected_token {
         let provided = auth_header
             .as_deref()
-            .and_then(|h| h.strip_prefix("Bearer "))
+            .and_then(extract_bearer_token)
             .unwrap_or("");
         if !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
             return write_json(
@@ -183,9 +355,47 @@ fn handle_connection(
         }
     }
 
+    if method == "POST" {
+        let is_json = content_type
+            .as_deref()
+            .and_then(|ct| ct.split(';').next())
+            .map(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+            .unwrap_or(false);
+        if !is_json {
+            return write_json(
+                &mut stream,
+                415,
+                "Unsupported Media Type",
+                &serde_json::json!({"error": "POST requests require Content-Type: application/json"}),
+            );
+        }
+    }
+
+    if content_length > MAX_BODY_BYTES {
+        return write_json(
+            &mut stream,
+            413,
+            "Payload Too Large",
+            &serde_json::json!({"error": "body exceeds 64 KiB"}),
+        );
+    }
+
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        if apply_remaining_timeout(reader.get_ref(), deadline).is_err() {
+            return write_json(
+                &mut stream,
+                408,
+                "Request Timeout",
+                &serde_json::json!({"error": "request deadline exceeded"}),
+            );
+        }
+        reader.read_exact(&mut body)?;
+    }
+
     match (method, path) {
         ("GET", "/api/v1/health") => {
-            let mgr = manager.lock().unwrap();
+            let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
             let resp = HealthResponse {
                 status: "ok".into(),
                 host: mgr.host.clone(),
@@ -195,7 +405,7 @@ fn handle_connection(
             write_json(&mut stream, 200, "OK", &resp)
         }
         ("GET", "/api/v1/snapshot") => {
-            let mut mgr = manager.lock().unwrap();
+            let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
             let resp = mgr.snapshot_response();
             write_json(&mut stream, 200, "OK", &resp)
         }
@@ -211,7 +421,7 @@ fn handle_connection(
                     );
                 }
             };
-            let mut mgr = manager.lock().unwrap();
+            let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
             let result = mgr.apply(req.pool_index, req.action);
             let snapshot = mgr.snapshot_response();
             match result {

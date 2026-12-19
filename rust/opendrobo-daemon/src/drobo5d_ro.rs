@@ -156,7 +156,7 @@ impl ScsiReadOnlyTransport for LinuxSgIoReadOnly {
         };
 
         // SAFETY: `fd` is an open `/dev/sg*` descriptor; `hdr` pointers remain valid for ioctl duration.
-        let rc = unsafe { libc::ioctl(fd, SG_IO, &mut hdr) };
+        let rc = unsafe { libc::ioctl(fd, SG_IO as _, &mut hdr) };
         let last_err = io::Error::last_os_error();
         // SAFETY: always close `fd`.
         unsafe { libc::close(fd) };
@@ -164,10 +164,10 @@ impl ScsiReadOnlyTransport for LinuxSgIoReadOnly {
         if rc < 0 {
             return Err(last_err);
         }
-        if hdr.status != 0 {
+        if hdr.status != 0 || hdr.host_status != 0 || hdr.driver_status != 0 {
             return Err(io::Error::other(format!(
-                "SG_IO SCSI status=0x{:02X} for CDB 0x{:02X}",
-                hdr.status, cdb[0]
+                "SG_IO error status=0x{:02X} host=0x{:04X} driver=0x{:04X} for CDB 0x{:02X}",
+                hdr.status, hdr.host_status, hdr.driver_status, cdb[0]
             )));
         }
         let resid = hdr.resid.max(0) as usize;
@@ -714,11 +714,9 @@ impl PhysicalDrobo5dProvider {
         }
         let t0 = Instant::now();
         let inq_cdb = [SCSI_OP_INQUIRY, 0, 0, 0, 96, 0];
-        let inq = self
-            .transport
-            .scsi_read(&inq_cdb, 96)
-            .map(|r| parse_inquiry(&r))
-            .unwrap_or_default();
+        let inq_res = self.transport.scsi_read(&inq_cdb, 96);
+        let inq_ok = inq_res.is_ok();
+        let inq = inq_res.map(|r| parse_inquiry(&r)).unwrap_or_default();
         let vpd_cdb = [SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0];
         let serial = self
             .transport
@@ -726,10 +724,27 @@ impl PhysicalDrobo5dProvider {
             .map(|r| parse_vpd_serial(&r))
             .unwrap_or_default();
 
-        let cfg = parse_config_01(&self.query_mode_3a(0x01, 64));
-        let cap = parse_capacity_02(&self.query_mode_3a(0x02, 128));
-        let mut raw_slots = parse_slots_03(&self.query_mode_3a(0x03, 1024));
-        let ext_slots = parse_slots_35(&self.query_mode_3a(0x35, 1024));
+        let p01 = self.query_mode_3a(0x01, 64);
+        let p02 = self.query_mode_3a(0x02, 128);
+        let p03 = self.query_mode_3a(0x03, 1024);
+        let p35 = self.query_mode_3a(0x35, 1024);
+        let p05 = self.query_mode_3a(0x05, 128);
+        let p08 = self.query_mode_3a(0x08, 512);
+        let p09 = self.query_mode_3a(0x09, 64);
+        let p0b = self.query_mode_3a(0x0B, 64);
+        let p33 = self.query_mode_3a(0x33, 64);
+        let any_mode_ok = !p01.is_empty()
+            || !p02.is_empty()
+            || !p03.is_empty()
+            || !p35.is_empty()
+            || !p08.is_empty()
+            || !p09.is_empty();
+        let scsi_unreachable = !inq_ok && !any_mode_ok;
+
+        let cfg = parse_config_01(&p01);
+        let cap = parse_capacity_02(&p02);
+        let mut raw_slots = parse_slots_03(&p03);
+        let ext_slots = parse_slots_35(&p35);
         // Enrich SlotInfo (`0x03`) with extended per-drive serial, firmware, and temp (`0x35`).
         if !ext_slots.is_empty() {
             if raw_slots.is_empty() {
@@ -753,11 +768,11 @@ impl PhysicalDrobo5dProvider {
                 }
             }
         }
-        let dev_name = parse_settings_05_name(&self.query_mode_3a(0x05, 128));
-        let fw = parse_firmware_08(&self.query_mode_3a(0x08, 512));
-        let st09 = parse_status_09(&self.query_mode_3a(0x09, 64));
-        let ddr_flag = parse_options_0b_ddr(&self.query_mode_3a(0x0B, 64));
-        let sys33 = parse_sys_status_33(&self.query_mode_3a(0x33, 64));
+        let dev_name = parse_settings_05_name(&p05);
+        let fw = parse_firmware_08(&p08);
+        let st09 = parse_status_09(&p09);
+        let ddr_flag = parse_options_0b_ddr(&p0b);
+        let sys33 = parse_sys_status_33(&p33);
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         let ddr = infer_ddr(&raw_slots, cap.total, ddr_flag);
@@ -874,7 +889,15 @@ impl PhysicalDrobo5dProvider {
         tel_parts.push(self.transport.device_label().to_string());
         let telemetry_summary = tel_parts.join(" · ");
 
-        let (hlevel, headline) = if (st09.status_bits & 0x0000_0004) != 0 {
+        let (hlevel, headline) = if scsi_unreachable {
+            (
+                HealthLevel::Critical,
+                format!(
+                    "Physical Drobo OFFLINE / SCSI read error on {} (check USB/power or permissions).",
+                    self.transport.device_label()
+                ),
+            )
+        } else if (st09.status_bits & 0x0000_0004) != 0 {
             (
                 HealthLevel::Critical,
                 format!("Physical Drobo CRITICAL — check bays immediately ({telemetry_summary})."),
@@ -1042,8 +1065,8 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
     }
 
     fn scsi_read(&self, cdb: &[u8], _alloc_len: usize) -> io::Result<Vec<u8>> {
-        match cdb[0] {
-            SCSI_OP_INQUIRY => {
+        match cdb.first().copied() {
+            Some(SCSI_OP_INQUIRY) => {
                 if cdb.get(1) == Some(&0x01) && cdb.get(2) == Some(&0x80) {
                     let s = self.serial.as_bytes();
                     let mut out = vec![0x00, 0x80, 0x00, s.len() as u8];
@@ -1056,7 +1079,7 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                 out[32..36].copy_from_slice(b"4.23");
                 Ok(out)
             }
-            SCSI_OP_MODE_SENSE_10 if cdb.get(2) == Some(&DROBO_MODE_PAGE) => {
+            Some(SCSI_OP_MODE_SENSE_10) if cdb.get(2) == Some(&DROBO_MODE_PAGE) => {
                 let sub = *cdb.get(3).unwrap_or(&0);
                 let body = match sub {
                     0x01 => {
@@ -1148,9 +1171,13 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                 };
                 Ok(Self::wrap_mode_sense(sub, &body))
             }
-            other => Err(io::Error::new(
+            Some(other) => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("read-only mock rejected opcode 0x{other:02X}"),
+            )),
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "empty CDB passed to mock transport",
             )),
         }
     }
@@ -1205,5 +1232,23 @@ mod tests {
         assert_eq!(found[0].path, devs.join("sg1"));
         assert_eq!(found[0].vendor, "TRUSTED");
         assert!(found[0].readable);
+    }
+
+    struct FailingTransport;
+    impl ScsiReadOnlyTransport for FailingTransport {
+        fn device_label(&self) -> &str {
+            "/dev/sg-offline"
+        }
+        fn scsi_read(&self, _cdb: &[u8], _alloc_len: usize) -> io::Result<Vec<u8>> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "USB disconnected"))
+        }
+    }
+
+    #[test]
+    fn unreachable_drobo_reports_critical_not_healthy() {
+        let mut prov = PhysicalDrobo5dProvider::new(Box::new(FailingTransport));
+        let snap = prov.snapshot();
+        assert_eq!(snap.health.level, HealthLevel::Critical);
+        assert!(snap.health.headline.contains("OFFLINE"), "{}", snap.health.headline);
     }
 }
