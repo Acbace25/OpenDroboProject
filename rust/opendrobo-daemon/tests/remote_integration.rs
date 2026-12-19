@@ -266,30 +266,33 @@ fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_
     .unwrap();
     let addr = daemon.local_addr;
 
-    // 1. Slow-drip client sending 1 byte every 60ms inside an unfinished request line MUST expire at ~350ms!
+    // 1. Slow-drip client continuously sending 1 byte every 50ms well past the 350ms deadline
+    //    MUST receive 408 and close right around 350ms (a fixed per-recv timeout would wait >1.5s!).
     {
-        let mut s = TcpStream::connect(addr).unwrap();
+        let s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut writer = s.try_clone().unwrap();
+        let mut reader = s;
         let t0 = Instant::now();
-        for _ in 0..20 {
-            if s.write_all(b"G").is_err() {
-                break;
+        let dripper = std::thread::spawn(move || {
+            for _ in 0..35 {
+                if writer.write_all(b"G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
-            if t0.elapsed() > Duration::from_millis(900) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(60));
-        }
+        });
         let mut resp = String::new();
-        let _ = s.read_to_string(&mut resp);
+        let _ = reader.read_to_string(&mut resp);
+        let elapsed = t0.elapsed();
+        let _ = dripper.join();
         assert!(
-            t0.elapsed() < Duration::from_secs(2),
-            "slow-drip connection must expire at deadline, elapsed={:?}",
-            t0.elapsed()
+            elapsed < Duration::from_millis(900),
+            "slow-drip connection must expire near 350ms deadline, elapsed={elapsed:?}"
         );
         assert!(
-            resp.contains("408") || resp.is_empty(),
-            "expected 408 timeout or closed socket for slow drip, got: {resp}"
+            resp.contains("408"),
+            "expected explicit 408 Request Timeout for slow drip, got: {resp:?}"
         );
     }
 
@@ -301,6 +304,20 @@ fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_
         let mut resp = String::new();
         s.read_to_string(&mut resp).unwrap();
         assert!(resp.contains("200 OK"), "MagicDNS host should succeed with valid token, got: {resp}");
+    }
+
+    // 3. Unauthenticated loopback rejects arbitrary DNS Host headers (DNS rebinding guard).
+    {
+        let td2 = tempfile::tempdir().unwrap();
+        let mgr2 = LiveBenchManager::open_sandbox(td2.path(), true).unwrap();
+        let mut d2 = spawn_daemon("127.0.0.1:0", Arc::new(Mutex::new(mgr2)), None).unwrap();
+        let mut s = TcpStream::connect(d2.local_addr).unwrap();
+        let req = "GET /api/v1/health HTTP/1.1\r\nHost: evil.example:9085\r\n\r\n";
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403"), "unauthenticated Host rebinding must return 403, got: {resp}");
+        d2.shutdown();
     }
 
     daemon.shutdown();

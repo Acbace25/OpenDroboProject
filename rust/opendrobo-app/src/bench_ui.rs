@@ -30,6 +30,7 @@ pub struct HardwareBenchView {
     theme_menu_open: bool,
     selected_bay: Option<(usize, usize)>,
     notice: Option<(bool, String)>,
+    remote_action_in_flight: bool,
 }
 
 impl HardwareBenchView {
@@ -48,6 +49,7 @@ impl HardwareBenchView {
             theme_menu_open: false,
             selected_bay: None,
             notice: None,
+            remote_action_in_flight: false,
         }
     }
 
@@ -74,11 +76,15 @@ impl HardwareBenchView {
             return;
         }
 
+        if self.remote_action_in_flight {
+            return;
+        }
         let Some(client) = self.store.read(cx).remote_client() else {
             return;
         };
         let target_ix = self.store.read(cx).selected;
         let store = self.store.clone();
+        self.remote_action_in_flight = true;
         self.notice = Some((true, "Sending action to remote daemon…".into()));
         cx.notify();
 
@@ -94,6 +100,7 @@ impl HardwareBenchView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                view.remote_action_in_flight = false;
                 let outcome = store.update(cx, |s, cx| {
                     let r = s.apply_remote_action_result(res);
                     cx.notify();
