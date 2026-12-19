@@ -728,21 +728,21 @@ impl LiveBenchPool {
             ObrError::InvalidArgument("Could not allocate a unique filename for new bay".into())
         })?;
 
-        let add_res: Result<(String, u64)> = match self.handle.as_mut() {
+        let add_res: Result<(String, u64, Option<String>)> = match self.handle.as_mut() {
             Some(LiveHandle::Obr1(p)) => p.add_disk(&img_path).map(|du| {
                 let total = p.disks[&du].total_chunks;
-                let _ = p.rebalance();
-                (du, total)
+                let rebal_err = p.rebalance().err().map(|e| e.to_string());
+                (du, total, rebal_err)
             }),
             Some(LiveHandle::Obr2(p)) => p.add_disk(&img_path).map(|du| {
                 let slot = p.uuid_to_slot[&du];
                 let total = p.disks[&slot].total_chunks;
-                let _ = p.rebalance();
-                (du, total)
+                let rebal_err = p.rebalance().err().map(|e| e.to_string());
+                (du, total, rebal_err)
             }),
             None => Err(ObrError::Fenced("Pool not open".into())),
         };
-        let (du, total_chunks) = match add_res {
+        let (du, total_chunks, rebal_err) = match add_res {
             Ok(v) => v,
             Err(err) => {
                 // Remove orphan unformatted image so subsequent startups never choke on it.
@@ -760,6 +760,17 @@ impl LiveBenchPool {
             bay.slot.bitrot_chunks = 0;
         }
         self.sync_from_handle();
+
+        if let Some(err) = rebal_err {
+            let msg = format!(
+                "Added {} into Bay {slot_idx} (UUID {}) at gen {}, but CoW rebalance failed: {err}",
+                format_bytes(added_bytes),
+                &du[..du.len().min(8)],
+                self.summary.generation
+            );
+            self.log(LogLevel::Warn, "EXPAND", msg.clone());
+            return Ok(msg);
+        }
 
         let msg = format!(
             "Added {} into Bay {slot_idx} (UUID {}) — online expansion + CoW rebalance committed at gen {}.",

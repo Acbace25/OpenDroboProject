@@ -3,7 +3,7 @@
 Clean-room native Rust implementation of **OpenBeyondRAID v1 (`OBR1`)** (100% byte-compatible with `beyondraid/open_beyondraid/`) and **OpenBeyondRAID v2 (`OBR2`)**, solving the three ceilings noted in `ROADMAP.md`:
 
 1. **Multi-gigabit throughput:** Hardware `CRC32C` (`SSE4.2` / `ARMv8 CRC`) + runtime-detected x86_64 `SSSE3` (`PSHUFB`) `GF(2^8)` SIMD parity + positional `pread`/`pwrite`.
-2. **Scalable metadata (no 64 KiB JSON cap):** `OBR2` stores compact binary stripe records compressed with `zstd` inside a 2-level Copy-on-Write replicated metadata tree (`4 KiB Root Superblock` → `Replicated Manifest Chunk` → `Replicated Metadata Chunks`), tolerating up to `t` failed or bit-rotted drives even for metadata.
+2. **Compressed CoW metadata (far beyond OBR1's 64 KiB JSON cap):** `OBR2` stores compact binary stripe records compressed with `zstd` inside a 2-level Copy-on-Write replicated metadata tree (`4 KiB Root Superblock` → `Replicated Manifest Chunk` → `Replicated Metadata Chunks`), tolerating up to `t` failed or bit-rotted drives even for metadata. *(Current single-chunk manifest holds ~136 metadata pages at 4 KiB blocks / ~550 KiB compressed map, scaling quadratically with larger block sizes such as 64 KiB; multi-chunk manifests are planned for future multi-terabyte pools.)*
 3. **Configurable `t = 1..=4` redundancy (`SDR`, `DDR`, `TDR`, `QDR`):** Systematic `GF(2^8)` Cauchy Reed-Solomon surviving up to 4 simultaneous drive failures, with atomic single-generation `relayout_redundancy(1..=4)`.
 
 ## Measured Performance (`x86_64`, Single Core, `--release`)
@@ -38,6 +38,7 @@ cargo run --release --bin obr -- serve-nbd --addr 127.0.0.1:10810 --export obr2 
 - `src/obr1.rs` — Byte-compatible `OBR1` (`OBR1DISK`, `OBR1SB01`/`OBR1SB00`, split-brain detection, fencing, atomic SDR↔DDR relayout).
 - `src/obr2.rs` — Scalable `OBR2` (`OBR2DISK`, 4 KiB `OBR2SB01` root superblocks, replicated zstd CoW metadata, `t = 1..=4`, `SlotAllocator`).
 - `src/nbd.rs` — Fixed-newstyle R/W NBD server over any `BlockPool`.
-- `src/ublk.rs` — Linux `ublk` `io_uring` geometry & operation dispatcher over any `BlockPool`.
+- `src/ublk.rs` — Pure-Rust `ublk` geometry & command dispatcher over any `BlockPool` (user-space protocol layer; kernel device io_uring loop is out of scope for this crate).
+- **Platform note:** `openbeyondraid` uses Unix positional I/O (`pread`/`pwrite`) and `flock` and currently targets Linux and macOS.
 - `src/bin/obr.rs` — CLI & benchmark harness.
 - `tests/integration.rs` — Bidirectional Python↔Rust `OBR1` interop, 32 torn-header boundaries, 8-bay TDR (3 failures), 12-bay QDR (4 failures), 5,000-stripe metadata scale, 150-cycle `OBR2` power-cut chaos, and NBD/`ublk` roundtrips.

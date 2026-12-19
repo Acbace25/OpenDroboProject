@@ -295,8 +295,15 @@ impl<P: BlockPool + 'static> NbdServer<P> {
                     } else if length == 0 || offset.checked_add(u64::from(length)).map_or(true, |e| e > vsize) {
                         send_simple_reply(&mut w, NBD_EINVAL, handle, &[])?;
                     } else {
-                        match pool.trim_bytes(offset, u64::from(length)) {
-                            Ok(_) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
+                        let res = pool.trim_bytes(offset, u64::from(length)).and_then(|_| {
+                            if (cflags & NBD_CMD_FLAG_FUA) != 0 {
+                                pool.flush()
+                            } else {
+                                Ok(())
+                            }
+                        });
+                        match res {
+                            Ok(()) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
                             Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,
                         }
                     }
@@ -314,7 +321,14 @@ impl<P: BlockPool + 'static> NbdServer<P> {
                         } else {
                             let zeros = vec![0u8; length as usize];
                             pool.write_bytes(offset, &zeros)
-                        };
+                        }
+                        .and_then(|()| {
+                            if (cflags & NBD_CMD_FLAG_FUA) != 0 {
+                                pool.flush()
+                            } else {
+                                Ok(())
+                            }
+                        });
                         match res {
                             Ok(()) => send_simple_reply(&mut w, NBD_OK, handle, &[])?,
                             Err(e) => send_simple_reply(&mut w, map_error(&e), handle, &[])?,

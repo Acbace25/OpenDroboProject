@@ -58,7 +58,7 @@ impl LinuxSgIoReadOnly {
         Ok(Self {
             path,
             label,
-            timeout_ms: 8_000,
+            timeout_ms: 2_000,
         })
     }
 }
@@ -717,22 +717,40 @@ impl PhysicalDrobo5dProvider {
         let inq_res = self.transport.scsi_read(&inq_cdb, 96);
         let inq_ok = inq_res.is_ok();
         let inq = inq_res.map(|r| parse_inquiry(&r)).unwrap_or_default();
-        let vpd_cdb = [SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0];
-        let serial = self
-            .transport
-            .scsi_read(&vpd_cdb, 128)
-            .map(|r| parse_vpd_serial(&r))
-            .unwrap_or_default();
-
-        let p01 = self.query_mode_3a(0x01, 64);
-        let p02 = self.query_mode_3a(0x02, 128);
-        let p03 = self.query_mode_3a(0x03, 1024);
-        let p35 = self.query_mode_3a(0x35, 1024);
-        let p05 = self.query_mode_3a(0x05, 128);
-        let p08 = self.query_mode_3a(0x08, 512);
-        let p09 = self.query_mode_3a(0x09, 64);
-        let p0b = self.query_mode_3a(0x0B, 64);
-        let p33 = self.query_mode_3a(0x33, 64);
+        // Fast-fail if INQUIRY itself errors (avoids waiting through 10+ Mode Sense timeouts on an offline unit).
+        let (serial, p01, p02, p03, p35, p05, p08, p09, p0b, p33) = if inq_ok {
+            let vpd_cdb = [SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0];
+            let serial = self
+                .transport
+                .scsi_read(&vpd_cdb, 128)
+                .map(|r| parse_vpd_serial(&r))
+                .unwrap_or_default();
+            (
+                serial,
+                self.query_mode_3a(0x01, 64),
+                self.query_mode_3a(0x02, 128),
+                self.query_mode_3a(0x03, 1024),
+                self.query_mode_3a(0x35, 1024),
+                self.query_mode_3a(0x05, 128),
+                self.query_mode_3a(0x08, 512),
+                self.query_mode_3a(0x09, 64),
+                self.query_mode_3a(0x0B, 64),
+                self.query_mode_3a(0x33, 64),
+            )
+        } else {
+            (
+                String::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        };
         let any_mode_ok = !p01.is_empty()
             || !p02.is_empty()
             || !p03.is_empty()

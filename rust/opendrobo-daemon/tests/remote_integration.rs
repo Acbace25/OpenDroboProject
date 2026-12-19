@@ -248,3 +248,60 @@ fn custom_open_pools_fence_demo_actions() {
         );
     }
 }
+
+#[test]
+fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_token() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+
+    let td = tempfile::tempdir().unwrap();
+    let mgr = LiveBenchManager::open_sandbox(td.path(), true).unwrap();
+    let mut daemon = opendrobo_daemon::spawn_daemon_with_deadline(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        Some("secret-tok".into()),
+        Duration::from_millis(350),
+    )
+    .unwrap();
+    let addr = daemon.local_addr;
+
+    // 1. Slow-drip client sending 1 byte every 60ms inside an unfinished request line MUST expire at ~350ms!
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let t0 = Instant::now();
+        for _ in 0..20 {
+            if s.write_all(b"G").is_err() {
+                break;
+            }
+            if t0.elapsed() > Duration::from_millis(900) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "slow-drip connection must expire at deadline, elapsed={:?}",
+            t0.elapsed()
+        );
+        assert!(
+            resp.contains("408") || resp.is_empty(),
+            "expected 408 timeout or closed socket for slow drip, got: {resp}"
+        );
+    }
+
+    // 2. Tailscale MagicDNS hostname (e.g. `Host: basement2:9085`) succeeds when bearer token is valid.
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let req = "GET /api/v1/health HTTP/1.1\r\nHost: basement2:9085\r\nAuthorization: Bearer secret-tok\r\n\r\n";
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("200 OK"), "MagicDNS host should succeed with valid token, got: {resp}");
+    }
+
+    daemon.shutdown();
+}

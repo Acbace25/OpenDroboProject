@@ -167,9 +167,13 @@ fn parse_args() -> CliArgs {
     };
     let mut argv = std::env::args().skip(1);
     while let Some(arg) = argv.next() {
-        let (flag, inline) = match arg.split_once('=') {
-            Some((f, v)) => (f.to_string(), Some(v.to_string())),
-            None => (arg, None),
+        let (flag, inline) = if arg.starts_with("--") {
+            match arg.split_once('=') {
+                Some((f, v)) => (f.to_string(), Some(v.to_string())),
+                None => (arg, None),
+            }
+        } else {
+            (arg, None)
         };
         let mut value = || inline.clone().or_else(|| argv.next()).unwrap_or_default();
         match flag.as_str() {

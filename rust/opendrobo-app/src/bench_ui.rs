@@ -59,16 +59,54 @@ impl HardwareBenchView {
     }
 
     fn dispatch(&mut self, action: BenchAction, cx: &mut Context<Self>) {
-        let result = self.store.update(cx, |store, cx| {
-            let res = store.apply(action);
+        // Handle pool switching or local mode synchronously; run remote HTTP actions off the UI thread.
+        if matches!(action, BenchAction::SelectPool(_)) || !self.store.read(cx).is_remote() {
+            let result = self.store.update(cx, |store, cx| {
+                let res = store.apply(action);
+                cx.notify();
+                res
+            });
+            self.notice = Some(match result {
+                Ok(msg) => (true, msg),
+                Err(err) => (false, err),
+            });
             cx.notify();
-            res
-        });
-        self.notice = Some(match result {
-            Ok(msg) => (true, msg),
-            Err(err) => (false, err),
-        });
+            return;
+        }
+
+        let Some(client) = self.store.read(cx).remote_client() else {
+            return;
+        };
+        let target_ix = self.store.read(cx).selected;
+        let store = self.store.clone();
+        self.notice = Some((true, "Sending action to remote daemon…".into()));
         cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let t0 = std::time::Instant::now();
+                    client.send_action(Some(target_ix), action).map(|resp| {
+                        let ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
+                        (resp, ms)
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                let outcome = store.update(cx, |s, cx| {
+                    let r = s.apply_remote_action_result(res);
+                    cx.notify();
+                    r
+                });
+                view.notice = Some(match outcome {
+                    Ok(msg) => (true, msg),
+                    Err(err) => (false, err),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
@@ -936,10 +974,22 @@ impl HardwareBenchView {
                         } else {
                             col * rows + row
                         };
+                        let fallback_bay = BaySlot {
+                            index,
+                            disk_uuid: None,
+                            drive_model: None,
+                            size_bytes: 0,
+                            total_chunks: 0,
+                            used_chunks: 0,
+                            status: BayStatus::Empty,
+                            bitrot_chunks: 0,
+                            healed_chunks: 0,
+                        };
+                        let bay = pool.bays.get(index).unwrap_or(&fallback_bay);
                         self.render_bay(
                             pool_ix,
                             pool,
-                            &pool.bays[index],
+                            bay,
                             compact,
                             blink_on,
                             mono,

@@ -79,6 +79,16 @@ pub fn spawn_daemon(
     manager: Arc<Mutex<LiveBenchManager>>,
     bearer_token: Option<String>,
 ) -> io::Result<RunningDaemon> {
+    spawn_daemon_with_deadline(addr, manager, bearer_token, REQUEST_DEADLINE)
+}
+
+/// Bind `addr` and spawn the HTTP/1.1 JSON daemon with an explicit per-request wall-clock deadline.
+pub fn spawn_daemon_with_deadline(
+    addr: &str,
+    manager: Arc<Mutex<LiveBenchManager>>,
+    bearer_token: Option<String>,
+    request_deadline: Duration,
+) -> io::Result<RunningDaemon> {
     let listener = TcpListener::bind(addr)?;
     let local_addr = listener.local_addr()?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -107,7 +117,7 @@ pub fn spawn_daemon(
             let tok = bearer_token.clone();
             thread::spawn(move || {
                 let _guard = guard;
-                let _ = handle_connection(stream, local_addr, &mgr, tok.as_deref());
+                let _ = handle_connection(stream, local_addr, &mgr, tok.as_deref(), request_deadline);
             });
         }
     });
@@ -146,7 +156,7 @@ pub fn serve_blocking(
         let tok = bearer_token.clone();
         thread::spawn(move || {
             let _guard = guard;
-            let _ = handle_connection(stream, local_addr, &mgr, tok.as_deref());
+            let _ = handle_connection(stream, local_addr, &mgr, tok.as_deref(), REQUEST_DEADLINE);
         });
     }
     Ok(())
@@ -172,7 +182,11 @@ fn extract_bearer_token(header: &str) -> Option<&str> {
     }
 }
 
-fn host_matches_listener(host_header: &str, local_addr: SocketAddr) -> bool {
+fn host_matches_listener(
+    host_header: &str,
+    local_addr: SocketAddr,
+    has_bearer_token: bool,
+) -> bool {
     let raw = host_header.trim();
     if raw.is_empty() {
         return false;
@@ -182,6 +196,9 @@ fn host_matches_listener(host_header: &str, local_addr: SocketAddr) -> bool {
     } else {
         raw.split(':').next().unwrap_or("")
     };
+    if host_only.is_empty() {
+        return false;
+    }
     let bound_ip = local_addr.ip().to_canonical();
     if bound_ip.is_loopback() && host_only.eq_ignore_ascii_case("localhost") {
         return true;
@@ -193,7 +210,44 @@ fn host_matches_listener(host_header: &str, local_addr: SocketAddr) -> bool {
         }
         return parsed == bound_ip || (bound_ip.is_loopback() && parsed.is_loopback());
     }
-    false
+    // When bearer-token auth is enforced, allow Tailscale MagicDNS / LAN hostnames (token defeats DNS rebinding).
+    has_bearer_token
+        && host_only
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+}
+
+/// Socket reader that enforces a single absolute wall-clock deadline across every underlying `read()`.
+struct DeadlineReader {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(rem) = self.deadline.checked_duration_since(Instant::now()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "request deadline exceeded",
+            ));
+        };
+        self.stream
+            .set_read_timeout(Some(rem.max(Duration::from_millis(1))))?;
+        match self.stream.read(buf) {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "request deadline exceeded",
+                ))
+            }
+            other => other,
+        }
+    }
 }
 
 /// Read one `\n`-terminated line without ever buffering more than `max_bytes`.
@@ -218,27 +272,20 @@ fn read_line_bounded<R: BufRead>(
     Ok(Some((line, n)))
 }
 
-fn apply_remaining_timeout(stream: &TcpStream, deadline: Instant) -> io::Result<()> {
-    let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "request deadline exceeded",
-        ));
-    };
-    stream.set_read_timeout(Some(rem.max(Duration::from_millis(1))))
-}
-
 fn handle_connection(
     mut stream: TcpStream,
     local_addr: SocketAddr,
     manager: &Arc<Mutex<LiveBenchManager>>,
     expected_token: Option<&str>,
+    request_deadline: Duration,
 ) -> io::Result<()> {
-    let deadline = Instant::now() + REQUEST_DEADLINE;
-    stream.set_read_timeout(Some(REQUEST_DEADLINE))?;
-    stream.set_write_timeout(Some(REQUEST_DEADLINE))?;
+    let deadline = Instant::now() + request_deadline;
+    stream.set_write_timeout(Some(request_deadline))?;
 
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut reader = BufReader::new(DeadlineReader {
+        stream: stream.try_clone()?,
+        deadline,
+    });
     let mut header_remaining = MAX_HEADER_BYTES;
 
     let req_line = match read_line_bounded(&mut reader, header_remaining) {
@@ -247,6 +294,14 @@ fn handle_connection(
             line
         }
         Ok(None) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+            return write_json(
+                &mut stream,
+                408,
+                "Request Timeout",
+                &serde_json::json!({"error": "request deadline exceeded"}),
+            );
+        }
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {
             return write_json(
                 &mut stream,
@@ -277,20 +332,20 @@ fn handle_connection(
     let mut content_length: usize = 0;
 
     loop {
-        if apply_remaining_timeout(reader.get_ref(), deadline).is_err() {
-            return write_json(
-                &mut stream,
-                408,
-                "Request Timeout",
-                &serde_json::json!({"error": "request deadline exceeded"}),
-            );
-        }
         let line = match read_line_bounded(&mut reader, header_remaining) {
             Ok(Some((line, n))) => {
                 header_remaining = header_remaining.saturating_sub(n);
                 line
             }
             Ok(None) => break,
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                return write_json(
+                    &mut stream,
+                    408,
+                    "Request Timeout",
+                    &serde_json::json!({"error": "request deadline exceeded"}),
+                );
+            }
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 return write_json(
                     &mut stream,
@@ -329,7 +384,7 @@ fn handle_connection(
         );
     }
     if let Some(ref host) = host_header {
-        if !host_matches_listener(host, local_addr) {
+        if !host_matches_listener(host, local_addr, expected_token.is_some()) {
             return write_json(
                 &mut stream,
                 403,
@@ -382,15 +437,18 @@ fn handle_connection(
 
     let mut body = vec![0u8; content_length];
     if content_length > 0 {
-        if apply_remaining_timeout(reader.get_ref(), deadline).is_err() {
-            return write_json(
-                &mut stream,
-                408,
-                "Request Timeout",
-                &serde_json::json!({"error": "request deadline exceeded"}),
-            );
+        match reader.read_exact(&mut body) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                return write_json(
+                    &mut stream,
+                    408,
+                    "Request Timeout",
+                    &serde_json::json!({"error": "request deadline exceeded"}),
+                );
+            }
+            Err(e) => return Err(e),
         }
-        reader.read_exact(&mut body)?;
     }
 
     match (method, path) {

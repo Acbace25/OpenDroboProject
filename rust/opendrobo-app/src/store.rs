@@ -111,6 +111,39 @@ impl BenchStore {
         }
     }
 
+    /// Apply a remote action response fetched asynchronously on a background thread.
+    pub fn apply_remote_action_result(
+        &mut self,
+        result: Result<(opendrobo_proto::ActionResponse, u32), String>,
+    ) -> Result<String, String> {
+        let BackendKind::Remote {
+            cached,
+            rtt_ms,
+            last_error,
+            ..
+        } = &mut self.backend
+        else {
+            return Err("not in remote mode".into());
+        };
+        match result {
+            Ok((resp, ms)) => {
+                *rtt_ms = ms;
+                *cached = resp.snapshot;
+                *last_error = None;
+                self.clamp_selected();
+                if resp.ok {
+                    Ok(resp.message)
+                } else {
+                    Err(resp.message)
+                }
+            }
+            Err(err) => {
+                *last_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
     fn clamp_selected(&mut self) {
         let len = match &self.backend {
             BackendKind::Local { cached, .. } => cached.pools.len(),

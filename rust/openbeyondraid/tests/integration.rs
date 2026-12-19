@@ -627,3 +627,157 @@ fn obr1_legacy_ddr_superblock_without_redundancy_key_preserves_ddr() {
     pool.write_stripe(1, &[&pattern(9, 4096)]).unwrap();
     assert_eq!(pool.state.stripes["1"].cols.len(), 3, "new stripe must keep 3 copies (DDR)");
 }
+
+/// Regression for Council Sol B2 / Terra B2: NBD_CMD_FLAG_FUA must invoke `flush()` before replying
+/// on WRITE, TRIM, and WRITE_ZEROES (both hole-punching and NO_HOLE paths).
+#[test]
+fn nbd_fua_flushes_on_write_trim_and_write_zeroes() {
+    use openbeyondraid::block_pool::PoolSummary;
+    use openbeyondraid::nbd::{
+        IHAVEOPT, NBD_CMD_DISC, NBD_CMD_FLAG_FUA, NBD_CMD_FLAG_NO_HOLE, NBD_CMD_TRIM,
+        NBD_CMD_WRITE, NBD_CMD_WRITE_ZEROES, NBD_FLAG_NO_ZEROES, NBD_OK, NBD_OPT_GO,
+        NBD_REQUEST_MAGIC, NBD_SIMPLE_REPLY_MAGIC, NbdServer,
+    };
+    use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
+
+    struct FlushCountingPool {
+        buf: Vec<u8>,
+    }
+    impl BlockPool for FlushCountingPool {
+        fn block_size(&self) -> u32 {
+            4096
+        }
+        fn virtual_size(&self) -> u64 {
+            self.buf.len() as u64
+        }
+        fn is_read_only(&self) -> bool {
+            false
+        }
+        fn read_bytes(&self, offset: u64, length: usize) -> openbeyondraid::Result<Vec<u8>> {
+            let s = offset as usize;
+            Ok(self.buf[s..s + length].to_vec())
+        }
+        fn write_bytes(&mut self, offset: u64, data: &[u8]) -> openbeyondraid::Result<()> {
+            let s = offset as usize;
+            self.buf[s..s + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+        fn trim_bytes(&mut self, offset: u64, length: u64) -> openbeyondraid::Result<usize> {
+            let s = offset as usize;
+            for b in &mut self.buf[s..s + length as usize] {
+                *b = 0;
+            }
+            Ok(1)
+        }
+        fn flush(&self) -> openbeyondraid::Result<()> {
+            // Track via interior mutability in the wrapper below.
+            Ok(())
+        }
+        fn summary(&self) -> PoolSummary {
+            unimplemented!()
+        }
+    }
+
+    struct AtomicFlushPool {
+        inner: FlushCountingPool,
+        flush_count: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl BlockPool for AtomicFlushPool {
+        fn block_size(&self) -> u32 {
+            self.inner.block_size()
+        }
+        fn virtual_size(&self) -> u64 {
+            self.inner.virtual_size()
+        }
+        fn is_read_only(&self) -> bool {
+            false
+        }
+        fn read_bytes(&self, offset: u64, length: usize) -> openbeyondraid::Result<Vec<u8>> {
+            self.inner.read_bytes(offset, length)
+        }
+        fn write_bytes(&mut self, offset: u64, data: &[u8]) -> openbeyondraid::Result<()> {
+            self.inner.write_bytes(offset, data)
+        }
+        fn trim_bytes(&mut self, offset: u64, length: u64) -> openbeyondraid::Result<usize> {
+            self.inner.trim_bytes(offset, length)
+        }
+        fn flush(&self) -> openbeyondraid::Result<()> {
+            self.flush_count
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn summary(&self) -> PoolSummary {
+            self.inner.summary()
+        }
+    }
+
+    let flushes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let shared = Arc::new(Mutex::new(AtomicFlushPool {
+        inner: FlushCountingPool {
+            buf: vec![0u8; 64 * 1024],
+        },
+        flush_count: Arc::clone(&flushes),
+    }));
+    let srv = NbdServer::new(shared, "fua", false);
+
+    let mut c_in = Vec::new();
+    c_in.extend_from_slice(&(1u32 | u32::from(NBD_FLAG_NO_ZEROES)).to_be_bytes());
+    c_in.extend_from_slice(&IHAVEOPT.to_be_bytes());
+    let name = b"fua";
+    let mut go_p = Vec::new();
+    go_p.extend_from_slice(&(name.len() as u32).to_be_bytes());
+    go_p.extend_from_slice(name);
+    go_p.extend_from_slice(&0u16.to_be_bytes());
+    c_in.extend_from_slice(&NBD_OPT_GO.to_be_bytes());
+    c_in.extend_from_slice(&(go_p.len() as u32).to_be_bytes());
+    c_in.extend_from_slice(&go_p);
+
+    let push_req = |buf: &mut Vec<u8>, cmd: u16, handle: u64, off: u64, len: u32, flags: u16| {
+        buf.extend_from_slice(&NBD_REQUEST_MAGIC.to_be_bytes());
+        buf.extend_from_slice(&flags.to_be_bytes());
+        buf.extend_from_slice(&cmd.to_be_bytes());
+        buf.extend_from_slice(&handle.to_be_bytes());
+        buf.extend_from_slice(&off.to_be_bytes());
+        buf.extend_from_slice(&len.to_be_bytes());
+    };
+
+    // Non-FUA write + trim + write_zeroes -> 0 flushes
+    push_req(&mut c_in, NBD_CMD_WRITE, 1, 0, 4096, 0);
+    c_in.extend_from_slice(&vec![0x55; 4096]);
+    push_req(&mut c_in, NBD_CMD_TRIM, 2, 0, 4096, 0);
+    push_req(&mut c_in, NBD_CMD_WRITE_ZEROES, 3, 4096, 4096, 0);
+    // FUA write + FUA trim + FUA write_zeroes (trim path) + FUA write_zeroes (NO_HOLE path) -> 4 flushes!
+    push_req(&mut c_in, NBD_CMD_WRITE, 4, 0, 4096, NBD_CMD_FLAG_FUA);
+    c_in.extend_from_slice(&vec![0xAA; 4096]);
+    push_req(&mut c_in, NBD_CMD_TRIM, 5, 0, 4096, NBD_CMD_FLAG_FUA);
+    push_req(&mut c_in, NBD_CMD_WRITE_ZEROES, 6, 4096, 4096, NBD_CMD_FLAG_FUA);
+    push_req(
+        &mut c_in,
+        NBD_CMD_WRITE_ZEROES,
+        7,
+        8192,
+        4096,
+        NBD_CMD_FLAG_FUA | NBD_CMD_FLAG_NO_HOLE,
+    );
+    push_req(&mut c_in, NBD_CMD_DISC, 8, 0, 0, 0);
+
+    let mut s_out = Vec::new();
+    srv.handle_stream(Cursor::new(&c_in), &mut s_out).unwrap();
+    // 4 FUA mutations (WRITE, TRIM, WRITE_ZEROES hole, WRITE_ZEROES NO_HOLE) + 1 final DISC flush = 5.
+    assert_eq!(
+        flushes.load(std::sync::atomic::Ordering::SeqCst),
+        5,
+        "expected 4 FUA flushes + 1 DISC flush (and 0 flushes for the 3 non-FUA ops)"
+    );
+    // Verify last reply (handle 7) was NBD_OK.
+    let tail = &s_out[s_out.len() - 16..];
+    assert_eq!(
+        (
+            u32::from_be_bytes(tail[0..4].try_into().unwrap()),
+            u32::from_be_bytes(tail[4..8].try_into().unwrap()),
+            u64::from_be_bytes(tail[8..16].try_into().unwrap()),
+        ),
+        (NBD_SIMPLE_REPLY_MAGIC, NBD_OK, 7)
+    );
+}
