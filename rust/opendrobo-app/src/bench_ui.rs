@@ -1,9 +1,4 @@
-//! PROTOTYPE — Variant A, "Hardware Bench".
-//!
-//! Tactile chassis on the left, inspector and action bench on the right. The
-//! primary affordance is the hardware itself: click a bay to inspect it, work
-//! its latch to pull or reinsert the drive. The lights behave like the real
-//! front panel.
+//! OpenDrobo Hardware Bench — Variant A native GPUI desktop interface backed by live `OBR1`/`OBR2` pools.
 
 use std::time::Duration;
 
@@ -13,14 +8,14 @@ use gpui::{
     linear_color_stop, linear_gradient, point, prelude::*, pulsating_between, px, relative, rgb,
     rgba,
 };
-use opendrobo_prototype_model::model::{
-    Action, Bay, BayState, EventLevel, HealthLevel, Led, LedColor, OpenDroboPrototypeState, Pool,
-    PoolMode, RebuildKind, format_gb, format_gb_f, redundancy_name,
+use opendrobo_app_core::engine::{
+    BaySlot, BayStatus, BenchAction, HealthLevel, Led, LedColor, LiveBenchManager, LogLevel,
+    PoolMode, PoolSnapshot, format_bytes, redundancy_name,
 };
 
 use crate::Fonts;
 
-// Warm, dark workshop palette.
+// Warm dark workshop palette (Variant A: Hardware Bench).
 const BENCH_TOP: u32 = 0x211e1a;
 const BENCH_BOTTOM: u32 = 0x100f0d;
 const PANEL: u32 = 0x1a1815;
@@ -38,41 +33,39 @@ const CHASSIS: u32 = 0x0b0b0d;
 const SLOT: u32 = 0x151518;
 const STEEL: u32 = 0x2c2c32;
 
-pub struct VariantA {
-    model: Entity<OpenDroboPrototypeState>,
+pub struct HardwareBenchView {
+    manager: Entity<LiveBenchManager>,
     focus: FocusHandle,
-    /// `(pool index, bay index)` so a selection never leaks across benches.
-    selected: Option<(usize, usize)>,
-    /// Outcome of the last action: `(succeeded, message)`.
+    selected_bay: Option<(usize, usize)>,
     notice: Option<(bool, String)>,
 }
 
-impl VariantA {
-    pub fn new(model: Entity<OpenDroboPrototypeState>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        VariantA {
-            model,
+impl HardwareBenchView {
+    pub fn new(manager: Entity<LiveBenchManager>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&manager, |_, _, cx| cx.notify()).detach();
+        Self {
+            manager,
             focus: cx.focus_handle(),
-            selected: None,
+            selected_bay: None,
             notice: None,
         }
     }
 
-    fn run(&mut self, action: Action, cx: &mut Context<Self>) {
-        let result = self.model.update(cx, |state, cx| {
-            let result = state.apply(action);
+    fn dispatch(&mut self, action: BenchAction, cx: &mut Context<Self>) {
+        let result = self.manager.update(cx, |mgr, cx| {
+            let res = mgr.apply(action);
             cx.notify();
-            result
+            res
         });
         self.notice = Some(match result {
-            Ok(message) => (true, message),
+            Ok(msg) => (true, msg),
             Err(err) => (false, err.to_string()),
         });
         cx.notify();
     }
 }
 
-impl Focusable for VariantA {
+impl Focusable for HardwareBenchView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
@@ -96,8 +89,6 @@ fn led_hex(color: LedColor) -> Option<u32> {
     }
 }
 
-/// A round panel light: black bezel ring, lens, and a glow when lit. A light
-/// showing activity pulses smoothly instead of sitting still.
 fn led_light(id: impl Into<ElementId>, led: Led, blink_on: bool, diameter: f32) -> Div {
     let shown = if led.blink && !blink_on {
         led.alternate
@@ -148,7 +139,6 @@ fn led_light(id: impl Into<ElementId>, led: Led, blink_on: bool, diameter: f32) 
         })
 }
 
-/// Small padlock drawn from two boxes, so it needs no icon font.
 fn padlock(color: u32) -> Div {
     div()
         .flex()
@@ -171,7 +161,7 @@ fn mode_badge(mode: PoolMode) -> Div {
     let (color, label) = match mode {
         PoolMode::Obr2Native => (GREEN, "OBR2 NATIVE R/W"),
         PoolMode::Obr1Compatible => (BLUE, "OBR1 COMPATIBLE"),
-        PoolMode::LegacyReadOnly => (RED, "LEGACY · STRICT READ-ONLY"),
+        PoolMode::ReadOnly => (RED, "STRICT READ-ONLY"),
     };
     div()
         .flex()
@@ -194,41 +184,27 @@ fn mode_badge(mode: PoolMode) -> Div {
 fn health_hex(level: HealthLevel) -> u32 {
     match level {
         HealthLevel::Good => GREEN,
-        HealthLevel::Working => BLUE,
         HealthLevel::Warning => AMBER,
-        HealthLevel::Critical | HealthLevel::Offline => RED,
+        HealthLevel::Critical => RED,
         HealthLevel::ReadOnly => 0x9aa4ff,
     }
 }
 
-/// What the latch on a bay does right now.
-fn latch_for(bay: &Bay) -> (&'static str, Action, bool) {
-    match bay.state {
-        BayState::Empty => (
-            "ADD 8TB",
-            Action::AddDrive {
+fn latch_for(bay: &BaySlot) -> (&'static str, BenchAction, bool) {
+    match bay.status {
+        BayStatus::Empty => (
+            "ADD 2M",
+            BenchAction::AddBay {
                 bay: Some(bay.index),
-                size_gb: 8000,
+                size_kb: 2048,
             },
             true,
         ),
-        BayState::Missing if bay.drive.as_ref().is_some_and(|drive| !drive.dead) => {
-            ("INSERT", Action::ReinsertBay(bay.index), true)
-        }
-        BayState::Missing => (
-            "REPLACE",
-            Action::ReplaceDrive {
-                bay: bay.index,
-                size_gb: bay.size_gb(),
-            },
-            true,
-        ),
-        _ => ("PULL", Action::PullBay(bay.index), false),
+        BayStatus::Pulled => ("INSERT", BenchAction::ReinsertBay(bay.index), true),
+        BayStatus::Healthy | BayStatus::Warning => ("PULL", BenchAction::PullBay(bay.index), false),
     }
 }
 
-/// A bench button. Locked buttons keep their place, lose their colour and
-/// carry a padlock; clicking one only produces a guard line in the log.
 fn bench_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -311,55 +287,25 @@ fn property(label: &'static str, value: String, mono: Option<SharedString>) -> D
             div()
                 .text_color(rgb(INK))
                 .truncate()
-                .when_some(mono, |value, mono| {
-                    value.font_family(mono).text_size(px(11.))
-                })
+                .when_some(mono, |v, mono| v.font_family(mono).text_size(px(11.)))
                 .child(value),
         )
 }
 
-fn progress_strip(label: String, percent: u8, color: u32) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .text_size(px(11.))
-                .text_color(rgb(MUTED))
-                .child(label)
-                .child(format!("{percent}%")),
-        )
-        .child(
-            div()
-                .h(px(4.))
-                .w_full()
-                .rounded_full()
-                .bg(rgb(0x0e0d0b))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(percent as f32 / 100.))
-                        .rounded_full()
-                        .bg(rgb(color))
-                        .shadow(vec![glow(color, 0x77, 6., 0.)]),
-                ),
-        )
-}
-
-impl VariantA {
-    // --- left: the bench ----------------------------------------------------
-
-    fn render_tags(&self, state: &OpenDroboPrototypeState, cx: &mut Context<Self>) -> Div {
+impl HardwareBenchView {
+    fn render_tags(
+        &self,
+        selected_ix: usize,
+        pools: &[PoolSnapshot],
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .flex()
             .flex_wrap()
             .gap(px(8.))
-            .children(state.pools.iter().enumerate().map(|(ix, pool)| {
-                let selected = ix == state.selected;
-                let health = pool.health();
+            .children(pools.iter().enumerate().map(|(ix, pool)| {
+                let selected = ix == selected_ix;
+                let hcolor = health_hex(pool.health.level);
                 div()
                     .id(("bench-tag", ix))
                     .flex()
@@ -391,8 +337,8 @@ impl VariantA {
                             .flex_none()
                             .size(px(8.))
                             .rounded_full()
-                            .bg(rgb(health_hex(health.level)))
-                            .shadow(vec![glow(health_hex(health.level), 0x66, 6., 0.)]),
+                            .bg(rgb(hcolor))
+                            .shadow(vec![glow(hcolor, 0x66, 6., 0.)]),
                     )
                     .child(
                         div()
@@ -403,21 +349,22 @@ impl VariantA {
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(if selected { INK } else { MUTED }))
-                                    .child(pool.name),
+                                    .child(pool.name.clone()),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.))
                                     .text_color(rgb(FAINT))
                                     .child(format!(
-                                        "{}-bay · {}",
-                                        pool.bay_count(),
-                                        pool.mode.short()
+                                        "{}-bay · {} · gen {}",
+                                        pool.bays.len(),
+                                        pool.mode.short(),
+                                        pool.summary.generation
                                     )),
                             ),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.run(Action::SelectPool(ix), cx);
+                        this.dispatch(BenchAction::SelectPool(ix), cx);
                         this.notice = None;
                     }))
             }))
@@ -425,18 +372,18 @@ impl VariantA {
 
     fn render_bay(
         &self,
-        pool: &Pool,
-        bay: &Bay,
+        pool_ix: usize,
+        pool: &PoolSnapshot,
+        bay: &BaySlot,
         compact: bool,
         blink_on: bool,
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let pool_ix = self.model.read(cx).selected;
         let index = bay.index;
-        let selected = self.selected == Some((pool_ix, index));
+        let selected = self.selected_bay == Some((pool_ix, index));
         let locked = pool.mode.is_read_only();
-        let present = !matches!(bay.state, BayState::Empty | BayState::Missing);
+        let present = matches!(bay.status, BayStatus::Healthy | BayStatus::Warning);
         let (latch_label, latch_action, latch_inviting) = latch_for(bay);
 
         let latch = div()
@@ -485,25 +432,27 @@ impl VariantA {
             .child(latch_label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.selected = Some((pool_ix, index));
-                this.run(latch_action.clone(), cx);
+                this.selected_bay = Some((pool_ix, index));
+                this.dispatch(latch_action.clone(), cx);
             }));
 
-        let caption = match (&bay.drive, bay.state) {
-            (_, BayState::Empty) => "empty bay".to_string(),
-            (Some(drive), BayState::Missing) => format!("{} · pulled", format_gb(drive.size_gb)),
-            (Some(drive), _) => drive.serial.clone(),
-            (None, _) => String::new(),
+        let headline = match bay.status {
+            BayStatus::Empty => "—".to_string(),
+            BayStatus::Pulled => "pulled".to_string(),
+            BayStatus::Healthy | BayStatus::Warning => format_bytes(bay.size_bytes),
         };
-        let headline = match (&bay.drive, bay.state) {
-            (_, BayState::Empty) => "—".to_string(),
-            (_, BayState::Missing) => "no drive".to_string(),
-            (Some(drive), _) => format_gb(drive.size_gb),
-            (None, _) => String::new(),
+        let caption = match bay.status {
+            BayStatus::Empty => "empty bay".to_string(),
+            BayStatus::Pulled => format!("{} · offline", format_bytes(bay.size_bytes)),
+            BayStatus::Warning => format!("{} · {} bit-rot!", bay.short_uuid(), bay.bitrot_chunks),
+            BayStatus::Healthy => format!(
+                "{} · {}/{} ch",
+                bay.short_uuid(),
+                bay.used_chunks,
+                bay.total_chunks
+            ),
         };
 
-        // The carrier face: a brushed sled when a drive is seated, a dark
-        // mouth when the bay is open.
         let face = div()
             .flex()
             .flex_1()
@@ -553,7 +502,11 @@ impl VariantA {
                     .truncate()
                     .text_size(px(9.))
                     .font_family(mono.clone())
-                    .text_color(rgb(0x6c6c76))
+                    .text_color(rgb(if bay.status == BayStatus::Warning {
+                        AMBER
+                    } else {
+                        0x6c6c76
+                    }))
                     .child(caption),
             );
 
@@ -565,7 +518,6 @@ impl VariantA {
         );
 
         let body = if compact {
-            // Rack sled: light on top, latch underneath.
             face.flex_col()
                 .gap(px(7.))
                 .p(px(9.))
@@ -595,7 +547,6 @@ impl VariantA {
                         .pr(px(10.))
                         .child(number)
                         .child(
-                            // Three ribs: the grip of the sled.
                             div()
                                 .flex()
                                 .flex_none()
@@ -624,7 +575,7 @@ impl VariantA {
             .child(body)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.selected = Some((pool_ix, index));
+                this.selected_bay = Some((pool_ix, index));
                 cx.notify();
             }))
             .into_any_element()
@@ -632,20 +583,21 @@ impl VariantA {
 
     fn render_chassis(
         &self,
-        pool: &Pool,
+        pool_ix: usize,
+        pool: &PoolSnapshot,
         blink_on: bool,
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (cols, rows) = pool.chassis.kind.bezel_grid();
+        let (cols, rows) = pool.chassis.bezel_grid();
         let compact = cols >= 4;
         let width = match cols {
-            1 => 452.,
-            2 => 730.,
+            1 => 468.,
+            2 => 740.,
             _ => 724.,
         };
         let locked = pool.mode.is_read_only();
-        let lit = pool.capacity_leds();
+        let lit = pool.capacity_leds;
 
         let grid = div()
             .flex()
@@ -656,13 +608,20 @@ impl VariantA {
                     .flex()
                     .gap(px(if compact { 10. } else { 18. }))
                     .children((0..cols).map(|col| {
-                        // Bays fill column by column on tall units, row by row on the rack.
                         let index = if compact {
                             row * cols + col
                         } else {
                             col * rows + row
                         };
-                        self.render_bay(pool, &pool.bays[index], compact, blink_on, mono, cx)
+                        self.render_bay(
+                            pool_ix,
+                            pool,
+                            &pool.bays[index],
+                            compact,
+                            blink_on,
+                            mono,
+                            cx,
+                        )
                     }))
             }));
 
@@ -687,7 +646,7 @@ impl VariantA {
                             .text_size(px(10.))
                             .font_family(mono.clone())
                             .text_color(rgb(0x5d5d66))
-                            .child(pool.chassis.model),
+                            .child(pool.model_name.clone()),
                     ),
             )
             .when(locked, |header| {
@@ -736,7 +695,7 @@ impl VariantA {
                                     .text_size(px(8.))
                                     .font_family(mono.clone())
                                     .text_color(rgb(0x4d4d55))
-                                    .child(format!("PMU {}", pool.chassis.pmu)),
+                                    .child(format!("PMU {}", pool.pmu_name)),
                             ),
                     ),
             )
@@ -798,7 +757,7 @@ impl VariantA {
             .child(footer)
     }
 
-    fn render_legend(&self, pool: &Pool) -> Div {
+    fn render_legend(&self, pool: &PoolSnapshot) -> Div {
         let swatch = |color: Option<u32>, label: &'static str| {
             div()
                 .flex()
@@ -825,26 +784,22 @@ impl VariantA {
             .text_size(px(11.))
             .text_color(rgb(MUTED))
             .child(swatch(Some(GREEN), "healthy"))
-            .child(swatch(Some(AMBER), "rebuilding / warning"))
-            .child(swatch(Some(RED), "failed / missing"))
+            .child(swatch(Some(AMBER), "bit-rot warning"))
+            .child(swatch(Some(RED), "pulled / offline"))
             .child(swatch(None, "empty"))
-            .child(swatch(Some(BLUE), "capacity, 10 segments"))
+            .child(swatch(Some(BLUE), "capacity"))
             .child(div().text_color(rgb(FAINT)).child(format!(
-                "{} · {}",
-                pool.chassis.kind.family(),
-                pool.mode.label()
+                "{} · live Rust {} core",
+                pool.chassis.family(),
+                pool.mode.short()
             )))
     }
 
-    // --- right: inspector and action bench ----------------------------------
-
-    fn render_capacity(&self, pool: &Pool) -> Div {
-        let layout = pool.layout();
-        let raw = layout.raw_gb.max(1) as f32;
-        let used = pool.used_gb.min(layout.usable_gb);
-        let free = layout.usable_gb - used;
-        let part = |gb: u64, color: u32| div().h_full().w(relative(gb as f32 / raw)).bg(rgb(color));
-        let row = |color: u32, label: &'static str, gb: u64| {
+    fn render_capacity(&self, pool: &PoolSnapshot, mono: &SharedString) -> Div {
+        let cap = pool.capacity;
+        let raw = cap.raw_bytes.max(1) as f32;
+        let part = |bytes: u64, color: u32| div().h_full().w(relative(bytes as f32 / raw)).bg(rgb(color));
+        let row = |color: u32, label: &'static str, bytes: u64| {
             div()
                 .flex()
                 .items_center()
@@ -858,8 +813,24 @@ impl VariantA {
                         .bg(rgb(color)),
                 )
                 .child(div().flex_1().text_color(rgb(MUTED)).child(label))
-                .child(div().text_color(rgb(INK)).child(format_gb(gb)))
+                .child(div().text_color(rgb(INK)).child(format_bytes(bytes)))
         };
+
+        let meta_line = match pool.mode {
+            PoolMode::Obr2Native => format!(
+                "gen {} · {} stripes · zstd meta {}",
+                pool.summary.generation,
+                pool.summary.allocated_stripes,
+                format_bytes(pool.summary.metadata_bytes as u64)
+            ),
+            PoolMode::Obr1Compatible | PoolMode::ReadOnly => format!(
+                "gen {} · {} stripes · JSON {} / 64 KiB",
+                pool.summary.generation,
+                pool.summary.allocated_stripes,
+                format_bytes(pool.summary.metadata_bytes as u64)
+            ),
+        };
+
         div()
             .flex()
             .flex_col()
@@ -872,10 +843,10 @@ impl VariantA {
                     .rounded(px(3.))
                     .overflow_hidden()
                     .bg(rgb(0x0e0d0b))
-                    .child(part(used, BLUE))
-                    .child(part(free, 0x1e3a5f))
-                    .child(part(layout.parity_gb, 0x7a5cc4))
-                    .child(part(layout.unprotected_gb, 0x4a4338)),
+                    .child(part(cap.used_bytes, BLUE))
+                    .child(part(cap.free_bytes, 0x1e3a5f))
+                    .child(part(cap.parity_bytes, 0x7a5cc4))
+                    .child(part(cap.beyond_reach_bytes, 0x4a4338)),
             )
             .child(
                 div()
@@ -883,25 +854,32 @@ impl VariantA {
                     .grid_cols(2)
                     .gap_x(px(18.))
                     .gap_y(px(4.))
-                    .child(row(BLUE, "Used", used))
-                    .child(row(0x7a5cc4, "Parity", layout.parity_gb))
-                    .child(row(0x1e3a5f, "Free", free))
-                    .child(row(0x4a4338, "Beyond reach", layout.unprotected_gb)),
+                    .child(row(BLUE, "Used", cap.used_bytes))
+                    .child(row(0x7a5cc4, "Parity", cap.parity_bytes))
+                    .child(row(0x1e3a5f, "Free", cap.free_bytes))
+                    .child(row(0x4a4338, "Beyond reach", cap.beyond_reach_bytes)),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .font_family(mono.clone())
+                    .text_color(rgb(FAINT))
+                    .child(meta_line),
             )
     }
 
     fn render_selection(
         &self,
-        pool: &Pool,
+        pool: &PoolSnapshot,
         pool_ix: usize,
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
         let locked = pool.mode.is_read_only();
         let bay = self
-            .selected
-            .filter(|(selected_pool, _)| *selected_pool == pool_ix)
-            .and_then(|(_, bay)| pool.bays.get(bay));
+            .selected_bay
+            .filter(|(p, _)| *p == pool_ix)
+            .and_then(|(_, b)| pool.bays.get(b));
         let Some(bay) = bay else {
             return div()
                 .flex()
@@ -912,18 +890,18 @@ impl VariantA {
                     div()
                         .text_size(px(12.))
                         .text_color(rgb(MUTED))
-                        .child("Click a bay on the chassis to inspect its drive. The latch on each bay pulls or reinserts it."),
+                        .child("Click a bay on the chassis to inspect its real disk image, chunk usage, and UUID. Use each bay's latch to pull, reinsert, or add a drive."),
                 );
         };
 
         let index = bay.index;
-        let state_color = match bay.state {
-            BayState::Healthy => GREEN,
-            BayState::Warning | BayState::Rebuilding { .. } => AMBER,
-            BayState::Failed | BayState::Missing => RED,
-            BayState::Empty => FAINT,
+        let state_color = match bay.status {
+            BayStatus::Healthy => GREEN,
+            BayStatus::Warning => AMBER,
+            BayStatus::Pulled => RED,
+            BayStatus::Empty => FAINT,
         };
-        let mut rows: Vec<Div> = vec![
+        let mut rows = vec![
             div()
                 .flex()
                 .justify_between()
@@ -937,143 +915,65 @@ impl VariantA {
                         .text_color(rgb(state_color))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(div().size(px(7.)).rounded_full().bg(rgb(state_color)))
-                        .child(bay.state_label()),
+                        .child(bay.status.label()),
                 ),
         ];
-        if let Some(drive) = &bay.drive {
-            rows.push(property("Drive", drive.product.to_string(), None));
-            rows.push(property("Serial", drive.serial.clone(), Some(mono.clone())));
-            rows.push(property("Size", format_gb(drive.size_gb), None));
-            let members = pool.member_bays();
-            if let Some(position) = members.iter().position(|&member| member == index) {
-                let share = &pool.layout().per_drive[position];
-                rows.push(property(
-                    "Holds",
-                    format!(
-                        "{} data · {} parity",
-                        format_gb_f(share.data_gb),
-                        format_gb_f(share.parity_gb)
-                    ),
-                    None,
-                ));
-                if share.unprotected_gb > 0.5 {
-                    rows.push(property(
-                        "Beyond reach",
-                        format!(
-                            "{} at {}",
-                            format_gb_f(share.unprotected_gb),
-                            redundancy_name(pool.redundancy)
-                        ),
-                        None,
-                    ));
-                }
-            }
+
+        if let Some(ref du) = bay.disk_uuid {
+            rows.push(property("Disk UUID", du[..du.len().min(16)].to_string(), Some(mono.clone())));
+            rows.push(property("Image size", format_bytes(bay.size_bytes), None));
             rows.push(property(
-                "Repairs by scrub",
-                format!("{} blocks", drive.healed_blocks),
+                "Chunks",
+                format!("{} used / {} total", bay.used_chunks, bay.total_chunks),
+                Some(mono.clone()),
+            ));
+            rows.push(property(
+                "Bit-rot / healed",
+                format!("{} active · {} healed", bay.bitrot_chunks, bay.healed_chunks),
                 None,
             ));
         }
 
         let mut actions: Vec<Stateful<Div>> = Vec::new();
-        let mut push =
-            |id: &'static str, label: &'static str, accent: u32, action: Action, this: &Self| {
-                let _ = this;
-                actions.push(
-                    bench_button((id, index), label, None, accent, locked).on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.run(action.clone(), cx)
-                        }),
-                    ),
-                );
-            };
-        match bay.state {
-            BayState::Empty => {
-                for (id, label, size_gb) in [
-                    ("add-4", "Add 4 TB", 4000),
-                    ("add-8", "Add 8 TB", 8000),
-                    ("add-16", "Add 16 TB", 16000),
-                ] {
-                    push(
-                        id,
-                        label,
-                        BRASS,
-                        Action::AddDrive {
-                            bay: Some(index),
-                            size_gb,
-                        },
-                        self,
-                    );
-                }
-            }
-            BayState::Missing => {
-                if bay.drive.as_ref().is_some_and(|drive| !drive.dead) {
-                    push(
-                        "reinsert",
-                        "Reinsert drive",
-                        BRASS,
-                        Action::ReinsertBay(index),
-                        self,
-                    );
-                }
+        let mut push = |id: &'static str, label: &'static str, accent: u32, action: BenchAction| {
+            actions.push(
+                bench_button((id, index), label, None, accent, locked).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| this.dispatch(action.clone(), cx),
+                )),
+            );
+        };
+        match bay.status {
+            BayStatus::Empty => {
                 push(
-                    "replace",
-                    "Replace with new",
-                    BLUE,
-                    Action::ReplaceDrive {
-                        bay: index,
-                        size_gb: bay.size_gb(),
+                    "add-1m",
+                    "Add 1 MiB drive",
+                    BRASS,
+                    BenchAction::AddBay {
+                        bay: Some(index),
+                        size_kb: 1024,
                     },
-                    self,
                 );
-            }
-            BayState::Failed => {
-                push("pull", "Pull drive", AMBER, Action::PullBay(index), self);
                 push(
-                    "replace",
-                    "Replace with new",
-                    BLUE,
-                    Action::ReplaceDrive {
-                        bay: index,
-                        size_gb: bay.size_gb(),
+                    "add-2m",
+                    "Add 2 MiB drive",
+                    BRASS,
+                    BenchAction::AddBay {
+                        bay: Some(index),
+                        size_kb: 2048,
                     },
-                    self,
                 );
             }
-            BayState::Rebuilding { .. } => {
-                push("pull", "Pull drive", AMBER, Action::PullBay(index), self);
+            BayStatus::Pulled => {
+                push("reinsert", "Reinsert & rebuild", BRASS, BenchAction::ReinsertBay(index));
             }
-            BayState::Healthy | BayState::Warning => {
-                push("pull", "Pull drive", AMBER, Action::PullBay(index), self);
+            BayStatus::Healthy | BayStatus::Warning => {
+                push("pull", "Pull drive", AMBER, BenchAction::PullBay(index));
                 push(
-                    "rot",
+                    "rot-here",
                     "Bit-rot test here",
                     0xc58bff,
-                    Action::InjectBitRot {
-                        bay: Some(index),
-                        blocks: 3,
-                    },
-                    self,
+                    BenchAction::InjectBitRot { bay: Some(index) },
                 );
-                push(
-                    "fail",
-                    "Simulate failure",
-                    RED,
-                    Action::FailBay(index),
-                    self,
-                );
-                if bay.state == BayState::Warning {
-                    push(
-                        "replace",
-                        "Replace with new",
-                        BLUE,
-                        Action::ReplaceDrive {
-                            bay: index,
-                            size_gb: bay.size_gb(),
-                        },
-                        self,
-                    );
-                }
             }
         }
 
@@ -1099,177 +999,146 @@ impl VariantA {
             .child(div().flex().flex_wrap().gap(px(6.)).children(actions))
     }
 
-    fn render_bench(&self, pool: &Pool, cx: &mut Context<Self>) -> Div {
+    fn render_bench(&self, pool: &PoolSnapshot, cx: &mut Context<Self>) -> Div {
         let locked = pool.mode.is_read_only();
-        let max_t = if locked {
-            2
-        } else {
-            pool.mode.max_redundancy()
-        };
-        let has_empty = pool.bays.iter().any(|bay| bay.state == BayState::Empty);
+        let has_empty = pool.bays.iter().any(|b| b.status == BayStatus::Empty);
 
         let scrub = bench_button(
             "bench-scrub",
             "Scrub & self-heal",
-            Some(match pool.scrub {
-                Some(scrub) => format!("running · {} found", scrub.found),
-                None if locked => "no checksums on legacy".to_string(),
-                None => format!("last run {} d ago", pool.days_since_scrub),
+            Some(if locked {
+                "read-only pool locked".to_string()
+            } else if pool.last_scrub_chunks > 0 {
+                format!("last: {} chunks checked", pool.last_scrub_chunks)
+            } else {
+                "verify every CRC32C".to_string()
             }),
             GREEN,
             locked,
         )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(Action::StartScrub, cx)));
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.dispatch(BenchAction::ScrubAndHeal, cx)
+        }));
 
         let rot = bench_button(
             "bench-rot",
             "Bit-rot test",
             Some(if locked {
-                "no per-block checksums".to_string()
+                "writes locked off".to_string()
             } else {
                 format!(
                     "{} found · {} healed",
-                    pool.counters.rot_detected, pool.counters.rot_healed
+                    pool.total_rot_detected, pool.total_rot_healed
                 )
             }),
             0xc58bff,
             locked,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.run(
-                Action::InjectBitRot {
-                    bay: None,
-                    blocks: 3,
-                },
-                cx,
-            )
+            this.dispatch(BenchAction::InjectBitRot { bay: None }, cx)
         }));
 
-        let trim = bench_button(
-            "bench-trim",
-            "TRIM",
-            Some(format!("{} pending", format_gb(pool.pending_trim_gb))),
+        let write_btn = bench_button(
+            "bench-write",
+            "Write +4 stripes",
+            Some(format!("{} allocated", pool.summary.allocated_stripes)),
             BLUE,
             locked,
         )
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.run(Action::Trim, cx)));
-
-        let add = bench_button(
-            "bench-add",
-            "Add bay",
-            Some(if has_empty {
-                "8 TB into first empty".to_string()
-            } else {
-                "every bay is full".to_string()
-            }),
-            BRASS,
-            locked,
-        )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.run(
-                Action::AddDrive {
-                    bay: None,
-                    size_gb: 8000,
-                },
-                cx,
-            )
+            this.dispatch(BenchAction::WriteSampleData, cx)
         }));
 
-        let relayout = div().flex().gap(px(5.)).children((1..=4u8).map(|t| {
-            let current = t == pool.redundancy;
-            let target = pool.relayout.is_some_and(|relayout| relayout.to == t);
-            let layout = pool.layout_at(t);
-            let reachable = t <= max_t && layout.supported && pool.used_gb <= layout.usable_gb;
-            div()
-                .id(("relayout", t as usize))
-                .flex()
-                .flex_1()
-                .flex_col()
-                .items_center()
-                .gap(px(1.))
-                .py(px(7.))
-                .rounded(px(7.))
-                .border_1()
-                .when(current, |cell| {
-                    cell.bg(rgba((BRASS << 8) | 0x22)).border_color(rgb(BRASS))
-                })
-                .when(!current && !locked, |cell| {
-                    cell.cursor_pointer()
-                        .bg(rgb(PANEL_RAISED))
-                        .border_color(rgb(if target { BLUE } else { HAIRLINE }))
-                        .hover(|style| style.border_color(rgb(BRASS)))
-                })
-                .when(!current && locked, |cell| {
-                    cell.cursor_not_allowed()
-                        .border_color(rgb(0x2a2621))
-                        .border_dashed()
-                })
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(if current {
-                            BRASS
-                        } else if reachable && !locked {
-                            INK
-                        } else {
-                            FAINT
-                        }))
-                        .child(redundancy_name(t)),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(rgb(if reachable { MUTED } else { FAINT }))
-                        .child(if t > max_t {
-                            "n/a".to_string()
-                        } else if !layout.supported {
-                            format!("needs {} drives", t + 1)
-                        } else {
-                            format_gb(layout.usable_gb)
-                        }),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.run(Action::SetRedundancy(t), cx)
-                }))
-        }));
-
-        let mut running: Vec<Div> = Vec::new();
-        if let Some(scrub) = pool.scrub {
-            running.push(progress_strip(
-                format!("Scrub: {} found, {} healed", scrub.found, scrub.healed),
-                scrub.percent,
-                GREEN,
-            ));
-        }
-        if let Some(relayout) = pool.relayout {
-            running.push(progress_strip(
-                format!(
-                    "Relayout {} to {}, staging",
-                    redundancy_name(relayout.from),
-                    redundancy_name(relayout.to)
-                ),
-                relayout.percent,
+        let trim_or_add = if has_empty {
+            bench_button(
+                "bench-add",
+                "Add bay (+2 MiB)",
+                Some("expand & rebalance".to_string()),
                 BRASS,
-            ));
-        }
-        for bay in &pool.bays {
-            if let BayState::Rebuilding { percent, kind } = bay.state {
-                running.push(progress_strip(
-                    format!(
-                        "Bay {} {}",
-                        bay.index,
-                        if kind == RebuildKind::Resync {
-                            "rebuilding"
-                        } else {
-                            "joining the pool"
-                        }
-                    ),
-                    percent,
-                    AMBER,
-                ));
-            }
-        }
+                locked,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.dispatch(
+                    BenchAction::AddBay {
+                        bay: None,
+                        size_kb: 2048,
+                    },
+                    cx,
+                )
+            }))
+        } else {
+            bench_button(
+                "bench-trim",
+                "TRIM stripes",
+                Some("reclaim CoW chunks".to_string()),
+                BRASS,
+                locked,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.dispatch(BenchAction::TrimSampleData, cx)
+            }))
+        };
+
+        let relayout = div()
+            .flex()
+            .gap(px(5.))
+            .children(pool.relayout_options.iter().map(|&(t, cap)| {
+                let current = t == pool.summary.configured_redundancy;
+                let max_t = pool.mode.max_redundancy();
+                let reachable = !locked && t <= max_t && cap.supported;
+                div()
+                    .id(("relayout", t))
+                    .flex()
+                    .flex_1()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(1.))
+                    .py(px(7.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .when(current, |cell| {
+                        cell.bg(rgba((BRASS << 8) | 0x22)).border_color(rgb(BRASS))
+                    })
+                    .when(!current && !locked, |cell| {
+                        cell.cursor_pointer()
+                            .bg(rgb(PANEL_RAISED))
+                            .border_color(rgb(HAIRLINE))
+                            .hover(|style| style.border_color(rgb(BRASS)))
+                    })
+                    .when(!current && locked, |cell| {
+                        cell.cursor_not_allowed()
+                            .border_color(rgb(0x2a2621))
+                            .border_dashed()
+                    })
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(if current {
+                                BRASS
+                            } else if reachable {
+                                INK
+                            } else {
+                                FAINT
+                            }))
+                            .child(redundancy_name(t)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(if reachable || current { MUTED } else { FAINT }))
+                            .child(if t > max_t && !locked {
+                                "OBR2 only".to_string()
+                            } else if !cap.supported {
+                                format!("needs {}", t + 1)
+                            } else {
+                                format_bytes(cap.usable_bytes)
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.dispatch(BenchAction::SetRedundancy(t), cx)
+                    }))
+            }));
 
         div()
             .flex()
@@ -1302,8 +1171,8 @@ impl VariantA {
                     .gap(px(6.))
                     .child(scrub)
                     .child(rot)
-                    .child(trim)
-                    .child(add),
+                    .child(write_btn)
+                    .child(trim_or_add),
             )
             .child(
                 div()
@@ -1311,15 +1180,10 @@ impl VariantA {
                     .justify_between()
                     .text_size(px(11.))
                     .text_color(rgb(MUTED))
-                    .child("Live relayout")
-                    .child(
-                        div()
-                            .text_color(rgb(FAINT))
-                            .child("usable space at each level"),
-                    ),
+                    .child("Atomic live relayout")
+                    .child(div().text_color(rgb(FAINT)).child("single CoW generation")),
             )
             .child(relayout)
-            .children(running)
             .when_some(self.notice.clone(), |bench, (ok, message)| {
                 bench.child(
                     div()
@@ -1336,15 +1200,15 @@ impl VariantA {
             })
     }
 
-    fn render_log(&self, pool: &Pool, mono: &SharedString) -> Div {
+    fn render_log(&self, pool: &PoolSnapshot, mono: &SharedString) -> Div {
         div()
             .flex()
             .flex_col()
             .flex_1()
             .flex_shrink_0()
-            .min_h(px(104.))
+            .min_h(px(120.))
             .gap(px(6.))
-            .child(section_title("LIVE LOG"))
+            .child(section_title("LIVE ENGINE LOG"))
             .child(
                 div()
                     .id("bench-log")
@@ -1357,10 +1221,10 @@ impl VariantA {
                     .pr(px(4.))
                     .children(pool.events.iter().rev().take(60).map(|event| {
                         let color = match event.level {
-                            EventLevel::Info => MUTED,
-                            EventLevel::Ok => GREEN,
-                            EventLevel::Warn => AMBER,
-                            EventLevel::Error | EventLevel::Guard => RED,
+                            LogLevel::Info => MUTED,
+                            LogLevel::Ok => GREEN,
+                            LogLevel::Warn => AMBER,
+                            LogLevel::Error => RED,
                         };
                         div()
                             .flex()
@@ -1377,7 +1241,7 @@ impl VariantA {
                             .child(
                                 div()
                                     .flex_none()
-                                    .w(px(62.))
+                                    .w(px(64.))
                                     .font_family(mono.clone())
                                     .text_size(px(10.))
                                     .text_color(rgb(color))
@@ -1395,14 +1259,12 @@ impl VariantA {
     }
 }
 
-impl Render for VariantA {
+impl Render for HardwareBenchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.model.read(cx).clone();
-        let Fonts { ui, mono, .. } = cx.global::<Fonts>().clone();
-        let pool = state.pool();
-        let pool_ix = state.selected;
-        let blink_on = state.ticks.is_multiple_of(2);
-        let health = pool.health();
+        let (pool_ix, ticks, pools) = self.manager.read(cx).snapshots();
+        let Fonts { ui, mono } = cx.global::<Fonts>().clone();
+        let pool = &pools[pool_ix];
+        let blink_on = ticks.is_multiple_of(2);
 
         let bench = div()
             .id("bench-surface")
@@ -1413,13 +1275,13 @@ impl Render for VariantA {
             .h_full()
             .px(px(26.))
             .pt(px(20.))
-            .pb(px(70.))
+            .pb(px(22.))
             .bg(linear_gradient(
                 180.,
                 linear_color_stop(rgb(BENCH_TOP), 0.),
                 linear_color_stop(rgb(BENCH_BOTTOM), 1.),
             ))
-            .child(self.render_tags(&state, cx))
+            .child(self.render_tags(pool_ix, &pools, cx))
             .child(
                 div()
                     .flex()
@@ -1427,14 +1289,13 @@ impl Render for VariantA {
                     .min_h_0()
                     .items_center()
                     .justify_center()
-                    .child(self.render_chassis(pool, blink_on, &mono, cx)),
+                    .child(self.render_chassis(pool_ix, pool, blink_on, &mono, cx)),
             )
             .child(self.render_legend(pool))
-            // Clicking the bench itself puts the bay down.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.selected.take().is_some() {
+                    if this.selected_bay.take().is_some() {
                         cx.notify();
                     }
                 }),
@@ -1444,12 +1305,12 @@ impl Render for VariantA {
             .flex()
             .flex_none()
             .flex_col()
-            .w(px(400.))
+            .w(px(412.))
             .h_full()
             .gap(px(14.))
             .px(px(20.))
             .pt(px(20.))
-            .pb(px(70.))
+            .pb(px(20.))
             .bg(rgb(PANEL))
             .border_l_1()
             .border_color(rgb(HAIRLINE))
@@ -1469,7 +1330,7 @@ impl Render for VariantA {
                                     .text_size(px(20.))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(INK))
-                                    .child(pool.name),
+                                    .child(pool.name.clone()),
                             )
                             .child(mode_badge(pool.mode)),
                     )
@@ -1478,12 +1339,11 @@ impl Render for VariantA {
                             .text_size(px(11.))
                             .text_color(rgb(MUTED))
                             .child(format!(
-                                "{} · {} · {} (t={}) · {}",
-                                pool.chassis.model,
-                                pool.filesystem,
-                                redundancy_name(pool.redundancy),
-                                pool.redundancy,
-                                pool.mode.backend_label()
+                                "{} · {} (t={}) · block {} B · real disk I/O",
+                                pool.model_name,
+                                redundancy_name(pool.summary.configured_redundancy),
+                                pool.summary.configured_redundancy,
+                                pool.summary.block_size
                             )),
                     )
                     .child(
@@ -1492,20 +1352,18 @@ impl Render for VariantA {
                             .items_start()
                             .gap(px(7.))
                             .text_size(px(12.))
-                            .text_color(rgb(health_hex(health.level)))
+                            .text_color(rgb(health_hex(pool.health.level)))
                             .child(
                                 div()
                                     .flex_none()
                                     .mt(px(5.))
                                     .size(px(7.))
                                     .rounded_full()
-                                    .bg(rgb(health_hex(health.level))),
+                                    .bg(rgb(health_hex(pool.health.level))),
                             )
-                            .child(div().flex_1().min_w_0().child(health.headline)),
+                            .child(div().flex_1().min_w_0().child(pool.health.headline.clone())),
                     ),
             )
-            // Everything above the log scrolls as one block when the window
-            // is short, so the log never gets squeezed out.
             .child(
                 div()
                     .id("inspector-scroll")
@@ -1514,7 +1372,7 @@ impl Render for VariantA {
                     .min_h_0()
                     .gap(px(14.))
                     .overflow_y_scroll()
-                    .child(self.render_capacity(pool))
+                    .child(self.render_capacity(pool, &mono))
                     .child(div().flex_none().h(px(1.)).bg(rgb(HAIRLINE)))
                     .child(self.render_selection(pool, pool_ix, &mono, cx))
                     .child(div().flex_none().h(px(1.)).bg(rgb(HAIRLINE)))
@@ -1524,7 +1382,7 @@ impl Render for VariantA {
             .child(self.render_log(pool, &mono));
 
         div()
-            .id("variant-a")
+            .id("opendrobo-hardware-bench")
             .key_context("HardwareBench")
             .track_focus(&self.focus)
             .flex()

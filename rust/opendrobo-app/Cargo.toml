@@ -1,0 +1,25 @@
+[package]
+name = "opendrobo-app"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "OpenDrobo Hardware Bench — native GPUI desktop app powered by the Rust openbeyondraid (OBR1 + OBR2) core"
+
+# Pure-Rust live storage controller (no GPUI dependency, so `cargo test` always runs on any host).
+[lib]
+name = "opendrobo_app_core"
+path = "src/lib.rs"
+doctest = false
+
+# Native GPUI desktop binary (`test = false` keeps `cargo test` link-free on headless Linux).
+[[bin]]
+name = "opendrobo-app"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+gpui = "=0.2.2"
+openbeyondraid = { path = "../openbeyondraid" }
+
+[dev-dependencies]
+tempfile = "3"
