@@ -186,6 +186,33 @@ jobs:
           name: macos-binaries
           path: dist/*-macos.zip
 
+  build-opendrobo-macos:
+    name: Build OpenDrobo.app (${{ matrix.arch }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Package and verify OpenDrobo.app
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: bash rust/opendrobo-app/macos/package.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenDrobo-macOS-${{ matrix.arch }}
+          path: rust/target/OpenDrobo-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
   build-android:
     name: Build Android Standalone .apk (Sideload-Ready)
     runs-on: ubuntu-latest
@@ -220,10 +247,9 @@ jobs:
 
   publish-release:
     name: Attach Binaries, macOS App & Android APK to GitHub Release
-    # Publish as soon as Windows, Linux, and Android succeed even if GitHub's hosted
-    # macOS arm64 pool cancels due to capacity constraints (macOS zips attach automatically whenever build-macos succeeds).
+    # Keep macOS jobs optional: publish any available ZIPs even if a runner is unavailable.
     if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-android.result == 'success' }}
-    needs: [ build-windows, build-linux, build-macos, build-android ]
+    needs: [ build-windows, build-linux, build-macos, build-opendrobo-macos, build-android ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6

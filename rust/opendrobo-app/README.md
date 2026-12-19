@@ -4,6 +4,30 @@ Native GPUI (`0.2.2`) desktop application built from the winning **Variant A ("H
 
 > The original three throwaway UI variants (`A`, `B`, `C`) and prototype switcher remain preserved on branch `prototype/gpui-3-variants`.
 
+## Install on macOS
+
+<img src="macos/OpenDrobo.png" width="96" alt="OpenDrobo app icon: five drive bays with green status lights and a blue capacity bar">
+
+Choose **OpenDrobo-macOS-arm64.zip** for Apple Silicon or **OpenDrobo-macOS-x86_64.zip** for Intel. The release workflow creates both downloads on version tags and makes them available as build artifacts on manual runs.
+
+Unzip the download and drag **OpenDrobo.app** into Applications. You don't need Rust to run it. The app is ad-hoc signed, not signed with a Developer ID or notarized. If macOS blocks the first launch, verify the source before using **System Settings → Privacy & Security → Open Anyway**.
+
+Launching from Finder or Spotlight opens the local sandbox. To connect to a remote daemon, quit the sandbox, set `OPENDROBO_TOKEN` in your shell, and run the bundled executable:
+
+```bash
+/Applications/OpenDrobo.app/Contents/MacOS/OpenDrobo --remote "http://<tailscale-ip>:9085"
+```
+
+### Build the ZIP locally
+
+On a Mac with stable Rust and the Xcode Command Line Tools, run from the repository root:
+
+```bash
+bash rust/opendrobo-app/macos/package.sh
+```
+
+The script builds for the host architecture, creates the icon at standard and Retina sizes, and checks the signature and theme list after extracting the ZIP. Find the archive in `rust/target/`. GPUI compiles its embedded shaders at runtime, so the separate Metal toolchain isn't required.
+
 ## Screenshots
 
 ![Physical Drobo 5D strictly read-only telemetry over Tailscale (Catppuccin Mocha)](docs/drobo-5d-readonly-mocha.png)
