@@ -33,7 +33,7 @@ pub struct HardwareBenchView {
     pub(crate) theme_menu_open: bool,
     pub(crate) selected_bay: Option<(usize, usize)>,
     pub(crate) notice: Option<(bool, String)>,
-    remote_action_in_flight: bool,
+    pub(crate) remote_action_in_flight: bool,
 }
 
 impl HardwareBenchView {
@@ -54,6 +54,11 @@ impl HardwareBenchView {
             notice: None,
             remote_action_in_flight: false,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn is_remote(&self, cx: &App) -> bool {
+        self.store.read(cx).is_remote()
     }
 
     pub(crate) fn select_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {

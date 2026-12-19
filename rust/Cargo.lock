@@ -3313,6 +3313,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6f29f568bec459b0ddff777cec4fe3fd8666d82d5a40ebd0ff7e66134f89bcc"
 dependencies = [
  "bitflags 2.9.4",
+ "block2",
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",
@@ -3472,9 +3473,16 @@ dependencies = [
 name = "opendrobo-app"
 version = "0.1.0"
 dependencies = [
+ "block2",
+ "futures-channel",
  "gpui",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "opendrobo-daemon",
  "opendrobo-proto",
+ "security-framework",
+ "security-framework-sys",
  "tempfile",
 ]
 

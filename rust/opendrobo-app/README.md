@@ -12,10 +12,24 @@ Choose **OpenDrobo-macOS-arm64.zip** for Apple Silicon or **OpenDrobo-macOS-x86_
 
 Unzip the download and drag **OpenDrobo.app** into Applications. You don't need Rust to run it. The app is ad-hoc signed, not signed with a Developer ID or notarized. If macOS blocks the first launch, verify the source before using **System Settings → Privacy & Security → Open Anyway**.
 
-Launching from Finder or Spotlight opens the local sandbox. To connect to a remote daemon, quit the sandbox, set `OPENDROBO_TOKEN` in your shell, and run the bundled executable:
+### Connect to a daemon
+
+1. Launch OpenDrobo. With no saved connection, it opens the local sandbox.
+2. Click **Connection…** in the title bar or press **⌘,**. Enter the daemon's Tailscale IP or hostname (default port 9085) and paste the bearer token into the secure field. **Use a trusted encrypted network**: the daemon speaks HTTP, not HTTPS.
+3. Choose **Connect & Save**. OpenDrobo requests a snapshot before replacing the saved connection. The address and token live together in one macOS Keychain item, not in the preferences file. Allow Keychain access if prompted, including after an ad-hoc signed app update.
+
+Finder and Spotlight launches reconnect automatically. In settings, leave the token blank to retry the same saved address, or enter a new token to change hosts. **Forget & Use Local** deletes the saved connection and switches to the sandbox. If startup fails, choose **Retry**, **Connection settings…**, or **Use local sandbox once** without deleting the saved connection.
+
+Saved connections require a token. For one-off sessions, an explicit remote, disk image or sandbox workspace bypasses automatic reconnect. Use `--workspace "$HOME/.local/state/opendrobo-app-bench"` for the default sandbox, or `--remote http://127.0.0.1:9085` for a tokenless loopback daemon. For an authenticated session, set `OPENDROBO_TOKEN` in your shell and run the bundled executable:
 
 ```bash
 /Applications/OpenDrobo.app/Contents/MacOS/OpenDrobo --remote "http://<tailscale-ip>:9085"
+```
+
+To provision Keychain without putting the secret in command history or arguments, pipe the token on standard input. This verifies and saves the connection, then exits:
+
+```bash
+/Applications/OpenDrobo.app/Contents/MacOS/OpenDrobo --remote "http://<tailscale-ip>:9085" --save-connection < /path/to/private-token-file
 ```
 
 ### Build the ZIP locally

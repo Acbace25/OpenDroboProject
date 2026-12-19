@@ -3,6 +3,8 @@
 mod bench_ui;
 mod chassis;
 mod inspector;
+#[cfg(target_os = "macos")]
+mod macos;
 mod titlebar;
 
 use std::path::PathBuf;
@@ -86,7 +88,8 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let bench = cx.new(|cx| HardwareBenchView::new(store.clone(), window_title, initial_theme, cx));
+        let bench =
+            cx.new(|cx| HardwareBenchView::new(store.clone(), window_title, initial_theme, cx));
         let ticker = cx.spawn(async move |_, cx| {
             let mut tick_count: u64 = 0;
             loop {
@@ -142,7 +145,9 @@ impl Render for AppRoot {
 }
 
 struct CliArgs {
-    workspace: PathBuf,
+    workspace: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    save_connection: bool,
     reset: bool,
     pool: Option<usize>,
     open_disks: Vec<PathBuf>,
@@ -155,14 +160,14 @@ struct CliArgs {
 
 fn parse_args() -> CliArgs {
     let mut args = CliArgs {
-        workspace: opendrobo_daemon::default_sandbox_dir("app"),
+        workspace: None,
+        #[cfg(target_os = "macos")]
+        save_connection: false,
         reset: false,
         pool: None,
         open_disks: Vec::new(),
         read_only: false,
-        remote: std::env::var("OPENDROBO_REMOTE")
-            .ok()
-            .filter(|s| !s.is_empty()),
+        remote: None,
         token: std::env::var("OPENDROBO_TOKEN")
             .ok()
             .filter(|s| !s.is_empty()),
@@ -190,7 +195,9 @@ fn parse_args() -> CliArgs {
                 }
                 std::process::exit(0);
             }
-            "--workspace" | "-w" => args.workspace = PathBuf::from(value()),
+            "--workspace" | "-w" => args.workspace = Some(PathBuf::from(value())),
+            #[cfg(target_os = "macos")]
+            "--save-connection" => args.save_connection = true,
             "--reset" => args.reset = true,
             "--pool" | "-p" => args.pool = value().parse().ok(),
             "--read-only" => args.read_only = true,
@@ -212,6 +219,10 @@ fn parse_args() -> CliArgs {
                      \topendrobo-app --remote http://<tailscale-ip>:9085 [--token SECRET] [--theme catppuccin-mocha]\n\
                      \topendrobo-app --open disk0.img --open disk1.img ... [--read-only]"
                 );
+                #[cfg(target_os = "macos")]
+                println!(
+                    "\topendrobo-app --remote http://<tailscale-ip>:9085 --save-connection < token-file (verify and save in Keychain, then exit)"
+                );
                 std::process::exit(0);
             }
             other if !other.starts_with('-') => args.open_disks.push(PathBuf::from(other)),
@@ -221,12 +232,19 @@ fn parse_args() -> CliArgs {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    if args.save_connection {
+        return args;
+    }
+    if args.remote.is_none() {
+        args.remote = std::env::var("OPENDROBO_REMOTE")
+            .ok()
+            .filter(|s| !s.is_empty());
+    }
     args
 }
 
-fn main() {
-    let args = parse_args();
-
+fn open_explicit(args: &CliArgs) -> BenchStore {
     let mut store = if let Some(ref url) = args.remote {
         BenchStore::connect_remote(url, args.token.clone()).unwrap_or_else(|e| {
             eprintln!("error: failed to connect to remote daemon at {url}: {e}");
@@ -238,7 +256,11 @@ fn main() {
             std::process::exit(1);
         })
     } else {
-        BenchStore::open_local_sandbox(&args.workspace, args.reset).unwrap_or_else(|e| {
+        let workspace = args
+            .workspace
+            .clone()
+            .unwrap_or_else(|| opendrobo_daemon::default_sandbox_dir("app"));
+        BenchStore::open_local_sandbox(&workspace, args.reset).unwrap_or_else(|e| {
             eprintln!("error: failed to initialize live OBR1/OBR2 sandbox: {e}");
             std::process::exit(1);
         })
@@ -250,6 +272,28 @@ fn main() {
         }
     }
 
+    store
+}
+
+fn main() {
+    let args = parse_args();
+    #[cfg(target_os = "macos")]
+    if args.save_connection {
+        if let Err(message) = macos::save_from_stdin(args.remote.as_deref()) {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    // Explicit CLI sessions never consult or overwrite the saved connection.
+    let restore = cfg!(target_os = "macos")
+        && args.remote.is_none()
+        && args.open_disks.is_empty()
+        && args.workspace.is_none()
+        && !args.reset
+        && !args.read_only
+        && args.pool.is_none();
+    let store = (!restore).then(|| open_explicit(&args));
     let initial_theme = load_initial_theme(args.theme.as_deref());
     let window_title = if let Some(ref url) = args.remote {
         format!("OpenDrobo — Hardware Bench ({url})")
@@ -265,7 +309,8 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
 
-        let store_entity = cx.new(|_| store);
+        #[cfg(target_os = "macos")]
+        macos::install_menu(cx);
         let bounds = Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx);
         let title_for_view = window_title.clone();
         cx.open_window(
@@ -280,7 +325,19 @@ fn main() {
                 ..Default::default()
             },
             move |window, cx| {
-                cx.new(|cx| AppRoot::new(store_entity, title_for_view, initial_theme, window, cx))
+                #[cfg(target_os = "macos")]
+                {
+                    cx.new(|cx| {
+                        macos::MacRoot::new(store, title_for_view, initial_theme, window, cx)
+                    })
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let store_entity = cx.new(|_| store.expect("non-Mac sessions are explicit"));
+                    cx.new(|cx| {
+                        AppRoot::new(store_entity, title_for_view, initial_theme, window, cx)
+                    })
+                }
             },
         )
         .expect("failed to open Hardware Bench window");

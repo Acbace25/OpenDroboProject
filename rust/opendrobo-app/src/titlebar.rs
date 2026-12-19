@@ -1,8 +1,8 @@
 //! Seamless themed titlebar and Catppuccin / Zed theme switcher popover.
 
 use gpui::{
-    BoxShadow, ClickEvent, Context, Div, FontWeight, MouseButton, SharedString, Stateful, div,
-    point, prelude::*, px, rgb, rgba, WindowControlArea,
+    BoxShadow, ClickEvent, Context, Div, FontWeight, MouseButton, SharedString, Stateful,
+    WindowControlArea, div, point, prelude::*, px, rgb, rgba,
 };
 use opendrobo_app_core::theme::{ALL_THEMES, ThemeGroup};
 
@@ -25,7 +25,11 @@ impl HardwareBenchView {
             .rounded(px(6.))
             .border_1()
             .cursor_pointer()
-            .bg(rgb(if is_open { t.panel_hover } else { t.panel_raised }))
+            .bg(rgb(if is_open {
+                t.panel_hover
+            } else {
+                t.panel_raised
+            }))
             .border_color(rgb(if is_open { t.accent } else { t.hairline }))
             .hover(move |s| s.border_color(rgb(t.accent)).bg(rgb(t.panel_hover)))
             .child(
@@ -92,6 +96,34 @@ impl HardwareBenchView {
                             .child("· GPUI"),
                     ),
             )
+            .map(|row| {
+                #[cfg(target_os = "macos")]
+                let row = row.child(
+                    div()
+                        .id("connection-settings")
+                        .mr(px(8.))
+                        .px(px(10.))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(t.hairline))
+                        .bg(rgb(t.panel_raised))
+                        .text_size(px(11.))
+                        .text_color(rgb(t.ink))
+                        .cursor_pointer()
+                        .hover(move |s| s.border_color(rgb(t.accent)).bg(rgb(t.panel_hover)))
+                        .child("Connection…")
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.theme_menu_open = false;
+                            cx.notify();
+                            window.dispatch_action(Box::new(crate::macos::Settings), cx);
+                        })),
+                );
+                row
+            })
             .child(theme_btn)
     }
 
