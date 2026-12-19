@@ -1,0 +1,17 @@
+[package]
+name = "openbeyondraid"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Clean-room Rust storage engine for OpenBeyondRAID v1 (OBR1) and scalable v2 (OBR2)"
+
+[dependencies]
+crc32c = "0.6"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+zstd = "0.13"
+
+[dev-dependencies]
+tempfile = "3"

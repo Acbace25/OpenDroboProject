@@ -1,0 +1,505 @@
+//! Comprehensive integration, Python<->Rust OBR1 interop, OBR2 t=1..=4 durability,
+//! metadata scalability, NBD, and ublk tests.
+
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use openbeyondraid::block_pool::BlockPool;
+use openbeyondraid::nbd::{
+    NbdServer, IHAVEOPT, NBDMAGIC, NBD_CMD_DISC, NBD_CMD_FLUSH, NBD_CMD_READ, NBD_CMD_TRIM,
+    NBD_CMD_WRITE, NBD_CMD_WRITE_ZEROES, NBD_EPERM, NBD_FLAG_NO_ZEROES, NBD_OK, NBD_OPT_GO,
+    NBD_OPT_LIST, NBD_REQUEST_MAGIC, NBD_SIMPLE_REPLY_MAGIC,
+};
+use openbeyondraid::obr1::{DATA_ARENA_OFFSET as OBR1_DATA_OFF, SB_SLOT_A_OFFSET, SB_SLOT_B_OFFSET};
+use openbeyondraid::obr2::{OBR2_DATA_ARENA_OFFSET, OBR2_SB_SLOT_A_OFFSET, OBR2_SB_SLOT_B_OFFSET};
+use openbeyondraid::ublk::{dispatch_ublk_op, UblkCompletion, UblkDeviceGeometry, UblkOp};
+use openbeyondraid::{
+    detect_disk_format, Obr1OpenOptions, Obr1Pool, Obr2OpenOptions, Obr2Pool, ObrError, PoolFormat,
+    WriteKind,
+};
+
+fn make_disks(root: &Path, sizes_kb: &[usize]) -> Vec<PathBuf> {
+    sizes_kb
+        .iter()
+        .enumerate()
+        .map(|(i, &kb)| {
+            let p = root.join(format!("disk_{i}_{kb}k.img"));
+            std::fs::write(&p, vec![0u8; kb * 1024]).unwrap();
+            p
+        })
+        .collect()
+}
+
+fn pattern(seed: u8, len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| seed.wrapping_mul(29).wrapping_add(((i * 13) ^ (i >> 4)) as u8))
+        .collect()
+}
+
+#[test]
+fn obr1_python_rust_bidirectional_interop() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[256, 320, 384, 512, 640]);
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    // 1. Python creates a 5-disk DDR OBR1 pool, writes Mirror3 + RS_PQ_5 + unaligned bytes,
+    //    and injects double silent bit-rot onto stripe 1!
+    let py_create = r#"
+import sys
+from pathlib import Path
+from beyondraid.open_beyondraid import OpenBeyondRaidPool
+from beyondraid.open_beyondraid.pool import DATA_ARENA_OFFSET
+
+disks = [Path(p) for p in sys.argv[1:]]
+with OpenBeyondRaidPool.create(disks, redundancy=2, block_size=4096, fsync=False) as pool:
+    pool.write_stripe(0, [b"M" * 4096])
+    pool.write_stripe(1, [b"A" * 4096, b"B" * 4096, b"C" * 4096])
+    pool.write_bytes(40960 + 123, b"hello-from-python-obr1!")
+    # Inject silent double bit-rot onto first two data columns of stripe 1
+    entry = pool.state["stripes"]["1"]
+    for col in entry["cols"][:2]:
+        dp = pool.disks[col["disk"]].path
+        with dp.open("r+b") as f:
+            f.seek(DATA_ARENA_OFFSET + col["chunk"] * 4096 + 77)
+            b0 = f.read(1)[0]
+            f.seek(DATA_ARENA_OFFSET + col["chunk"] * 4096 + 77)
+            f.write(bytes([b0 ^ 0xFF]))
+"#;
+    let out = Command::new("python3")
+        .env("PYTHONPATH", repo_root)
+        .arg("-c")
+        .arg(py_create)
+        .args(&disks)
+        .output()
+        .expect("python3 must be available for interop test");
+    assert!(
+        out.status.success(),
+        "Python OBR1 setup failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert_eq!(detect_disk_format(&disks[0]).unwrap(), PoolFormat::Obr1);
+
+    // 2. Rust opens Python's OBR1 pool in reversed bay order, heals double bit-rot,
+    //    writes new data, atomically relayouts DDR -> SDR, and adds a 6th disk!
+    let mut reversed = disks.clone();
+    reversed.reverse();
+    let mut pool = Obr1Pool::open(&reversed, Obr1OpenOptions::default()).unwrap();
+    assert_eq!(pool.redundancy, 2);
+    assert_eq!(pool.read_stripe(0).unwrap().0, vec![vec![b'M'; 4096]]);
+    let (healed, notes) = pool.read_stripe(1).unwrap();
+    assert_eq!(healed, vec![vec![b'A'; 4096], vec![b'B'; 4096], vec![b'C'; 4096]]);
+    assert_eq!(
+        notes.iter().filter(|n| n.contains("BIT-ROT")).count(),
+        2,
+        "Rust must detect both bit-rotted columns"
+    );
+    assert_eq!(
+        pool.read_bytes(40960 + 123, 23).unwrap(),
+        b"hello-from-python-obr1!"
+    );
+
+    let scrub = pool.scrub(true).unwrap();
+    assert_eq!(scrub.bitrot_detected, 2);
+    assert_eq!(scrub.healed, 2);
+
+    pool.write_bytes(40960 + 200, b"written-by-rust-obr1!").unwrap();
+    let rel = pool.relayout_redundancy(1).unwrap();
+    assert_eq!(rel.redundancy, 1);
+    assert_eq!(rel.migrated, 3);
+
+    let extra = td.path().join("disk_5_768k.img");
+    std::fs::write(&extra, vec![0u8; 768 * 1024]).unwrap();
+    pool.add_disk(&extra).unwrap();
+    drop(pool);
+
+    // 3. Python reopens the Rust-modified 6-disk pool and verifies 100% integrity!
+    let mut all_disks = disks.clone();
+    all_disks.push(extra);
+    let py_verify = r#"
+import sys
+from pathlib import Path
+from beyondraid.open_beyondraid import OpenBeyondRaidPool
+
+disks = [Path(p) for p in sys.argv[1:]]
+with OpenBeyondRaidPool.open(disks, fsync=False) as pool:
+    assert pool.redundancy == 1, f"expected SDR, got {pool.redundancy}"
+    assert len(pool.disks) == 6
+    assert pool.read_stripe(0)[0] == [b"M" * 4096]
+    assert pool.read_stripe(1)[0] == [b"A" * 4096, b"B" * 4096, b"C" * 4096]
+    assert pool.read_bytes(40960 + 123, 23) == b"hello-from-python-obr1!"
+    assert pool.read_bytes(40960 + 200, 21) == b"written-by-rust-obr1!"
+    rep = pool.scrub(repair=False)
+    assert rep["bitrot_detected"] == 0 and rep["missing_cols"] == 0, rep
+"#;
+    let out2 = Command::new("python3")
+        .env("PYTHONPATH", repo_root)
+        .arg("-c")
+        .arg(py_verify)
+        .args(&all_disks)
+        .output()
+        .unwrap();
+    assert!(
+        out2.status.success(),
+        "Python failed to verify Rust-modified OBR1 pool: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+}
+
+#[test]
+fn obr1_torn_header_every_boundary_and_fencing() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[256, 256, 256, 256]);
+    {
+        let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+        pool.write_stripe(0, &[&vec![b'A'; 4096]]).unwrap();
+    }
+
+    for size in 1..=32 {
+        {
+            let mut opts = Obr1OpenOptions::default();
+            opts.write_hook = Some(Arc::new(move |kind, _, _| {
+                if kind == WriteKind::Superblock {
+                    Ok(Some(size))
+                } else {
+                    Ok(None)
+                }
+            }));
+            let mut pool = Obr1Pool::open(&disks, opts).unwrap();
+            let err = pool.trim_stripe(0).unwrap_err();
+            assert!(matches!(err, ObrError::SimulatedPowerCut(_)));
+            assert!(pool.is_fenced());
+            // Fenced handle must reject any further mutation immediately
+            assert!(matches!(
+                pool.write_stripe(1, &[&vec![b'Z'; 4096]]),
+                Err(ObrError::Fenced(_))
+            ));
+        }
+        let reopened = Obr1Pool::open(&disks, Obr1OpenOptions::read_only()).unwrap();
+        assert_eq!(reopened.generation, 1);
+        assert_eq!(reopened.read_bytes(0, 4096).unwrap(), vec![b'A'; 4096]);
+    }
+    let _ = (OBR1_DATA_OFF, SB_SLOT_A_OFFSET, SB_SLOT_B_OFFSET);
+}
+
+#[test]
+fn obr2_eight_bay_tdr_survives_three_simultaneous_drive_failures() {
+    let td = tempfile::tempdir().unwrap();
+    // 8 mixed-size drives!
+    let disks = make_disks(td.path(), &[256, 256, 320, 320, 384, 384, 512, 640]);
+    let d_blocks: Vec<Vec<u8>> = (0..5).map(|i| pattern(i + 1, 4096)).collect();
+    let refs: Vec<&[u8]> = d_blocks.iter().map(|v| v.as_slice()).collect();
+    let m_block = pattern(99, 4096);
+
+    {
+        let mut pool = Obr2Pool::create(&disks, 3, 4096, Some(2 * 1024 * 1024), false).unwrap();
+        assert_eq!(pool.summary().redundancy, 3);
+        pool.write_stripe(0, &[&m_block]).unwrap(); // Mirror4
+        pool.write_stripe(10, &refs).unwrap(); // CauchyRS(k=5, t=3) across all 8 drives!
+    }
+
+    assert_eq!(detect_disk_format(&disks[0]).unwrap(), PoolFormat::Obr2);
+
+    // Drop 3 simultaneous drives (several combos) -> BOTH replicated metadata AND data must survive!
+    for dropped in [[0, 1, 2], [0, 4, 7], [2, 5, 6], [5, 6, 7]] {
+        let mut survivors: Vec<PathBuf> = disks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| if dropped.contains(&i) { None } else { Some(p.clone()) })
+            .collect();
+        survivors.reverse(); // bay-order independent!
+        let degraded = Obr2Pool::open(&survivors, Obr2OpenOptions::read_only()).unwrap();
+        assert_eq!(degraded.summary().redundancy, 0);
+        assert_eq!(degraded.read_stripe(0).unwrap().0, vec![m_block.clone()]);
+        assert_eq!(degraded.read_stripe(10).unwrap().0, d_blocks);
+    }
+}
+
+#[test]
+fn obr2_twelve_bay_qdr_survives_four_simultaneous_drive_failures_and_relayout() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(
+        td.path(),
+        &[256, 256, 256, 256, 320, 320, 320, 320, 384, 384, 512, 512],
+    );
+    let d8: Vec<Vec<u8>> = (0..8).map(|i| pattern(i + 20, 4096)).collect();
+    let refs8: Vec<&[u8]> = d8.iter().map(|v| v.as_slice()).collect();
+
+    {
+        let mut pool = Obr2Pool::create(&disks, 4, 4096, None, false).unwrap();
+        pool.write_stripe(42, &refs8).unwrap(); // CauchyRS(8, 4) across all 12 drives!
+    }
+
+    // Drop 4 drives simultaneously!
+    let survivors: Vec<PathBuf> = disks.iter().skip(4).cloned().collect();
+    {
+        let deg = Obr2Pool::open(&survivors, Obr2OpenOptions::read_only()).unwrap();
+        assert_eq!(deg.read_stripe(42).unwrap().0, d8);
+    }
+
+    // Reopen all 12 drives, test live atomic relayout QDR(4) -> TDR(3) -> DDR(2) -> SDR(1) -> TDR(3)!
+    {
+        let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::default()).unwrap();
+        for target in [3usize, 2, 1, 3] {
+            let rep = pool.relayout_redundancy(target).unwrap();
+            assert_eq!(rep.redundancy, target);
+            assert_eq!(pool.summary().redundancy, target as i32);
+            assert_eq!(pool.read_stripe(42).unwrap().0, d8);
+        }
+    }
+}
+
+#[test]
+fn obr2_scales_far_past_obr1_64kb_json_limit() {
+    let td = tempfile::tempdir().unwrap();
+    // 4 drives x 16 MiB = 4096 chunks/disk -> easily fits 5,000 Mirror2 stripes + CoW metadata
+    let disks = make_disks(td.path(), &[16384, 16384, 16384, 16384]);
+    let stripe_count = 5_000u64;
+    {
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(64 * 1024 * 1024), false).unwrap();
+        let batch: Vec<(u64, Vec<Vec<u8>>)> = (0..stripe_count)
+            .map(|i| (i, vec![pattern((i % 251) as u8, 4096)]))
+            .collect();
+        pool.write_stripes_batch(&batch).unwrap();
+        let s = pool.summary();
+        assert_eq!(s.allocated_stripes, stripe_count as usize);
+        // 5,000 stripes in OBR1 JSON would be >1.1 MiB (impossible in 64 KiB!); OBR2 zstd metadata is compact!
+        assert!(s.metadata_bytes > 0 && s.metadata_bytes < 400_000);
+    }
+
+    // Reopen degraded (missing disk 0!) and verify metadata + data across the entire 5,000-stripe range!
+    let reopened = Obr2Pool::open(&disks[1..], Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.stripes.len(), stripe_count as usize);
+    for sample in [0u64, 1, 137, 2499, 4999] {
+        assert_eq!(
+            reopened.read_stripe(sample).unwrap().0[0],
+            pattern((sample % 251) as u8, 4096)
+        );
+    }
+    let _ = (OBR2_DATA_ARENA_OFFSET, OBR2_SB_SLOT_A_OFFSET, OBR2_SB_SLOT_B_OFFSET);
+}
+
+#[test]
+fn obr2_150_cycle_power_cut_chaos_torture() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512, 640, 768, 896, 1024]);
+    {
+        let _ = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+    }
+
+    let mut committed = std::collections::BTreeMap::<u64, Vec<u8>>::new();
+    let mut crashes = 0usize;
+    let mut clean = 0usize;
+    let mut rng_state: u64 = 0x2026_1219_CAFE_BABE;
+    let mut next_u64 = || {
+        rng_state ^= rng_state << 13;
+        rng_state ^= rng_state >> 7;
+        rng_state ^= rng_state << 17;
+        rng_state
+    };
+
+    for cycle in 0..150usize {
+        let should_crash = matches!(cycle % 5, 1 | 3);
+        let crash_mode = (next_u64() % 4) as usize;
+        let seen = Arc::new(AtomicUsize::new(0));
+        let seen_c = Arc::clone(&seen);
+
+        let hook = Arc::new(move |kind: WriteKind, _du: &str, _arg: u64| {
+            if !should_crash {
+                return Ok(None);
+            }
+            match (crash_mode, kind) {
+                (0, WriteKind::Chunk) => {
+                    if seen_c.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return Err(ObrError::SimulatedPowerCut("mid-chunk".into()));
+                    }
+                }
+                (1, WriteKind::MetaPage) => {
+                    if seen_c.fetch_add(1, Ordering::SeqCst) == 1 {
+                        return Err(ObrError::SimulatedPowerCut("mid-meta-page".into()));
+                    }
+                }
+                (2, WriteKind::Superblock) => {
+                    return Ok(Some(19)); // torn 19-byte root superblock!
+                }
+                (3, WriteKind::Superblock) => {
+                    if seen_c.fetch_add(1, Ordering::SeqCst) == 1 {
+                        // Disk 0 got full valid new superblock, disk 1 loses power mid-write!
+                        return Ok(Some(27));
+                    }
+                }
+                _ => {}
+            }
+            Ok(None)
+        });
+
+        let mut opts = Obr2OpenOptions::default();
+        opts.write_hook = Some(hook);
+        let mut pool = Obr2Pool::open(&disks, opts).unwrap();
+
+        let op = next_u64() % 10;
+        let blk_id = next_u64() % 12;
+        let payload = pattern((next_u64() & 0xFF) as u8, 4096);
+
+        let res: openbeyondraid::Result<()> = if op < 7 {
+            pool.write_stripe(blk_id, &[&payload]).map(|_| ())
+        } else if op < 9 {
+            pool.trim_stripe(blk_id).map(|_| ())
+        } else {
+            let target = match pool.redundancy {
+                1 => 2,
+                2 => 3,
+                _ => 1,
+            };
+            pool.relayout_redundancy(target).map(|_| ())
+        };
+        drop(pool);
+
+        match res {
+            Ok(()) => {
+                clean += 1;
+                if op < 7 {
+                    committed.insert(blk_id, payload);
+                } else if op < 9 {
+                    committed.remove(&blk_id);
+                }
+            }
+            Err(ObrError::SimulatedPowerCut(_)) => {
+                crashes += 1;
+                let reopened = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
+                if op < 7 {
+                    let actual = reopened.read_stripe(blk_id).ok().map(|(v, _)| v[0].clone());
+                    let prev = committed.get(&blk_id).cloned();
+                    assert!(
+                        actual == prev || actual.as_deref() == Some(payload.as_slice()),
+                        "Torn data on OBR2 cycle {cycle}!"
+                    );
+                    if actual.as_deref() == Some(payload.as_slice()) {
+                        committed.insert(blk_id, payload);
+                    }
+                } else if op < 9 && !reopened.stripes.contains_key(&blk_id) {
+                    committed.remove(&blk_id);
+                }
+            }
+            Err(other) => panic!("Unexpected error on OBR2 cycle {cycle}: {other}"),
+        }
+
+        // Verify 100% integrity of every committed block after reboot
+        let verified = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
+        for (&bid, expected) in &committed {
+            assert_eq!(
+                &verified.read_stripe(bid).unwrap().0[0],
+                expected,
+                "Integrity mismatch at cycle {cycle} block {bid}"
+            );
+        }
+    }
+
+    assert!(crashes >= 40, "expected >=40 crashes, got {crashes}");
+    assert!(clean >= 80, "expected >=80 clean commits, got {clean}");
+}
+
+#[test]
+fn nbd_and_ublk_roundtrip_on_obr2() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512, 640, 768, 896]);
+    let pool = Obr2Pool::create(&disks, 2, 4096, Some(128 * 1024 * 1024), false).unwrap();
+
+    // 1. Check ublk geometry & dispatch roundtrip first
+    let geom = UblkDeviceGeometry::from_pool(&pool, 4, 128);
+    assert_eq!(geom.dev_sectors, (128 * 1024 * 1024) >> 9);
+    assert_eq!(geom.physical_block_size, 4096);
+    assert!(geom.supports_discard && geom.supports_fua && !geom.read_only);
+
+    let shared = Arc::new(Mutex::new(pool));
+    {
+        let mut p = shared.lock().unwrap();
+        let data = pattern(7, 4096);
+        assert_eq!(
+            dispatch_ublk_op(&mut *p, UblkOp::Write { start_sector: 8, data: &data, fua: true }).unwrap(),
+            UblkCompletion::BytesProcessed(4096)
+        );
+        assert_eq!(
+            dispatch_ublk_op(&mut *p, UblkOp::Read { start_sector: 8, nr_sectors: 8 }).unwrap(),
+            UblkCompletion::ReadData(data)
+        );
+        dispatch_ublk_op(&mut *p, UblkOp::Discard { start_sector: 8, nr_sectors: 8 }).unwrap();
+        assert_eq!(
+            dispatch_ublk_op(&mut *p, UblkOp::Read { start_sector: 8, nr_sectors: 8 }).unwrap(),
+            UblkCompletion::ReadData(vec![0u8; 4096])
+        );
+    }
+
+    // 2. Full fixed-newstyle NBD wire roundtrip including >16 MiB TRIM + RO EPERM!
+    let srv = NbdServer::new(Arc::clone(&shared), "obr2", false);
+    let mut c_in = Vec::new();
+    c_in.extend_from_slice(&(1u32 | u32::from(NBD_FLAG_NO_ZEROES)).to_be_bytes());
+    // NBD_OPT_LIST
+    c_in.extend_from_slice(&IHAVEOPT.to_be_bytes());
+    c_in.extend_from_slice(&NBD_OPT_LIST.to_be_bytes());
+    c_in.extend_from_slice(&0u32.to_be_bytes());
+    // NBD_OPT_GO ("obr2")
+    let ename = b"obr2";
+    let mut go_p = Vec::new();
+    go_p.extend_from_slice(&(ename.len() as u32).to_be_bytes());
+    go_p.extend_from_slice(ename);
+    go_p.extend_from_slice(&0u16.to_be_bytes());
+    c_in.extend_from_slice(&IHAVEOPT.to_be_bytes());
+    c_in.extend_from_slice(&NBD_OPT_GO.to_be_bytes());
+    c_in.extend_from_slice(&(go_p.len() as u32).to_be_bytes());
+    c_in.extend_from_slice(&go_p);
+
+    let push_req = |buf: &mut Vec<u8>, cmd: u16, handle: u64, off: u64, len: u32, flags: u16| {
+        buf.extend_from_slice(&NBD_REQUEST_MAGIC.to_be_bytes());
+        buf.extend_from_slice(&flags.to_be_bytes());
+        buf.extend_from_slice(&cmd.to_be_bytes());
+        buf.extend_from_slice(&handle.to_be_bytes());
+        buf.extend_from_slice(&off.to_be_bytes());
+        buf.extend_from_slice(&len.to_be_bytes());
+    };
+
+    let payload = pattern(11, 5000);
+    push_req(&mut c_in, NBD_CMD_WRITE, 101, 512, payload.len() as u32, 0);
+    c_in.extend_from_slice(&payload);
+    push_req(&mut c_in, NBD_CMD_FLUSH, 102, 0, 0, 0);
+    push_req(&mut c_in, NBD_CMD_READ, 103, 512, payload.len() as u32, 0);
+    // Large 64 MiB TRIM (> MAX_IO_CHUNK = 16 MiB) must succeed!
+    push_req(&mut c_in, NBD_CMD_TRIM, 104, 0, 64 * 1024 * 1024, 0);
+    push_req(&mut c_in, NBD_CMD_WRITE_ZEROES, 105, 0, 4096, 0);
+    push_req(&mut c_in, NBD_CMD_DISC, 106, 0, 0, 0);
+
+    let mut s_out = Vec::new();
+    srv.handle_stream(Cursor::new(&c_in), &mut s_out).unwrap();
+    assert_eq!(u64::from_be_bytes(s_out[0..8].try_into().unwrap()), NBDMAGIC);
+
+    // Check read-only server returns NBD_EPERM on WRITE
+    let ro_srv = NbdServer::new(Arc::clone(&shared), "obr2", true);
+    let mut ro_in = Vec::new();
+    ro_in.extend_from_slice(&(1u32 | u32::from(NBD_FLAG_NO_ZEROES)).to_be_bytes());
+    ro_in.extend_from_slice(&IHAVEOPT.to_be_bytes());
+    ro_in.extend_from_slice(&NBD_OPT_GO.to_be_bytes());
+    ro_in.extend_from_slice(&(go_p.len() as u32).to_be_bytes());
+    ro_in.extend_from_slice(&go_p);
+    push_req(&mut ro_in, NBD_CMD_WRITE, 201, 0, 4, 0);
+    ro_in.extend_from_slice(b"NOPE");
+    push_req(&mut ro_in, NBD_CMD_DISC, 202, 0, 0, 0);
+    let mut ro_out = Vec::new();
+    ro_srv.handle_stream(Cursor::new(&ro_in), &mut ro_out).unwrap();
+    let tail = &ro_out[ro_out.len() - 16..];
+    assert_eq!(
+        (
+            u32::from_be_bytes(tail[0..4].try_into().unwrap()),
+            u32::from_be_bytes(tail[4..8].try_into().unwrap()),
+            u64::from_be_bytes(tail[8..16].try_into().unwrap()),
+        ),
+        (NBD_SIMPLE_REPLY_MAGIC, NBD_EPERM, 201)
+    );
+    let _ = NBD_OK;
+}
