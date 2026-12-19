@@ -12,5 +12,5 @@ pub use drobo5d_ro::{
 };
 #[cfg(target_os = "linux")]
 pub use drobo5d_ro::LinuxSgIoReadOnly;
-pub use manager::{BenchTarget, LiveBenchManager};
+pub use manager::{BenchTarget, LiveBenchManager, default_sandbox_dir};
 pub use server::{RunningDaemon, serve_blocking, spawn_daemon, spawn_daemon_with_deadline};

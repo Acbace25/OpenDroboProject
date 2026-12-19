@@ -103,12 +103,17 @@ fn run_bench() {
     );
 
     // 5. OBR2 metadata scalability proof: 10,000 stripes (would blow past OBR1's 64 KiB JSON limit by >30x!)
-    let tmp = std::env::temp_dir().join(format!("obr2_bench_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&tmp);
+    let tmp = create_private_bench_dir().expect("failed to create private benchmark directory");
     let disks: Vec<PathBuf> = (0..4)
         .map(|i| {
             let p = tmp.join(format!("d{i}.img"));
-            std::fs::write(&p, vec![0u8; 32 * 1024 * 1024]).unwrap();
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&p)
+                .expect("failed to create exclusive benchmark image");
+            f.set_len(32 * 1024 * 1024)
+                .expect("failed to size benchmark image");
             p
         })
         .collect();
@@ -136,6 +141,22 @@ fn run_bench() {
         summary.metadata_bytes,
         summary.metadata_bytes as f64 / 10_000.0
     );
+}
+
+fn create_private_bench_dir() -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    for _ in 0..32 {
+        let dir = std::env::temp_dir().join(format!("obr2-bench-{}", uuid::Uuid::new_v4().simple()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate unique benchmark directory",
+    ))
 }
 
 fn main() {
@@ -261,6 +282,7 @@ fn run() -> openbeyondraid::Result<()> {
             let mut addr = "127.0.0.1:10810".to_string();
             let mut export = "obr".to_string();
             let mut read_only = false;
+            let mut allow_remote = false;
             let mut disks = Vec::new();
             let mut i = 1;
             while i < args.len() {
@@ -274,12 +296,21 @@ fn run() -> openbeyondraid::Result<()> {
                         export = args.get(i).cloned().unwrap_or_else(|| usage());
                     }
                     "--read-only" => read_only = true,
+                    "--allow-remote" => allow_remote = true,
                     p => disks.push(PathBuf::from(p)),
                 }
                 i += 1;
             }
             if disks.is_empty() {
                 usage();
+            }
+            let parsed_addr: std::net::SocketAddr = addr.parse().map_err(|e| {
+                openbeyondraid::ObrError::InvalidArgument(format!("Invalid --addr '{addr}': {e}"))
+            })?;
+            if !parsed_addr.ip().to_canonical().is_loopback() && !allow_remote {
+                return Err(openbeyondraid::ObrError::PolicyBlocked(format!(
+                    "Refusing unauthenticated non-loopback NBD bind '{addr}' (pass --allow-remote to override)"
+                )));
             }
             match detect_disk_format(&disks[0])? {
                 PoolFormat::Obr1 => {

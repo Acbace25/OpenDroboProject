@@ -155,7 +155,7 @@ struct CliArgs {
 
 fn parse_args() -> CliArgs {
     let mut args = CliArgs {
-        workspace: std::env::temp_dir().join("opendrobo-live-bench"),
+        workspace: opendrobo_daemon::default_sandbox_dir(),
         reset: false,
         pool: None,
         open_disks: Vec::new(),
@@ -215,7 +215,10 @@ fn parse_args() -> CliArgs {
                 std::process::exit(0);
             }
             other if !other.starts_with('-') => args.open_disks.push(PathBuf::from(other)),
-            other => eprintln!("ignoring unknown argument \"{other}\""),
+            other => {
+                eprintln!("error: unknown argument \"{other}\" (run with --help for usage)");
+                std::process::exit(2);
+            }
         }
     }
     args

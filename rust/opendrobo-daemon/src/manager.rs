@@ -2,8 +2,9 @@
 //! desktop mode and the remote `opendrobo-daemon` HTTP/JSON server.
 
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use openbeyondraid::block_pool::{BlockPool, PoolFormat, PoolSummary};
@@ -40,6 +41,13 @@ impl BenchTarget {
         match self {
             Self::Obr(p) => p.snapshot(),
             Self::Physical5d(p) => p.snapshot(),
+        }
+    }
+
+    pub fn pool_uuid(&mut self) -> String {
+        match self {
+            Self::Obr(p) => p.summary.pool_uuid.clone(),
+            Self::Physical5d(p) => p.snapshot().summary.pool_uuid,
         }
     }
 
@@ -109,6 +117,7 @@ pub struct LiveBenchPool {
     pub pmu_name: String,
     pub chassis: ChassisKind,
     pub mode: PoolMode,
+    format: PoolFormat,
     pub dir: PathBuf,
     is_sandbox: bool,
     durable: bool,
@@ -127,11 +136,81 @@ pub struct LiveBenchPool {
 /// Top-level storage manager holding all live `OBR1`/`OBR2` pools and read-only physical Drobos.
 pub struct LiveBenchManager {
     pub host: String,
+    pub instance_id: String,
     pub sandbox_root: PathBuf,
     pub pools: Vec<BenchTarget>,
     pub selected: usize,
     pub ticks: u64,
     revision: u64,
+}
+
+fn new_instance_id() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}-{:x}-{:x}", std::process::id(), nanos, seq)
+}
+
+/// Return a private per-user default sandbox directory (avoiding predictable shared `/tmp` paths).
+pub fn default_sandbox_dir() -> PathBuf {
+    if let Ok(state_home) = std::env::var("XDG_STATE_HOME") {
+        if !state_home.is_empty() {
+            return PathBuf::from(state_home).join("opendrobo-bench");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("opendrobo-bench");
+        }
+    }
+    // Fallback: UID-scoped directory inside temp_dir (created mode 0700 and owner-verified).
+    // SAFETY: `geteuid()` has no preconditions and always succeeds.
+    let uid = unsafe { libc::geteuid() };
+    std::env::temp_dir().join(format!("opendrobo-bench-{uid}"))
+}
+
+/// Ensure `dir` exists as a real (non-symlink) directory owned by the current user (`mode 0700`).
+fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(ObrError::PolicyBlocked(format!(
+                    "Refusing symlink sandbox directory: {}",
+                    dir.display()
+                )));
+            }
+            if !meta.is_dir() {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Sandbox path is not a directory: {}",
+                    dir.display()
+                )));
+            }
+            // SAFETY: `geteuid()` has no preconditions.
+            let euid = unsafe { libc::geteuid() };
+            if meta.uid() != euid {
+                return Err(ObrError::PolicyBlocked(format!(
+                    "Refusing sandbox directory {} not owned by current user (uid {} != {euid})",
+                    dir.display(),
+                    meta.uid()
+                )));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = dir.parent() {
+                if !parent.as_os_str().is_empty() && !parent.exists() {
+                    fs::create_dir_all(parent)?;
+                }
+            }
+            fs::DirBuilder::new().mode(0o700).create(dir)?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
 }
 
 pub fn local_hostname() -> String {
@@ -151,6 +230,7 @@ impl LiveBenchManager {
     pub fn empty() -> Self {
         Self {
             host: local_hostname(),
+            instance_id: new_instance_id(),
             sandbox_root: PathBuf::new(),
             pools: Vec::new(),
             selected: 0,
@@ -175,16 +255,24 @@ impl LiveBenchManager {
             "gen3-obr1-4bay",
             "archive-obr1-ro",
         ];
-        if reset && root.exists() {
-            // Never delete arbitrary user directories — remove only our four known sandbox subdirs.
+        ensure_private_dir_no_symlink(root)?;
+        if reset {
+            // Never delete arbitrary user directories or follow symlinks — remove only our four known subdirs.
             for sub in SANDBOX_DIRS {
                 let p = root.join(sub);
-                if p.exists() {
-                    fs::remove_dir_all(p)?;
+                if let Ok(meta) = fs::symlink_metadata(&p) {
+                    if meta.file_type().is_symlink() {
+                        return Err(ObrError::PolicyBlocked(format!(
+                            "Refusing symlink inside sandbox workspace: {}",
+                            p.display()
+                        )));
+                    }
+                    if meta.is_dir() {
+                        fs::remove_dir_all(&p)?;
+                    }
                 }
             }
         }
-        fs::create_dir_all(root)?;
 
         let studio = init_or_open_sandbox_pool(
             &root.join("studio-obr2-5bay"),
@@ -229,6 +317,7 @@ impl LiveBenchManager {
 
         Ok(Self {
             host: local_hostname(),
+            instance_id: new_instance_id(),
             sandbox_root: root.to_path_buf(),
             pools: vec![
                 BenchTarget::Obr(studio),
@@ -262,9 +351,9 @@ impl LiveBenchManager {
             6..=8 => ChassisKind::EightBay,
             _ => ChassisKind::TwelveBay,
         };
-        // Always open user-supplied `--open` pools with durable fsync enabled.
+        // Always open user-supplied `--open` pools with durable fsync enabled and majority quorum.
         let durable = !read_only;
-        let handle = open_handle(fmt, paths, read_only, durable)?;
+        let handle = open_handle(fmt, paths, read_only, durable, false)?;
         let dir = paths[0]
             .parent()
             .map(Path::to_path_buf)
@@ -280,6 +369,7 @@ impl LiveBenchManager {
             "Host Disks",
             chassis,
             mode,
+            fmt,
             dir.clone(),
             paths,
             handle,
@@ -288,6 +378,7 @@ impl LiveBenchManager {
         );
         Ok(Self {
             host: local_hostname(),
+            instance_id: new_instance_id(),
             sandbox_root: dir,
             pools: vec![BenchTarget::Obr(pool)],
             selected: 0,
@@ -303,6 +394,7 @@ impl LiveBenchManager {
     pub fn snapshot_response(&mut self) -> BenchSnapshotResponse {
         BenchSnapshotResponse {
             host: self.host.clone(),
+            instance_id: self.instance_id.clone(),
             revision: self.revision,
             selected: self.selected,
             pools: self.pools.iter_mut().map(BenchTarget::snapshot).collect(),
@@ -310,6 +402,15 @@ impl LiveBenchManager {
     }
 
     pub fn apply(&mut self, pool_index: Option<usize>, action: BenchAction) -> Result<String> {
+        self.apply_checked(pool_index, None, action)
+    }
+
+    pub fn apply_checked(
+        &mut self,
+        pool_index: Option<usize>,
+        expected_pool_uuid: Option<&str>,
+        action: BenchAction,
+    ) -> Result<String> {
         if let BenchAction::SelectPool(ix) = action {
             if ix >= self.pools.len() {
                 return Err(ObrError::InvalidArgument(format!("No pool index {ix}")));
@@ -323,6 +424,14 @@ impl LiveBenchManager {
             return Err(ObrError::InvalidArgument(format!(
                 "No pool index {target_ix}"
             )));
+        }
+        if let Some(expected_uuid) = expected_pool_uuid {
+            let actual_uuid = self.pools[target_ix].pool_uuid();
+            if actual_uuid != expected_uuid {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Target pool changed on daemon (expected UUID {expected_uuid}, found {actual_uuid}); refresh snapshot before retrying"
+                )));
+            }
         }
         self.selected = target_ix;
         let res = self.pools[target_ix].apply(action);
@@ -530,19 +639,19 @@ impl LiveBenchPool {
     }
 
     fn reopen_active(&mut self) -> Result<()> {
-        let fmt = match self.mode {
-            PoolMode::Obr2Native => PoolFormat::Obr2,
-            PoolMode::Obr1Compatible | PoolMode::ReadOnly | PoolMode::PhysicalReadOnly => {
-                PoolFormat::Obr1
-            }
-        };
         let paths = self.active_disk_paths();
         if paths.is_empty() {
             return Err(ObrError::Integrity("No seated drives remaining".into()));
         }
         let prev = self.handle.take();
         drop(prev);
-        let h = open_handle(fmt, &paths, self.mode.is_read_only(), self.durable)?;
+        let h = open_handle(
+            self.format,
+            &paths,
+            self.mode.is_read_only(),
+            self.durable,
+            self.is_sandbox,
+        )?;
         self.handle = Some(h);
         self.sync_from_handle();
         Ok(())
@@ -1057,26 +1166,29 @@ fn open_handle(
     paths: &[PathBuf],
     read_only: bool,
     durable: bool,
+    allow_degraded_write: bool,
 ) -> Result<LiveHandle> {
     match fmt {
         PoolFormat::Obr1 => {
-            let opts = if read_only {
+            let mut opts = if read_only {
                 Obr1OpenOptions::read_only()
             } else if durable {
                 Obr1OpenOptions::durable()
             } else {
                 Obr1OpenOptions::non_durable()
             };
+            opts.allow_degraded_write = allow_degraded_write;
             Ok(LiveHandle::Obr1(Obr1Pool::open(paths, opts)?))
         }
         PoolFormat::Obr2 => {
-            let opts = if read_only {
+            let mut opts = if read_only {
                 Obr2OpenOptions::read_only()
             } else if durable {
                 Obr2OpenOptions::durable()
             } else {
                 Obr2OpenOptions::non_durable()
             };
+            opts.allow_degraded_write = allow_degraded_write;
             Ok(LiveHandle::Obr2(Obr2Pool::open(paths, opts)?))
         }
     }
@@ -1093,17 +1205,30 @@ fn init_or_open_sandbox_pool(
     redundancy: usize,
     sizes_kb: &[usize],
 ) -> Result<LiveBenchPool> {
-    fs::create_dir_all(dir)?;
-    let mut existing: Vec<PathBuf> = fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("img"))
-        .collect();
+    ensure_private_dir_no_symlink(dir)?;
+    let mut existing: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("img") {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            return Err(ObrError::PolicyBlocked(format!(
+                "Refusing symlink image in sandbox directory: {}",
+                path.display()
+            )));
+        }
+        if meta.is_file() {
+            existing.push(path);
+        }
+    }
     existing.sort();
 
-    let (disk_paths, handle) = if !existing.is_empty() {
+    let (disk_paths, fmt, handle) = if !existing.is_empty() {
         let detected = detect_disk_format(&existing[0])?;
-        let h = open_handle(detected, &existing, mode.is_read_only(), false)?;
-        (existing, h)
+        let h = open_handle(detected, &existing, mode.is_read_only(), false, true)?;
+        (existing, detected, h)
     } else {
         let mut paths = Vec::with_capacity(sizes_kb.len());
         for (i, &kb) in sizes_kb.iter().enumerate() {
@@ -1115,7 +1240,7 @@ fn init_or_open_sandbox_pool(
             file.set_len((kb as u64) * 1024)?;
             paths.push(p);
         }
-        let handle = match mode {
+        let (fmt, handle) = match mode {
             PoolMode::Obr2Native => {
                 let mut p = Obr2Pool::create(&paths, redundancy, BLOCK_SIZE, None, false)?;
                 let bs = BLOCK_SIZE as usize;
@@ -1127,7 +1252,7 @@ fn init_or_open_sandbox_pool(
                     .map(|id| (id, vec![pattern_block((id & 0xFF) as u8, bs)]))
                     .collect();
                 p.write_stripes_batch(&batch)?;
-                LiveHandle::Obr2(p)
+                (PoolFormat::Obr2, LiveHandle::Obr2(p))
             }
             PoolMode::Obr1Compatible => {
                 let mut p = Obr1Pool::create(&paths, redundancy, BLOCK_SIZE, None, false)?;
@@ -1139,7 +1264,7 @@ fn init_or_open_sandbox_pool(
                 for id in 10..22u64 {
                     p.write_stripe(id, &[&pattern_block((id & 0xFF) as u8, bs)])?;
                 }
-                LiveHandle::Obr1(p)
+                (PoolFormat::Obr1, LiveHandle::Obr1(p))
             }
             PoolMode::ReadOnly | PoolMode::PhysicalReadOnly => {
                 {
@@ -1152,10 +1277,10 @@ fn init_or_open_sandbox_pool(
                         p.write_stripe(id, &[&pattern_block((id & 0xFF) as u8, bs)])?;
                     }
                 }
-                open_handle(PoolFormat::Obr1, &paths, true, false)?
+                (PoolFormat::Obr1, open_handle(PoolFormat::Obr1, &paths, true, false, false)?)
             }
         };
-        (paths, handle)
+        (paths, fmt, handle)
     };
 
     Ok(build_live_pool(
@@ -1164,6 +1289,7 @@ fn init_or_open_sandbox_pool(
         pmu_name,
         chassis,
         mode,
+        fmt,
         dir.to_path_buf(),
         &disk_paths,
         handle,
@@ -1179,6 +1305,7 @@ fn build_live_pool(
     pmu_name: &str,
     chassis: ChassisKind,
     mode: PoolMode,
+    format: PoolFormat,
     dir: PathBuf,
     disk_paths: &[PathBuf],
     handle: LiveHandle,
@@ -1258,6 +1385,7 @@ fn build_live_pool(
         pmu_name: pmu_name.to_string(),
         chassis,
         mode,
+        format,
         dir,
         is_sandbox,
         durable,

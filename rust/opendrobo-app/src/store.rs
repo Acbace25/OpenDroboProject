@@ -103,14 +103,23 @@ impl BenchStore {
     }
 
     /// Advance the remote poll epoch before spawning an async action so any in-flight poll
-    /// started before this action is discarded when it completes.
-    pub fn begin_remote_action(&mut self) -> Option<RemoteBenchClient> {
+    /// started before this action is discarded when it completes. Also returns the currently
+    /// selected pool UUID so the daemon can reject stale-index mutations after a restart.
+    pub fn begin_remote_action(&mut self) -> Option<(RemoteBenchClient, Option<String>)> {
+        let selected = self.selected;
         match &mut self.backend {
             BackendKind::Remote {
-                client, poll_epoch, ..
+                client,
+                cached,
+                poll_epoch,
+                ..
             } => {
                 *poll_epoch = poll_epoch.wrapping_add(1);
-                Some(client.clone())
+                let expected_uuid = cached
+                    .pools
+                    .get(selected)
+                    .map(|p| p.summary.pool_uuid.clone());
+                Some((client.clone(), expected_uuid))
             }
             BackendKind::Local { .. } => None,
         }
@@ -138,7 +147,12 @@ impl BenchStore {
         }
         match result {
             Ok((fresh, ms)) => {
-                if fresh.revision != 0 && fresh.revision < cached.revision {
+                // Only reject lower revisions from the SAME daemon instance; a changed
+                // `instance_id` means the daemon restarted and reset its revision counter.
+                let same_instance = !fresh.instance_id.is_empty()
+                    && !cached.instance_id.is_empty()
+                    && fresh.instance_id == cached.instance_id;
+                if same_instance && fresh.revision != 0 && fresh.revision < cached.revision {
                     return false;
                 }
                 *rtt_ms = ms;
@@ -289,8 +303,12 @@ impl BenchStore {
                 poll_epoch,
             } => {
                 *poll_epoch = poll_epoch.wrapping_add(1);
+                let expected_uuid = cached
+                    .pools
+                    .get(target_ix)
+                    .map(|p| p.summary.pool_uuid.clone());
                 let t0 = Instant::now();
-                match client.send_action(Some(target_ix), action) {
+                match client.send_action_for_pool(Some(target_ix), expected_uuid, action) {
                     Ok(resp) => {
                         *rtt_ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
                         *cached = Arc::new(resp.snapshot);
@@ -373,9 +391,13 @@ mod tests {
         assert_eq!(stale_snap.pools[0].bays[0].status, BayStatus::Healthy);
 
         // 2. User triggers an async remote action that mutates bay 0 to Warning and bumps revision.
-        let action_client = store.begin_remote_action().unwrap();
+        let (action_client, expected_uuid) = store.begin_remote_action().unwrap();
         let action_resp = action_client
-            .send_action(Some(0), BenchAction::InjectBitRot { bay: Some(0) })
+            .send_action_for_pool(
+                Some(0),
+                expected_uuid,
+                BenchAction::InjectBitRot { bay: Some(0) },
+            )
             .unwrap();
         store
             .apply_remote_action_result(Ok((action_resp, 2)))
@@ -386,10 +408,17 @@ mod tests {
         assert!(!store.apply_remote_poll(stale_epoch, Ok((stale_snap.clone(), 5))));
         assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Warning);
 
-        // 4. Even at the current epoch, a lower server revision must be discarded!
+        // 4. Even at the current epoch, a lower server revision from the SAME instance must be discarded!
         let (cur_epoch, _) = store.begin_remote_poll().unwrap();
-        assert!(!store.apply_remote_poll(cur_epoch, Ok((stale_snap, 5))));
+        assert!(!store.apply_remote_poll(cur_epoch, Ok((stale_snap.clone(), 5))));
         assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Warning);
+
+        // 5. After a daemon restart (different instance_id, revision reset to 1), the poll MUST be accepted!
+        let mut restarted_snap = stale_snap;
+        restarted_snap.instance_id = "new-daemon-boot-99".into();
+        restarted_snap.revision = 1;
+        assert!(store.apply_remote_poll(cur_epoch, Ok((restarted_snap, 3))));
+        assert_eq!(store.snapshots().3.pools[0].bays[0].status, BayStatus::Healthy);
 
         daemon.shutdown();
     }

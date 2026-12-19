@@ -306,6 +306,8 @@ pub struct HealthResponse {
 pub struct BenchSnapshotResponse {
     pub host: String,
     #[serde(default)]
+    pub instance_id: String,
+    #[serde(default)]
     pub revision: u64,
     pub selected: usize,
     pub pools: Vec<PoolSnapshot>,
@@ -315,6 +317,8 @@ pub struct BenchSnapshotResponse {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActionRequest {
     pub pool_index: Option<usize>,
+    #[serde(default)]
+    pub expected_pool_uuid: Option<String>,
     pub action: BenchAction,
 }
 

@@ -1,8 +1,8 @@
 //! Lightweight stdlib HTTP/1.1 JSON client for connecting `opendrobo-app` to a remote `opendrobo-daemon`.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use opendrobo_proto::{
     ActionRequest, ActionResponse, BenchAction, BenchSnapshotResponse, HealthResponse,
@@ -10,6 +10,34 @@ use opendrobo_proto::{
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Socket reader enforcing a single absolute wall-clock deadline across response headers and body.
+struct ClientDeadlineReader {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for ClientDeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(rem) = self.deadline.checked_duration_since(Instant::now()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "remote response deadline exceeded",
+            ));
+        };
+        self.stream
+            .set_read_timeout(Some(rem.max(Duration::from_millis(1))))?;
+        match self.stream.read(buf) {
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "remote response deadline exceeded",
+                ))
+            }
+            other => other,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct RemoteBenchClient {
@@ -32,8 +60,16 @@ impl std::fmt::Debug for RemoteBenchClient {
 }
 
 impl RemoteBenchClient {
-    /// Parse `http://host:port` (or `host:port`) into a remote client.
+    /// Parse `http://host:port` (or `host:port`, including bracketed IPv6 `[::1]:9085`) into a remote client.
     pub fn new(base_url: &str, bearer_token: Option<String>) -> Result<Self, String> {
+        if base_url.bytes().any(|b| b == b'\r' || b == b'\n') {
+            return Err("invalid remote address: contains CR/LF".into());
+        }
+        if let Some(ref tok) = bearer_token {
+            if tok.bytes().any(|b| b == b'\r' || b == b'\n') {
+                return Err("invalid bearer token: contains CR/LF".into());
+            }
+        }
         let trimmed = base_url.trim().trim_end_matches('/');
         let without_scheme = if let Some(rest) = trimmed.strip_prefix("http://") {
             rest
@@ -50,7 +86,13 @@ impl RemoteBenchClient {
         if host_port.is_empty() {
             return Err(format!("invalid remote address: {base_url}"));
         }
-        let host_port = if host_port.contains(':') {
+        let host_port = if host_port.starts_with('[') {
+            if host_port.contains("]:") {
+                host_port
+            } else {
+                format!("{host_port}:9085")
+            }
+        } else if host_port.contains(':') {
             host_port
         } else {
             format!("{host_port}:9085")
@@ -86,7 +128,20 @@ impl RemoteBenchClient {
         pool_index: Option<usize>,
         action: BenchAction,
     ) -> Result<ActionResponse, String> {
-        let req = ActionRequest { pool_index, action };
+        self.send_action_for_pool(pool_index, None, action)
+    }
+
+    pub fn send_action_for_pool(
+        &self,
+        pool_index: Option<usize>,
+        expected_pool_uuid: Option<String>,
+        action: BenchAction,
+    ) -> Result<ActionResponse, String> {
+        let req = ActionRequest {
+            pool_index,
+            expected_pool_uuid,
+            action,
+        };
         let payload = serde_json::to_vec(&req).map_err(|e| format!("encode action: {e}"))?;
         let (status, body) = self.request("POST", "/api/v1/action", Some(&payload))?;
         if status == 401 {
@@ -147,7 +202,8 @@ impl RemoteBenchClient {
         const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
         const MAX_RESP_HEADER_BYTES: usize = 32 * 1024;
 
-        let mut reader = BufReader::new(stream);
+        let deadline = Instant::now() + IO_TIMEOUT;
+        let mut reader = BufReader::new(ClientDeadlineReader { stream, deadline });
         let mut status_line = String::new();
         reader
             .by_ref()

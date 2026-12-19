@@ -280,7 +280,11 @@ pub fn read_exact_file_at(file: &File, offset: u64, buf: &mut [u8]) -> Result<()
         let pos = offset
             .checked_add(read as u64)
             .ok_or_else(|| ObrError::InvalidFormat("positional read offset overflow".into()))?;
-        let n = file.read_at(&mut buf[read..], pos)?;
+        let n = match file.read_at(&mut buf[read..], pos) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
         if n == 0 {
             return Err(ObrError::Io(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -301,7 +305,11 @@ pub fn write_all_file_at(file: &File, offset: u64, data: &[u8], fsync: bool) -> 
         let pos = offset
             .checked_add(written as u64)
             .ok_or_else(|| ObrError::InvalidFormat("positional write offset overflow".into()))?;
-        let n = file.write_at(&data[written..], pos)?;
+        let n = match file.write_at(&data[written..], pos) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
         if n == 0 {
             return Err(ObrError::Io(io::Error::new(
                 io::ErrorKind::WriteZero,
@@ -324,5 +332,8 @@ pub fn calc_usable_chunks(chunk_counts: &[u64], redundancy: usize) -> u64 {
     }
     let mut ordered = chunk_counts.to_vec();
     ordered.sort_unstable();
-    ordered[..ordered.len() - redundancy].iter().sum()
+    ordered[..ordered.len() - redundancy]
+        .iter()
+        .copied()
+        .fold(0u64, u64::saturating_add)
 }

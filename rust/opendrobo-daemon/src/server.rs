@@ -485,7 +485,11 @@ fn handle_connection(
             };
             let (result, snapshot) = {
                 let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
-                let result = mgr.apply(req.pool_index, req.action);
+                let result = mgr.apply_checked(
+                    req.pool_index,
+                    req.expected_pool_uuid.as_deref(),
+                    req.action,
+                );
                 let snapshot = mgr.snapshot_response();
                 (result, snapshot)
             };

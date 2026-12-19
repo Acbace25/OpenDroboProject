@@ -38,7 +38,9 @@ pub const OBR2_DATA_ARENA_OFFSET: u64 = 0x3000; // 12 KiB
 
 pub const MAX_REDUNDANCY: usize = 4;
 /// Upper bound on decompressed OBR2 extent-map metadata bytes (64 MiB).
-const MAX_OBR2_META_RAW_BYTES: u32 = 64 * 1024 * 1024;
+pub const MAX_OBR2_META_RAW_BYTES: u32 = 64 * 1024 * 1024;
+/// Upper bound on compressed OBR2 extent-map metadata bytes (64 MiB + 1 MiB framing slack).
+const MAX_OBR2_META_COMPRESSED_BYTES: u32 = MAX_OBR2_META_RAW_BYTES + 1024 * 1024;
 
 /// Physical pointer to a single replicated chunk (used for CoW metadata manifest & pages).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -105,6 +107,10 @@ pub struct Obr2RootSuperblock {
 pub struct Obr2OpenOptions {
     pub fsync: bool,
     pub read_only: bool,
+    /// Permit writable open even without a strict majority of committed known members
+    /// (`present_disks * 2 <= known_disks`). Keep `false` by default to prevent split-brain
+    /// across disjoint subsets; set `true` only when deliberately recovering a lost-quorum pool.
+    pub allow_degraded_write: bool,
     pub write_hook: Option<WriteHook>,
 }
 
@@ -119,6 +125,7 @@ impl Obr2OpenOptions {
         Self {
             fsync: true,
             read_only: false,
+            allow_degraded_write: false,
             write_hook: None,
         }
     }
@@ -127,6 +134,7 @@ impl Obr2OpenOptions {
         Self {
             fsync: false,
             read_only: false,
+            allow_degraded_write: false,
             write_hook: None,
         }
     }
@@ -135,6 +143,7 @@ impl Obr2OpenOptions {
         Self {
             fsync: false,
             read_only: true,
+            allow_degraded_write: false,
             write_hook: None,
         }
     }
@@ -299,36 +308,40 @@ pub fn pack_obr2_superblock(sb: &Obr2RootSuperblock) -> Result<Vec<u8>> {
     Ok(raw)
 }
 
-pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Option<Obr2RootSuperblock> {
+/// Parse an `OBR2SB01` root superblock with strict slot parity `(gen & 1) == slot_idx`.
+///
+/// Returns `Ok(None)` for uninitialized/torn slots (bad magic, length, parity, or CRC32C),
+/// and `Err(ObrError::InvalidFormat)` if a CRC-verified superblock fails binary decode.
+pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Result<Option<Obr2RootSuperblock>> {
     if raw.len() < 24 || &raw[0..8] != OBR2_SB_MAGIC {
-        return None;
+        return Ok(None);
     }
     let generation = u64::from_le_bytes(raw[8..16].try_into().unwrap());
     let plen = u32::from_le_bytes(raw[16..20].try_into().unwrap()) as usize;
     if (generation & 1) != slot_idx || plen == 0 || 24 + plen > raw.len().min(OBR2_SB_SLOT_SIZE) {
-        return None;
+        return Ok(None);
     }
     let stored_crc = u32::from_le_bytes(raw[20 + plen..24 + plen].try_into().unwrap());
     if crc32c(&raw[0..20 + plen]) != stored_crc {
-        return None;
+        return Ok(None);
     }
 
     let mut r = BinReader::new(&raw[20..20 + plen]);
-    let redundancy = r.u8().ok()?;
-    let _reserved = r.take(3).ok()?;
-    let virtual_size = r.u64().ok()?;
-    let stripe_count = r.u64().ok()?;
-    let meta_raw_bytes = r.u32().ok()?;
-    let meta_compressed_bytes = r.u32().ok()?;
-    let meta_crc32c = r.u32().ok()?;
-    let disk_count = r.u16().ok()? as usize;
-    let replica_count = r.u16().ok()? as usize;
+    let redundancy = r.u8()?;
+    let _reserved = r.take(3)?;
+    let virtual_size = r.u64()?;
+    let stripe_count = r.u64()?;
+    let meta_raw_bytes = r.u32()?;
+    let meta_compressed_bytes = r.u32()?;
+    let meta_crc32c = r.u32()?;
+    let disk_count = r.u16()? as usize;
+    let replica_count = r.u16()? as usize;
 
     let mut disks = Vec::with_capacity(disk_count);
     for _ in 0..disk_count {
-        let disk_slot = r.u16().ok()?;
-        let uuid_bytes: [u8; 16] = r.take(16).ok()?.try_into().ok()?;
-        let total_chunks = r.u64().ok()?;
+        let disk_slot = r.u16()?;
+        let uuid_bytes: [u8; 16] = r.take(16)?.try_into().unwrap();
+        let total_chunks = r.u64()?;
         disks.push(Obr2DiskEntry {
             disk_slot,
             disk_uuid: Uuid::from_bytes(uuid_bytes).simple().to_string(),
@@ -337,9 +350,9 @@ pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Option<Obr2RootSuperb
     }
     let mut manifest_replicas = Vec::with_capacity(replica_count);
     for _ in 0..replica_count {
-        let disk_slot = r.u16().ok()?;
-        let chunk = r.u64().ok()?;
-        let crc = r.u32().ok()?;
+        let disk_slot = r.u16()?;
+        let chunk = r.u64()?;
+        let crc = r.u32()?;
         manifest_replicas.push(ChunkReplica {
             disk_slot,
             chunk,
@@ -347,9 +360,12 @@ pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Option<Obr2RootSuperb
         });
     }
     if r.pos != plen {
-        return None;
+        return Err(ObrError::InvalidFormat(format!(
+            "CRC-valid OBR2 superblock gen {generation} has {} trailing bytes",
+            plen.saturating_sub(r.pos)
+        )));
     }
-    Some(Obr2RootSuperblock {
+    Ok(Some(Obr2RootSuperblock {
         generation,
         redundancy,
         virtual_size,
@@ -359,7 +375,7 @@ pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Option<Obr2RootSuperb
         meta_crc32c,
         disks,
         manifest_replicas,
-    })
+    }))
 }
 
 /// Encode the full stripe extent map into a compact binary stream (before zstd compression).
@@ -542,6 +558,7 @@ fn validate_replica_list(
 fn validate_obr2_state(
     sb: &Obr2RootSuperblock,
     disk_table: &BTreeMap<u16, Obr2DiskEntry>,
+    present_disks: &BTreeMap<u16, LockedMember>,
     manifest_pages: &[Vec<ChunkReplica>],
     stripes: &BTreeMap<u64, Obr2Stripe>,
 ) -> Result<()> {
@@ -551,9 +568,39 @@ fn validate_obr2_state(
             sb.redundancy
         )));
     }
+    for (&slot, member) in present_disks {
+        let Some(entry) = disk_table.get(&slot) else {
+            return Err(ObrError::InvalidFormat(format!(
+                "Present OBR2 disk slot {slot} missing from committed disk table"
+            )));
+        };
+        if member.total_chunks != entry.total_chunks {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR2 disk slot {slot} header total_chunks ({}) does not match committed superblock ({})",
+                member.total_chunks, entry.total_chunks
+            )));
+        }
+    }
+    let mut seen_physical: HashSet<(u16, u64)> = HashSet::new();
     validate_replica_list(&sb.manifest_replicas, disk_table, "manifest")?;
+    for rep in &sb.manifest_replicas {
+        if !seen_physical.insert((rep.disk_slot, rep.chunk)) {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR2 manifest aliases physical chunk (slot {}, chunk {})",
+                rep.disk_slot, rep.chunk
+            )));
+        }
+    }
     for (idx, page_reps) in manifest_pages.iter().enumerate() {
         validate_replica_list(page_reps, disk_table, &format!("meta page {idx}"))?;
+        for rep in page_reps {
+            if !seen_physical.insert((rep.disk_slot, rep.chunk)) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR2 meta page {idx} aliases physical chunk (slot {}, chunk {})",
+                    rep.disk_slot, rep.chunk
+                )));
+            }
+        }
     }
     for (&stripe_id, st) in stripes {
         let k = usize::from(st.k);
@@ -614,6 +661,12 @@ fn validate_obr2_state(
                 return Err(ObrError::InvalidFormat(format!(
                     "OBR2 stripe {stripe_id} chunk {} out of range for disk slot {} (total_chunks={})",
                     col.chunk, col.disk_slot, entry.total_chunks
+                )));
+            }
+            if !seen_physical.insert((col.disk_slot, col.chunk)) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR2 stripe {stripe_id} aliases physical chunk (slot {}, chunk {}) already referenced",
+                    col.disk_slot, col.chunk
                 )));
             }
         }
@@ -899,10 +952,10 @@ impl Obr2Pool {
             let mut member_max_gen: Option<u64> = None;
             for (idx, off) in [(0u64, OBR2_SB_SLOT_A_OFFSET), (1u64, OBR2_SB_SLOT_B_OFFSET)] {
                 let mut sb_raw = vec![0u8; OBR2_SB_SLOT_SIZE];
-                if read_exact_file_at(&file, off, &mut sb_raw).is_err() {
-                    continue;
-                }
-                if let Some(sb) = parse_obr2_superblock(&sb_raw, idx) {
+                // Fail closed on superblock I/O errors so an unreadable newer slot can never
+                // silently cause writable recovery to roll back onto an older generation.
+                read_exact_file_at(&file, off, &mut sb_raw)?;
+                if let Some(sb) = parse_obr2_superblock(&sb_raw, idx)? {
                     member_max_gen =
                         Some(member_max_gen.map_or(sb.generation, |g| g.max(sb.generation)));
                     match &best_sb {
@@ -969,12 +1022,12 @@ impl Obr2Pool {
 
         let mut disks = BTreeMap::new();
         let mut kept_identities = HashSet::new();
-        let mut has_stale_members = false;
+        let mut stale_slots: Vec<u16> = Vec::new();
         let mut fresh_member_count = 0usize;
         for (du, (_hdr, member, member_max_gen)) in raw_members {
             if let Some(&slot) = uuid_to_slot.get(&du) {
                 if member_max_gen != Some(sb.generation) {
-                    has_stale_members = true;
+                    stale_slots.push(slot);
                 } else {
                     fresh_member_count += 1;
                 }
@@ -987,6 +1040,20 @@ impl Obr2Pool {
             }
             // Otherwise: uncommitted add_disk candidate — dropped cleanly on open.
         }
+        let mut has_stale_members = !stale_slots.is_empty();
+
+        // Require strict majority quorum on writable open by default so disjoint subsets
+        // cannot independently accept writes and cause silent split-brain on reassembly.
+        if !opts.read_only
+            && !opts.allow_degraded_write
+            && disks.len().saturating_mul(2) <= disk_table.len()
+        {
+            return Err(ObrError::PolicyBlocked(format!(
+                "Refusing writable OBR2 open without majority quorum ({}/{} known disks present); open read-only or set allow_degraded_write=true",
+                disks.len(),
+                disk_table.len()
+            )));
+        }
 
         if sb.meta_raw_bytes > MAX_OBR2_META_RAW_BYTES {
             return Err(ObrError::InvalidFormat(format!(
@@ -994,15 +1061,24 @@ impl Obr2Pool {
                 sb.meta_raw_bytes
             )));
         }
+        if sb.meta_compressed_bytes > MAX_OBR2_META_COMPRESSED_BYTES {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR2 meta_compressed_bytes {} exceeds safety limit ({MAX_OBR2_META_COMPRESSED_BYTES})",
+                sb.meta_compressed_bytes
+            )));
+        }
         validate_replica_list(&sb.manifest_replicas, &disk_table, "manifest")?;
 
         // Load replicated manifest chunk (survives up to `t` missing or bit-rotted drives!)
         let manifest_bytes = read_replicated_chunk(&disks, &sb.manifest_replicas, "manifest")?;
         let manifest_pages = decode_manifest(&manifest_bytes)?;
-        let max_compressed = (manifest_pages.len() as u64).saturating_mul(u64::from(block_size));
-        if u64::from(sb.meta_compressed_bytes) > max_compressed {
+        let expected_pages = (sb.meta_compressed_bytes as usize)
+            .div_ceil(block_size as usize)
+            .max(1);
+        if manifest_pages.len() != expected_pages {
             return Err(ObrError::InvalidFormat(format!(
-                "OBR2 meta_compressed_bytes {} exceeds manifest page capacity ({max_compressed})",
+                "OBR2 manifest page count ({}) does not match expected ({expected_pages}) for {} compressed bytes",
+                manifest_pages.len(),
                 sb.meta_compressed_bytes
             )));
         }
@@ -1012,16 +1088,24 @@ impl Obr2Pool {
         for rep in &sb.manifest_replicas {
             committed_meta_chunks.insert((rep.disk_slot, rep.chunk));
         }
-        let mut compressed = Vec::with_capacity(sb.meta_compressed_bytes as usize);
+        let target_compressed = sb.meta_compressed_bytes as usize;
+        let mut compressed = Vec::with_capacity(target_compressed);
         for (page_idx, page_reps) in manifest_pages.iter().enumerate() {
             validate_replica_list(page_reps, &disk_table, &format!("meta page {page_idx}"))?;
             for rep in page_reps {
                 committed_meta_chunks.insert((rep.disk_slot, rep.chunk));
             }
             let chunk = read_replicated_chunk(&disks, page_reps, &format!("meta page {page_idx}"))?;
-            compressed.extend_from_slice(&chunk);
+            let remaining = target_compressed.saturating_sub(compressed.len());
+            let take = remaining.min(chunk.len());
+            compressed.extend_from_slice(&chunk[..take]);
         }
-        compressed.truncate(sb.meta_compressed_bytes as usize);
+        if compressed.len() != target_compressed {
+            return Err(ObrError::Integrity(format!(
+                "OBR2 compressed metadata truncated ({} != {target_compressed})",
+                compressed.len()
+            )));
+        }
         if crc32c(&compressed) != sb.meta_crc32c {
             return Err(ObrError::Integrity(
                 "OBR2 compressed metadata stream CRC32C mismatch".into(),
@@ -1037,7 +1121,25 @@ impl Obr2Pool {
                 stripes.len()
             )));
         }
-        validate_obr2_state(&sb, &disk_table, &manifest_pages, &stripes)?;
+        validate_obr2_state(&sb, &disk_table, &disks, &manifest_pages, &stripes)?;
+
+        // Roll forward any stale present members BEFORE returning a writable handle so
+        // subsequent CoW chunk allocations cannot overwrite chunks still referenced by
+        // an older fallback superblock before the next generation is published.
+        if !opts.read_only && has_stale_members {
+            let sb_bytes = pack_obr2_superblock(&sb)?;
+            let slot_off = if (sb.generation & 1) == 0 {
+                OBR2_SB_SLOT_A_OFFSET
+            } else {
+                OBR2_SB_SLOT_B_OFFSET
+            };
+            for &slot in &stale_slots {
+                disks[&slot].write_all_at(slot_off, &sb_bytes, opts.fsync)?;
+            }
+            fresh_member_count = disks.len();
+            has_stale_members = false;
+        }
+
         let wide_stripes = stripes
             .iter()
             .filter_map(|(&id, st)| (st.k > 1).then_some((id, st.k)))
@@ -1243,10 +1345,27 @@ impl Obr2Pool {
             }
         }
 
-        // 1. Encode and zstd-compress the binary extent map.
+        // 1. Encode and zstd-compress the binary extent map, enforcing the EXACT same limits
+        //    checked by `open()` BEFORE allocating or staging any chunks.
         let raw_map = encode_stripe_map(&new_stripes);
+        let meta_raw_bytes = u32::try_from(raw_map.len()).ok().filter(|&n| n <= MAX_OBR2_META_RAW_BYTES)
+            .ok_or_else(|| {
+                ObrError::NoSpace(format!(
+                    "OBR2 uncompressed metadata ({} B) exceeds maximum ({MAX_OBR2_META_RAW_BYTES} B)",
+                    raw_map.len()
+                ))
+            })?;
         let compressed = zstd::bulk::compress(&raw_map, 1)
             .map_err(|e| ObrError::InvalidFormat(format!("zstd compress failed: {e}")))?;
+        let meta_compressed_bytes = u32::try_from(compressed.len())
+            .ok()
+            .filter(|&n| n <= MAX_OBR2_META_COMPRESSED_BYTES)
+            .ok_or_else(|| {
+                ObrError::NoSpace(format!(
+                    "OBR2 compressed metadata ({} B) exceeds maximum ({MAX_OBR2_META_COMPRESSED_BYTES} B)",
+                    compressed.len()
+                ))
+            })?;
         let meta_crc = crc32c(&compressed);
 
         // 2. Stage metadata stream chunks (replicated across `min(present, new_redundancy + 1)` drives).
@@ -1308,8 +1427,8 @@ impl Obr2Pool {
             redundancy: new_redundancy as u8,
             virtual_size: self.virtual_size,
             stripe_count: new_stripes.len() as u64,
-            meta_raw_bytes: raw_map.len() as u32,
-            meta_compressed_bytes: compressed.len() as u32,
+            meta_raw_bytes,
+            meta_compressed_bytes,
             meta_crc32c: meta_crc,
             disks: new_disk_table.values().cloned().collect(),
             manifest_replicas: manifest_replicas.clone(),

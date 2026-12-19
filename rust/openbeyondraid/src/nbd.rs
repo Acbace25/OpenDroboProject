@@ -76,7 +76,12 @@ impl<P: BlockPool + 'static> NbdServer<P> {
     }
 
     fn effective_read_only(&self) -> bool {
-        self.read_only || self.pool.lock().unwrap().is_read_only()
+        self.read_only
+            || self
+                .pool
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_read_only()
     }
 
     fn transmission_flags(&self) -> u16 {
@@ -145,7 +150,11 @@ impl<P: BlockPool + 'static> NbdServer<P> {
                     if !name.is_empty() && name != self.export_name {
                         return Ok(());
                     }
-                    let vsize = self.pool.lock().unwrap().virtual_size();
+                    let vsize = self
+                        .pool
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .virtual_size();
                     let mut reply = Vec::with_capacity(10 + if no_zeroes { 0 } else { 124 });
                     reply.extend_from_slice(&vsize.to_be_bytes());
                     reply.extend_from_slice(&self.transmission_flags().to_be_bytes());
@@ -172,7 +181,7 @@ impl<P: BlockPool + 'static> NbdServer<P> {
                         continue;
                     }
                     let (vsize, bs) = {
-                        let p = self.pool.lock().unwrap();
+                        let p = self.pool.lock().unwrap_or_else(|e| e.into_inner());
                         (p.virtual_size(), p.block_size())
                     };
                     let mut exp_info = [0u8; 12];
@@ -222,7 +231,7 @@ impl<P: BlockPool + 'static> NbdServer<P> {
 
             if cmd == NBD_CMD_DISC {
                 if !self.effective_read_only() {
-                    let _ = self.pool.lock().unwrap().flush();
+                    let _ = self.pool.lock().unwrap_or_else(|e| e.into_inner()).flush();
                 }
                 break;
             }

@@ -80,6 +80,10 @@ pub struct Obr1State {
 pub struct Obr1OpenOptions {
     pub fsync: bool,
     pub read_only: bool,
+    /// Permit writable open even without a strict majority of committed known members
+    /// (`present_disks * 2 <= known_disks`). Keep `false` by default to prevent split-brain
+    /// across disjoint subsets; set `true` only when deliberately recovering a lost-quorum pool.
+    pub allow_degraded_write: bool,
     pub write_hook: Option<WriteHook>,
 }
 
@@ -94,6 +98,7 @@ impl Obr1OpenOptions {
         Self {
             fsync: true,
             read_only: false,
+            allow_degraded_write: false,
             write_hook: None,
         }
     }
@@ -102,6 +107,7 @@ impl Obr1OpenOptions {
         Self {
             fsync: false,
             read_only: false,
+            allow_degraded_write: false,
             write_hook: None,
         }
     }
@@ -110,6 +116,7 @@ impl Obr1OpenOptions {
         Self {
             fsync: false,
             read_only: true,
+            allow_degraded_write: false,
             write_hook: None,
         }
     }
@@ -198,22 +205,29 @@ pub fn pack_superblock(generation: u64, state: &Obr1State) -> Result<Vec<u8>> {
 }
 
 /// Parse either `OBR1SB01` or legacy `OBR1SB00` with strict slot parity `(gen & 1) == slot_idx`.
-pub fn parse_superblock(raw: &[u8], slot_idx: u64) -> Option<(u64, Obr1State, serde_json::Value)> {
+///
+/// Returns `Ok(None)` for uninitialized/torn slots (bad magic, length, parity, or CRC32C),
+/// and `Err(ObrError::InvalidFormat)` if a CRC-verified superblock fails schema decoding so
+/// an unrecognized newer generation is never silently overwritten by rolling back.
+pub fn parse_superblock(
+    raw: &[u8],
+    slot_idx: u64,
+) -> Result<Option<(u64, Obr1State, serde_json::Value)>> {
     if raw.len() < 24 {
-        return None;
+        return Ok(None);
     }
     let magic = &raw[0..8];
     let generation = u64::from_le_bytes(raw[8..16].try_into().unwrap());
     let plen = u32::from_le_bytes(raw[16..20].try_into().unwrap()) as usize;
     if (generation & 1) != slot_idx || plen == 0 || 24 + plen > raw.len().min(SB_SLOT_SIZE) {
-        return None;
+        return Ok(None);
     }
 
     let payload = if magic == SB_MAGIC_V1 {
         let calc = crc32c(&raw[0..20 + plen]);
         let stored = u32::from_le_bytes(raw[20 + plen..24 + plen].try_into().unwrap());
         if calc != stored {
-            return None;
+            return Ok(None);
         }
         &raw[20..20 + plen]
     } else if magic == SB_MAGIC_V0 {
@@ -221,20 +235,36 @@ pub fn parse_superblock(raw: &[u8], slot_idx: u64) -> Option<(u64, Obr1State, se
         let calc = crc32c(slice);
         let stored = u32::from_le_bytes(raw[20..24].try_into().unwrap());
         if calc != stored {
-            return None;
+            return Ok(None);
         }
         slice
     } else {
-        return None;
+        return Ok(None);
     };
 
-    let canonical: serde_json::Value = serde_json::from_slice(payload).ok()?;
-    let obj = canonical.as_object()?;
-    if !obj.get("disks")?.is_object() || !obj.get("stripes")?.is_object() {
-        return None;
+    let canonical: serde_json::Value = serde_json::from_slice(payload).map_err(|e| {
+        ObrError::InvalidFormat(format!(
+            "CRC-valid OBR1 superblock gen {generation} contains invalid JSON: {e}"
+        ))
+    })?;
+    let Some(obj) = canonical.as_object() else {
+        return Err(ObrError::InvalidFormat(format!(
+            "CRC-valid OBR1 superblock gen {generation} JSON root is not an object"
+        )));
+    };
+    if !obj.get("disks").is_some_and(serde_json::Value::is_object)
+        || !obj.get("stripes").is_some_and(serde_json::Value::is_object)
+    {
+        return Err(ObrError::InvalidFormat(format!(
+            "CRC-valid OBR1 superblock gen {generation} missing disks/stripes maps"
+        )));
     }
-    let state: Obr1State = serde_json::from_value(canonical.clone()).ok()?;
-    Some((generation, state, canonical))
+    let state: Obr1State = serde_json::from_value(canonical.clone()).map_err(|e| {
+        ObrError::InvalidFormat(format!(
+            "CRC-valid OBR1 superblock gen {generation} failed schema decode: {e}"
+        ))
+    })?;
+    Ok(Some((generation, state, canonical)))
 }
 
 fn uuid_from_hex(hex: &str) -> Result<[u8; 16]> {
@@ -243,11 +273,32 @@ fn uuid_from_hex(hex: &str) -> Result<[u8; 16]> {
     Ok(*parsed.as_bytes())
 }
 
-const MAX_OBR1_STRIPE_K: usize = 64;
+pub const MAX_OBR1_STRIPE_K: usize = 64;
 
 /// Validate committed OBR1 metadata invariants once at the format boundary so reads/scrubs
-/// cannot panic on malformed or hostile stripe descriptors.
-fn validate_obr1_state(state: &Obr1State, disk_chunks: &BTreeMap<String, u64>) -> Result<()> {
+/// cannot panic or alias physical chunks on malformed or hostile stripe descriptors.
+fn validate_obr1_state(
+    state: &Obr1State,
+    disk_chunks: &BTreeMap<String, u64>,
+    present_disks: &BTreeMap<String, LockedMember>,
+) -> Result<()> {
+    for (du, member) in present_disks {
+        let Some(&committed_chunks) = disk_chunks.get(du) else {
+            return Err(ObrError::InvalidFormat(format!(
+                "Present OBR1 disk {} missing from committed disk table",
+                short_id(du, 8)
+            )));
+        };
+        if member.total_chunks != committed_chunks {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR1 disk {} header total_chunks ({}) does not match committed superblock ({committed_chunks})",
+                short_id(du, 8),
+                member.total_chunks
+            )));
+        }
+    }
+
+    let mut seen_physical: HashSet<(&str, u64)> = HashSet::new();
     for (key, st) in &state.stripes {
         if key.parse::<u64>().is_err() {
             return Err(ObrError::InvalidFormat(format!(
@@ -287,6 +338,13 @@ fn validate_obr1_state(state: &Obr1State, disk_chunks: &BTreeMap<String, u64>) -
             if !seen_disks.insert(col.disk.as_str()) {
                 return Err(ObrError::InvalidFormat(format!(
                     "OBR1 stripe {key} places multiple columns on the same disk"
+                )));
+            }
+            if !seen_physical.insert((col.disk.as_str(), col.chunk)) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR1 stripe {key} aliases physical chunk ({}, {}) already referenced by another stripe",
+                    short_id(&col.disk, 8),
+                    col.chunk
                 )));
             }
             if col.role == "M" {
@@ -556,10 +614,10 @@ impl Obr1Pool {
             let mut disk_max_gen: Option<u64> = None;
             for (idx, off) in [(0u64, SB_SLOT_A_OFFSET), (1u64, SB_SLOT_B_OFFSET)] {
                 let mut sb_raw = vec![0u8; SB_SLOT_SIZE];
-                if read_exact_file_at(&file, off, &mut sb_raw).is_err() {
-                    continue;
-                }
-                if let Some((generation, state, canon_val)) = parse_superblock(&sb_raw, idx) {
+                // Fail closed on superblock I/O errors so an unreadable newer slot can never
+                // silently cause writable recovery to roll back onto an older generation.
+                read_exact_file_at(&file, off, &mut sb_raw)?;
+                if let Some((generation, state, canon_val)) = parse_superblock(&sb_raw, idx)? {
                     disk_max_gen = Some(disk_max_gen.map_or(generation, |g| g.max(generation)));
                     match best_gen {
                         None => {
@@ -633,7 +691,7 @@ impl Obr1Pool {
             }
         }
 
-        validate_obr1_state(&state, &state.disks)?;
+        validate_obr1_state(&state, &state.disks, &disks)?;
 
         let redundancy = if state.redundancy == 0 {
             state.redundancy = best_redundancy;
@@ -642,14 +700,45 @@ impl Obr1Pool {
             state.redundancy
         };
 
+        // Require strict majority quorum on writable open by default so disjoint subsets
+        // cannot independently accept writes and cause silent split-brain on reassembly.
+        if !opts.read_only
+            && !opts.allow_degraded_write
+            && disks.len().saturating_mul(2) <= state.disks.len()
+        {
+            return Err(ObrError::PolicyBlocked(format!(
+                "Refusing writable OBR1 open without majority quorum ({}/{} known disks present); open read-only or set allow_degraded_write=true",
+                disks.len(),
+                state.disks.len()
+            )));
+        }
+
         let mut fresh_member_count = 0usize;
-        let mut has_stale_members = false;
+        let mut stale_disks: Vec<String> = Vec::new();
         for du in disks.keys() {
             if member_max_gen.get(du).copied().flatten() == Some(generation) {
                 fresh_member_count += 1;
             } else {
-                has_stale_members = true;
+                stale_disks.push(du.clone());
             }
+        }
+        let mut has_stale_members = !stale_disks.is_empty();
+
+        // Roll forward any stale present members BEFORE returning a writable handle so
+        // subsequent CoW chunk allocations cannot overwrite chunks still referenced by
+        // an older fallback superblock before the next generation is published.
+        if !opts.read_only && has_stale_members {
+            let sb_bytes = pack_superblock(generation, &state)?;
+            let slot_off = if (generation & 1) == 0 {
+                SB_SLOT_A_OFFSET
+            } else {
+                SB_SLOT_B_OFFSET
+            };
+            for du in &stale_disks {
+                disks[du].write_all_at(slot_off, &sb_bytes, opts.fsync)?;
+            }
+            fresh_member_count = disks.len();
+            has_stale_members = false;
         }
 
         Ok(Self {
@@ -945,7 +1034,12 @@ impl Obr1Pool {
         extra_used: Option<&mut BTreeMap<String, BTreeSet<u64>>>,
     ) -> Result<Obr1Stripe> {
         let k = data_blocks.len();
-        if k == 0 || data_blocks.iter().any(|b| b.len() != self.block_size as usize) {
+        if k == 0 || k > MAX_OBR1_STRIPE_K {
+            return Err(ObrError::InvalidArgument(format!(
+                "OBR1 stripe width k must be 1..={MAX_OBR1_STRIPE_K} (got {k})"
+            )));
+        }
+        if data_blocks.iter().any(|b| b.len() != self.block_size as usize) {
             return Err(ObrError::InvalidArgument(format!(
                 "Each block must be exactly {} B",
                 self.block_size

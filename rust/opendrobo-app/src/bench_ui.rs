@@ -83,7 +83,8 @@ impl HardwareBenchView {
             return;
         }
         let target_ix = self.store.read(cx).selected;
-        let Some(client) = self.store.update(cx, |s, _| s.begin_remote_action()) else {
+        let Some((client, expected_uuid)) = self.store.update(cx, |s, _| s.begin_remote_action())
+        else {
             return;
         };
         let store = self.store.clone();
@@ -96,10 +97,12 @@ impl HardwareBenchView {
                 .background_executor()
                 .spawn(async move {
                     let t0 = std::time::Instant::now();
-                    client.send_action(Some(target_ix), action).map(|resp| {
-                        let ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
-                        (resp, ms)
-                    })
+                    client
+                        .send_action_for_pool(Some(target_ix), expected_uuid, action)
+                        .map(|resp| {
+                            let ms = (t0.elapsed().as_secs_f64() * 1000.0).round() as u32;
+                            (resp, ms)
+                        })
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {

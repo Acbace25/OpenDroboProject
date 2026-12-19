@@ -801,23 +801,27 @@ fn obr1_rebuild_repairs_stale_member_superblock_even_with_zero_stripes() {
         pool.write_stripe(0, &[&pattern(0x5A, 4096)]).unwrap();
     }
 
-    // 2. Pull d1, trim stripe 0 on d0 (pool now has 0 stripes, gen advances).
+    // 2. Pull d1, trim stripe 0 on d0 (explicitly authorizing degraded 1-of-2 write).
     {
-        let mut pool = Obr1Pool::open(&[d0], Obr1OpenOptions::non_durable()).unwrap();
+        let mut opts = Obr1OpenOptions::non_durable();
+        opts.allow_degraded_write = true;
+        let mut pool = Obr1Pool::open(&[d0], opts).unwrap();
         assert!(pool.trim_stripe(0).unwrap());
         assert_eq!(pool.stripe_count(), 0);
     }
 
-    // 3. Reattach stale d1 alongside d0: summary must notice stale superblock, and
-    //    rebuild_degraded() must republish the latest superblock onto d1 even with 0 stripes.
+    // 3. Reattach stale d1 alongside d0: read-only open must observe stale superblock
+    //    (effective redundancy 0), and writable open immediately rolls d1 forward!
+    {
+        let ro = Obr1Pool::open(&[d0, d1], Obr1OpenOptions::read_only()).unwrap();
+        assert!(ro.has_stale_members());
+        assert_eq!(ro.summary().redundancy, 0);
+    }
     {
         let mut pool = Obr1Pool::open(&[d0, d1], Obr1OpenOptions::non_durable()).unwrap();
-        assert!(pool.has_stale_members());
-        assert_eq!(pool.summary().redundancy, 0);
-        let rep = pool.rebuild_degraded().unwrap();
-        assert_eq!(rep.rebuilt, 1);
         assert!(!pool.has_stale_members());
         assert_eq!(pool.summary().redundancy, 1);
+        let _ = pool.rebuild_degraded().unwrap();
     }
 
     // 4. Now lose d0 and open d1 alone: trimmed stripe 0 must stay gone (no resurrection!).
@@ -826,6 +830,209 @@ fn obr1_rebuild_repairs_stale_member_superblock_even_with_zero_stripes() {
         assert_eq!(lone.stripe_count(), 0);
         assert!(matches!(lone.read_stripe(0), Err(ObrError::Unallocated(0))));
     }
+}
+
+#[test]
+fn partial_publish_followed_by_next_write_crash_and_fresh_disk_loss_survives() {
+    // Regression for Council R3 Fable B1: on a 3-disk t=1 pool, cut after 1st superblock
+    // write, reopen writable, cut the next write BEFORE its superblock (after staging
+    // new chunks), then lose the originally fresh disk. Both OBR1 and OBR2 must survive!
+    let payload_a = pattern(0x11, 4096);
+    let payload_b = pattern(0x22, 4096);
+    let payload_c = pattern(0x33, 4096);
+
+    // --- OBR1 ---
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256, 256]);
+        {
+            let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+            pool.write_stripe(0, &[&payload_a]).unwrap();
+        }
+        // Cut right after disk 0 receives gen 2's superblock (disks 1 & 2 stay at gen 1).
+        let sb_writes = Arc::new(AtomicUsize::new(0));
+        let sb_c = Arc::clone(&sb_writes);
+        {
+            let mut opts = Obr1OpenOptions::non_durable();
+            opts.write_hook = Some(Arc::new(move |kind, _, _| {
+                if kind == WriteKind::Superblock && sb_c.fetch_add(1, Ordering::SeqCst) == 1 {
+                    return Err(ObrError::SimulatedPowerCut("cut after 1st sb".into()));
+                }
+                Ok(None)
+            }));
+            let mut pool = Obr1Pool::open(&disks, opts).unwrap();
+            assert!(matches!(
+                pool.write_stripe(0, &[&payload_b]),
+                Err(ObrError::SimulatedPowerCut(_))
+            ));
+        }
+        // Reopen writable (heals stale disks 1 & 2 to gen 2 BEFORE staging!), then cut the
+        // next write right before its superblock publish (after data chunks are staged).
+        {
+            let mut opts = Obr1OpenOptions::non_durable();
+            opts.write_hook = Some(Arc::new(move |kind, _, _| {
+                if kind == WriteKind::Superblock {
+                    return Err(ObrError::SimulatedPowerCut("cut before next sb".into()));
+                }
+                Ok(None)
+            }));
+            let mut pool = Obr1Pool::open(&disks, opts).unwrap();
+            assert!(matches!(
+                pool.write_stripe(0, &[&payload_c]),
+                Err(ObrError::SimulatedPowerCut(_))
+            ));
+        }
+        // Drop the originally fresh disk (whichever it was — test dropping EACH disk individually!).
+        for dropped in 0..3 {
+            let survivors: Vec<PathBuf> = disks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| (i != dropped).then_some(p.clone()))
+                .collect();
+            let pool = Obr1Pool::open(&survivors, Obr1OpenOptions::read_only()).unwrap();
+            assert_eq!(pool.read_stripe(0).unwrap().0[0], payload_b);
+        }
+    }
+
+    // --- OBR2 ---
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256, 256]);
+        {
+            let mut pool = Obr2Pool::create(&disks, 1, 4096, None, false).unwrap();
+            pool.write_stripe(0, &[&payload_a]).unwrap();
+        }
+        let sb_writes = Arc::new(AtomicUsize::new(0));
+        let sb_c = Arc::clone(&sb_writes);
+        {
+            let mut opts = Obr2OpenOptions::non_durable();
+            opts.write_hook = Some(Arc::new(move |kind, _, _| {
+                if kind == WriteKind::Superblock && sb_c.fetch_add(1, Ordering::SeqCst) == 1 {
+                    return Err(ObrError::SimulatedPowerCut("cut after 1st sb".into()));
+                }
+                Ok(None)
+            }));
+            let mut pool = Obr2Pool::open(&disks, opts).unwrap();
+            assert!(matches!(
+                pool.write_stripe(0, &[&payload_b]),
+                Err(ObrError::SimulatedPowerCut(_))
+            ));
+        }
+        {
+            let mut opts = Obr2OpenOptions::non_durable();
+            opts.write_hook = Some(Arc::new(move |kind, _, _| {
+                if kind == WriteKind::Superblock {
+                    return Err(ObrError::SimulatedPowerCut("cut before next sb".into()));
+                }
+                Ok(None)
+            }));
+            let mut pool = Obr2Pool::open(&disks, opts).unwrap();
+            assert!(matches!(
+                pool.write_stripe(0, &[&payload_c]),
+                Err(ObrError::SimulatedPowerCut(_))
+            ));
+        }
+        for dropped in 0..3 {
+            let survivors: Vec<PathBuf> = disks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| (i != dropped).then_some(p.clone()))
+                .collect();
+            let pool = Obr2Pool::open(&survivors, Obr2OpenOptions::read_only()).unwrap();
+            assert_eq!(pool.read_stripe(0).unwrap().0[0], payload_b);
+        }
+    }
+}
+
+#[test]
+fn disjoint_subsets_cannot_both_open_writable_without_quorum_override() {
+    // 1. OBR1 4-disk SDR split 2 vs 2: neither half has a majority quorum.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256, 256, 256]);
+        {
+            let mut p = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+            p.write_stripe(0, &[&pattern(1, 4096)]).unwrap();
+        }
+        assert!(matches!(
+            Obr1Pool::open(&disks[0..2], Obr1OpenOptions::non_durable()),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        assert!(matches!(
+            Obr1Pool::open(&disks[2..4], Obr1OpenOptions::non_durable()),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        assert!(Obr1Pool::open(&disks[0..2], Obr1OpenOptions::read_only()).is_ok());
+        assert!(Obr1Pool::open(&disks[0..3], Obr1OpenOptions::non_durable()).is_ok());
+    }
+
+    // 2. OBR2 4-disk DDR split 2 vs 2: both halves have metadata replicas for read-only,
+    //    yet neither half can open writable without majority quorum!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = make_disks(dir.path(), &[256, 256, 256, 256]);
+        {
+            let mut p = Obr2Pool::create(&disks, 2, 4096, None, false).unwrap();
+            p.write_stripe(0, &[&pattern(2, 4096)]).unwrap();
+        }
+        assert!(matches!(
+            Obr2Pool::open(&disks[0..2], Obr2OpenOptions::non_durable()),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        assert!(matches!(
+            Obr2Pool::open(&disks[2..4], Obr2OpenOptions::non_durable()),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        assert!(Obr2Pool::open(&disks[0..2], Obr2OpenOptions::read_only()).is_ok());
+        assert!(Obr2Pool::open(&disks[2..4], Obr2OpenOptions::read_only()).is_ok());
+        assert!(Obr2Pool::open(&disks[0..3], Obr2OpenOptions::non_durable()).is_ok());
+    }
+}
+
+#[test]
+fn obr1_rejects_stripe_wider_than_max_k_before_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let disks = make_disks(dir.path(), &[256, 256, 256]);
+    let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+    let block = vec![0xAAu8; 4096];
+    let too_wide: Vec<&[u8]> = vec![block.as_slice(); openbeyondraid::obr1::MAX_OBR1_STRIPE_K + 1];
+    let err = pool.write_stripe(0, &too_wide).unwrap_err();
+    assert!(matches!(err, ObrError::InvalidArgument(_)));
+    assert_eq!(pool.stripe_count(), 0);
+}
+
+#[test]
+fn crc_valid_corrupt_schema_superblock_fails_closed() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let disks = make_disks(dir.path(), &[256, 256]);
+    {
+        let mut pool = Obr1Pool::create(&disks, 1, 4096, None, false).unwrap();
+        pool.write_stripe(0, &[&pattern(5, 4096)]).unwrap();
+    }
+    // Write a CRC-valid gen 2 superblock onto slot A whose JSON schema is invalid.
+    let bad_json = br#"{"disks":{},"stripes":{"0":"not-a-stripe-object"}}"#;
+    let mut sb = vec![0u8; 65536];
+    sb[0..8].copy_from_slice(b"OBR1SB01");
+    sb[8..16].copy_from_slice(&2u64.to_le_bytes());
+    sb[16..20].copy_from_slice(&(bad_json.len() as u32).to_le_bytes());
+    sb[20..20 + bad_json.len()].copy_from_slice(bad_json);
+    let crc = openbeyondraid::parity::crc32c(&sb[0..20 + bad_json.len()]);
+    sb[20 + bad_json.len()..24 + bad_json.len()].copy_from_slice(&crc.to_le_bytes());
+
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&disks[0]).unwrap();
+    f.seek(SeekFrom::Start(SB_SLOT_A_OFFSET)).unwrap();
+    f.write_all(&sb).unwrap();
+    let mut check = [0u8; 8];
+    f.seek(SeekFrom::Start(SB_SLOT_A_OFFSET)).unwrap();
+    f.read_exact(&mut check).unwrap();
+    assert_eq!(&check, b"OBR1SB01");
+
+    // Must fail closed with InvalidFormat instead of silently opening gen 1!
+    let err = Obr1Pool::open(&disks, Obr1OpenOptions::read_only())
+        .err()
+        .expect("CRC-valid schema error must fail closed");
+    assert!(matches!(err, ObrError::InvalidFormat(_)));
 }
 
 #[test]

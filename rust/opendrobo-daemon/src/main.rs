@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use opendrobo_daemon::{
-    LiveBenchManager, MockDrobo5dTransport, PhysicalDrobo5dProvider, discover_linux_drobo_sg,
-    serve_blocking,
+    LiveBenchManager, MockDrobo5dTransport, PhysicalDrobo5dProvider, default_sandbox_dir,
+    discover_linux_drobo_sg, serve_blocking,
 };
 
 fn usage() -> ! {
@@ -29,7 +29,7 @@ fn usage() -> ! {
 fn main() {
     let mut bind = "127.0.0.1:9085".to_string();
     let mut token = std::env::var("OPENDROBO_TOKEN").ok().filter(|s| !s.is_empty());
-    let mut workspace = std::env::temp_dir().join("opendrobo-daemon-bench");
+    let mut workspace = default_sandbox_dir();
     let mut reset = false;
     let mut open_disks: Vec<PathBuf> = Vec::new();
     let mut drobo_sgs: Vec<PathBuf> = Vec::new();

@@ -97,10 +97,15 @@ pub struct LinuxSgIoReadOnly {
 #[cfg(target_os = "linux")]
 impl LinuxSgIoReadOnly {
     pub fn new(path: impl Into<PathBuf>) -> io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
         let path = path.into();
         let label = path.display().to_string();
-        // Verify we can open read-only up front so misconfigured permissions surface immediately.
-        let _probe = std::fs::OpenOptions::new().read(true).open(&path)?;
+        // Verify we can open read-only + non-blocking up front so misconfigured permissions
+        // surface immediately without blocking on an exclusively held `/dev/sg*` node.
+        let _probe = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)?;
         Ok(Self {
             path,
             label,
@@ -245,7 +250,16 @@ pub fn discover_drobo_sg_in(sysfs_root: &Path, dev_root: &Path) -> Vec<Discovere
             continue;
         }
         let dev_path = dev_root.join(name);
-        let readable = std::fs::OpenOptions::new().read(true).open(&dev_path).is_ok();
+        let readable = {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.custom_flags(libc::O_NONBLOCK);
+            }
+            opts.open(&dev_path).is_ok()
+        };
         found.push(DiscoveredDroboSg {
             path: dev_path,
             vendor,
@@ -636,8 +650,14 @@ pub fn infer_ddr(slots: &[DasSlotInfo], cap_total: u64, flag_ddr: bool) -> bool 
         .collect();
     data_caps.sort_unstable();
     if data_caps.len() >= 3 && cap_total > 0 {
-        let sdr_gross: u64 = data_caps[..data_caps.len() - 1].iter().sum();
-        let ddr_gross: u64 = data_caps[..data_caps.len() - 2].iter().sum();
+        let sdr_gross: u64 = data_caps[..data_caps.len() - 1]
+            .iter()
+            .copied()
+            .fold(0u64, u64::saturating_add);
+        let ddr_gross: u64 = data_caps[..data_caps.len() - 2]
+            .iter()
+            .copied()
+            .fold(0u64, u64::saturating_add);
         if ddr_gross > 0
             && (cap_total as f64) <= (ddr_gross as f64) * 1.02
             && (sdr_gross as f64) >= (ddr_gross as f64) * 1.25
@@ -924,6 +944,7 @@ impl PhysicalDrobo5dProvider {
         tel_parts.push(self.transport.device_label().to_string());
         let telemetry_summary = tel_parts.join(" · ");
 
+        let status_page_ok = p09.len() >= 16;
         let (hlevel, headline) = if scsi_unreachable {
             (
                 HealthLevel::Critical,
@@ -940,10 +961,22 @@ impl PhysicalDrobo5dProvider {
                     self.transport.device_label()
                 ),
             )
+        } else if !status_page_ok {
+            (
+                HealthLevel::Warning,
+                format!(
+                    "Physical Drobo partial telemetry — status page 0x09 unavailable ({telemetry_summary})."
+                ),
+            )
         } else if (st09.status_bits & 0x0000_0004) != 0 {
             (
                 HealthLevel::Critical,
                 format!("Physical Drobo CRITICAL — check bays immediately ({telemetry_summary})."),
+            )
+        } else if (st09.status_bits & 0x0000_0010) != 0 {
+            (
+                HealthLevel::Warning,
+                format!("Physical Drobo reports no drives seated ({telemetry_summary})."),
             )
         } else if (st09.status_bits & 0x0000_0002) != 0 || st09.relayout_count > 0 {
             (
