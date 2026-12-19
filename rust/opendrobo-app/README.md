@@ -49,6 +49,14 @@ cd rust && cargo run -p opendrobo-app -- \
 cd rust && cargo run -p opendrobo-app -- --open d0.img --open d1.img --open d2.img --read-only
 ```
 
+### 4. Color Themes & Seamless Titlebar
+The window uses a custom theme-matched titlebar (`appears_transparent` on macOS/Windows) with a built-in theme switcher (persisted in `~/.config/opendrobo/theme`). Included themes:
+- **Catppuccin:** `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte`
+- **Zed Classics:** `one-dark`, `one-light`, `gruvbox-dark`, `tokyo-night`, `solarized-dark`, `rose-pine`
+- **Studio:** `hardware-bench` (default)
+
+Override via CLI (`--theme catppuccin-mocha`, `--list-themes`) or `OPENDROBO_THEME`.
+
 ## Testing
 
 ```bash

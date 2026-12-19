@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId,
-    Entity, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful, Window, div,
-    linear_color_stop, linear_gradient, point, prelude::*, pulsating_between, px, relative, rgb,
-    rgba,
+    Entity, FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Stateful, Window,
+    WindowControlArea, div, linear_color_stop, linear_gradient, point, prelude::*,
+    pulsating_between, px, relative, rgb, rgba,
 };
 use opendrobo_app_core::store::{BenchStore, ConnectionState};
+use opendrobo_app_core::theme::{ALL_THEMES, Theme, ThemeGroup, persist_theme};
 use opendrobo_proto::{
     BaySlot, BayStatus, BenchAction, HealthLevel, Led, LedColor, LogLevel, PoolMode, PoolSnapshot,
     format_bytes, redundancy_name,
@@ -16,20 +17,7 @@ use opendrobo_proto::{
 
 use crate::Fonts;
 
-// Warm dark workshop palette (Variant A: Hardware Bench).
-const BENCH_TOP: u32 = 0x211e1a;
-const BENCH_BOTTOM: u32 = 0x100f0d;
-const PANEL: u32 = 0x1a1815;
-const PANEL_RAISED: u32 = 0x24211c;
-const HAIRLINE: u32 = 0x35302a;
-const INK: u32 = 0xede6d8;
-const MUTED: u32 = 0x9a917f;
-const FAINT: u32 = 0x6b6455;
-const BRASS: u32 = 0xdaa53c;
-const GREEN: u32 = 0x3df08a;
-const AMBER: u32 = 0xffb02e;
-const RED: u32 = 0xff4b3e;
-const BLUE: u32 = 0x2f8dff;
+// Physical anodized-black Drobo hardware chassis tones (invariant across desk themes).
 const CHASSIS: u32 = 0x0b0b0d;
 const SLOT: u32 = 0x151518;
 const STEEL: u32 = 0x2c2c32;
@@ -37,19 +25,37 @@ const STEEL: u32 = 0x2c2c32;
 pub struct HardwareBenchView {
     store: Entity<BenchStore>,
     focus: FocusHandle,
+    window_title: String,
+    theme: &'static Theme,
+    theme_menu_open: bool,
     selected_bay: Option<(usize, usize)>,
     notice: Option<(bool, String)>,
 }
 
 impl HardwareBenchView {
-    pub fn new(store: Entity<BenchStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        store: Entity<BenchStore>,
+        window_title: String,
+        initial_theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         Self {
             store,
             focus: cx.focus_handle(),
+            window_title,
+            theme: initial_theme,
+            theme_menu_open: false,
             selected_bay: None,
             notice: None,
         }
+    }
+
+    fn select_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        self.theme_menu_open = false;
+        persist_theme(theme);
+        cx.notify();
     }
 
     fn dispatch(&mut self, action: BenchAction, cx: &mut Context<Self>) {
@@ -81,22 +87,38 @@ fn glow(color: u32, alpha: u32, blur: f32, spread: f32) -> BoxShadow {
     }
 }
 
-fn led_hex(color: LedColor) -> Option<u32> {
-    match color {
-        LedColor::Off => None,
-        LedColor::Green => Some(GREEN),
-        LedColor::Amber => Some(AMBER),
-        LedColor::Red => Some(RED),
+fn led_hex(color: LedColor, t: &Theme) -> Option<u32> {
+    if t.is_light {
+        // Keep physical bezel LEDs vibrant against the dark anodized chassis on light desk themes.
+        match color {
+            LedColor::Off => None,
+            LedColor::Green => Some(0x3df08a),
+            LedColor::Amber => Some(0xffb02e),
+            LedColor::Red => Some(0xff4b3e),
+        }
+    } else {
+        match color {
+            LedColor::Off => None,
+            LedColor::Green => Some(t.green),
+            LedColor::Amber => Some(t.amber),
+            LedColor::Red => Some(t.red),
+        }
     }
 }
 
-fn led_light(id: impl Into<ElementId>, led: Led, blink_on: bool, diameter: f32) -> Div {
+fn led_light(
+    id: impl Into<ElementId>,
+    led: Led,
+    blink_on: bool,
+    diameter: f32,
+    t: &Theme,
+) -> Div {
     let shown = if led.blink && !blink_on {
         led.alternate
     } else {
         led.color
     };
-    let lit = led_hex(shown);
+    let lit = led_hex(shown, t);
     let lens = div()
         .size(px(diameter))
         .rounded_full()
@@ -158,12 +180,12 @@ fn padlock(color: u32) -> Div {
         .child(div().w(px(12.)).h(px(8.)).rounded(px(2.)).bg(rgb(color)))
 }
 
-fn mode_badge(mode: PoolMode) -> Div {
+fn mode_badge(mode: PoolMode, t: &Theme) -> Div {
     let (color, label) = match mode {
-        PoolMode::Obr2Native => (GREEN, "OBR2 NATIVE R/W"),
-        PoolMode::Obr1Compatible => (BLUE, "OBR1 COMPATIBLE"),
-        PoolMode::ReadOnly => (RED, "STRICT READ-ONLY"),
-        PoolMode::PhysicalReadOnly => (RED, "PHYSICAL 5D · READ-ONLY"),
+        PoolMode::Obr2Native => (t.green, "OBR2 NATIVE R/W"),
+        PoolMode::Obr1Compatible => (t.blue, "OBR1 COMPATIBLE"),
+        PoolMode::ReadOnly => (t.red, "STRICT READ-ONLY"),
+        PoolMode::PhysicalReadOnly => (t.red, "PHYSICAL 5D · READ-ONLY"),
     };
     div()
         .flex()
@@ -183,12 +205,12 @@ fn mode_badge(mode: PoolMode) -> Div {
         .child(label)
 }
 
-fn health_hex(level: HealthLevel) -> u32 {
+fn health_hex(level: HealthLevel, t: &Theme) -> u32 {
     match level {
-        HealthLevel::Good => GREEN,
-        HealthLevel::Warning => AMBER,
-        HealthLevel::Critical => RED,
-        HealthLevel::ReadOnly => 0x9aa4ff,
+        HealthLevel::Good => t.green,
+        HealthLevel::Warning => t.amber,
+        HealthLevel::Critical => t.red,
+        HealthLevel::ReadOnly => t.read_only_text,
     }
 }
 
@@ -213,7 +235,17 @@ fn bench_button(
     detail: Option<String>,
     accent: u32,
     locked: bool,
+    t: &Theme,
 ) -> Stateful<Div> {
+    let panel_raised = t.panel_raised;
+    let panel_hover = t.panel_hover;
+    let panel_disabled = t.panel_disabled;
+    let hairline = t.hairline;
+    let hairline_subtle = t.hairline_subtle;
+    let ink = t.ink;
+    let muted = t.muted;
+    let faint = t.faint;
+
     div()
         .id(id)
         .flex()
@@ -228,16 +260,16 @@ fn bench_button(
         .when(!locked, |button| {
             button
                 .cursor_pointer()
-                .bg(rgb(PANEL_RAISED))
-                .border_color(rgb(HAIRLINE))
-                .hover(move |style| style.border_color(rgb(accent)).bg(rgb(0x2c2822)))
-                .active(|style| style.bg(rgb(0x1d1a16)))
+                .bg(rgb(panel_raised))
+                .border_color(rgb(hairline))
+                .hover(move |style| style.border_color(rgb(accent)).bg(rgb(panel_hover)))
+                .active(move |style| style.bg(rgb(panel_disabled)))
         })
         .when(locked, |button| {
             button
                 .cursor_not_allowed()
-                .bg(rgb(0x171512))
-                .border_color(rgb(0x2a2621))
+                .bg(rgb(panel_disabled))
+                .border_color(rgb(hairline_subtle))
                 .border_dashed()
         })
         .child(
@@ -247,8 +279,8 @@ fn bench_button(
                 .gap(px(7.))
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if locked { FAINT } else { INK }))
-                .when(locked, |row| row.child(padlock(FAINT)))
+                .text_color(rgb(if locked { faint } else { ink }))
+                .when(locked, |row| row.child(padlock(faint)))
                 .when(!locked, |row| {
                     row.child(
                         div()
@@ -264,30 +296,30 @@ fn bench_button(
             button.child(
                 div()
                     .text_size(px(10.))
-                    .text_color(rgb(if locked { FAINT } else { MUTED }))
+                    .text_color(rgb(if locked { faint } else { muted }))
                     .child(detail),
             )
         })
 }
 
-fn section_title(title: &'static str) -> Div {
+fn section_title(title: &'static str, t: &Theme) -> Div {
     div()
         .text_size(px(10.))
         .font_weight(FontWeight::BOLD)
-        .text_color(rgb(FAINT))
+        .text_color(rgb(t.faint))
         .child(title)
 }
 
-fn property(label: &'static str, value: String, mono: Option<SharedString>) -> Div {
+fn property(label: &'static str, value: String, mono: Option<SharedString>, t: &Theme) -> Div {
     div()
         .flex()
         .justify_between()
         .gap(px(12.))
         .text_size(px(12.))
-        .child(div().flex_none().text_color(rgb(MUTED)).child(label))
+        .child(div().flex_none().text_color(rgb(t.muted)).child(label))
         .child(
             div()
-                .text_color(rgb(INK))
+                .text_color(rgb(t.ink))
                 .truncate()
                 .when_some(mono, |v, mono| v.font_family(mono).text_size(px(11.)))
                 .child(value),
@@ -295,6 +327,232 @@ fn property(label: &'static str, value: String, mono: Option<SharedString>) -> D
 }
 
 impl HardwareBenchView {
+    fn render_titlebar(&self, mono: &SharedString, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let is_open = self.theme_menu_open;
+        let left_pad = if cfg!(target_os = "macos") { 80. } else { 14. };
+
+        let theme_btn = div()
+            .id("theme-menu-toggle")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(7.))
+            .h(px(24.))
+            .px(px(10.))
+            .rounded(px(6.))
+            .border_1()
+            .cursor_pointer()
+            .bg(rgb(if is_open { t.panel_hover } else { t.panel_raised }))
+            .border_color(rgb(if is_open { t.accent } else { t.hairline }))
+            .hover(move |s| s.border_color(rgb(t.accent)).bg(rgb(t.panel_hover)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.blue)))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(t.green))),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(t.ink))
+                    .child(t.name),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(t.muted))
+                    .child(if is_open { "▴" } else { "▾" }),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.theme_menu_open = !this.theme_menu_open;
+                cx.notify();
+            }));
+
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .h(px(36.))
+            .pl(px(left_pad))
+            .pr(px(12.))
+            .bg(rgb(t.titlebar))
+            .border_b_1()
+            .border_color(rgb(t.hairline))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.muted))
+                            .child(self.window_title.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_family(mono.clone())
+                            .text_color(rgb(t.faint))
+                            .child("· GPUI"),
+                    ),
+            )
+            .child(theme_btn)
+    }
+
+    fn render_theme_menu(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let groups = [ThemeGroup::Catppuccin, ThemeGroup::Zed, ThemeGroup::Studio];
+
+        let mut list = div()
+            .id("theme-picker-popover")
+            .absolute()
+            .top(px(40.))
+            .right(px(12.))
+            .w(px(268.))
+            .max_h(px(540.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(rgb(t.hairline))
+            .bg(rgb(t.panel))
+            .shadow(vec![BoxShadow {
+                color: rgba(0x00000099).into(),
+                offset: point(px(0.), px(14.)),
+                blur_radius: px(28.),
+                spread_radius: px(-4.),
+            }])
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (g_ix, group) in groups.iter().enumerate() {
+            if g_ix > 0 {
+                list = list.child(div().h(px(1.)).my(px(4.)).bg(rgb(t.hairline_subtle)));
+            }
+            list = list.child(
+                div()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .text_size(px(9.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(t.faint))
+                    .child(group.label()),
+            );
+            for (c_ix, candidate) in ALL_THEMES
+                .iter()
+                .enumerate()
+                .filter(|(_, th)| th.group == *group)
+            {
+                let active = candidate.id == t.id;
+                let accent = t.accent;
+                let raised = t.panel_raised;
+                let hover = t.panel_hover;
+                list = list.child(
+                    div()
+                        .id(("theme-choice", c_ix))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .cursor_pointer()
+                        .when(active, move |row| {
+                            row.bg(rgb(raised)).border_color(rgb(accent))
+                        })
+                        .when(!active, move |row| {
+                            row.border_color(rgba(0x00000000))
+                                .hover(move |s| s.bg(rgb(hover)))
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(2.))
+                                        .px(px(5.))
+                                        .py(px(4.))
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(rgb(candidate.hairline))
+                                        .bg(rgb(candidate.bench_top))
+                                        .child(
+                                            div()
+                                                .size(px(5.))
+                                                .rounded_full()
+                                                .bg(rgb(candidate.accent)),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(5.))
+                                                .rounded_full()
+                                                .bg(rgb(candidate.green)),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(5.))
+                                                .rounded_full()
+                                                .bg(rgb(candidate.blue)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(if active {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(rgb(if active { t.ink } else { t.muted }))
+                                        .child(candidate.name),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(if active { t.accent } else { t.faint }))
+                                .child(if active {
+                                    "✓"
+                                } else if candidate.is_light {
+                                    "light"
+                                } else {
+                                    ""
+                                }),
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.select_theme(candidate, cx);
+                        })),
+                );
+            }
+        }
+        list
+    }
+
     fn render_tags(
         &self,
         selected_ix: usize,
@@ -303,15 +561,19 @@ impl HardwareBenchView {
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
+        let t = self.theme;
         let conn_pill = match conn {
-            ConnectionState::Local { host } => (FAINT, format!("LOCAL · {host}")),
+            ConnectionState::Local { host } => (t.faint, format!("LOCAL · {host}")),
             ConnectionState::RemoteConnected { host, rtt_ms, .. } => {
-                (GREEN, format!("REMOTE · {host} · {rtt_ms} ms"))
+                (t.green, format!("REMOTE · {host} · {rtt_ms} ms"))
             }
             ConnectionState::RemoteError { url, .. } => {
-                (AMBER, format!("RECONNECTING · {url}"))
+                (t.amber, format!("RECONNECTING · {url}"))
             }
         };
+        let unselected_bg = if t.is_light { 0x0000000a } else { 0xffffff08 };
+        let unselected_border = if t.is_light { 0x00000018 } else { 0xffffff14 };
+        let unselected_hover = if t.is_light { 0x00000014 } else { 0xffffff12 };
 
         div()
             .flex()
@@ -325,7 +587,7 @@ impl HardwareBenchView {
                     .gap(px(8.))
                     .children(pools.iter().enumerate().map(|(ix, pool)| {
                         let selected = ix == selected_ix;
-                        let hcolor = health_hex(pool.health.level);
+                        let hcolor = health_hex(pool.health.level, t);
                         div()
                             .id(("bench-tag", ix))
                             .flex()
@@ -338,19 +600,20 @@ impl HardwareBenchView {
                             .border_1()
                             .cursor_pointer()
                             .when(selected, |tag| {
-                                tag.bg(rgb(PANEL_RAISED))
-                                    .border_color(rgb(BRASS))
+                                tag.bg(rgb(t.panel_raised))
+                                    .border_color(rgb(t.accent))
                                     .shadow(vec![BoxShadow {
-                                        color: rgba(0x00000088).into(),
+                                        color: rgba(if t.is_light { 0x00000022 } else { 0x00000088 })
+                                            .into(),
                                         offset: point(px(0.), px(4.)),
                                         blur_radius: px(10.),
                                         spread_radius: px(0.),
                                     }])
                             })
                             .when(!selected, |tag| {
-                                tag.bg(rgba(0xffffff08))
-                                    .border_color(rgba(0xffffff14))
-                                    .hover(|style| style.bg(rgba(0xffffff12)))
+                                tag.bg(rgba(unselected_bg))
+                                    .border_color(rgba(unselected_border))
+                                    .hover(move |style| style.bg(rgba(unselected_hover)))
                             })
                             .child(
                                 div()
@@ -368,13 +631,13 @@ impl HardwareBenchView {
                                         div()
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(if selected { INK } else { MUTED }))
+                                            .text_color(rgb(if selected { t.ink } else { t.muted }))
                                             .child(pool.name.clone()),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(10.))
-                                            .text_color(rgb(FAINT))
+                                            .text_color(rgb(t.faint))
                                             .child(if pool.mode == PoolMode::PhysicalReadOnly {
                                                 format!(
                                                     "{}-bay · {} · poll #{}",
@@ -429,6 +692,7 @@ impl HardwareBenchView {
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = self.theme;
         let index = bay.index;
         let selected = self.selected_bay == Some((pool_ix, index));
         let locked = pool.mode.is_read_only();
@@ -463,13 +727,14 @@ impl HardwareBenchView {
                     .child(padlock(0x5b5b63))
             })
             .when(!locked && latch_inviting, |latch| {
+                let accent = t.accent;
                 latch
                     .cursor_pointer()
-                    .bg(rgba((BRASS << 8) | 0x26))
-                    .border_color(rgb(BRASS))
-                    .text_color(rgb(BRASS))
-                    .hover(|style| style.bg(rgba((BRASS << 8) | 0x55)))
-                    .active(|style| style.bg(rgba((BRASS << 8) | 0x80)))
+                    .bg(rgba((accent << 8) | 0x26))
+                    .border_color(rgb(accent))
+                    .text_color(rgb(accent))
+                    .hover(move |style| style.bg(rgba((accent << 8) | 0x55)))
+                    .active(move |style| style.bg(rgba((accent << 8) | 0x80)))
             })
             .when(!locked && !latch_inviting, |latch| {
                 latch
@@ -529,8 +794,8 @@ impl HardwareBenchView {
                     .border_dashed()
             })
             .when(selected, |face| {
-                face.border_color(rgb(BRASS))
-                    .shadow(vec![glow(BRASS, 0x55, 10., 0.)])
+                face.border_color(rgb(t.accent))
+                    .shadow(vec![glow(t.accent, 0x55, 10., 0.)])
             });
 
         let number = div()
@@ -559,7 +824,7 @@ impl HardwareBenchView {
                     .text_size(px(9.))
                     .font_family(mono.clone())
                     .text_color(rgb(if bay.status == BayStatus::Warning {
-                        AMBER
+                        t.amber
                     } else {
                         0x6c6c76
                     }))
@@ -571,6 +836,7 @@ impl HardwareBenchView {
             pool.bay_led(index),
             blink_on,
             if compact { 11. } else { 15. },
+            t,
         );
 
         let body = if compact {
@@ -645,6 +911,7 @@ impl HardwareBenchView {
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
+        let t = self.theme;
         let (cols, rows) = pool.chassis.bezel_grid();
         let compact = cols >= 4;
         let width = match cols {
@@ -706,6 +973,7 @@ impl HardwareBenchView {
                     ),
             )
             .when(locked, |header| {
+                let red = if t.is_light { 0xff4b3e } else { t.red };
                 header.child(
                     div()
                         .flex()
@@ -715,16 +983,17 @@ impl HardwareBenchView {
                         .py(px(4.))
                         .rounded(px(4.))
                         .border_1()
-                        .border_color(rgb(RED))
-                        .bg(rgba((RED << 8) | 0x22))
+                        .border_color(rgb(red))
+                        .bg(rgba((red << 8) | 0x22))
                         .text_size(px(10.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(RED))
-                        .child(padlock(RED))
+                        .text_color(rgb(red))
+                        .child(padlock(red))
                         .child("STRICT READ-ONLY"),
                 )
             });
 
+        let cap_blue = if t.is_light { 0x2f8dff } else { t.blue };
         let footer = div()
             .flex()
             .items_center()
@@ -734,7 +1003,7 @@ impl HardwareBenchView {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .child(led_light("power-led", pool.power_led(), blink_on, 9.))
+                    .child(led_light("power-led", pool.power_led(), blink_on, 9., t))
                     .child(
                         div()
                             .flex()
@@ -768,7 +1037,9 @@ impl HardwareBenchView {
                             .h(px(8.))
                             .rounded(px(2.))
                             .when(on, |segment| {
-                                segment.bg(rgb(BLUE)).shadow(vec![glow(BLUE, 0x99, 8., 1.)])
+                                segment
+                                    .bg(rgb(cap_blue))
+                                    .shadow(vec![glow(cap_blue, 0x99, 8., 1.)])
                             })
                             .when(!on, |segment| {
                                 segment
@@ -814,6 +1085,7 @@ impl HardwareBenchView {
     }
 
     fn render_legend(&self, pool: &PoolSnapshot) -> Div {
+        let t = self.theme;
         let swatch = |color: Option<u32>, label: &'static str| {
             div()
                 .flex()
@@ -825,7 +1097,7 @@ impl HardwareBenchView {
                         .rounded_full()
                         .when_some(color, |dot, color| dot.bg(rgb(color)))
                         .when(color.is_none(), |dot| {
-                            dot.border_1().border_color(rgb(FAINT))
+                            dot.border_1().border_color(rgb(t.faint))
                         }),
                 )
                 .child(label)
@@ -838,13 +1110,13 @@ impl HardwareBenchView {
             .gap_x(px(18.))
             .gap_y(px(4.))
             .text_size(px(11.))
-            .text_color(rgb(MUTED))
-            .child(swatch(Some(GREEN), "healthy"))
-            .child(swatch(Some(AMBER), "bit-rot warning"))
-            .child(swatch(Some(RED), "pulled / offline"))
+            .text_color(rgb(t.muted))
+            .child(swatch(Some(t.green), "healthy"))
+            .child(swatch(Some(t.amber), "bit-rot warning"))
+            .child(swatch(Some(t.red), "pulled / offline"))
             .child(swatch(None, "empty"))
-            .child(swatch(Some(BLUE), "capacity"))
-            .child(div().text_color(rgb(FAINT)).child(format!(
+            .child(swatch(Some(t.blue), "capacity"))
+            .child(div().text_color(rgb(t.faint)).child(format!(
                 "{} · live Rust {} core",
                 pool.chassis.family(),
                 pool.mode.short()
@@ -852,6 +1124,7 @@ impl HardwareBenchView {
     }
 
     fn render_capacity(&self, pool: &PoolSnapshot, mono: &SharedString) -> Div {
+        let t = self.theme;
         let cap = pool.capacity;
         let raw = cap.raw_bytes.max(1) as f32;
         let part = |bytes: u64, color: u32| div().h_full().w(relative(bytes as f32 / raw)).bg(rgb(color));
@@ -868,8 +1141,8 @@ impl HardwareBenchView {
                         .rounded(px(2.))
                         .bg(rgb(color)),
                 )
-                .child(div().flex_1().text_color(rgb(MUTED)).child(label))
-                .child(div().text_color(rgb(INK)).child(format_bytes(bytes)))
+                .child(div().flex_1().text_color(rgb(t.muted)).child(label))
+                .child(div().text_color(rgb(t.ink)).child(format_bytes(bytes)))
         };
 
         let meta_line = match pool.mode {
@@ -902,11 +1175,11 @@ impl HardwareBenchView {
                     .w_full()
                     .rounded(px(3.))
                     .overflow_hidden()
-                    .bg(rgb(0x0e0d0b))
-                    .child(part(cap.used_bytes, BLUE))
-                    .child(part(cap.free_bytes, 0x1e3a5f))
-                    .child(part(cap.parity_bytes, 0x7a5cc4))
-                    .child(part(cap.beyond_reach_bytes, 0x4a4338)),
+                    .bg(rgb(t.cap_track))
+                    .child(part(cap.used_bytes, t.blue))
+                    .child(part(cap.free_bytes, t.cap_free))
+                    .child(part(cap.parity_bytes, t.cap_parity))
+                    .child(part(cap.beyond_reach_bytes, t.cap_beyond)),
             )
             .child(
                 div()
@@ -914,16 +1187,16 @@ impl HardwareBenchView {
                     .grid_cols(2)
                     .gap_x(px(18.))
                     .gap_y(px(4.))
-                    .child(row(BLUE, "Used", cap.used_bytes))
-                    .child(row(0x7a5cc4, "Parity", cap.parity_bytes))
-                    .child(row(0x1e3a5f, "Free", cap.free_bytes))
-                    .child(row(0x4a4338, "Beyond reach", cap.beyond_reach_bytes)),
+                    .child(row(t.blue, "Used", cap.used_bytes))
+                    .child(row(t.cap_parity, "Parity", cap.parity_bytes))
+                    .child(row(t.cap_free, "Free", cap.free_bytes))
+                    .child(row(t.cap_beyond, "Beyond reach", cap.beyond_reach_bytes)),
             )
             .child(
                 div()
                     .text_size(px(10.))
                     .font_family(mono.clone())
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(t.faint))
                     .child(meta_line),
             )
     }
@@ -935,6 +1208,7 @@ impl HardwareBenchView {
         mono: &SharedString,
         cx: &mut Context<Self>,
     ) -> Div {
+        let t = self.theme;
         let locked = pool.mode.is_read_only();
         let bay = self
             .selected_bay
@@ -950,28 +1224,28 @@ impl HardwareBenchView {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(section_title("NO BAY SELECTED"))
+                .child(section_title("NO BAY SELECTED", t))
                 .child(
                     div()
                         .text_size(px(12.))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(t.muted))
                         .child(hint),
                 );
         };
 
         let index = bay.index;
         let state_color = match bay.status {
-            BayStatus::Healthy => GREEN,
-            BayStatus::Warning => AMBER,
-            BayStatus::Pulled => RED,
-            BayStatus::Empty => FAINT,
+            BayStatus::Healthy => t.green,
+            BayStatus::Warning => t.amber,
+            BayStatus::Pulled => t.red,
+            BayStatus::Empty => t.faint,
         };
         let mut rows = vec![
             div()
                 .flex()
                 .justify_between()
                 .text_size(px(12.))
-                .child(div().text_color(rgb(MUTED)).child("State"))
+                .child(div().text_color(rgb(t.muted)).child("State"))
                 .child(
                     div()
                         .flex()
@@ -985,32 +1259,35 @@ impl HardwareBenchView {
         ];
 
         if let Some(ref model) = bay.drive_model {
-            rows.push(property("Drive model", model.clone(), Some(mono.clone())));
+            rows.push(property("Drive model", model.clone(), Some(mono.clone()), t));
         }
         if let Some(ref du) = bay.disk_uuid {
             if pool.mode == PoolMode::PhysicalReadOnly {
-                rows.push(property("Drive info", du.clone(), Some(mono.clone())));
+                rows.push(property("Drive info", du.clone(), Some(mono.clone()), t));
             } else {
                 rows.push(property(
                     "Disk UUID",
                     du[..du.len().min(16)].to_string(),
                     Some(mono.clone()),
+                    t,
                 ));
             }
         }
         if bay.size_bytes > 0 {
-            rows.push(property("Capacity", format_bytes(bay.size_bytes), None));
+            rows.push(property("Capacity", format_bytes(bay.size_bytes), None, t));
         }
         if bay.total_chunks > 0 {
             rows.push(property(
                 "Chunks",
                 format!("{} used / {} total", bay.used_chunks, bay.total_chunks),
                 Some(mono.clone()),
+                t,
             ));
             rows.push(property(
                 "Bit-rot / healed",
                 format!("{} active · {} healed", bay.bitrot_chunks, bay.healed_chunks),
                 None,
+                t,
             ));
         }
 
@@ -1018,7 +1295,7 @@ impl HardwareBenchView {
         if pool.mode != PoolMode::PhysicalReadOnly {
             let mut push = |id: &'static str, label: &'static str, accent: u32, action: BenchAction| {
                 actions.push(
-                    bench_button((id, index), label, None, accent, locked).on_click(cx.listener(
+                    bench_button((id, index), label, None, accent, locked, t).on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| this.dispatch(action.clone(), cx),
                     )),
                 );
@@ -1028,7 +1305,7 @@ impl HardwareBenchView {
                     push(
                         "add-1m",
                         "Add 1 MiB drive",
-                        BRASS,
+                        t.accent,
                         BenchAction::AddBay {
                             bay: Some(index),
                             size_kb: 1024,
@@ -1037,7 +1314,7 @@ impl HardwareBenchView {
                     push(
                         "add-2m",
                         "Add 2 MiB drive",
-                        BRASS,
+                        t.accent,
                         BenchAction::AddBay {
                             bay: Some(index),
                             size_kb: 2048,
@@ -1045,14 +1322,14 @@ impl HardwareBenchView {
                     );
                 }
                 BayStatus::Pulled => {
-                    push("reinsert", "Reinsert & rebuild", BRASS, BenchAction::ReinsertBay(index));
+                    push("reinsert", "Reinsert & rebuild", t.accent, BenchAction::ReinsertBay(index));
                 }
                 BayStatus::Healthy | BayStatus::Warning => {
-                    push("pull", "Pull drive", AMBER, BenchAction::PullBay(index));
+                    push("pull", "Pull drive", t.amber, BenchAction::PullBay(index));
                     push(
                         "rot-here",
                         "Bit-rot test here",
-                        0xc58bff,
+                        t.purple,
                         BenchAction::InjectBitRot { bay: Some(index) },
                     );
                 }
@@ -1068,12 +1345,12 @@ impl HardwareBenchView {
                     .flex()
                     .items_baseline()
                     .justify_between()
-                    .child(section_title("SELECTED BAY"))
+                    .child(section_title("SELECTED BAY", t))
                     .child(
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(INK))
+                            .text_color(rgb(t.ink))
                             .child(format!("Bay {index}")),
                     ),
             )
@@ -1082,6 +1359,7 @@ impl HardwareBenchView {
     }
 
     fn render_bench(&self, pool: &PoolSnapshot, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
         let locked = pool.mode.is_read_only();
         let has_empty = pool.bays.iter().any(|b| b.status == BayStatus::Empty);
 
@@ -1095,8 +1373,9 @@ impl HardwareBenchView {
             } else {
                 "verify every CRC32C".to_string()
             }),
-            GREEN,
+            t.green,
             locked,
+            t,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.dispatch(BenchAction::ScrubAndHeal, cx)
@@ -1113,8 +1392,9 @@ impl HardwareBenchView {
                     pool.total_rot_detected, pool.total_rot_healed
                 )
             }),
-            0xc58bff,
+            t.purple,
             locked,
+            t,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.dispatch(BenchAction::InjectBitRot { bay: None }, cx)
@@ -1130,8 +1410,9 @@ impl HardwareBenchView {
             } else {
                 format!("{} allocated", pool.summary.allocated_stripes)
             }),
-            BLUE,
+            t.blue,
             locked,
+            t,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.dispatch(BenchAction::WriteSampleData, cx)
@@ -1146,8 +1427,9 @@ impl HardwareBenchView {
                 } else {
                     "expand & rebalance".to_string()
                 }),
-                BRASS,
+                t.accent,
                 locked,
+                t,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.dispatch(
@@ -1167,8 +1449,9 @@ impl HardwareBenchView {
                 } else {
                     "reclaim CoW chunks".to_string()
                 }),
-                BRASS,
+                t.accent,
                 locked,
+                t,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.dispatch(BenchAction::TrimSampleData, cx)
@@ -1178,12 +1461,13 @@ impl HardwareBenchView {
         let relayout = div()
             .flex()
             .gap(px(5.))
-            .children(pool.relayout_options.iter().map(|&(t, cap)| {
-                let current = t == pool.summary.configured_redundancy;
+            .children(pool.relayout_options.iter().map(|&(red_t, cap)| {
+                let current = red_t == pool.summary.configured_redundancy;
                 let max_t = pool.mode.max_redundancy();
-                let reachable = !locked && t <= max_t && cap.supported;
+                let reachable = !locked && red_t <= max_t && cap.supported;
+                let accent = t.accent;
                 div()
-                    .id(("relayout", t))
+                    .id(("relayout", red_t))
                     .flex()
                     .flex_1()
                     .flex_col()
@@ -1193,17 +1477,17 @@ impl HardwareBenchView {
                     .rounded(px(7.))
                     .border_1()
                     .when(current, |cell| {
-                        cell.bg(rgba((BRASS << 8) | 0x22)).border_color(rgb(BRASS))
+                        cell.bg(rgba((accent << 8) | 0x22)).border_color(rgb(accent))
                     })
                     .when(!current && !locked, |cell| {
                         cell.cursor_pointer()
-                            .bg(rgb(PANEL_RAISED))
-                            .border_color(rgb(HAIRLINE))
-                            .hover(|style| style.border_color(rgb(BRASS)))
+                            .bg(rgb(t.panel_raised))
+                            .border_color(rgb(t.hairline))
+                            .hover(move |style| style.border_color(rgb(accent)))
                     })
                     .when(!current && locked, |cell| {
                         cell.cursor_not_allowed()
-                            .border_color(rgb(0x2a2621))
+                            .border_color(rgb(t.hairline_subtle))
                             .border_dashed()
                     })
                     .child(
@@ -1211,30 +1495,30 @@ impl HardwareBenchView {
                             .text_size(px(12.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(if current {
-                                BRASS
+                                t.accent
                             } else if reachable {
-                                INK
+                                t.ink
                             } else {
-                                FAINT
+                                t.faint
                             }))
-                            .child(redundancy_name(t)),
+                            .child(redundancy_name(red_t)),
                     )
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgb(if reachable || current { MUTED } else { FAINT }))
+                            .text_color(rgb(if reachable || current { t.muted } else { t.faint }))
                             .child(if is_physical && !current {
                                 "read-only".to_string()
-                            } else if t > max_t && !locked {
+                            } else if red_t > max_t && !locked {
                                 "OBR2 only".to_string()
                             } else if !cap.supported {
-                                format!("needs {}", t + 1)
+                                format!("needs {}", red_t + 1)
                             } else {
                                 format_bytes(cap.usable_bytes)
                             }),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.dispatch(BenchAction::SetRedundancy(t), cx)
+                        this.dispatch(BenchAction::SetRedundancy(red_t), cx)
                     }))
             }));
 
@@ -1247,7 +1531,7 @@ impl HardwareBenchView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section_title("ACTION BENCH"))
+                    .child(section_title("ACTION BENCH", t))
                     .when(locked, |row| {
                         row.child(
                             div()
@@ -1256,8 +1540,8 @@ impl HardwareBenchView {
                                 .gap(px(6.))
                                 .text_size(px(10.))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(RED))
-                                .child(padlock(RED))
+                                .text_color(rgb(t.red))
+                                .child(padlock(t.red))
                                 .child("WRITES LOCKED OFF"),
                         )
                     }),
@@ -1277,13 +1561,13 @@ impl HardwareBenchView {
                     .flex()
                     .justify_between()
                     .text_size(px(11.))
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(t.muted))
                     .child(if is_physical {
                         "Hardware redundancy"
                     } else {
                         "Atomic live relayout"
                     })
-                    .child(div().text_color(rgb(FAINT)).child(if is_physical {
+                    .child(div().text_color(rgb(t.faint)).child(if is_physical {
                         "locked read-only"
                     } else {
                         "single CoW generation"
@@ -1291,22 +1575,29 @@ impl HardwareBenchView {
             )
             .child(relayout)
             .when_some(self.notice.clone(), |bench, (ok, message)| {
+                let ncolor = if ok { t.green } else { t.red };
+                let ntext = if ok {
+                    t.notice_ok_text
+                } else {
+                    t.notice_err_text
+                };
                 bench.child(
                     div()
                         .px(px(10.))
                         .py(px(7.))
                         .rounded(px(6.))
                         .border_1()
-                        .border_color(rgba(((if ok { GREEN } else { RED }) << 8) | 0x66))
-                        .bg(rgba(((if ok { GREEN } else { RED }) << 8) | 0x14))
+                        .border_color(rgba((ncolor << 8) | 0x66))
+                        .bg(rgba((ncolor << 8) | 0x14))
                         .text_size(px(11.))
-                        .text_color(rgb(if ok { 0xb9f5d2 } else { 0xffc2bb }))
+                        .text_color(rgb(ntext))
                         .child(message),
                 )
             })
     }
 
     fn render_log(&self, pool: &PoolSnapshot, mono: &SharedString) -> Div {
+        let t = self.theme;
         div()
             .flex()
             .flex_col()
@@ -1314,7 +1605,7 @@ impl HardwareBenchView {
             .flex_shrink_0()
             .min_h(px(120.))
             .gap(px(6.))
-            .child(section_title("LIVE ENGINE LOG"))
+            .child(section_title("LIVE ENGINE LOG", t))
             .child(
                 div()
                     .id("bench-log")
@@ -1327,10 +1618,10 @@ impl HardwareBenchView {
                     .pr(px(4.))
                     .children(pool.events.iter().rev().take(60).map(|event| {
                         let color = match event.level {
-                            LogLevel::Info => MUTED,
-                            LogLevel::Ok => GREEN,
-                            LogLevel::Warn => AMBER,
-                            LogLevel::Error => RED,
+                            LogLevel::Info => t.muted,
+                            LogLevel::Ok => t.green,
+                            LogLevel::Warn => t.amber,
+                            LogLevel::Error => t.red,
                         };
                         div()
                             .flex()
@@ -1341,7 +1632,7 @@ impl HardwareBenchView {
                                     .flex_none()
                                     .font_family(mono.clone())
                                     .text_size(px(10.))
-                                    .text_color(rgb(FAINT))
+                                    .text_color(rgb(t.faint))
                                     .child(event.time.clone()),
                             )
                             .child(
@@ -1357,7 +1648,7 @@ impl HardwareBenchView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_color(rgb(0xcfc8ba))
+                                    .text_color(rgb(t.log_body))
                                     .child(event.message.clone()),
                             )
                     })),
@@ -1367,6 +1658,7 @@ impl HardwareBenchView {
 
 impl Render for HardwareBenchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
         let (pool_ix, ticks, conn, pools) = self.store.read(cx).snapshots();
         let Fonts { ui, mono } = cx.global::<Fonts>().clone();
         let pool = &pools[pool_ix];
@@ -1384,8 +1676,8 @@ impl Render for HardwareBenchView {
             .pb(px(22.))
             .bg(linear_gradient(
                 180.,
-                linear_color_stop(rgb(BENCH_TOP), 0.),
-                linear_color_stop(rgb(BENCH_BOTTOM), 1.),
+                linear_color_stop(rgb(t.bench_top), 0.),
+                linear_color_stop(rgb(t.bench_bottom), 1.),
             ))
             .child(self.render_tags(pool_ix, &conn, &pools, &mono, cx))
             .child(
@@ -1401,7 +1693,15 @@ impl Render for HardwareBenchView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
+                    let mut changed = false;
                     if this.selected_bay.take().is_some() {
+                        changed = true;
+                    }
+                    if this.theme_menu_open {
+                        this.theme_menu_open = false;
+                        changed = true;
+                    }
+                    if changed {
                         cx.notify();
                     }
                 }),
@@ -1417,9 +1717,9 @@ impl Render for HardwareBenchView {
             .px(px(20.))
             .pt(px(20.))
             .pb(px(20.))
-            .bg(rgb(PANEL))
+            .bg(rgb(t.panel))
             .border_l_1()
-            .border_color(rgb(HAIRLINE))
+            .border_color(rgb(t.hairline))
             .child(
                 div()
                     .flex()
@@ -1435,15 +1735,15 @@ impl Render for HardwareBenchView {
                                 div()
                                     .text_size(px(20.))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(INK))
+                                    .text_color(rgb(t.ink))
                                     .child(pool.name.clone()),
                             )
-                            .child(mode_badge(pool.mode)),
+                            .child(mode_badge(pool.mode, t)),
                     )
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(t.muted))
                             .child(if pool.mode == PoolMode::PhysicalReadOnly {
                                 format!(
                                     "{} · {} (t={}) · SCSI SG_IO · read-only",
@@ -1467,14 +1767,14 @@ impl Render for HardwareBenchView {
                             .items_start()
                             .gap(px(7.))
                             .text_size(px(12.))
-                            .text_color(rgb(health_hex(pool.health.level)))
+                            .text_color(rgb(health_hex(pool.health.level, t)))
                             .child(
                                 div()
                                     .flex_none()
                                     .mt(px(5.))
                                     .size(px(7.))
                                     .rounded_full()
-                                    .bg(rgb(health_hex(pool.health.level))),
+                                    .bg(rgb(health_hex(pool.health.level, t))),
                             )
                             .child(div().flex_1().min_w_0().child(pool.health.headline.clone())),
                     ),
@@ -1488,23 +1788,46 @@ impl Render for HardwareBenchView {
                     .gap(px(14.))
                     .overflow_y_scroll()
                     .child(self.render_capacity(pool, &mono))
-                    .child(div().flex_none().h(px(1.)).bg(rgb(HAIRLINE)))
+                    .child(div().flex_none().h(px(1.)).bg(rgb(t.hairline)))
                     .child(self.render_selection(pool, pool_ix, &mono, cx))
-                    .child(div().flex_none().h(px(1.)).bg(rgb(HAIRLINE)))
+                    .child(div().flex_none().h(px(1.)).bg(rgb(t.hairline)))
                     .child(self.render_bench(pool, cx)),
             )
-            .child(div().flex_none().h(px(1.)).bg(rgb(HAIRLINE)))
+            .child(div().flex_none().h(px(1.)).bg(rgb(t.hairline)))
             .child(self.render_log(pool, &mono));
 
         div()
             .id("opendrobo-hardware-bench")
             .key_context("HardwareBench")
             .track_focus(&self.focus)
+            .relative()
             .flex()
+            .flex_col()
             .size_full()
             .font_family(ui)
-            .text_color(rgb(INK))
-            .child(bench)
-            .child(inspector)
+            .text_color(rgb(t.ink))
+            .bg(rgb(t.titlebar))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.theme_menu_open {
+                        this.theme_menu_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(self.render_titlebar(&mono, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(bench)
+                    .child(inspector),
+            )
+            .when(self.theme_menu_open, |root| {
+                root.child(self.render_theme_menu(cx))
+            })
     }
 }

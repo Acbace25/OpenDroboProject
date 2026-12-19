@@ -7,9 +7,11 @@ use std::time::Duration;
 
 use gpui::{
     App, Application, Bounds, Context, Entity, Focusable, Global, KeyBinding, SharedString, Task,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, font, prelude::*, px, size,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, font, point, prelude::*, px,
+    size,
 };
 use opendrobo_app_core::store::BenchStore;
+use opendrobo_app_core::theme::{ALL_THEMES, Theme, load_initial_theme};
 use opendrobo_proto::BenchAction;
 
 use bench_ui::HardwareBenchView;
@@ -74,8 +76,14 @@ struct AppRoot {
 }
 
 impl AppRoot {
-    fn new(store: Entity<BenchStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bench = cx.new(|cx| HardwareBenchView::new(store.clone(), cx));
+    fn new(
+        store: Entity<BenchStore>,
+        window_title: String,
+        initial_theme: &'static Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let bench = cx.new(|cx| HardwareBenchView::new(store.clone(), window_title, initial_theme, cx));
         let ticker = cx.spawn(async move |_, cx| {
             let mut tick_count: u64 = 0;
             loop {
@@ -116,6 +124,7 @@ struct CliArgs {
     read_only: bool,
     remote: Option<String>,
     token: Option<String>,
+    theme: Option<String>,
     size: (f32, f32),
 }
 
@@ -132,6 +141,7 @@ fn parse_args() -> CliArgs {
         token: std::env::var("OPENDROBO_TOKEN")
             .ok()
             .filter(|s| !s.is_empty()),
+        theme: None,
         size: (1440., 900.),
     };
     let mut argv = std::env::args().skip(1);
@@ -144,6 +154,13 @@ fn parse_args() -> CliArgs {
         match flag.as_str() {
             "--remote" | "-r" => args.remote = Some(value()).filter(|s| !s.is_empty()),
             "--token" | "-t" => args.token = Some(value()).filter(|s| !s.is_empty()),
+            "--theme" => args.theme = Some(value()).filter(|s| !s.is_empty()),
+            "--list-themes" => {
+                for t in ALL_THEMES {
+                    println!("{:<22} ({})", t.id, t.name);
+                }
+                std::process::exit(0);
+            }
             "--workspace" | "-w" => args.workspace = PathBuf::from(value()),
             "--reset" => args.reset = true,
             "--pool" | "-p" => args.pool = value().parse().ok(),
@@ -162,8 +179,8 @@ fn parse_args() -> CliArgs {
                 println!(
                     "OpenDrobo Hardware Bench (GPUI + local/remote Rust OBR1/OBR2)\n\n\
                      USAGE:\n\
-                     \topendrobo-app [--workspace DIR] [--reset] [--pool 0-3] [--size 1440x900]\n\
-                     \topendrobo-app --remote http://<tailscale-ip>:9085 [--token SECRET]\n\
+                     \topendrobo-app [--theme ID] [--list-themes] [--workspace DIR] [--reset] [--pool 0-3] [--size 1440x900]\n\
+                     \topendrobo-app --remote http://<tailscale-ip>:9085 [--token SECRET] [--theme catppuccin-mocha]\n\
                      \topendrobo-app --open disk0.img --open disk1.img ... [--read-only]"
                 );
                 std::process::exit(0);
@@ -195,10 +212,11 @@ fn main() {
         }
     }
 
+    let initial_theme = load_initial_theme(args.theme.as_deref());
     let window_title = if let Some(ref url) = args.remote {
-        format!("OpenDrobo — Hardware Bench (Remote {url})")
+        format!("OpenDrobo — Hardware Bench ({url})")
     } else {
-        "OpenDrobo — Hardware Bench (Live OBR1 / OBR2)".to_string()
+        "OpenDrobo — Hardware Bench".to_string()
     };
 
     Application::new().run(move |cx: &mut App| {
@@ -211,17 +229,21 @@ fn main() {
 
         let store_entity = cx.new(|_| store);
         let bounds = Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx);
+        let title_for_view = window_title.clone();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(1180.), px(760.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some(window_title.into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(12.), px(11.))),
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| AppRoot::new(store_entity, window, cx)),
+            move |window, cx| {
+                cx.new(|cx| AppRoot::new(store_entity, title_for_view, initial_theme, window, cx))
+            },
         )
         .expect("failed to open Hardware Bench window");
 
