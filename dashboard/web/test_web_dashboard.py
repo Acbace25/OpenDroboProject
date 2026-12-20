@@ -1,4 +1,4 @@
-"""Offline unit tests for OpenDrobo Web Dashboard v2.0 API endpoints."""
+"""Offline unit tests for OpenDrobo Web Dashboard v2.1 API endpoints & UI."""
 
 from __future__ import annotations
 
@@ -114,15 +114,72 @@ class TestOpenDroboWebV2(unittest.TestCase):
         self.assertTrue(res_f["ok"])
         self.assertEqual(res_f["kernel_name"], "Linux-2.6.12.6-arm1")
 
-    def test_index_html_has_v2_fleet_drobodr_and_lifetime_ui(self) -> None:
+    def test_index_html_has_v21_fleet_drobodr_issue9_and_dynamic_bays_ui(self) -> None:
         html_txt = (WEB_DIR / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("OpenDrobo Web Dashboard v2.0", html_txt)
+        self.assertIn("OpenDrobo Web Dashboard v2.1", html_txt)
         self.assertIn('id="fleet-bar"', html_txt)
         self.assertIn('id="tab-drobodr"', html_txt)
         self.assertIn('id="tab-lifetime"', html_txt)
         self.assertIn('id="droboshare-ota-card"', html_txt)
         self.assertIn('id="tab-playground"', html_txt)
+        self.assertIn('id="issue9-mitigation-card"', html_txt)
+        self.assertIn("bays-12", html_txt)
+        self.assertIn("auditTdf", html_txt)
+        self.assertIn("demo-b810n", html_txt)
+        self.assertIn("demo-b1200i", html_txt)
         self.assertIn("loadVirtualPlayground", html_txt)
+        self.assertIn("emulation/virtual_drobo.py", html_txt)
+        self.assertNotIn("tools/virtual_drobo.py", html_txt)
+
+    def test_dynamic_8bay_b810n_and_12bay_b1200i_demos(self) -> None:
+        code8, st8 = web._handle_api_post("/api/status", {"host": "demo-b810n"})
+        self.assertEqual(code8, 200)
+        self.assertEqual(len(st8["panel"]["bays"]), 8)
+        self.assertEqual(len(st8["slots"]), 8)
+        self.assertIn("2/21", st8["beyondraid"]["layout_version"])
+
+        code12, st12 = web._handle_api_post("/api/status", {"host": "demo-b1200i"})
+        self.assertEqual(code12, 200)
+        self.assertEqual(len(st12["panel"]["bays"]), 12)
+        self.assertEqual(len(st12["slots"]), 12)
+        self.assertIn("3/2", st12["beyondraid"]["layout_version"])
+        self.assertIn("PQStripe", st12["beyondraid"]["active_raid_modes"])
+
+    def test_firmware_inventory_and_deep_preflight_audit(self) -> None:
+        fws = web.list_local_firmwares()
+        rel_paths = [x["rel_path"] for x in fws["custom"]]
+        self.assertTrue(any("drobo-5n/" in p for p in rel_paths), "Expected 5N custom .tdf in inventory")
+        self.assertTrue(any("drobo-5n2/" in p for p in rel_paths), "Expected 5N2 custom .tdf in inventory")
+        self.assertTrue(any("drobo-5d/" in p for p in rel_paths), "Expected 5D custom .tdf in inventory")
+
+        target_5n = next(
+            p for p in rel_paths
+            if "5N-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf" in p
+        )
+        code, audit = web._handle_api_post("/api/firmware/audit", {"rel_path": target_5n})
+        self.assertEqual(code, 200)
+        self.assertTrue(audit["ok"])
+        self.assertTrue(audit["crc_ok"])
+        self.assertFalse(audit["is_pulled_43"])
+        self.assertIsNotNone(audit["rootfs_audit"])
+        self.assertEqual(audit["rootfs_audit"]["endian"], "little")
+        self.assertTrue(audit["rootfs_audit"]["zero_phone_home_hosts"])
+        self.assertTrue(audit["rootfs_audit"]["has_opendrobo_release"])
+        self.assertTrue(audit["rootfs_audit"]["has_boot_cylon_script"])
+
+    def test_stock_vs_custom_gating_and_export(self) -> None:
+        with self.assertRaises(PermissionError):
+            web._handle_api_post("/api/vxcmd", {"host": "demo-stock", "command": "showBattState"})
+
+        code_vx, res_vx = web._handle_api_post("/api/vxcmd", {"host": "demo-v3", "command": "showBattState"})
+        self.assertEqual(code_vx, 200)
+        self.assertTrue(res_vx["ok"])
+        self.assertIn("4120mV", res_vx["output"])
+
+        code_ex, res_ex = web._handle_api_post("/api/export", {"host": "demo-v3"})
+        self.assertEqual(code_ex, 200)
+        self.assertTrue(res_ex["ok"])
+        self.assertEqual(res_ex["status"]["host"], "demo-v3")
 
     def test_virtual_playground_api_and_firmware_classification(self) -> None:
         fw_obr1 = web.classify_firmware({"cmd51": True}, firmware_version="4.2.1-ODP-VIRTUAL-OBR1")

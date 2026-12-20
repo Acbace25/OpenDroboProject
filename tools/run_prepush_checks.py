@@ -6,7 +6,7 @@ Runs every automated test & audit gate locally BEFORE pushing to GitHub:
   2. Tools, Emulation Tiers 1-4, Virtual Drobo & Firmware Preflight Ship-Gate
      (boots every shipped custom .tdf's MSP430F2252 S-Record, audits every JFFS2/TDS
       rootfs, and verifies stock LXKI kernel integrity + SuperCompatible ARM32 patches)
-  3. OpenDrobo Web Dashboard v2.0 REST API & feature-gating unit tests
+  3. OpenDrobo Web Dashboard v2.1 REST API & feature-gating unit tests
   4. Repository hygiene, large-file (<100 MiB) guard & Markdown link audit
   5. Rust workspace tests (`cargo test --workspace`) when `cargo` is installed locally
   6. Launcher shell syntax (`bash -n`) when `bash` is available
@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         steps.append(("BeyondRAID Recovery, HFS+/exFAT, OpenBeyondRAID Chaos & NBD Tests", [py, "-W", "error", "-m", "unittest", "discover", "-s", "beyondraid/tests", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("Tools, Emulation Tiers 1-4 & Firmware Preflight Ship-Gate", [py, "-W", "error", "-m", "unittest", "discover", "-s", "tools", "-p", "test_*.py", "-v"], REPO_ROOT))
-        steps.append(("OpenDrobo Web Dashboard v2.0 API Unit Tests", [py, "-W", "error", "-m", "unittest", "discover", "-s", "dashboard/web", "-p", "test_*.py", "-v"], REPO_ROOT))
+        steps.append(("OpenDrobo Web Dashboard v2.1 API Unit Tests", [py, "-W", "error", "-m", "unittest", "discover", "-s", "dashboard/web", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("Repository Hygiene & Markdown Link Audit", [py, "tools/ci_audit.py"], REPO_ROOT))
 
     t_start = time.perf_counter()

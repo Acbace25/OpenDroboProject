@@ -254,9 +254,20 @@ def _fmt_uptime(secs: int) -> str:
     return f"{d}d {h:02d}h {m:02d}m"
 
 
-def _bay_colors_from_slots(slots: list[dict[str, Any]]) -> list[str]:
-    colors = ["off"] * 5
-    for idx, s in enumerate(slots[:5]):
+def _bay_colors_from_slots(slots: list[dict[str, Any]], model: str = "") -> list[str]:
+    m = (model or "").lower()
+    has_msata = any(k in m for k in ("5n", "5d")) and "b1200" not in m and "b8" not in m
+    bay_slots = [s for s in slots if not (has_msata and int(s.get("slot", 0) or 0) == 5)]
+    if "b1200" in m:
+        bay_count = 12
+    elif any(k in m for k in ("b810", "b800", "8d", "pro")):
+        bay_count = 8
+    elif any(k in m for k in ("mini", "gen2", "gen3")):
+        bay_count = 4
+    else:
+        bay_count = max(5, min(12, len(bay_slots))) if bay_slots else 5
+    colors = ["off"] * bay_count
+    for idx, s in enumerate(bay_slots[:bay_count]):
         label = vitals.disk_state_label(s.get("disk_state", ""), s.get("status", ""))
         if label in ("Good", "Healed"):
             colors[idx] = "green"
@@ -373,11 +384,68 @@ BEYONDRAID_CHASSIS_PROFILES: dict[str, dict[str, Any]] = {
         "incompatible": ["All 5-bay DAS (backward blocked) & all NAS/SAN silos."],
         "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui`.",
     },
+    "b800fs": {
+        "origin_device": "Drobo B800fs / ProFS (NAS — 8-Bay Marvell 78200)",
+        "silo": "NAS (Layout Major 2)",
+        "native_layout": "2/12",
+        "accepted_layouts": ["2/3", "2/5", "2/9", "2/11", "2/12"],
+        "filesystem": "16 TiB GPT + ext3 (Internal Linux NAS; DroboSync TCP 873)",
+        "alignment": "Standard 4 KiB GPT",
+        "direct_targets": ["Drobo B800fs (native 2/12)", "Drobo B810n (one-way DIS upgrade → 2/21)"],
+        "incompatible": ["5-bay NAS if >5 drives populated; all DAS (Major 0) & iSCSI SAN (Major 1/3) silos."],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui` (HStripe3..9 + DRStripe4..8; zero PQStripe in ARM firmware).",
+    },
+    "b810n": {
+        "origin_device": "Drobo B810n (NAS — 8-Bay Armada 385 + MSP430F2272)",
+        "silo": "NAS (Layout Major 2)",
+        "native_layout": "2/21",
+        "accepted_layouts": ["2/3", "2/5", "2/9", "2/11", "2/12", "2/14", "2/15", "2/16", "2/18", "2/19", "2/21"],
+        "filesystem": "64 TiB GPT + ext4 (Internal Linux NAS + DroboDR TCP 873)",
+        "alignment": "Standard 4 KiB GPT",
+        "direct_targets": ["Drobo B810n (native 2/21)"],
+        "incompatible": [
+            "Drobo 5N (2/18) & 5N2 (2/19): backward migration blocked after one-way DIS bump to 2/21.",
+            "All DAS (Major 0) & iSCSI SAN (Major 1 / Major 3) silos.",
+        ],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui` (1–8 bays, HStripe3..9 + DRStripe4..8, ext4). Immortal PMU + SuperCompatible patch byte-verified!",
+    },
+    "b810i": {
+        "origin_device": "Drobo B810i (iSCSI SAN — 8-Bay Armada 385 + MSP430F2272)",
+        "silo": "iSCSI SAN (Layout Major 1)",
+        "native_layout": "1/30",
+        "accepted_layouts": ["1/20", "1/24", "1/26", "1/28", "1/30"],
+        "filesystem": "Multi-LUN iSCSI Thin Volumes (Host NTFS / VMFS / ext4)",
+        "alignment": "TI0Z-MA AlignmentManager (iSCSI Multi-LUN)",
+        "direct_targets": ["Drobo B810i (native 1/30)"],
+        "incompatible": ["All DAS (Major 0), NAS (Major 2), and B1200i (Major 3) silos."],
+        "opendrobo_recovery": "Hardware-free PC Recovery via `python -m beyondraid.recovery gui` (HStripe + DRStripe, multi-LUN). Immortal PMU patch byte-verified!",
+    },
+    "b1200i": {
+        "origin_device": "Drobo B1200i (iSCSI SAN — 12-Bay Cavium Octeon MIPS BE 'Gort')",
+        "silo": "iSCSI SAN (Layout Major 3 — Hardware GF(2^8) PQStripe RAID-6)",
+        "native_layout": "3/2",
+        "accepted_layouts": ["3/1", "3/2"],
+        "filesystem": "Multi-LUN iSCSI Thin Volumes (Up to 12 Bays + SSD Tiering)",
+        "alignment": "Big-Endian Octeon Multi-LUN Layout Major 3",
+        "direct_targets": ["Drobo B1200i (native 3/1 & 3/2 ONLY)"],
+        "incompatible": [
+            "ALL 16 ARM Drobo models (Major 0/1/2): B1200i is the ONLY Drobo model with Layout Major 3 and hardware GF(2^8) Reed-Solomon PQStripe4..10 (Ghidra-verified in cvmrc_raid6_recover_2datablocks)!",
+        ],
+        "opendrobo_recovery": "Static Ghidra 12.2 RE complete (`docs/stock-firmware-analysis/b1200i-drobos-gen2-deep-re.md`) + Tier 2 Big-Endian JFFS2 extraction ready; real B1200i disk-pack capture welcomed for live PQStripe validation.",
+    },
 }
 
 
 def _match_chassis_key(model: str, transport: str) -> str:
     m = (model or "").lower()
+    if "b1200" in m:
+        return "b1200i"
+    if "b810n" in m:
+        return "b810n"
+    if "b810i" in m:
+        return "b810i"
+    if "b800fs" in m or "profs" in m:
+        return "b800fs"
     if "5n2" in m:
         return "5n2"
     if "5d3" in m:
@@ -449,10 +517,14 @@ def build_beyondraid_profile(
         est_protection = max(0, raw_total - est_usable - est_reserved)
         if n == 3:
             active_modes = "Mirrored3 (3-way mirror across all 3 bays)"
+        elif key == "b1200i":
+            w = min(n, 10)
+            active_modes = f"Mirrored3 (metadata) + PQStripe{w} ({w - 2}D+P+Q Hardware Cavium GF(2^8) Reed-Solomon RAID-6)"
         elif n == 4:
             active_modes = "Mirrored3 (metadata) + DRStripe4 (2D+P+Q Row-Diagonal Parity, 16 KiB)"
         else:
-            active_modes = "Mirrored3 (metadata) + DRStripe5 (3D+P+Q Row-Diagonal Parity, 12 KiB)"
+            w = min(n, 8)
+            active_modes = f"Mirrored3 (metadata) + DRStripe{w} ({w - 2}D+P+Q Row-Diagonal Parity)"
         tier_lines = [f"{n} drives in DDR: sum of smallest {n - 2} drive(s) protected; tolerates any 2 failures."]
     else:
         pack_state = f"Active BeyondRAID Pack ({n} Data Drives)"
@@ -467,7 +539,8 @@ def build_beyondraid_profile(
         elif n == 4:
             active_modes = "Mirrored / MStripe4 + HStripe4 (3D+P XOR across 4 bays)"
         else:
-            active_modes = "Mirrored / MStripe4 + HStripe5 (4D+P XOR across 5 bays)"
+            w = min(n, 9)
+            active_modes = f"Mirrored / MStripe4 + HStripe{w} ({w - 1}D+P XOR across {w} bays)"
         # Build per-tier human breakdown matching BeyondRAID's exact slice algebra
         tier_lines = []
         prev = 0
@@ -533,8 +606,74 @@ def build_beyondraid_profile(
 
 
 def make_demo_status(mode: str = "demo") -> dict[str, Any]:
-    """Rich offline demo snapshots for Stock (`demo-stock`), v1 (`demo-v1`), v2 Full (`demo`), and v3 Hardened (`demo-v3`)."""
+    """Rich offline demo snapshots for Stock, ODP-CF (5N), 8-Bay B810n, and 12-Bay B1200i."""
     m = mode.strip().lower()
+    if m == "demo-b810n":
+        caps = {"cmd51": True, "v2_bays": True, "v2_activity": True, "v3": True, "ssh_open": True}
+        fw_info = classify_firmware(caps, firmware_version="4.2.2-ODP-CF-IMMORTAL")
+        slots = [
+            {"slot": str(i), "health": "Good" if i < 6 else "empty",
+             "make": f"WDC WD40EFAX-8BAY" if i < 6 else "",
+             "serial": f"WD-B810N0{i+1}" if i < 6 else "",
+             "fw": "82.00A82" if i < 6 else "",
+             "capacity": (4_000_787_030_016 if i < 4 else 2_000_398_934_016) if i < 6 else 0,
+             "temp_c": str(30 + i) if i < 6 else "", "errors": "0"}
+            for i in range(8)
+        ]
+        demo_st = {
+            "ok": True, "demo": True, "transport": "nas", "host": m,
+            "model": "Drobo B810n (Demo — 8-Bay ODP-CF)",
+            "name": "OpenDrobo-B810n", "serial": "DRB172201A0810N",
+            "firmware": "4.2.2-13.45.114559", "firmware_info": fw_info,
+            "health": "Good", "uptime": "19d 04h 12m", "temperature_c": 35,
+            "cap_total": 16_000_000_000_000, "cap_used": 6_400_000_000_000,
+            "cap_free": 9_600_000_000_000, "cap_pct": 40.0, "relayout_count": 0,
+            "ddr_enabled": True, "capabilities": caps,
+            "network": {"IP Address": "192.168.0.81 (Demo)", "Port Speed": "2×1000 Mbps (Dual GbE)", "Subnet Mask": "255.255.255.0"},
+            "battery": {"ac_mv": 12110, "battery_mv": 4145, "battery_status": "HEALTHY", "raw": "MSP430F2272 Family B Immortal PMU (Demo)"},
+            "temps": {"max_c": 35, "avg_c": 32, "fan_speed": 2, "cpu_c": 52, "pmu_c": 39},
+            "history": {"battery_mv": [4120, 4130, 4135, 4140, 4145], "cpu_c": [50, 51, 52, 52, 52]},
+            "slots": slots,
+            "shares": [{"name": "Public", "protocol": "SMB / AFP", "timemachine": False, "everyone": "Read/Write"}],
+            "apps": [{"name": "DroboDR Sync (rsyncd)", "version": "3.1.2", "running": True, "description": "TCP 873 replication target/source"}],
+            "panel": {"bays": ["green"] * 6 + ["off", "off"], "blue_mask": 0b0000001111, "power": "green", "activity": True, "brightness": 26, "label": fw_info["label"]},
+        }
+        demo_st["beyondraid"] = build_beyondraid_profile(demo_st)
+        return demo_st
+
+    if m == "demo-b1200i":
+        caps = {"cmd51": True, "v2_bays": False, "v2_activity": False, "v3": False, "ssh_open": False}
+        fw_info = classify_firmware(caps, firmware_version="1.3.7-Gort-MIPS-BE")
+        slots = [
+            {"slot": str(i), "health": "Good" if i < 10 else "empty",
+             "make": ("HGST HUS726060ALE610" if i < 8 else "Intel SSD DC S3700 (Tier)") if i < 10 else "",
+             "serial": f"B1200I-BAY{i+1:02d}" if i < 10 else "",
+             "fw": "A7J0" if i < 10 else "",
+             "capacity": (6_001_175_126_016 if i < 8 else 800_166_076_416) if i < 10 else 0,
+             "temp_c": str(29 + (i % 6)) if i < 10 else "", "errors": "0"}
+            for i in range(12)
+        ]
+        demo_st = {
+            "ok": True, "demo": True, "transport": "nas", "host": m,
+            "model": "Drobo B1200i (Demo — 12-Bay SAN PQStripe)",
+            "name": "OpenDrobo-B1200i", "serial": "DRB124801A1200I",
+            "firmware": "1.3.7-21.11.49102", "firmware_info": fw_info,
+            "health": "Good", "uptime": "64d 18h 05m", "temperature_c": 34,
+            "cap_total": 36_000_000_000_000, "cap_used": 14_400_000_000_000,
+            "cap_free": 21_600_000_000_000, "cap_pct": 40.0, "relayout_count": 0,
+            "ddr_enabled": True, "capabilities": caps,
+            "network": {"Management IP": "192.168.0.120 (Demo)", "iSCSI Ports": "3×1000 Mbps (TCP 3260)", "SoC": "Cavium Octeon MIPS64 BE"},
+            "battery": {"ac_mv": 12080, "battery_mv": 4110, "battery_status": "HEALTHY", "raw": "Dual Redundant PSU + BBU (Demo)"},
+            "temps": {"max_c": 34, "avg_c": 31, "fan_speed": 2, "cpu_c": 56, "pmu_c": 41},
+            "history": {"battery_mv": [4105, 4108, 4110, 4110, 4110], "cpu_c": [54, 55, 56, 55, 56]},
+            "slots": slots,
+            "shares": [{"name": "iSCSI LUN 0 (VMFS)", "protocol": "iSCSI TCP 3260", "timemachine": False, "everyone": "MD5-CHAP"}],
+            "apps": [],
+            "panel": {"bays": ["green"] * 10 + ["off", "off"], "blue_mask": 0b0000001111, "power": "green", "activity": False, "brightness": 26, "label": "B1200i 12-Bay SAN (Layout 3/2 PQStripe)"},
+        }
+        demo_st["beyondraid"] = build_beyondraid_profile(demo_st)
+        return demo_st
+
     if m == "demo-stock":
         caps = {"cmd51": False, "v2_bays": False, "v2_activity": False, "v3": False, "ssh_open": False}
         model = "Drobo 5N (Demo — Stock FW)"
@@ -686,7 +825,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         _cache_caps(host, st["capabilities"])
         _cache_caps(st["host"], st["capabilities"])
         return st
-    if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2", "demo-v3"):
+    if host.lower() in ("demo", "demo-stock", "demo-v1", "demo-v2", "demo-v3", "demo-b810n", "demo-b1200i"):
         demo = make_demo_status(host)
         _cache_caps(host, demo["capabilities"])
         return demo
@@ -912,7 +1051,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         "shares": shares,
         "apps": apps,
         "panel": {
-            "bays": _bay_colors_from_slots(raw_slots),
+            "bays": _bay_colors_from_slots(raw_slots, model=update.get("model") or "Drobo 5N"),
             "blue_mask": leds._blue_bar(blue_count),
             "power": "green",
             "activity": False,
@@ -1325,7 +1464,11 @@ def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
             stocks.append({"version": ver, "name": p.name, "rel_path": str(p.relative_to(_REPO_ROOT)).replace("\\", "/"), "size": p.stat().st_size})
     for cfw_root in (
         _REPO_ROOT / "devices" / "drobo-5n" / "custom-firmware",
+        _REPO_ROOT / "devices" / "drobo-5n2" / "custom-firmware",
         _REPO_ROOT / "devices" / "drobo-5d" / "custom-firmware",
+        _REPO_ROOT / "devices" / "drobo-5n" / "pmu",
+        _REPO_ROOT / "devices" / "drobo-5n2" / "pmu",
+        _REPO_ROOT / "devices" / "drobo-5d" / "pmu",
     ):
         if cfw_root.is_dir():
             for p in sorted(cfw_root.rglob("*.tdf")):
@@ -1340,8 +1483,8 @@ def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
     return {"stock": stocks, "custom": customs, "das_stock": das_stocks}
 
 
-def verify_local_tdf(rel_path: str) -> dict[str, Any]:
-    """Verify a `.tdf` inside the repo OR read-only inside a sibling `DroboApps_Full` `.zip` archive."""
+def _load_tdf_bytes(rel_path: str) -> tuple[bytes, str]:
+    """Read raw `.tdf` bytes from the repository or read-only sibling `DroboApps_Full` archive."""
     if rel_path.startswith("archive::"):
         if _ARCHIVE_ROOT is None:
             raise ValueError("No local firmware archive directory configured.")
@@ -1352,15 +1495,77 @@ def verify_local_tdf(rel_path: str) -> dict[str, Any]:
         if not str(zpath).startswith(str(_ARCHIVE_ROOT.resolve())) or not zpath.is_file():
             raise ValueError("Archive .zip not found.")
         with zipfile.ZipFile(zpath) as zf:
-            raw = zf.read(parts[2])
-        ok, lines = tdf_pack.verify_tdf_bytes(raw)
-        return {"ok": ok, "path": f"{parts[1]} -> {parts[2]}", "size": len(raw), "report": lines}
+            return zf.read(parts[2]), f"{parts[1]} -> {parts[2]}"
 
     target = (_REPO_ROOT / rel_path).resolve()
     if not str(target).startswith(str(_REPO_ROOT.resolve())) or not target.is_file() or target.suffix.lower() != ".tdf":
         raise ValueError("Invalid .tdf path inside repository.")
-    ok, lines = tdf_pack.verify_tdf_bytes(target.read_bytes())
-    return {"ok": ok, "path": rel_path, "size": target.stat().st_size, "report": lines}
+    return target.read_bytes(), rel_path
+
+
+def verify_local_tdf(rel_path: str) -> dict[str, Any]:
+    """Verify a `.tdf` inside the repo OR read-only inside a sibling `DroboApps_Full` `.zip` archive."""
+    raw, label = _load_tdf_bytes(rel_path)
+    ok, lines = tdf_pack.verify_tdf_bytes(raw)
+    return {"ok": ok, "path": label, "size": len(raw), "report": lines}
+
+
+def audit_local_tdf(rel_path: str) -> dict[str, Any]:
+    """Run deep preflight audit on a `.tdf` (CRCs, 4.3.x blocklist, Tier 2 LE/BE JFFS2 hardening & PMU markers)."""
+    raw, label = _load_tdf_bytes(rel_path)
+    crc_ok, crc_lines = tdf_pack.verify_tdf_bytes(raw)
+    hdr, segments = tdf_pack.parse_tdf(raw)
+    seg_names = [tag for tag, *_ in segments]
+    is_pulled_43 = bool(re.search(r"4[.-]3[.-][01]", label))
+
+    lxfs_audit: dict[str, Any] | None = None
+    lxfs_bytes: bytes | None = None
+    for tag, rel_off, size, _flags, _bt, _crc in segments:
+        if tag == "LXFS":
+            start = tdf_pack.TDIH_HEADER_SIZE + rel_off
+            lxfs_bytes = raw[start : start + size]
+            break
+
+    if lxfs_bytes:
+        emul_dir = _REPO_ROOT / "tools" / "emulation"
+        if str(emul_dir) not in sys.path:
+            sys.path.insert(0, str(emul_dir))
+        import tier2_rootfs_harness as t2  # noqa: E402
+
+        lxfs_audit = t2.audit_rootfs_jffs2(lxfs_bytes)
+
+    tdih_ver = int.from_bytes(hdr[4:8], "little") if isinstance(hdr, (bytes, bytearray)) and len(hdr) >= 8 else "?"
+    checks = [
+        f"Container & Segment CRCs : {'PASS' if crc_ok else 'FAIL'} ({len(segments)} segments: {', '.join(seg_names)})",
+        f"Pulled 4.3.0/4.3.1 Guard : {'BLOCKED (PULLED BAD FIRMWARE!)' if is_pulled_43 else 'PASS (Not pulled 4.3.x)'}",
+        f"Image Size               : {len(raw):,} bytes (TDIH v{tdih_ver})",
+    ]
+    if lxfs_audit is not None:
+        checks.extend([
+            f"Tier 2 JFFS2 Endianness  : {lxfs_audit['endian'].upper()}-ENDIAN ({lxfs_audit['total_paths']} paths)",
+            f"Zero Phone-Home /etc/hosts: {'PASS (Drobo cloud domains sinkholed)' if lxfs_audit['zero_phone_home_hosts'] else 'Stock (not hardened)'}",
+            f"/etc/opendrobo-release   : {'PRESENT' if lxfs_audit['has_opendrobo_release'] else 'Absent (stock rootfs)'}",
+            f"Boot Cylon Script        : {'PRESENT (POSIX /bin/sh OK)' if lxfs_audit['has_boot_cylon_script'] else 'Absent'}",
+        ])
+        if lxfs_audit.get("has_b1200i_vxworks"):
+            checks.append(f"B1200i MIPS BE Payload   : /vxWorks present | iSCSITgt.out={'present' if lxfs_audit.get('has_b1200i_iscsi') else 'absent'}")
+        if lxfs_audit.get("opendrobo_release"):
+            checks.append("--- /etc/opendrobo-release ---")
+            checks.extend(lxfs_audit["opendrobo_release"].splitlines())
+    else:
+        checks.append("Linux Rootfs (LXFS)      : None (monolithic VxWorks DAS/SAN image — e.g. 5D / 5D3 / 5C / Mini / 8D)")
+
+    return {
+        "ok": bool(crc_ok and not is_pulled_43),
+        "path": label,
+        "size": len(raw),
+        "crc_ok": crc_ok,
+        "is_pulled_43": is_pulled_43,
+        "segments": seg_names,
+        "rootfs_audit": lxfs_audit,
+        "summary_lines": checks,
+        "crc_report": crc_lines,
+    }
 
 
 def build_custom_tdf_from_ui(
@@ -1376,9 +1581,9 @@ def build_custom_tdf_from_ui(
     dev = (device_id or "5n").strip().lower()
     if dev == "5d":
         raise ValueError(
-            "PAUSED FOR SAFETY: Drobo 5D Custom FW v3 building is temporarily disabled while we revive the 5D PMU "
-            "via TI MSP-FET430UIF and fix the runesa.vxe RTP relocation bug (`0xCF101000`) with live UART0 testing. "
-            "Use 'Verify Selected Firmware CRC' for official 5D images; see devices/drobo-5d/custom-firmware/v3/README.md."
+            "NOTE: Prebuilt Drobo 5D `5D-ODP-CF-IMMORTAL_PMU` and `5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE` .tdf images "
+            "are live-verified and ready in `devices/drobo-5d/custom-firmware/`! Only the experimental 5D 17-LED RTP show "
+            "builder remains paused for UART0 testing (see `devices/drobo-5d/custom-firmware/5D-ODP-CF-LED_SHOW_PAUSED/README.md`)."
         )
     if dev != "5n":
         raise ValueError(
@@ -1917,6 +2122,9 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
     if path == "/api/firmware/verify":
         return 200, verify_local_tdf(str(data.get("rel_path", "")))
 
+    if path == "/api/firmware/audit":
+        return 200, audit_local_tdf(str(data.get("rel_path", "")))
+
     if path == "/api/firmware/build":
         res = build_custom_tdf_from_ui(
             base_version=str(data.get("base_version", "4.2.1")),
@@ -2053,7 +2261,7 @@ def _demo_virtual_playground_state() -> dict[str, Any]:
             {"slot": 3, "name": "bay3.img", "uuid": "DEMO0003", "size_bytes": 6 * 1024 * 1024, "used_chunks": 2, "total_chunks": 1503, "state": "mounted"},
         ],
         "pulled_slots": [],
-        "last_bitrot_note": "Demo preview — launch `python tools/virtual_drobo.py` and connect to 127.0.0.1 for live execution!",
+        "last_bitrot_note": "Demo preview — launch `python emulation/virtual_drobo.py` and connect to 127.0.0.1 for live execution!",
         "pmu_version": "1.0.0x307C",
         "pmu_fctl3_unlocks": 0,
         "nbd_port": 10810,
@@ -2089,7 +2297,7 @@ def run_virtual_playground_action(*, host: str, action: str, arg: str = "") -> d
             "ok": True,
             "demo": True,
             "command": cmdline,
-            "output": f"[Demo] Simulated `{cmdline}` — start `python tools/virtual_drobo.py` and connect to 127.0.0.1 to run this live on a real OBR1 pool!",
+            "output": f"[Demo] Simulated `{cmdline}` — start `python emulation/virtual_drobo.py` and connect to 127.0.0.1 to run this live on a real OBR1 pool!",
             "playground": _demo_virtual_playground_state(),
         }
     with leds.DroboNetClient(host, timeout=15.0) as client:
@@ -2333,7 +2541,7 @@ def make_demo_lifetime_stats() -> dict[str, Any]:
 
 
 class OpenDroboHandler(BaseHTTPRequestHandler):
-    server_version = "OpenDroboWeb/2.0"
+    server_version = "OpenDroboWeb/2.1"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         if os.environ.get("OPENDROBO_WEB_VERBOSE"):
@@ -2356,7 +2564,7 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "app": "OpenDrobo Web Dashboard",
-                    "version": "2.0",
+                    "version": "2.1",
                     "presets": [
                         {"id": name, "description": desc}
                         for name, desc in leds.PRESET_DESCRIPTIONS.items()
@@ -2431,7 +2639,7 @@ def main(argv: list[str] | None = None) -> int:
     actual_port = srv.server_address[1]
     local_url = f"http://127.0.0.1:{actual_port}"
     print("=" * 70)
-    print("  OpenDrobo Web Dashboard (v2.0 — Multi-Drobo Fleet, DroboDR & Lifetime Stats)")
+    print("  OpenDrobo Web Dashboard (v2.1 — Dynamic 4/5/8/12-Bay, Deep FW Audit & DroboDR)")
     print("=" * 70)
     print(f"  Local URL : {local_url}")
     if bind_addr == "0.0.0.0":

@@ -8,7 +8,13 @@
 A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N/5N2/B800fs/DroboShare (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
 
 > [!TIP]
-> **100% Compatible with Official Drobo Dashboard:** OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (`*-ODP-CF-*`) run cleanly side-by-side with the official Drobo Dashboard app without interfering with it!
+> **100% Compatible with Official Drobo Dashboard:** OpenDrobo Web Dashboard (`v2.1`) and OpenDrobo Custom Firmware (`*-ODP-CF-*`) run cleanly side-by-side with the official Drobo Dashboard app without interfering with it!
+
+### What's New in Web Dashboard `v2.1`
+- **Dynamic 4 / 5 / 8 / 12-Bay Front Panels & BeyondRAID Profiles:** Automatically adapts the interactive front panel and drive table for 4-bay (`Mini`/`Gen3`), 5-bay (`5N`/`5N2`/`5D`/`5D3`/`5C`), 8-bay (`B800fs`/`B810n`/`B810i`/`8D`), and 12-bay (`B1200i` Layout `3/2` hardware `PQStripe` RAID-6) units — with live offline **Demo: Drobo B810n (8-Bay)** and **Demo: Drobo B1200i (12-Bay SAN)** modes!
+- **1-Click Deep Firmware Preflight Audit (`/api/firmware/audit`):** Inspects any local repo or archive `.tdf` in Tab 6 (`SSH & Firmware`) — verifying TDIH header & segment CRCs, checking the pulled `4.3.0`/`4.3.1` blocklist, and running our **Tier 2 Little-Endian & Big-Endian JFFS2** auditor (`Zero Phone-Home /etc/hosts`, `/etc/opendrobo-release`, Boot Cylon script, and B1200i `/vxWorks` + `/usr/bin/iSCSITgt.out`) directly in the browser!
+- **Issue #9 (`Linux 3.2.96` / `dri_dnas`) Sustained-Write Mitigation Card:** 1-click copyable `/var/opendrobo/rc.local` sysctl & queue-depth mitigation in Tab 3 (`Power & Safety`) for multi-TB SMB workloads on 5N / 5N2 / B810n.
+- **Complete Local `.tdf` Inventory:** Automatically lists all shipped `5N`, `5N2`, and `5D` custom firmware and PMU `.tdf` images alongside stock bases.
 
 ---
 

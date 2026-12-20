@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenDrobo Web Dashboard v2.0 — Multi-Drobo Fleet Control Center</title>
+<title>OpenDrobo Web Dashboard v2.1 — Multi-Drobo Fleet Control Center</title>
 <style>
   :root {
     --bg: #070a10;
@@ -142,10 +142,14 @@
   .drobo-logo { font-size: 24px; font-weight: 800; letter-spacing: -1px; color: #e2e8f0; opacity: 0.92; text-align: center; margin-top: 2px; }
   .drobo-meta { text-align: center; color: var(--muted); font-size: 11px; margin-top: auto; padding-top: 12px; }
   .drobo-bays { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+  .drobo-bays.bays-8 { gap: 5px; }
+  .drobo-bays.bays-12 { gap: 3px; }
   .bay-led {
     width: 11px; height: 24px; border-radius: 5px; background: #1e2430; border: 1px solid #303a4d;
     cursor: pointer; transition: all 0.12s ease;
   }
+  .drobo-bays.bays-8 .bay-led { height: 15px; border-radius: 4px; }
+  .drobo-bays.bays-12 .bay-led { height: 10px; border-radius: 3px; }
   .bay-led.locked { cursor: not-allowed; opacity: 0.72; }
   .bay-led.green { background: #22c55e; border-color: #86efac; box-shadow: 0 0 12px #22c55e, 0 0 22px rgba(34,197,94,0.45); }
   .bay-led.amber { background: #f59e0b; border-color: #fde68a; box-shadow: 0 0 12px #f59e0b, 0 0 22px rgba(245,158,11,0.45); }
@@ -280,8 +284,8 @@
     <div class="brand">
       <div class="brand-mark">OD</div>
       <div>
-        <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v2.0</span></h1>
-        <small>Self-Hosted Multi-Drobo Fleet Control Center (5N / 5N2 / 5D / B800fs) • DroboDR • Lifetime Stats • Zero Cloud</small>
+        <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v2.1</span></h1>
+        <small>Self-Hosted Multi-Drobo Fleet Control Center (5N / 5N2 / 5D / B800fs / B810n / B1200i / DroboShare / Virtual) • DroboDR • Deep FW Audit • Zero Cloud</small>
       </div>
       <span id="hdr-tier-pill" class="pill pill-stock">Not Connected</span>
     </div>
@@ -300,6 +304,8 @@
         <option value="das://demo-5d-v3">Demo: Drobo 5D ODP-CF (Immortal PMU + SuperCompatible + 17-LED)</option>
         <option value="das://demo-5d">Demo: Drobo 5D Stock Official FW (USB 3.0 / TB DAS)</option>
         <option value="demo-droboshare">Demo: DroboShare ("Sled" — Native .tds OTA Flasher)</option>
+        <option value="demo-b810n">Demo: Drobo B810n (8-Bay NAS — Layout 2/21 DDR)</option>
+        <option value="demo-b1200i">Demo: Drobo B1200i (12-Bay SAN — Layout 3/2 PQStripe RAID-6)</option>
       </select>
       <select id="refresh-select" class="inp" onchange="setAutoRefresh(this.value)" title="Auto-refresh status interval">
         <option value="0">Auto: Off</option>
@@ -346,12 +352,12 @@
           </div>
         </div>
         <div class="drobo-strip">
-          <div class="pwr-wrap" title="Power LED (click to cycle on v1/v2)">
+          <div class="pwr-wrap" title="Power LED (click to cycle on ODP-CF)">
             <div id="led-power" class="dot-led green" onclick="cyclePower()"></div>
             <span>⏻</span>
           </div>
           <div class="blue-row" id="panel-blues"></div>
-          <div class="act-wrap" title="Data Activity LED ⇌ (GPIO 26 — v2 Full)">
+          <div class="act-wrap" title="Data Activity LED ⇌ (GPIO 26 — ODP-CF 17-LED)">
             <span>⇌</span>
             <div id="led-activity" class="dot-led" onclick="toggleActivity()"></div>
           </div>
@@ -435,7 +441,7 @@
       </section>
 
       <section class="card">
-        <h2><span>Physical Drive Bays (Slots 1–5 + mSATA Cache)</span><span class="sub" id="slot-summary">—</span></h2>
+        <h2><span id="slots-card-title">Physical Drive Bays (Slots 1–5 + mSATA Cache)</span><span class="sub" id="slot-summary">—</span></h2>
         <div class="tbl-wrap">
           <table>
             <thead><tr><th>Bay</th><th>Health</th><th>Drive Model</th><th>Serial</th><th>FW</th><th>Capacity</th><th>Temp</th><th>Errors</th></tr></thead>
@@ -480,11 +486,11 @@
       <div class="two-col">
         <section class="card">
           <h2><span>Battery Voltage History (mV)</span><span class="sub" id="spark-batt-meta">batVoltHistory</span></h2>
-          <div id="spark-batt" class="spark-box"><div class="sub">Requires Custom FW v1 or v2.</div></div>
+          <div id="spark-batt" class="spark-box"><div class="sub">Requires OpenDrobo Custom FW (ODP-CF).</div></div>
         </section>
         <section class="card">
           <h2><span>CPU Thermal History (°C)</span><span class="sub" id="spark-cpu-meta">cpuTempHistory</span></h2>
-          <div id="spark-cpu" class="spark-box"><div class="sub">Requires Custom FW v1 or v2.</div></div>
+          <div id="spark-cpu" class="spark-box"><div class="sub">Requires OpenDrobo Custom FW (ODP-CF).</div></div>
         </section>
       </div>
 
@@ -636,6 +642,20 @@
           </div>
         </section>
       </div>
+
+      <section id="issue9-mitigation-card" class="card" style="border-color:rgba(245,158,11,.45);">
+        <h2>
+          <span>Issue #9 Sustained-Write Stability Mitigation (<code>Linux 3.2.96</code> / <code>dri_dnas</code>)</span>
+          <span class="pill pill-warn">Zero-Reflash SSH Fix (5N / 5N2 / B810n)</span>
+        </h2>
+        <p class="sub" style="margin-bottom:8px;">
+          Ghidra decompilation of stock <code>vmlinux</code> (<code>dri_dnas_abort @ 0x80300e08</code> &amp; <code>blk_done_softirq+0x98</code>) proved that stock Drobo NAS kernels suffer a request-queue saturation &amp; SCSI abort completion race under heavy multi-TB writes (e.g. macOS SMB / <code>vfs_fruit</code>). Paste this once over SSH into <code>/var/opendrobo/rc.local</code> to throttle dirty-cache bursts safely with zero firmware reflash:
+        </p>
+        <div class="code-copy">
+          <span id="issue9-sysctl-cmd">mkdir -p /var/opendrobo &amp;&amp; cat &lt;&lt;'EOF' &gt; /var/opendrobo/rc.local&#10;#!/bin/sh&#10;sysctl -w vm.dirty_background_ratio=3 vm.dirty_ratio=8 vm.vfs_cache_pressure=200&#10;echo 32 &gt; /sys/block/sda/queue/nr_requests 2&gt;/dev/null || true&#10;EOF&#10;chmod +x /var/opendrobo/rc.local &amp;&amp; /var/opendrobo/rc.local</span>
+          <button class="btn btn-sm" onclick="copyText(document.getElementById('issue9-sysctl-cmd').textContent)">Copy</button>
+        </div>
+      </section>
     </div>
 
     <!-- TAB 4: DIAGNOSTICS, S.M.A.R.T. & EVENT LOGS -->
@@ -814,6 +834,7 @@
         <div class="row-wrap" style="margin-top:12px;">
           <button id="btn-build-tdf" class="btn btn-primary" onclick="buildCustomTdf()">Build &amp; Verify Custom .tdf</button>
           <button id="btn-verify-sel" class="btn" onclick="verifySelectedCatalogFw()">Verify Selected Firmware CRC</button>
+          <button id="btn-audit-sel" class="btn" onclick="auditSelectedCatalogFw()">Deep Preflight Audit (CRCs + JFFS2)</button>
           <span class="sub" id="bld-status"></span>
         </div>
         <div id="bld-out" class="term" style="min-height:110px;margin-top:10px;display:none;"></div>
@@ -911,7 +932,7 @@
     <div id="tab-playground" class="tab-pane">
       <section class="card">
         <h2>
-          <span>Virtual Drobo 5N &amp; OpenBeyondRAID (`OBR1`) Live Playground</span>
+          <span>Virtual Drobo &amp; OpenBeyondRAID (<code>OBR1</code>) Live Playground</span>
           <div class="row-wrap">
             <span id="pg-mode-badge" class="badge">Not Loaded</span>
             <button class="btn btn-sm btn-primary" onclick="loadVirtualPlayground()">Refresh State</button>
@@ -937,7 +958,7 @@
           <button class="btn btn-sm" data-pg-write="1" onclick="runVirtualAction('relayout', '1')">Switch to SDR (1-Disk)</button>
           <button class="btn btn-sm" onclick="runVirtualAction('pmu', 'V')">Query Live MSP430 PMU ('V')</button>
         </div>
-        <div id="pg-console-out" class="term" style="min-height:130px;color:#93c5fd;">Launch Virtual Drobo locally (`python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810`) or dead-chassis read-only mode (`python tools/virtual_drobo.py --legacy-auto --nbd-port 10809`), then connect to `127.0.0.1`!</div>
+        <div id="pg-console-out" class="term" style="min-height:130px;color:#93c5fd;">Launch Virtual Drobo locally (<code>python emulation/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810</code>) or dead-chassis read-only mode (<code>python emulation/virtual_drobo.py --legacy-auto --nbd-port 10809</code>), then connect to <code>127.0.0.1</code>!</div>
       </section>
     </div>
   </main>
@@ -1015,7 +1036,7 @@ function initBlueStrip() {
     const d = document.createElement('div');
     d.className = 'dot-led';
     d.dataset.blue = i;
-    d.title = `Blue Capacity LED ${i + 1} (click to toggle on v1/v2)`;
+    d.title = `Blue Capacity LED ${i + 1} (click to toggle on ODP-CF)`;
     d.onclick = () => toggleBlue(i);
     row.appendChild(d);
   }
@@ -1035,8 +1056,9 @@ function tierPillClass(tier) {
 
 function renderPanel(p) {
   if (!p) return;
+  const rawBays = (p.bays && p.bays.length) ? p.bays.slice(0, 12) : ['off','off','off','off','off'];
   STATE.panel = {
-    bays: (p.bays || ['off','off','off','off','off']).slice(0, 5),
+    bays: rawBays,
     blue_mask: Number(p.blue_mask || 0) & 0x3FF,
     power: p.power || 'green',
     activity: Boolean(p.activity),
@@ -1044,21 +1066,35 @@ function renderPanel(p) {
     label: p.label || 'Idle',
   };
   const f = STATE.features;
-  document.querySelectorAll('#panel-bays .bay-led').forEach((el, i) => {
-    const c = STATE.panel.bays[i] || 'off';
-    el.className = 'bay-led ' + (c !== 'off' ? c : '') + (f.led_bays ? '' : ' locked');
-    el.title = f.led_bays ? `Bay ${i+1}: ${c} (click to cycle)` : `Bay ${i+1}: ${c} — 🔒 Custom Bay LED control requires FW v2`;
-  });
+  const baysWrap = document.getElementById('panel-bays');
+  if (baysWrap) {
+    baysWrap.className = 'drobo-bays' + (rawBays.length > 8 ? ' bays-12' : (rawBays.length > 5 ? ' bays-8' : ''));
+    if (baysWrap.children.length !== rawBays.length) {
+      baysWrap.innerHTML = '';
+      for (let i = 0; i < rawBays.length; i++) {
+        const d = document.createElement('div');
+        d.className = 'bay-led';
+        d.dataset.bay = i;
+        d.onclick = () => cycleBay(i);
+        baysWrap.appendChild(d);
+      }
+    }
+    baysWrap.querySelectorAll('.bay-led').forEach((el, i) => {
+      const c = STATE.panel.bays[i] || 'off';
+      el.className = 'bay-led ' + (c !== 'off' ? c : '') + (f.led_bays ? '' : ' locked');
+      el.title = f.led_bays ? `Bay ${i+1}: ${c} (click to cycle)` : `Bay ${i+1}: ${c} — 🔒 Custom Bay LED control requires ODP-CF`;
+    });
+  }
   document.querySelectorAll('#panel-blues .dot-led').forEach((el, i) => {
     const on = ((STATE.panel.blue_mask >> i) & 1) === 1;
     el.className = 'dot-led ' + (on ? 'blue' : '') + (f.led_shows_basic ? '' : ' locked');
-    el.title = f.led_shows_basic ? `Blue LED ${i+1} (click to toggle)` : `Blue LED ${i+1} — 🔒 Requires Custom FW v1 or v2`;
+    el.title = f.led_shows_basic ? `Blue LED ${i+1} (click to toggle)` : `Blue LED ${i+1} — 🔒 Requires OpenDrobo Custom FW (ODP-CF)`;
   });
   const pwr = document.getElementById('led-power');
   pwr.className = 'dot-led ' + (STATE.panel.power !== 'off' ? STATE.panel.power : '') + (f.led_shows_basic ? '' : ' locked');
   const act = document.getElementById('led-activity');
   act.className = 'dot-led ' + (STATE.panel.activity ? 'act' : '') + (f.led_activity ? '' : ' locked');
-  act.title = f.led_activity ? 'Activity LED ⇌ (click to toggle)' : 'Activity LED ⇌ — 🔒 Requires Custom FW v2 (Full 17-LED hex14)';
+  act.title = f.led_activity ? 'Activity LED ⇌ (click to toggle)' : 'Activity LED ⇌ — 🔒 Requires OpenDrobo Custom FW (17-LED)';
   document.getElementById('panel-label').textContent = STATE.panel.label;
   document.getElementById('panel-bright').textContent = `PWM ${STATE.panel.brightness}/31`;
 }
@@ -1066,7 +1102,7 @@ function renderPanel(p) {
 function renderSparkline(containerId, vals, color, unit) {
   const box = document.getElementById(containerId);
   if (!STATE.features.pmu_telemetry) {
-    box.innerHTML = '<div class="sub">🔒 Locked on Stock Official FW — flash Custom FW v1 or v2 to stream live PMU history.</div>';
+    box.innerHTML = '<div class="sub">🔒 Locked on Stock Official FW — flash OpenDrobo Custom FW (ODP-CF) to stream live PMU history.</div>';
     return;
   }
   if (!vals || vals.length < 2) {
@@ -1189,10 +1225,10 @@ function applyFeatureGates(st) {
 
   const partial = document.getElementById('studio-partial-banner');
   if (f.led_shows_basic && !f.led_bays) {
-    partial.innerHTML = '<div><strong>ℹ Custom FW v1 Detected:</strong> 10 Blue LEDs, Power LED, and PWM brightness work! Upgrade to <strong>Custom FW v2</strong> to also animate all 5 Drive Bays + Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Build v2 →</button>';
+    partial.innerHTML = '<div><strong>ℹ Lab-Mode ODP-CF Detected:</strong> 10 Blue LEDs, Power LED, and PWM brightness work! Upgrade to <strong>ODP-CF 17-LED / +EXTRAS</strong> to also animate all Drive Bays + Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Open ODP-CF →</button>';
     partial.classList.add('show');
   } else if (f.led_bays && !f.led_activity) {
-    partial.innerHTML = '<div><strong>ℹ Custom FW v2 (5-Bay) Detected:</strong> 16 of 17 LEDs unlocked! Flash updated v2 (<code>hex14</code>) to also animate the 17th Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Build v2 Full →</button>';
+    partial.innerHTML = '<div><strong>ℹ 16-LED ODP-CF Detected:</strong> 16 of 17 LEDs unlocked! Flash updated <strong>ODP-CF</strong> (<code>hex14</code>) to also animate the 17th Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Open ODP-CF →</button>';
     partial.classList.add('show');
   } else {
     partial.classList.remove('show');
@@ -1240,7 +1276,7 @@ function applyFeatureGates(st) {
     dsPillEl.textContent = 'Binary DRINETTM v1';
   }
   const pwrEl = document.getElementById('ssh-cmd-poweroff');
-  if (pwrEl) pwrEl.textContent = `ssh root@${sshHost} /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (v3)`;
+  if (pwrEl) pwrEl.textContent = `ssh root@${sshHost} /usr/local/bin/drobo-poweroff   # Clean UPS BeyondRAID shutdown (+EXTRAS)`;
 }
 
 function isShowOnCurrentHost(sh) {
@@ -1335,12 +1371,17 @@ function renderStatus(st) {
 
   // Drive Bays table (Slot 5 on 5-bay 5N/5D models is the underside mSATA Hot Data Cache!)
   const slots = st.slots || [];
-  const hasMsataBay = /5n|5d/i.test(st.model || '');
+  const hasMsataBay = /5n|5d/i.test(st.model || '') && !/b1200|b810|b800/i.test(st.model || '');
   const baySlots = slots.filter(s => !(hasMsataBay && Number(s.slot) === 5));
   const msataSlot = slots.find(s => hasMsataBay && Number(s.slot) === 5);
   const populated = baySlots.filter(s => s.health && s.health.toLowerCase() !== 'empty').length;
   const msataNote = (msataSlot && msataSlot.health && msataSlot.health.toLowerCase() !== 'empty') ? ' + mSATA Cache' : '';
-  document.getElementById('slot-summary').textContent = `${populated} of ${baySlots.length || 5} bays populated${msataNote}`;
+  const totalBays = baySlots.length || (st.panel && st.panel.bays ? st.panel.bays.length : 5);
+  const slotsTitleEl = document.getElementById('slots-card-title');
+  if (slotsTitleEl) {
+    slotsTitleEl.textContent = `Physical Drive Bays (Slots 1–${totalBays}${hasMsataBay ? ' + mSATA Cache' : ''})`;
+  }
+  document.getElementById('slot-summary').textContent = `${populated} of ${totalBays} bays populated${msataNote}`;
   const stBody = document.getElementById('slots-tbody');
   if (!slots.length) {
     stBody.innerHTML = '<tr><td colspan="8" class="sub">No drives inserted (diskless chassis).</td></tr>';
@@ -1501,26 +1542,26 @@ function setAutoRefresh(secs) {
 /* Front Panel Interactive Painting */
 const COLOR_CYCLE = ['off', 'green', 'amber', 'red'];
 function cycleBay(i) {
-  if (!STATE.features.led_bays) return toast('Drive Bay LED painting requires OpenDrobo Custom FW v2 (locked on Stock/v1).', 'locked');
+  if (!STATE.features.led_bays) return toast('Drive Bay LED painting requires OpenDrobo Custom FW (ODP-CF).', 'locked');
   const cur = STATE.panel.bays[i] || 'off';
   STATE.panel.bays[i] = COLOR_CYCLE[(COLOR_CYCLE.indexOf(cur) + 1) % COLOR_CYCLE.length];
   STATE.panel.label = 'Custom Paint (unsent)';
   renderPanel(STATE.panel);
 }
 function toggleBlue(i) {
-  if (!STATE.features.led_shows_basic) return toast('Blue LED painting requires OpenDrobo Custom FW v1 or v2 (locked on Stock).', 'locked');
+  if (!STATE.features.led_shows_basic) return toast('Blue LED painting requires OpenDrobo Custom FW (ODP-CF).', 'locked');
   STATE.panel.blue_mask ^= (1 << i);
   STATE.panel.label = 'Custom Paint (unsent)';
   renderPanel(STATE.panel);
 }
 function cyclePower() {
-  if (!STATE.features.led_shows_basic) return toast('Power LED override requires Custom FW v1 or v2 (locked on Stock).', 'locked');
+  if (!STATE.features.led_shows_basic) return toast('Power LED override requires OpenDrobo Custom FW (ODP-CF).', 'locked');
   STATE.panel.power = COLOR_CYCLE[(COLOR_CYCLE.indexOf(STATE.panel.power) + 1) % COLOR_CYCLE.length];
   STATE.panel.label = 'Custom Paint (unsent)';
   renderPanel(STATE.panel);
 }
 function toggleActivity() {
-  if (!STATE.features.led_activity) return toast('Activity LED (⇌) requires Custom FW v2 Full (hex14 patch).', 'locked');
+  if (!STATE.features.led_activity) return toast('Activity LED (⇌) requires OpenDrobo Custom FW (17-LED).', 'locked');
   STATE.panel.activity = !STATE.panel.activity;
   STATE.panel.label = 'Custom Paint (unsent)';
   renderPanel(STATE.panel);
@@ -1849,8 +1890,8 @@ function populateDeviceCatalog(preserveSelection = true) {
   devSel.innerHTML = STATE.deviceCatalog.map(d => {
     const cnt = (d.firmwares || []).length;
     const tag = d.custom_build
-      ? (d.id === '5d' ? '★ Custom v3 Ready' : '★ Custom v1/v2/v3 Ready')
-      : `${cnt} FW${cnt === 1 ? '' : 's'} — Verify/Catalog`;
+      ? '★ ODP-CF Builder Ready'
+      : `${cnt} FW${cnt === 1 ? '' : 's'} — Verify/Audit`;
     return `<option value="${esc(d.id)}">${esc(d.name)} (${esc(d.family)} • ${d.bays}-Bay — ${tag})</option>`;
   }).join('');
   if (prev && STATE.deviceCatalog.some(d => d.id === prev)) {
@@ -1966,20 +2007,22 @@ function toggleBuildFields() {
 
   document.getElementById('btn-build-tdf').disabled = !canBuild;
   document.getElementById('btn-verify-sel').disabled = !canVerify;
+  const auditSelBtn = document.getElementById('btn-audit-sel');
+  if (auditSelBtn) auditSelBtn.disabled = !canVerify;
 
   const note = document.getElementById('bld-device-note');
   if (canBuild && is5D) {
-    note.textContent = '✓ Ready to build Drobo 5D 4.2.3 Custom FW v3: All 17 LEDs + 60s Standalone Native VxWorks Boot Speed-5 Cylon @ Full Brightness + USB 3.0/TB VxWorks Console (SYSOP 0x0A) + Live MSP430 PMU/18650 Telemetry (zero cloud phone-home natively; U-Boot & PMU untouched!).';
+    note.textContent = '✓ Ready to build Drobo 5D 4.2.3 ODP-CF.';
   } else if (canBuild) {
     note.textContent = isV3
-      ? '✓ Ready to build Drobo 5N 4.2.1 Custom FW v3: All 17 LEDs + 60s Boot Speed-5 Cylon @ Full Brightness + Hardened Zero Phone-Home + Built-in UPS Shutdown & Persistent Admin SSH.'
-      : `✓ Ready to build Drobo 5N 4.2.1 Custom FW ${v}.`;
+      ? '✓ Ready to build Drobo 5N 4.2.1 ODP-CF: All 17 LEDs + 60s Boot Speed-5 Cylon @ Full Brightness + Hardened Zero Phone-Home + Built-in UPS Shutdown & Persistent Admin SSH.'
+      : `✓ Ready to build Drobo 5N 4.2.1 ODP-CF (${v}).`;
   } else if (dev && dev.id === '5d') {
-    note.textContent = '⚠ Drobo 5D Custom FW v3 is PAUSED for safety while we revive the 5D MSP430F2252 PMU via TI MSP-FET430UIF and fix the runesa.vxe RTP relocation bug (0xCF101000) with live UART0 testing. Official 5D .tdf CRC verification works today!';
+    note.textContent = '✓ Prebuilt live-verified 5D-ODP-CF-IMMORTAL_PMU and 5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE .tdf images are ready in the inventory table below! Only the experimental 5D 17-LED RTP show builder remains paused for UART0 testing.';
   } else if (dev) {
     note.textContent = canVerify
-      ? `ℹ ${dev.name}: Official firmware found in local archive — click 'Verify Selected Firmware CRC' to validate all container CRCs! Custom .tdf patching currently supports Drobo 5N (4.2.1) & Drobo 5D (4.2.3).`
-      : `ℹ ${dev.name}: Listed in catalog (place official .tdf in devices/ or DroboApps_Full archive to verify CRCs). Custom .tdf building currently supports Drobo 5N (4.2.1) & Drobo 5D (4.2.3).`;
+      ? `ℹ ${dev.name}: Official firmware found in local archive — click 'Verify Selected Firmware CRC' or 'Deep Preflight Audit' to inspect CRCs & JFFS2 rootfs (LE & BE)!`
+      : `ℹ ${dev.name}: Listed in catalog (place official .tdf in devices/ or DroboApps_Full archive to verify CRCs & audit JFFS2). Prebuilt Immortal PMU / SuperCompatible .tdf images are available below for 5N, 5N2 & 5D.`;
   }
 }
 
@@ -1998,6 +2041,40 @@ async function verifySelectedCatalogFw() {
     toast(res.ok ? `Verified ${fw.name} — ALL CRCs OK!` : `Verification failed for ${fw.name}`, res.ok ? 'ok' : 'err');
   } catch (e) {
     st.textContent = 'Verify failed';
+    out.textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  }
+}
+
+async function auditSelectedCatalogFw() {
+  const fw = _selectedBaseFwObj();
+  if (!fw || !fw.rel_path) return toast('Selected firmware has no local .tdf file to audit.', 'locked');
+  const out = document.getElementById('bld-out');
+  const st = document.getElementById('bld-status');
+  out.style.display = 'block';
+  out.textContent = `Running Deep Preflight Audit on ${fw.name} (${fw.rel_path})...`;
+  st.textContent = 'Checking CRCs, 4.3.x blocklist & Tier 2 LE/BE JFFS2 rootfs...';
+  try {
+    const res = await apiPost('/api/firmware/audit', { rel_path: fw.rel_path });
+    st.textContent = res.ok ? 'Deep Preflight Audit PASS!' : 'Audit flagged issues!';
+    out.textContent = `=== DEEP PREFLIGHT AUDIT (${res.ok ? 'PASS' : 'WARN/FAIL'}): ${res.path} ===\n` + (res.summary_lines || []).join('\n');
+    toast(res.ok ? `Deep Audit PASS: ${fw.name}` : `Deep Audit flagged ${fw.name}`, res.ok ? 'ok' : 'err');
+  } catch (e) {
+    st.textContent = 'Audit failed';
+    out.textContent = `ERROR: ${e.message}`;
+    toast(e.message, 'err');
+  }
+}
+
+async function auditTdf(relPath) {
+  const out = document.getElementById('verify-out');
+  out.style.display = 'block';
+  out.textContent = `Running Deep Preflight Audit on ${relPath}...`;
+  try {
+    const res = await apiPost('/api/firmware/audit', { rel_path: relPath });
+    out.textContent = `=== DEEP PREFLIGHT AUDIT (${res.ok ? 'PASS' : 'WARN/FAIL'}): ${res.path} ===\n` + (res.summary_lines || []).join('\n');
+    toast(res.ok ? `Deep Audit PASS: ${relPath}` : `Deep Audit flagged ${relPath}`, res.ok ? 'ok' : 'err');
+  } catch (e) {
     out.textContent = `ERROR: ${e.message}`;
     toast(e.message, 'err');
   }
@@ -2074,7 +2151,7 @@ async function loadInfo() {
     // Raw <TMCmd> dropdown
     const sel = document.getElementById('tm-preset');
     sel.innerHTML = STATE.tmcmds.map((c, i) =>
-      `<option value="${i}">CmdID ${c.id} — ${esc(c.name)} ${c.stock ? '(Stock+)' : '(v1/v2/v3 only)'}</option>`
+      `<option value="${i}">CmdID ${c.id} — ${esc(c.name)} ${c.stock ? '(Stock+)' : '(ODP-CF only)'}</option>`
     ).join('');
 
     // Raw DAS Mode Page 0x3A dropdown
@@ -2095,7 +2172,10 @@ async function loadInfo() {
           <td><span class="pill ${f.kind.includes('Custom') ? 'pill-v2f' : 'pill-stock'}" style="padding:2px 8px;font-size:10.5px;">${esc(f.kind)}</span></td>
           <td style="font-family:var(--mono);font-size:11.5px;">${esc(f.rel_path)}</td>
           <td>${fmtBytes(f.size)}</td>
-          <td><button class="btn btn-sm" onclick="verifyTdf('${esc(f.rel_path)}')">Verify CRC</button></td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-sm" onclick="verifyTdf('${esc(f.rel_path)}')">Verify CRC</button>
+            <button class="btn btn-sm btn-primary" onclick="auditTdf('${esc(f.rel_path)}')">Deep Audit</button>
+          </td>
         </tr>`).join('')
       : '<tr><td colspan="4" class="sub">No local .tdf files found in repository.</td></tr>';
 
@@ -2312,7 +2392,7 @@ async function loadVirtualPlayground(forceHost) {
     renderVirtualPlayground(res.playground);
     toast(`Loaded Virtual Playground (${host})`, 'ok');
   } catch (e) {
-    document.getElementById('pg-console-out').textContent = `INFO: ${e.message}\n\nClick "Demo Preview" above, or launch:\n  python tools/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810\n  python tools/virtual_drobo.py --legacy-auto --nbd-port 10809`;
+    document.getElementById('pg-console-out').textContent = `INFO: ${e.message}\n\nClick "Demo Preview" above, or launch:\n  python emulation/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810\n  python emulation/virtual_drobo.py --legacy-auto --nbd-port 10809`;
   }
 }
 

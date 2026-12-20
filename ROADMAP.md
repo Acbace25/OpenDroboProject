@@ -1,10 +1,10 @@
 # OpenDroboProject Roadmap (Active & Upcoming To-Do)
 
-Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2, 2.5, 4 (Stages 4A–4D), and our `5N` / `5N2` / `5D` Immortal PMU `v124` + SuperCompatible + Hardened Custom Firmware + Web Dashboard `v2.0` + Auto-Built Android `.apk` milestones are **already completed and verified**, all finished work lives in [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md) so this page tracks **only what is genuinely left to build or test on hardware**.
+Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2, 2.5, 4 (Stages 4A–4D), and our `5N` / `5N2` / `5D` Immortal PMU `v124` + SuperCompatible + Hardened Custom Firmware + Web Dashboard `v2.1` + Auto-Built Android `v2.3` `.apk` milestones are **already completed and verified**, all finished work lives in [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md) so this page tracks **only what is genuinely left to build or test on hardware**.
 
 - ✅ **Already Completed Milestones:** See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md)
 - 📋 **Per-Device Dumps, Proof & Next-Dump Checklist:** See [**`devices/testing-tracker.md`**](devices/testing-tracker.md)
-- 📜 **Full Release History (`v0.1` → `v1.60`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
+- 📜 **Full Release History (`v0.1` → `v1.61`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
 
 ---
 

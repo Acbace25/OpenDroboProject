@@ -8,7 +8,7 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
-## `v1.60`+ Deep Ghidra `12.2` RE, Big-Endian JFFS2 Harness & 18-Model Source-Archive Audit (`2026-12-20`) ✅ COMPLETE & VERIFIED
+## `v1.61` Deep Ghidra `12.2` RE, Big-Endian JFFS2 Harness, 10/10 MSP430 Proof & Web Dashboard `v2.1` (`2026-12-20`) ✅ COMPLETE & VERIFIED
 
 - [x] **WORLD-FIRST Ghidra `12.2` Proof on Drobo B1200i (`Gort` MIPS BE), Drobo S (`Drobo3`) & Drobo Gen2 (`Drobbie`) ([`b1200i-drobos-gen2-deep-re.md`](docs/stock-firmware-analysis/b1200i-drobos-gen2-deep-re.md)):**
   - Unpacked B1200i's Big-Endian JFFS2 (`/vxWorks` `16,992` syms, embedded `runesa.vxe` **`82,480` syms**, `/usr/bin/iSCSITgt.out` `3,363` syms) and ran headless Ghidra `12.2` C decompilation, proving **B1200i (`Gort`) is the ONLY Drobo model with hardware GF($2^8$) Reed-Solomon `PQStripe4..PQStripe10`** (`ZoneManager::RecoverPQStripeBlockDual @ 0x615670` + Cavium Octeon `cvmrc_raid6_recover_2datablocks @ 0xc1895d84`, Layout Major `3`: `3/1` & `3/2`), while decompressed **`Drobo S 2.1.5` (`8.40 MiB` ARM32 + Xilinx FPGA `0x02A56093`)** and **`Drobo Gen2 1.4.2` (`8.04 MiB` ARM32 Orion + `SedNet 1394`)** both have zero `PQStripe`.
@@ -20,6 +20,8 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
   - Decompiled `dri_dnas_queuecommand_lck @ 0x80301174` (`GFP_ATOMIC` `dnas_tag_cache`, `BUG()` traps) and `dri_dnas_abort @ 0x80300e08`, proving `dri_dnas_abort` nulls `tag->sc = NULL` and returns `SUCCESS (0x2002)` **without canceling the in-flight `mv_sh_mem` request on VxWorks** — closing the C-level root cause of Issue #9!
 - [x] **Drobo 5D `PLX USB3380` / `Intel DSL3510L` Thunderbolt / `SYSOP` RE ([`5d-usb3-thunderbolt-and-sysop-re.md`](docs/stock-firmware-analysis/5d-usb3-thunderbolt-and-sysop-re.md)) & All-52 DroboApps Supply-Chain + Multi-Model Auth Audit ([`droboapps-supply-chain-and-auth-audit.md`](docs/stock-firmware-analysis/droboapps-supply-chain-and-auth-audit.md)):**
   - Mapped `206` USB3380 + `99` Thunderbolt/XOR-DMA symbols + all `33` `ESA_SYSOPID_*` ops on 5D `4.2.3`; audited every archived DroboApp lifecycle shell script (identifying `nfs.tgz` Ring-0 FTP RCE + `24` cleartext `ftp://updates.drobo.com` `service.subr` scripts) and Ghidra-decompiled B1200i iSCSI MD5-CHAP (`chapResponseValidate @ 0x1006ae94` + Discovery bypass `handleAuthMethod @ 0x100c28e0`).
+- [x] **OpenDrobo Web Dashboard `v2.1` + Android `v2.3` Metadata & 10/10 MSP430 Patcher Proof ([`dashboard/web/`](dashboard/web/README.md), [`tools/msp430-pmu/patch_tdf_immortal_pmu.py`](tools/msp430-pmu/patch_tdf_immortal_pmu.py)):**
+  - Fixed `B810n`/`B810i` `MOV R2, #0x6F` patcher bug (all 10/10 MSP430 models now pass `3/3` checks!), upgraded Web Dashboard to dynamic **4/5/8/12-bay** front panels (`B800fs`/`B810n`/`B810i`/`B1200i` profiles + demos), added `/api/firmware/audit` Deep Preflight Audit (CRCs + `4.3.x` guard + live Tier 2 LE/BE JFFS2 hardening inspection), added Issue #9 stability mitigation card + full `5N`/`5N2`/`5D` custom `.tdf` inventory, and bumped Android `build.gradle.kts` to `v2.3` (`versionCode 5`).
 
 ---
 
