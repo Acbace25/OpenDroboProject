@@ -1,0 +1,347 @@
+//! End-to-end TCP HTTP integration tests for `opendrobo-daemon` + `RemoteBenchClient`.
+
+use std::sync::{Arc, Mutex};
+
+use opendrobo_daemon::{
+    LiveBenchManager, MockDrobo5dTransport, PhysicalDrobo5dProvider, RemoteBenchClient,
+    spawn_daemon,
+};
+use opendrobo_proto::{BayStatus, BenchAction, PoolMode};
+
+#[test]
+fn daemon_http_auth_snapshot_actions_and_ro_guard() {
+    let td = tempfile::tempdir().unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
+    let mut daemon = spawn_daemon(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        Some("test-secret-token-42".into()),
+    )
+    .unwrap();
+    let url = daemon.base_url();
+
+    // 1. Missing or wrong bearer token must be rejected with 401!
+    let unauth = RemoteBenchClient::new(&url, None).unwrap();
+    assert!(unauth.fetch_snapshot().unwrap_err().contains("unauthorized"));
+    let wrong = RemoteBenchClient::new(&url, Some("wrong-token".into())).unwrap();
+    assert!(wrong.fetch_snapshot().unwrap_err().contains("unauthorized"));
+
+    // 2. Authorized client reads health + all 4 live pools!
+    let client = RemoteBenchClient::new(&url, Some("test-secret-token-42".into())).unwrap();
+    let health = client.health().unwrap();
+    assert_eq!(health.status, "ok");
+    assert_eq!(health.pool_count, 4);
+
+    let snap = client.fetch_snapshot().unwrap();
+    assert_eq!(snap.pools.len(), 4);
+    assert_eq!(snap.pools[0].name, "Studio");
+    assert_eq!(snap.pools[1].name, "Vault");
+    assert_eq!(snap.pools[2].name, "Gen3");
+    assert_eq!(snap.pools[3].name, "Archive RO");
+
+    // 3. Remote bit-rot injection -> live CRC32C warning -> remote scrub self-heal on Studio!
+    let r1 = client
+        .send_action(Some(0), BenchAction::InjectBitRot { bay: Some(0) })
+        .unwrap();
+    assert!(r1.ok, "{}", r1.message);
+    assert_eq!(r1.snapshot.pools[0].bays[0].status, BayStatus::Warning);
+
+    let r2 = client.send_action(Some(0), BenchAction::ScrubAndHeal).unwrap();
+    assert!(r2.ok && r2.message.contains("healed 1"), "{}", r2.message);
+    assert_eq!(r2.snapshot.pools[0].bays[0].status, BayStatus::Healthy);
+
+    // 4. Remote online expansion (`add_disk`) + atomic relayout DDR -> TDR on Studio!
+    let r3 = client
+        .send_action(
+            Some(0),
+            BenchAction::AddBay {
+                bay: Some(4),
+                size_kb: 2048,
+            },
+        )
+        .unwrap();
+    assert!(r3.ok, "{}", r3.message);
+    assert_eq!(r3.snapshot.pools[0].bays[4].status, BayStatus::Healthy);
+
+    let r4 = client
+        .send_action(Some(0), BenchAction::SetRedundancy(3))
+        .unwrap();
+    assert!(r4.ok, "{}", r4.message);
+    assert_eq!(r4.snapshot.pools[0].summary.redundancy, 3);
+
+    // 5. Remote 3-drive simultaneous pull + parity verify + reinsert rebuild on Vault (8-bay TDR)!
+    for bay in [0, 3, 7] {
+        let r = client
+            .send_action(Some(1), BenchAction::PullBay(bay))
+            .unwrap();
+        assert!(r.ok && r.message.contains("verified via live parity"), "{}", r.message);
+    }
+    assert_eq!(client.fetch_snapshot().unwrap().pools[1].summary.redundancy, 0);
+    for bay in [0, 3, 7] {
+        let r = client
+            .send_action(Some(1), BenchAction::ReinsertBay(bay))
+            .unwrap();
+        assert!(r.ok, "{}", r.message);
+    }
+    assert_eq!(client.fetch_snapshot().unwrap().pools[1].summary.redundancy, 3);
+
+    // 6. Remote write attempt on Archive RO must return ok=false (403) and keep gen unchanged!
+    let ro_gen_before = client.fetch_snapshot().unwrap().pools[3].summary.generation;
+    let blocked = client
+        .send_action(Some(3), BenchAction::WriteSampleData)
+        .unwrap();
+    assert!(!blocked.ok, "Archive RO must reject remote writes");
+    assert_eq!(blocked.snapshot.pools[3].summary.generation, ro_gen_before);
+
+    daemon.shutdown();
+}
+
+#[test]
+fn physical_drobo_5d_over_http_is_strictly_read_only() {
+    let mut mgr = LiveBenchManager::empty();
+    mgr.attach_physical_5d(PhysicalDrobo5dProvider::new(Box::new(
+        MockDrobo5dTransport::sample_5d(),
+    )));
+    let mut daemon = spawn_daemon(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        Some("5d-ro-token".into()),
+    )
+    .unwrap();
+    let client = RemoteBenchClient::new(&daemon.base_url(), Some("5d-ro-token".into())).unwrap();
+
+    let snap = client.fetch_snapshot().unwrap();
+    assert_eq!(snap.pools.len(), 1);
+    let p5d = &snap.pools[0];
+    assert_eq!(p5d.mode, PoolMode::PhysicalReadOnly);
+    assert!(p5d.mode.is_read_only());
+    assert_eq!(p5d.bays.len(), 5);
+    assert_eq!(p5d.bays[0].drive_model.as_deref(), Some("WDC WD40EFRX-68WT0N0"));
+    assert_eq!(p5d.bays[4].status, BayStatus::Empty);
+
+    // Every single mutating action must be blocked with ok=false and logged as GUARD.
+    for action in [
+        BenchAction::PullBay(0),
+        BenchAction::ReinsertBay(0),
+        BenchAction::InjectBitRot { bay: Some(0) },
+        BenchAction::ScrubAndHeal,
+        BenchAction::WriteSampleData,
+        BenchAction::TrimSampleData,
+        BenchAction::SetRedundancy(2),
+    ] {
+        let resp = client.send_action(Some(0), action).unwrap();
+        assert!(!resp.ok, "physical 5D must reject every mutating action");
+        assert!(resp.message.contains("read-only"), "{}", resp.message);
+        assert!(
+            resp.snapshot.pools[0]
+                .events
+                .iter()
+                .any(|e| e.tag == "GUARD"),
+            "guard event must be logged"
+        );
+    }
+
+    daemon.shutdown();
+}
+
+#[test]
+fn daemon_rejects_oversized_headers_csrf_and_huge_add_bay_without_poisoning() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let td = tempfile::tempdir().unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
+    let mut daemon = spawn_daemon(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        None, // loopback no-token mode to test CSRF & pre-auth guards
+    )
+    .unwrap();
+    let addr = daemon.local_addr;
+
+    // 1. Oversized newline-less header must get 413 cleanly (no OOM).
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let huge = format!("GET /api/v1/health HTTP/1.1\r\nX-Pad: {}", "A".repeat(24 * 1024));
+        let _ = s.write_all(huge.as_bytes());
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.contains("413"), "expected 413 for >16 KiB header, got: {resp}");
+    }
+
+    // 2. Cross-origin browser CSRF POST (Origin header + text/plain) must get 403.
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let body = r#"{"pool_index":0,"action":"TrimSampleData"}"#;
+        let req = format!(
+            "POST /api/v1/action HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.contains("403"), "expected 403 for Origin CSRF, got: {resp}");
+    }
+
+    // 3. POST without Content-Type: application/json must get 415.
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let body = r#"{"pool_index":0,"action":"TrimSampleData"}"#;
+        let req = format!(
+            "POST /api/v1/action HTTP/1.1\r\nHost: {addr}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        assert!(resp.contains("415"), "expected 415 for text/plain POST, got: {resp}");
+    }
+
+    // 4. Huge AddBay size_kb must return ok=false (400) without panicking or poisoning the lock!
+    let client = RemoteBenchClient::new(&daemon.base_url(), None).unwrap();
+    let bad = client
+        .send_action(
+            Some(0),
+            BenchAction::AddBay {
+                bay: None,
+                size_kb: usize::MAX,
+            },
+        )
+        .unwrap();
+    assert!(!bad.ok, "huge AddBay must be rejected");
+    assert_eq!(client.health().unwrap().status, "ok", "daemon must remain healthy");
+
+    daemon.shutdown();
+}
+
+#[test]
+fn custom_open_pools_fence_demo_actions() {
+    use openbeyondraid::Obr2Pool;
+
+    let td = tempfile::tempdir().unwrap();
+    let mut paths = Vec::new();
+    for i in 0..3 {
+        let p = td.path().join(format!("user_disk_{i}.img"));
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(512 * 1024).unwrap();
+        paths.push(p);
+    }
+    {
+        let mut pool = Obr2Pool::create(&paths, 1, 4096, None, false).unwrap();
+        pool.write_stripe(100, &[&vec![0xAB; 4096]]).unwrap();
+    }
+
+    let mut mgr = LiveBenchManager::open_custom_disks(&paths, false).unwrap();
+    for demo in [
+        BenchAction::WriteSampleData,
+        BenchAction::TrimSampleData,
+        BenchAction::InjectBitRot { bay: Some(0) },
+        BenchAction::AddBay {
+            bay: None,
+            size_kb: 1024,
+        },
+    ] {
+        let err = mgr.apply(Some(0), demo).unwrap_err();
+        assert!(
+            matches!(err, openbeyondraid::ObrError::PolicyBlocked(_)),
+            "custom --open pool must block demo action via PolicyBlocked: {err:?}"
+        );
+    }
+    let snap = mgr.snapshot_response();
+    assert!(!snap.pools[0].allow_demo_actions);
+}
+
+#[test]
+fn remote_client_debug_redacts_bearer_token() {
+    let client = RemoteBenchClient::new("http://127.0.0.1:9085", Some("super-secret-bearer-999".into())).unwrap();
+    let dbg = format!("{client:?}");
+    assert!(!dbg.contains("super-secret-bearer-999"), "Debug must redact bearer token: {dbg}");
+    assert!(dbg.contains("<redacted>"), "Debug should show redaction marker: {dbg}");
+}
+
+#[test]
+fn open_sandbox_rejects_world_writable_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let td = tempfile::tempdir().unwrap();
+    let shared = td.path().join("world_writable_sandbox");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let err = LiveBenchManager::open_sandbox(&shared, false)
+        .err()
+        .expect("world-writable sandbox directory must be rejected");
+    assert!(matches!(err, openbeyondraid::ObrError::PolicyBlocked(_)));
+}
+
+#[test]
+fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_token() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+
+    let td = tempfile::tempdir().unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
+    let mut daemon = opendrobo_daemon::spawn_daemon_with_deadline(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        Some("secret-tok".into()),
+        Duration::from_millis(350),
+    )
+    .unwrap();
+    let addr = daemon.local_addr;
+
+    // 1. Slow-drip client continuously sending 1 byte every 50ms well past the 350ms deadline
+    //    MUST receive 408 and close right around 350ms (a fixed per-recv timeout would wait >1.5s!).
+    {
+        let s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut writer = s.try_clone().unwrap();
+        let mut reader = s;
+        let t0 = Instant::now();
+        let dripper = std::thread::spawn(move || {
+            for _ in 0..35 {
+                if writer.write_all(b"G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let mut resp = String::new();
+        let _ = reader.read_to_string(&mut resp);
+        let elapsed = t0.elapsed();
+        let _ = dripper.join();
+        assert!(
+            elapsed < Duration::from_millis(900),
+            "slow-drip connection must expire near 350ms deadline, elapsed={elapsed:?}"
+        );
+        assert!(
+            resp.contains("408"),
+            "expected explicit 408 Request Timeout for slow drip, got: {resp:?}"
+        );
+    }
+
+    // 2. Tailscale MagicDNS hostname (e.g. `Host: basement2:9085`) succeeds when bearer token is valid.
+    {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let req = "GET /api/v1/health HTTP/1.1\r\nHost: basement2:9085\r\nAuthorization: Bearer secret-tok\r\n\r\n";
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("200 OK"), "MagicDNS host should succeed with valid token, got: {resp}");
+    }
+
+    // 3. Unauthenticated loopback rejects arbitrary DNS Host headers (DNS rebinding guard).
+    {
+        let td2 = tempfile::tempdir().unwrap();
+        let mgr2 = LiveBenchManager::open_sandbox(&td2.path().join("sandbox"), true).unwrap();
+        let mut d2 = spawn_daemon("127.0.0.1:0", Arc::new(Mutex::new(mgr2)), None).unwrap();
+        let mut s = TcpStream::connect(d2.local_addr).unwrap();
+        let req = "GET /api/v1/health HTTP/1.1\r\nHost: evil.example:9085\r\n\r\n";
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403"), "unauthenticated Host rebinding must return 403, got: {resp}");
+        d2.shutdown();
+    }
+
+    daemon.shutdown();
+}

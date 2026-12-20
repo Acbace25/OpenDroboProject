@@ -1,0 +1,38 @@
+[package]
+name = "opendrobo-app"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "OpenDrobo Hardware Bench — native GPUI desktop app (local OBR1/OBR2 + remote opendrobo-daemon over Tailscale)"
+
+# Pure-Rust backend store (local or remote). No GPUI dependency so `cargo test` always runs anywhere.
+[lib]
+name = "opendrobo_app_core"
+path = "src/lib.rs"
+doctest = false
+
+# Native GPUI desktop binary (`test = false` keeps `cargo test` link-free on headless Linux).
+[[bin]]
+name = "opendrobo-app"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+gpui = "=0.2.2"
+opendrobo-daemon = { path = "../opendrobo-daemon" }
+opendrobo-proto = { path = "../opendrobo-proto" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+futures-channel = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSResponder",
+    "NSSecureTextField", "NSTextField", "NSView", "NSWindow",
+] }
+security-framework = "3"
+security-framework-sys = "2"
+
+[dev-dependencies]
+tempfile = "3"

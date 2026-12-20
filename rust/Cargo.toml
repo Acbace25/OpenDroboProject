@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = [
+    "openbeyondraid",
+    "opendrobo-proto",
+    "opendrobo-daemon",
+    "opendrobo-app",
+]
