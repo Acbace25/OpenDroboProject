@@ -1,6 +1,20 @@
 # `opendrobo-app` — OpenDrobo Hardware Bench (GPUI + Local & Remote `OBR1`/`OBR2`)
 
+> [!NOTE]
+> **Which OpenDrobo App Should I Use?**
+> - **Use THIS app (`rust/opendrobo-app` + [`rust/opendrobo-daemon`](../opendrobo-daemon/))** if you want a **native macOS/Linux GPUI desktop workbench for Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`)** or **strictly read-only remote monitoring of a Linux-attached Drobo 5D over Tailscale** (`O_RDONLY` `SG_IO` only — zero write/reset/LED commands exist in this binary!).
+> - **Use [OpenDrobo Web Dashboard (`dashboard/web/`)](../../dashboard/web/README.md) + [Android App (`dashboard/android/`)](../../dashboard/android/README.md)** if you want to **manage real Drobo hardware** (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `5C`, `B800fs`, `DroboShare`) on Windows, macOS, Linux, Docker, or Android — including LAN NAS control, direct Windows/macOS USB DAS control, 17-LED Studio, VxWorks console, Power/Standby/Reboot, DroboDR Sync, Lifetime Stats, Custom `.tdf` Builder/Verifier, and Virtual Drobo Emulation.
+
 Native GPUI (`0.2.2`) desktop application built from the winning **Variant A ("Hardware Bench")** prototype, wired to both local [`openbeyondraid`](../openbeyondraid) pools and remote [`opendrobo-daemon`](../opendrobo-daemon) hosts over Tailscale.
+
+### Platform & Release Build Compatibility
+
+| Platform | Automated Release Asset | Notes |
+|---|---|---|
+| **macOS Apple Silicon (`arm64`)** | `OpenDrobo-macOS-arm64.zip` (`OpenDrobo.app`) | Native GPUI `.app` + macOS Keychain connection sheet + 11 themes |
+| **macOS Intel (`x86_64`)** | `OpenDrobo-macOS-x86_64.zip` (`OpenDrobo.app`) | Native GPUI `.app` + macOS Keychain connection sheet + 11 themes |
+| **Linux (`x86_64`)** | `OpenDrobo-Rust-Linux-x86_64.tar.gz` | Built automatically in CI (`obr` CLI + strictly read-only 5D `opendrobo-daemon` + native GPUI `opendrobo-app`) |
+| **Windows / Android** | *Not yet ported for the Rust crate* | `rust/openbeyondraid/src/disk.rs` (`flock` / `FileExt::read_at`), `obr.rs` (`DirBuilderExt`), `manager.rs` (`geteuid` / `DirBuilderExt`), and `remote_integration.rs` (`PermissionsExt`) currently use POSIX Unix APIs — Windows & Android users have full standalone `.exe` / `.apk` support via [`dashboard/web/`](../../dashboard/web/README.md) and [`dashboard/android/`](../../dashboard/android/README.md)! |
 
 > The original three throwaway UI variants (`A`, `B`, `C`) and prototype switcher remain preserved on branch `prototype/gpui-3-variants`.
 

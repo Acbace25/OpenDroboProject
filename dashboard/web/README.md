@@ -1,9 +1,14 @@
 # OpenDrobo Web Dashboard (`dashboard/web/`)
 
-A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
-
 > [!NOTE]
-> **100% Compatible with Official Drobo Dashboard:** OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (`v1`/`v2`/`v3`) run cleanly side-by-side with the official Drobo Dashboard app without interfering with it!
+> **Which OpenDrobo App Should I Use?**
+> - **Use THIS app (`dashboard/web/` + [`dashboard/android/`](../android/README.md))** to **control real Drobo hardware** (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `5C`, `B800fs`, `DroboShare`) over LAN or local USB/Thunderbolt — including 17-LED Studio, VxWorks console, Power/Standby/Reboot, DroboDR Sync, Lifetime Stats, Custom `.tdf` Builder/Verifier, Android APK, and Virtual Drobo / `OBR1` Playground.
+> - **Use [`rust/opendrobo-app`](../../rust/opendrobo-app/README.md)** *(native GPUI app by `@ricotrevisan`)* if you want a **native macOS/Linux desktop workbench for high-speed Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`)** or **strictly read-only remote monitoring of a Linux-attached Drobo 5D over Tailscale**.
+
+A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N/5N2/B800fs/DroboShare (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
+
+> [!TIP]
+> **100% Compatible with Official Drobo Dashboard:** OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (`*-ODP-CF-*`) run cleanly side-by-side with the official Drobo Dashboard app without interfering with it!
 
 ---
 
@@ -19,7 +24,7 @@ When running on the same Windows or Linux PC your Drobo 5D (or other DAS Drobo) 
 
 ## Automatic Firmware Tier Detection & Feature Gating
 
-When you connect to your Drobo 5N, the dashboard automatically probes whether your unit is running **Stock Official Firmware**, **OpenDrobo Custom FW `v1`**, **Custom FW `v2` (5-Bay)**, or **Custom FW `v2` (Full 17-LED + SSH)** — clearly badges the detected tier in the header & left rail, and strictly enables/locks features both visually in the UI **and** on the backend REST API (HTTP `403`):
+When you connect to your Drobo 5N / 5N2, the dashboard automatically probes whether your unit is running **Stock Official Firmware**, **`*-ODP-CF-IMMORTAL_PMU`** (Hardened + 17-LED/Cylon), **`*-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE`**, or **`*-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS`** (Full 17-LED + SuperCompatible + SSH/vxsh/UPS, plus legacy `v1`/`v2`/`v3` custom builds) — clearly badges the detected tier in the header & left rail, and strictly enables/locks features both visually in the UI **and** on the backend REST API (HTTP `403`):
 
 | Feature | Stock Official FW | Custom FW `v1` | Custom FW `v2` (5-Bay) | Custom FW `v2` (Full 17-LED + SSH) |
 |---|:---:|:---:|:---:|:---:|

@@ -32,7 +32,7 @@ jobs:
       - name: Run BeyondRAID Recovery, HFS+/exFAT, OpenBeyondRAID Chaos & NBD tests
         run: python -W error -m unittest discover -s beyondraid/tests -p "test_*.py" -v
 
-      - name: Run Tools, Immortal PMU, SuperCompatible, DroboShare & Healer tests
+      - name: Run Tools, Firmware Preflight Ship-Gate (All 12 Custom .tdf/.tds), Emulation & Healer tests
         run: python -W error -m unittest discover -s tools -p "test_*.py" -v
 
       - name: Run OpenDrobo Web Dashboard v2.0 API unit tests
@@ -51,3 +51,25 @@ jobs:
           bash -n dashboard/web/launch_macos.command
           bash -n emulation/launchers/launch_linux.sh
           bash -n emulation/launchers/launch_macos.command
+          bash -n rust/opendrobo-app/macos/package.sh
+
+  rust-workspace-tests:
+    name: Rust Workspace Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-15-intel ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+
+      - name: Run Rust workspace unit & integration tests (OBR1/OBR2 + daemon + app core)
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo test --workspace

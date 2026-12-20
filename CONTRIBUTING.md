@@ -19,9 +19,10 @@ Thank you for helping preserve Drobo hardware and build free, open-source Beyond
 
 - **Keep BeyondRAID separate from device hardware:** Put device-independent RAID/recovery code in `beyondraid/` and model-specific hardware/firmware/DOM files in `devices/<model>/`.
 - **Verify every claim:** Clearly mark anything observed on real disks or disassembled from firmware vs. anything still `TBD`. Include exact firmware version, binary name, and symbol/address when documenting RE findings.
-- **Run offline tests before submitting PRs:**
+- **Run all pre-push verification gates before submitting PRs or pushing:**
   ```powershell
-  python -m unittest discover -s beyondraid/tests -p "test_*.py" -v
+  python tools/run_prepush_checks.py
   ```
+  This single command runs BeyondRAID recovery & `OBR1` chaos tests, **all 5 automated Firmware Preflight Ship-Gate checks across every shipped `.tdf`/`.tds`** (`tools/test_firmware_preflight.py`), Web Dashboard API tests, the Markdown link & 100 MB hygiene audit (`tools/ci_audit.py`), and `cargo test --workspace` (when `cargo` is installed). See [**`docs/guides/firmware-preflight-testing.md`**](docs/guides/firmware-preflight-testing.md) for optional `.git/hooks/pre-push` installation.
 - **GitHub 100 MB single-file limit:** Do not commit multi-hundred-MB `.img`/`.vhd` disk images directly to Git (`.gitignore` excludes `*.img`/`*.vhd`). Firmware `.tdf` packages, unpacked binaries, symbol dumps, and extracted DOM OS files under 100 MB belong under `devices/<model>/firmware/<version>/` or `devices/<model>/dom/`.
 - **License:** All original code and documentation contributed to this repository are licensed under **GNU GPL-3.0** (see [`LICENSE`](LICENSE)).

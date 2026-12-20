@@ -10,8 +10,22 @@ permissions:
   contents: write
 
 jobs:
+  preflight-gate:
+    name: Firmware Preflight Ship-Gate & Repo Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Run Firmware Preflight Ship-Gate (All 12 Custom .tdf/.tds + Tier 1 MSP430)
+        run: python -W error tools/test_firmware_preflight.py -v
+      - name: Run Repository Hygiene & Markdown Link Audit
+        run: python tools/ci_audit.py
+
   build-windows:
     name: Build Windows Standalone .exe (GUI + Web Dashboard)
+    needs: [ preflight-gate ]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -65,6 +79,7 @@ jobs:
 
   build-linux:
     name: Build Linux Standalone Suite (GUI + Web Dashboard + Emulator + CLI)
+    needs: [ preflight-gate ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -131,6 +146,7 @@ jobs:
 
   build-macos:
     name: Build macOS Standalone App & Dashboard (macOS x64 / Rosetta 2)
+    needs: [ preflight-gate ]
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
@@ -188,6 +204,7 @@ jobs:
 
   build-opendrobo-macos:
     name: Build OpenDrobo.app (${{ matrix.arch }})
+    needs: [ preflight-gate ]
     permissions:
       contents: read
     strategy:
@@ -203,6 +220,11 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Run Rust workspace tests before packaging
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo test --workspace
       - name: Package and verify OpenDrobo.app
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -213,8 +235,50 @@ jobs:
           path: rust/target/OpenDrobo-macOS-${{ matrix.arch }}.zip
           if-no-files-found: error
 
+  build-opendrobo-linux:
+    name: Build OpenDrobo Rust Suite (Linux x86_64 — obr + daemon + GPUI app)
+    needs: [ preflight-gate ]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux GPUI & Vulkan build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libasound2-dev
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Run Rust workspace tests
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo test --workspace
+      - name: Build Rust obr CLI, opendrobo-daemon & opendrobo-app (Linux x86_64)
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          cargo build --release -p openbeyondraid --bin obr
+          cargo build --release -p opendrobo-daemon --bin opendrobo-daemon
+          mkdir -p target/linux-pkg
+          cp target/release/obr target/release/opendrobo-daemon target/linux-pkg/
+          if cargo build --release -p opendrobo-app --bin opendrobo-app; then
+            cp target/release/opendrobo-app target/linux-pkg/
+          else
+            echo "::warning::opendrobo-app Linux GPUI build failed; packaging obr + opendrobo-daemon."
+          fi
+          tar -czf target/OpenDrobo-Rust-Linux-x86_64.tar.gz -C target/linux-pkg .
+          ls -lh target/OpenDrobo-Rust-Linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenDrobo-Rust-Linux-x86_64
+          path: rust/target/OpenDrobo-Rust-Linux-x86_64.tar.gz
+          if-no-files-found: error
+
   build-android:
     name: Build Android Standalone .apk (Sideload-Ready)
+    needs: [ preflight-gate ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -247,9 +311,9 @@ jobs:
 
   publish-release:
     name: Attach Binaries, macOS App & Android APK to GitHub Release
-    # Keep macOS jobs optional: publish any available ZIPs even if a runner is unavailable.
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-android.result == 'success' }}
-    needs: [ build-windows, build-linux, build-macos, build-opendrobo-macos, build-android ]
+    # Keep macOS & Rust Linux jobs optional: publish any available assets even if a runner is unavailable.
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.preflight-gate.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-android.result == 'success' }}
+    needs: [ preflight-gate, build-windows, build-linux, build-macos, build-opendrobo-macos, build-opendrobo-linux, build-android ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6
