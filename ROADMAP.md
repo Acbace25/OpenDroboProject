@@ -4,7 +4,7 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 
 - ✅ **Already Completed Milestones:** See [**`ROADMAP-COMPLETED.md`**](ROADMAP-COMPLETED.md)
 - 📋 **Per-Device Dumps, Proof & Next-Dump Checklist:** See [**`devices/testing-tracker.md`**](devices/testing-tracker.md)
-- 📜 **Full Release History (`v0.1` → `v1.59`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
+- 📜 **Full Release History (`v0.1` → `v1.60`):** See [**`CHANGELOG.md`**](CHANGELOG.md)
 
 ---
 
@@ -47,8 +47,9 @@ Forward-looking roadmap for **`Acbace25/OpenDroboProject`**. Because Phases 1, 2
 - [ ] **Emulation Tier 4 Simultaneous Dual-OS AMP Boot (`VXI2` + `LXKI`) in QEMU (Longer-Term Optional):**
   - ✅ **Tiers 1–4, All 21 Models, Ghidra `12.2` `runesa.vxe` Complete Architecture, Legacy Pack Synthesizer, & Real Block-Backed `mvSata` DMA** are now complete & CI-tested: [`armada_xp_mvsata.c`](emulation/qemu/hw/arm/armada_xp_mvsata.c) now parses Ghidra-decompiled 32B `CRQB`s + 16B `ePRD`s (`pmPort 0..4`) backed by real QEMU `BlockBackend` drives and writes 8B `CRPB` completions; [`emulation/legacy_pack_synthesizer.py`](emulation/legacy_pack_synthesizer.py) synthesizes verified 4/5/8/12-bay Legacy BeyondRAID packs (`HStripe3/5/7/9` + `DRStripe4/5/8/10` RDP) offline; and [`runesa-vxe-complete-architecture.md`](docs/stock-firmware-analysis/runesa-vxe-complete-architecture.md) documents all `7,127` functions in `runesa.vxe`!
   - Next (optional long-term): build the Docker QEMU image (`emulation/qemu/Dockerfile`) and iterate live simultaneous Core 0 (`VXI2`) + Core 1–3 (`LXKI`) `SHMQueue` AMP handoff.
-- ✅ **BeyondRAID `PQStripe*` Question CLOSED (Ghidra `12.2` Final Binary Proof!):**
-  - Decompiling and indexing all `7,127` functions in `runesa.vxe` (`5N`/`5N2`/`5D`/`5D3`/`8D`/`B810n`/`B810i`/`Mini`/`5C`/`Gen3`) and sweeping `B800fs`/`DroboFS`/`DroboPro`/`DroboS`/`Gen2` proved **ZERO `PQStripe` or Galois-Field functions exist in any ARM Drobo firmware** — 100% of Drobo Dual-Disk Redundancy uses Corbett et al. Row-Diagonal Parity (`XOR2DWindow`, already 100% supported & verified in `beyondraid/recovery/` up to `DRStripe10`!).
+- ✅ **BeyondRAID `PQStripe*` Question CLOSED (Ghidra `12.2` Definitive Cross-Architecture Proof!):**
+  - **All 16 ARM Drobo models** (`5N`/`5N2`/`5D`/`5D3`/`8D`/`B810n`/`B810i`/`Mini`/`5C`/`Gen3`/`B800fs`/`B800i`/`DroboFS`/`DroboPro`/`Drobo S`/`Gen2`) compile **ZERO `PQStripe` or Galois-Field functions** — 100% of ARM Dual-Disk Redundancy uses Corbett et al. Row-Diagonal Parity (`XOR2DWindow`, already 100% supported & verified in `beyondraid/recovery/` up to `DRStripe10`!).
+  - **Drobo B1200i (`Gort`, Cavium Octeon MIPS BE)** is the **sole exception**: Ghidra `12.2` decompilation of B1200i's embedded `runesa.vxe` (`82,480` symbols) & `/vxWorks` (`16,992` symbols) proved **LIVE hardware GF($2^8$) Reed-Solomon `PQStripe4..PQStripe10`** (`ZoneManager::RecoverPQStripeBlockDual @ 0x615670` + `cvmrc_raid6_recover_2datablocks @ 0xc1895d84`, Layout Major `3`: `3/1` & `3/2`) — fully documented in [`b1200i-drobos-gen2-deep-re.md`](docs/stock-firmware-analysis/b1200i-drobos-gen2-deep-re.md)!
 
 ---
 

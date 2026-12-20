@@ -8,6 +8,21 @@ Archive of every verified milestone already delivered in **`Acbace25/OpenDroboPr
 
 ---
 
+## `v1.60`+ Deep Ghidra `12.2` RE, Big-Endian JFFS2 Harness & 18-Model Source-Archive Audit (`2026-12-20`) ✅ COMPLETE & VERIFIED
+
+- [x] **WORLD-FIRST Ghidra `12.2` Proof on Drobo B1200i (`Gort` MIPS BE), Drobo S (`Drobo3`) & Drobo Gen2 (`Drobbie`) ([`b1200i-drobos-gen2-deep-re.md`](docs/stock-firmware-analysis/b1200i-drobos-gen2-deep-re.md)):**
+  - Unpacked B1200i's Big-Endian JFFS2 (`/vxWorks` `16,992` syms, embedded `runesa.vxe` **`82,480` syms**, `/usr/bin/iSCSITgt.out` `3,363` syms) and ran headless Ghidra `12.2` C decompilation, proving **B1200i (`Gort`) is the ONLY Drobo model with hardware GF($2^8$) Reed-Solomon `PQStripe4..PQStripe10`** (`ZoneManager::RecoverPQStripeBlockDual @ 0x615670` + Cavium Octeon `cvmrc_raid6_recover_2datablocks @ 0xc1895d84`, Layout Major `3`: `3/1` & `3/2`), while decompressed **`Drobo S 2.1.5` (`8.40 MiB` ARM32 + Xilinx FPGA `0x02A56093`)** and **`Drobo Gen2 1.4.2` (`8.04 MiB` ARM32 Orion + `SedNet 1394`)** both have zero `PQStripe`.
+- [x] **Big-Endian + Little-Endian JFFS2 Extractor Added to Tier 2 Harness ([`tools/emulation/tier2_rootfs_harness.py`](tools/emulation/tier2_rootfs_harness.py), [`emulation/tier2_rootfs_harness.py`](emulation/tier2_rootfs_harness.py), [`tools/test_emulation_tiers.py`](tools/test_emulation_tiers.py)):**
+  - Added automatic `0x1985` LE/BE detection (`detect_jffs2_endian`), `list_jffs2_paths`, `--list`/`--extract` CLI support, B1200i BE audit flags, and deterministic synthetic BE+LE JFFS2 unit tests.
+- [x] **Pulled `4.3.0` / `4.3.1` Forensic Post-Mortem ([`pulled-4-3-x-firmware-postmortem.md`](docs/stock-firmware-analysis/pulled-4-3-x-firmware-postmortem.md)):**
+  - Proved across 5N, 5N2 & B810n that `4.3.0 → 4.3.1` changed **ONE single functional library** (`/lib/system/libdb-5.3.so` `759,912 → 817,412 B`, fixing broken `netatalk` AFP mounts!), documented the `4.2.x → 4.3.0` Samba `4.4.16 → 4.10.6` ABI jump + `80+` `runesa.vxe` rewrites, and proved `4.3.1` still shipped unpatched `Linux 3.2.96-3` / `dri_dnas 20170725` / `openssl 1.0.2h`.
+- [x] **Ghidra `12.2` Linux Kernel `dri_dnas` Driver RE ([`dri-dnas-kernel-driver-re.md`](docs/stock-firmware-analysis/dri-dnas-kernel-driver-re.md)):**
+  - Decompiled `dri_dnas_queuecommand_lck @ 0x80301174` (`GFP_ATOMIC` `dnas_tag_cache`, `BUG()` traps) and `dri_dnas_abort @ 0x80300e08`, proving `dri_dnas_abort` nulls `tag->sc = NULL` and returns `SUCCESS (0x2002)` **without canceling the in-flight `mv_sh_mem` request on VxWorks** — closing the C-level root cause of Issue #9!
+- [x] **Drobo 5D `PLX USB3380` / `Intel DSL3510L` Thunderbolt / `SYSOP` RE ([`5d-usb3-thunderbolt-and-sysop-re.md`](docs/stock-firmware-analysis/5d-usb3-thunderbolt-and-sysop-re.md)) & All-52 DroboApps Supply-Chain + Multi-Model Auth Audit ([`droboapps-supply-chain-and-auth-audit.md`](docs/stock-firmware-analysis/droboapps-supply-chain-and-auth-audit.md)):**
+  - Mapped `206` USB3380 + `99` Thunderbolt/XOR-DMA symbols + all `33` `ESA_SYSOPID_*` ops on 5D `4.2.3`; audited every archived DroboApp lifecycle shell script (identifying `nfs.tgz` Ring-0 FTP RCE + `24` cleartext `ftp://updates.drobo.com` `service.subr` scripts) and Ghidra-decompiled B1200i iSCSI MD5-CHAP (`chapResponseValidate @ 0x1006ae94` + Discovery bypass `handleAuthMethod @ 0x100c28e0`).
+
+---
+
 ## `v1.58`–`v1.59` Full Emulation, `runesa.vxe` Decompilation, Drobo Dashboard RE & Cross-Platform Expansion (`2026-12-17`–`2026-12-18`) ✅ COMPLETE & VERIFIED
 
 - [x] **Native Rust `OpenBeyondRAID` (`OBR1`/`OBR2` `t = 1..=4`), Strictly Read-Only Linux 5D Daemon & GPUI Desktop App (PR #8 by [`@ricotrevisan`](https://github.com/ricotrevisan)):**

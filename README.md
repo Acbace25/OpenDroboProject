@@ -32,6 +32,14 @@ OpenDroboProject ships **two distinct companion apps** built for two different j
 
 > **Simple rule of thumb:** Want to manage your existing Drobo **5N / 5N2 / 5D / DroboShare** (LEDs, shares, power, firmware, or Android)? Use **[OpenDrobo Web Dashboard](dashboard/web/README.md)** (+ **[Android App](dashboard/android/README.md)**). Want a native desktop workbench for next-gen **Rust `OBR1`/`OBR2`** pools or **strictly read-only Tailscale monitoring of a Linux-attached Drobo 5D**? Use **[`rust/opendrobo-app`](rust/opendrobo-app/README.md)**!
 
+### Which Storage Engine Should I Use? (Legacy Recovery vs. Python `OBR1` vs. Rust `OBR1`/`OBR2`)
+
+| Your Goal | Use This Stack | Maturity & Safety Label |
+|---|---|---|
+| **Recover files from a real dead Drobo** (`5N`, `5N2`, `5D`, `5D3`, `B800fs`, etc.) | [**Legacy BeyondRAID Recovery (`beyondraid/recovery/`)**](beyondraid/recovery/README.md) — Python 3, zero external deps | ✅ **Production-Trusted, Strictly Read-Only** (`91/91` live hardware SHA-256 verified, zero-write assertions) |
+| **Learn, emulate, or script `OpenBeyondRAID v1` (`OBR1`)** in zero-dependency Python / Virtual Drobo Playground | [**Python `OBR1` (`beyondraid/open_beyondraid/`)**](beyondraid/open_beyondraid/README.md) + [**Virtual Drobo (`emulation/`)**](emulation/README.md) | 🧪 **Reference Prototype & Playground** (cross-platform pure Python, R/W NBD, 250-cycle crash-tested) |
+| **High-speed native `OBR1`/`OBR2` (`t = 1..=4` SDR/DDR/TDR/QDR) bench & future NAS appliance** | [**Rust `OpenBeyondRAID` (`rust/openbeyondraid/`)**](rust/openbeyondraid/README.md) *(by `@ricotrevisan`)* | 🔬 **Lab / Research Preview for Write Paths** (`13.8 GB/s` CRC32C, `6.4 GB/s` SIMD; keep backups until multi-TB field soak testing is complete!) |
+
 > [!WARNING]
 > **USE STRICTLY AT YOUR OWN RISK — NO WARRANTY / NO LIABILITY:**
 > This project provides experimental reverse-engineered tools, hardware guides, and custom firmware (`.tdf`). **The author and contributors are NOT responsible or liable for anything that breaks** — including bricked devices, hardware damage, security exposure, or data loss. For failing drives, always clone them to `.img` files first and recover from the clones. Provided **"AS IS"** under **GNU GPL-3.0 (Sections 15–16)**.

@@ -9,7 +9,7 @@
 Imagine solving an algebra puzzle:
 - If **1** number is missing (`A + B + C = P`), simple XOR addition recovers it (`HStripe` = Single Disk Redundancy).
 - If **2** numbers are missing, you need **2 independent equations**. Drobo uses **Row-Diagonal Parity (RDP)** — clever horizontal XOR rows plus diagonal XOR diagonals (`DRStripe` = Dual Disk Redundancy). It uses **only ultra-fast XOR operations** and can mathematically solve **at most 2 missing drives**.
-- If **3** drives fail at once, **Row-Diagonal Parity cannot solve 3 unknowns**. You need a third independent parity equation (either triple-parity XOR like STAR/EVENODD+ or full Galois-Field `GF(2^8)` Reed-Solomon math like ZFS `RAID-Z3`). Drobo **never compiled any 3-erasure or Galois-Field math into `runesa.vxe`** — not even on the 12-bay enterprise `B1200i`.
+- If **3** drives fail at once, **Row-Diagonal Parity cannot solve 3 unknowns**. You need a third independent parity equation (either triple-parity XOR like STAR/EVENODD+ or 3-syndrome Galois-Field `GF(2^8)` Reed-Solomon math like ZFS `RAID-Z3`). Drobo **never compiled any 3-erasure (`P + Q + R`) solver into `runesa.vxe`** — all 16 ARM models contain zero Galois-Field code at all, and even the 12-bay Cavium Octeon `B1200i` (`PQStripe4..10`) stops strictly at 2-parity `P + Q` RAID-6.
 
 ---
 
@@ -33,19 +33,16 @@ In RDP, there are strictly **two parity planes**:
 
 Every missing block in a 2-drive failure chain is recovered because at least one diagonal contains only 1 missing symbol, which cascades across all `p - 1` rows. With **3 missing columns**, every row has 3 unknowns and every diagonal has 2–3 unknowns — the system is **strictly under-determined** and mathematically unsolvable.
 
-### Reason 2: Zero Galois-Field / Reed-Solomon (`PQStripe`) Code in Any Shipped Firmware
-Although `.rodata` in `runesa.vxe` contains enum label strings `PQStripe4`/`5`/`6`/`8`/`10` (likely leftover prototype enum stubs), our full symbol & Ghidra `12.2` audit across **all 17 firmware families** (including `B800fs`, `B810n`, `B810i`, `8D`, and `B1200i`) proved:
-- **0** `PQStripe` methods compiled into `runesa.vxe`
-- **0** `GF(2^8)` / `GF(2^16)` lookup or multiplication tables
-- **0** Reed-Solomon / Cauchy / Vandermonde triple-parity solvers
-
-Every single Drobo ever shipped uses only `Mirrored`, `Mirrored3`, `HStripe` (`XORWindow`), and `DRStripe` (`XOR2DWindow`).
+### Reason 2: Zero `PQStripe` on All 16 ARM Models — and Strictly 2-Parity (`P + Q`) Only on Cavium Octeon `B1200i`
+Although `.rodata` in ARM `runesa.vxe` contains enum label strings `PQStripe4`/`5`/`6`/`8`/`10`, our full symbol & Ghidra `12.2` audit across **all 17 firmware families** proved an exact architectural split:
+- **All 16 ARM Drobo models** (`Gen2`, `S`, `Pro`, `FS`, `Mini`, `5D`, `5N`, `5N2`, `5D3`, `5C`, `Gen3`, `8D`, `B800fs`, `B800i`, `B810n`, `B810i`): **0** `PQStripe` methods, **0** `GF(2^8)` tables, and **0** Reed-Solomon solvers — 100% `Mirrored`, `Mirrored3`, `HStripe` (`XORWindow`), and `DRStripe` (`XOR2DWindow`).
+- **Drobo B1200i (`Gort`, Cavium Octeon `CN56xx` MIPS BE — the sole exception!):** Ghidra `12.2` decompilation of B1200i's embedded `runesa.vxe` (`82,480` symbols) and `/vxWorks` (`16,992` symbols) proved **live 2-parity hardware GF($2^8$) Reed-Solomon `PQStripe4..10`** (`ZoneManager::RecoverPQStripeBlockDual @ 0x615670` + `cvmrc_raid6_recover_2datablocks @ 0xc1895d84`, using Cavium's silicon RAID-6 engine — see [`b1200i-drobos-gen2-deep-re.md`](../stock-firmware-analysis/b1200i-drobos-gen2-deep-re.md)). Even there, Cavium's hardware RAID-6 engine and `PQStripe` stop strictly at **`t = 2` (`P + Q`)** with **0** triple-parity (`P + Q + R`) code!
 
 ### Reason 3: Marvell Embedded SoC Silicon Has a Hardware XOR Engine — Not a Galois-Field Multiplier
 Drobo's controllers run on modest embedded SoCs:
 - **Marvell Kirkwood (`MV88F6281`, 800 MHz–1.2 GHz single-core ARMv5)** — `FS`, `B800fs`, `5N` (early), `Mini`
 - **Marvell Armada XP (`MV78230`, 1.6 GHz dual-core ARMv7)** — `5N`, `5N2`, `5D`, `5D3`, `B810n`, `B810i`, `8D`
-- **Cavium Octeon (`CN5020`, MIPS64)** — `B1200i`
+- **Cavium Octeon (`CN56xx`, MIPS64 BE)** — `B1200i` *(includes Cavium hardware RAID-6 `P+Q` GF($2^8$) offload, still capped at `t = 2`!)*
 
 Marvell's Kirkwood and Armada XP SoCs include a dedicated **hardware XOR DMA engine (`mvXor` at MMIO `+0x60800` / `+0x60900`)** that accelerates pure `XOR` operations off-CPU. Because RDP (`DRStripe`) is 100% pure XOR, Drobo could compute dual parity at disk speed while the ARM CPU ran VxWorks `6.8`, `CATManager` thin-provisioning lookups, `BFC` mSATA caching, and SMB/iSCSI. Software `GF(2^8)` triple-parity (`P + Q + R`) on an 800 MHz ARMv5 or 1.6 GHz ARMv7 without AVX2/NEON `vqtbl1q_u8` SIMD would severely bottleneck rebuilds and random writes.
 
