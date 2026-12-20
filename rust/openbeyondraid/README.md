@@ -1,5 +1,7 @@
 # `openbeyondraid` — Rust `OBR1` + `OBR2` Storage Engine
 
+> **Original Author & Creator:** Designed, architected, and built by **Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan))** in [PR #8](https://github.com/Acbace25/OpenDroboProject/pull/8). All future work under `rust/openbeyondraid/` builds upon Rico's original implementation — please retain this credit!
+
 Clean-room native Rust implementation of **OpenBeyondRAID v1 (`OBR1`)** (100% byte-compatible with `beyondraid/open_beyondraid/`) and **OpenBeyondRAID v2 (`OBR2`)**, solving the three ceilings noted in `ROADMAP.md`:
 
 1. **Multi-gigabit throughput:** Hardware `CRC32C` (`SSE4.2` / `ARMv8 CRC`) + runtime-detected x86_64 `SSSE3` (`PSHUFB`) `GF(2^8)` SIMD parity + positional `pread`/`pwrite`.

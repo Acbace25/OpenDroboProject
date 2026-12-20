@@ -261,9 +261,10 @@ def patch_vxworks_immortal_pmu(
     if not replaced_srecs:
         raise RuntimeError("No S1 records were modified — patch failed!")
 
-    # 6. Patch `sendPmuVerCmd()` ARM32 `mov r3, #<stock_ver>` -> `mov r3, #<target_ver>`
+    # 6. Patch `sendPmuVerCmd()` ARM32 `mov r2/r3, #<stock_ver>` -> `mov r2/r3, #<target_ver>`
+    #    (5N/5N2/5D/5D3/Mini/5C/Gen3/8D emit 3x `mov r3, #ver`; B810n 4.2.2 & B810i 2.0.1 emit
+    #     1x `mov r3, #0x6F` + 2x `mov r2, #0x6F`! Preserving Rd ensures all 3/3 checks match.)
     fn_off, fn_sz = _find_elf_symbol(vxworks, b"sendPmuVerCmd")
-    target_insn = struct.pack("<I", 0xE3A03000 | (target_ver & 0xFF))
     # On 5N/5N2 4.2.x stock vxWorks compares against 0x78 (120) even though embedded S-Rec is 0x7A (122).
     # On 5D/5D3 it compares against 0x7A (122); Mini against 0x78 (120); 5C/Gen3/8D/B810n/B810i against 0x6F (111).
     match_imm = {stock_ver & 0xFF}
@@ -272,13 +273,14 @@ def patch_vxworks_immortal_pmu(
     patched_movs: list[tuple[int, int]] = []
     for rel in range(0, fn_sz, 4):
         w = struct.unpack_from("<I", buf, fn_off + rel)[0]
-        if (w & 0xFFFFFF00) == 0xE3A03000 and (w & 0xFF) in match_imm:
-            buf[fn_off + rel : fn_off + rel + 4] = target_insn
+        if (w & 0xFFFFFF00) in (0xE3A02000, 0xE3A03000) and (w & 0xFF) in match_imm:
+            patched_word = (w & 0xFFFFFF00) | (target_ver & 0xFF)
+            buf[fn_off + rel : fn_off + rel + 4] = struct.pack("<I", patched_word)
             patched_movs.append((fn_off + rel, w & 0xFF))
 
     if not (1 <= len(patched_movs) <= 4):
         raise ValueError(
-            f"Expected 1..4 `mov r3, #{sorted(hex(x) for x in match_imm)}` instructions in sendPmuVerCmd, found {len(patched_movs)}"
+            f"Expected 1..4 `mov r2/r3, #{sorted(hex(x) for x in match_imm)}` instructions in sendPmuVerCmd, found {len(patched_movs)}"
         )
 
     assert len(buf) == len(vxworks), "vxWorks size must remain strictly identical"

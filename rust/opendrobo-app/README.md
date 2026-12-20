@@ -1,5 +1,7 @@
 # `opendrobo-app` — OpenDrobo Hardware Bench (GPUI + Local & Remote `OBR1`/`OBR2`)
 
+> **Original Author & Creator:** Designed, architected, and built by **Rico Trevisan ([`@ricotrevisan`](https://github.com/ricotrevisan))** in [PR #8](https://github.com/Acbace25/OpenDroboProject/pull/8). All future enhancements and platform builds under `rust/opendrobo-app/` build directly upon Rico's original design and codebase — please retain this credit!
+
 > [!NOTE]
 > **Which OpenDrobo App Should I Use?**
 > - **Use THIS app (`rust/opendrobo-app` + [`rust/opendrobo-daemon`](../opendrobo-daemon/))** if you want a **native macOS/Linux GPUI desktop workbench for Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`)** or **strictly read-only remote monitoring of a Linux-attached Drobo 5D over Tailscale** (`O_RDONLY` `SG_IO` only — zero write/reset/LED commands exist in this binary!).

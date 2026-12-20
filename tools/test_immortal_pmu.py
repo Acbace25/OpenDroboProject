@@ -183,8 +183,9 @@ class TestImmortalPmuBuilder(unittest.TestCase):
         for off in range(0, len(app_full), 16):
             srecs.extend(pmod._format_s1_line(app_start + off, app_full[off : off + 16]))
 
-        # Minimal ARM32 sendPmuVerCmd function with 3x `mov r3, #0x6F` (0xE3A0306F)
-        fn_code = struct.pack("<IIII", 0xE3A0306F, 0xE3A0306F, 0xE3A0306F, 0xE12FFF1E)
+        # Minimal ARM32 sendPmuVerCmd function matching real B810n 4.2.2 / B810i 2.0.1:
+        # 1x `mov r3, #0x6F` (0xE3A0306F) + 2x `mov r2, #0x6F` (0xE3A0206F)!
+        fn_code = struct.pack("<IIII", 0xE3A0306F, 0xE3A0206F, 0xE3A0206F, 0xE12FFF1E)
         strtab = b"\x00sendPmuVerCmd\x00"
         text_off = 52
         data_off = text_off + len(fn_code)
@@ -212,6 +213,8 @@ class TestImmortalPmuBuilder(unittest.TestCase):
         self.assertEqual(pmu["uart_v_imm"], 0x0470)  # Family high byte 0x04 PRESERVED, version 0x6F -> 0x70!
         self.assertEqual(len(info["patched_movs"]), 3)
         self.assertEqual(struct.unpack_from("<I", patched_elf, text_off)[0], 0xE3A03070)
+        self.assertEqual(struct.unpack_from("<I", patched_elf, text_off + 4)[0], 0xE3A02070)
+        self.assertEqual(struct.unpack_from("<I", patched_elf, text_off + 8)[0], 0xE3A02070)
         self.assertEqual(len(patched_elf), len(elf))
 
 

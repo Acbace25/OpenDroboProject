@@ -12,6 +12,7 @@
 | **SoC / Dual-OS Architecture** | Marvell **`MV78200`** (`TD78200-A0`) dual-core AMP — **one core runs VxWorks** (BeyondRAID engine) and **one core runs Linux `2.6.22.18`** (iSCSI target on DroboPro; SMB/NAS UI on DroboPro FS). Shares the same motherboard with **DroboPro FS** (DroboPro populates 1 GbE NIC + USB + FireWire 800; DroboPro FS populates 2 NICs). |
 | **Firmware `1.2.3` (`TDIH`)** | `release.Drobo_pro1.tdf` (`22,278,440 B`, `model='DroboPro'`) — **verified to use the exact same unsigned `imageKey = 0x18812005` XOR signature** as 5N and 5D! Uses flash-aligned segments: `LXKI` @ `0x0` (`2.84 MB` `Linux-2.6.22.18` `uImage`), `LXFS` @ `0x400000` (`14.68 MB`), `VXIM` @ `0x1200000` (`3.40 MB` `TD78200-A0:DROBOPRO` `uImage`). |
 | **BeyondRAID Layout Family** | **`0/24`** (DAS / single-initiator iSCSI — distinct from SAN `1/xx` DroboElite/B800i/B810i; see [`cross-chassis-and-migration.md`](../../docs/beyondraid/cross-chassis-and-migration.md)). |
+| **Rootfs (`LXFS`) & Security Findings** | Stock `/etc/passwd` ships with hardcoded empty-salt MD5-crypt password **`root`** (`$1$$oCLuEVgI1iAqOA8pwkzAg1`), shared across `DroboPro`, `Drobo FS`, `B800fs`, and `B800i`. Stock `/etc/init.d/rcS` intentionally comments out `#/etc/init.d/enable_var` (*"may be causing us some problems with kernel crashes"*) and starts `/usr/bin/iscsiTgt &`. **No TI MSP430 PMU** (immune to Armada XP brownout bricking). See [`complete-18-model-source-archive-re.md`](../../docs/stock-firmware-analysis/complete-18-model-source-archive-re.md). |
 
 ---
 
