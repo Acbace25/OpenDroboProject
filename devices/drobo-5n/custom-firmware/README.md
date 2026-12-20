@@ -27,10 +27,12 @@
 
 1. Open **Drobo Dashboard** → **Tools** → **Manual Update**.
 2. Select the `.tdf` inside your chosen `5N-ODP-CF-*` folder above.
-3. Wait **~5 minutes** for the 5N to flash `vxWorks`, `runesa.vxe`, `LxFs`, auto-upgrade its `MSP430F2252` PMU to **`v123`** (one clean automatic PMU reboot), and finish booting.
+3. Wait **~5 minutes** for the 5N to flash `vxWorks`, `runesa.vxe`, `LxFs`, auto-upgrade its `MSP430F2252` PMU to **`v124`** (one clean automatic PMU reboot), and finish booting.
 4. When the **60-second Boot Cylon** sweeps the blue capacity LEDs at full brightness, your OpenDrobo Custom Firmware is live!
 
 > **Safety Rule:** Always back up your internal eUSB DOM ([`../dom/README.md`](../dom/README.md)) before experimenting. Never flash `4.3.0` or `4.3.1`.
+>
+> **Heavy Multi-TB / Multi-Million-File SMB Write Tip (Issue #9):** Because stock Drobo `5N 4.2.1` (and `5N2 4.2.2` / `5N 4.3.1`) runs an unmodified `Linux 3.2.96-3` + `dri_dnas 2.1.0` kernel, sustained multi-million-file macOS SMB (`vfs_fruit`) copies can saturate `dri_dnas`'s block queue or `kswapd0`'s dcache shrinker. See our forensic analysis & reversible `/var/opendrobo/rc.local` tuning recipe: [**`5n-linux-kernel-dri-dnas-panic-analysis.md`**](../../../docs/stock-firmware-analysis/5n-linux-kernel-dri-dnas-panic-analysis.md).
 
 ## Related
 - [**Pure Stock `4.2.1` + Immortal PMU Only (`../pmu/README.md`)**](../pmu/README.md)

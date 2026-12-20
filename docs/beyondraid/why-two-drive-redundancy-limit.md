@@ -74,9 +74,9 @@ In a mixed-size 8-bay Drobo, switching from 2-drive to 3-drive redundancy forces
 
 ## 3. Can OpenBeyondRAID (`OBR1` / `OBR2`) Support 3+ Drive Redundancy?
 
-**Yes!** Unlike stock Drobo hardware locked to legacy `runesa.vxe` and Marvell ARMv5/ARMv7 silicon:
-- **`OBR1` (current clean-room engine)** implements 1-drive XOR parity (`SDR`) and 2-drive RDP parity (`DDR`) with per-block SHA-256 bit-rot verification, matching BeyondRAID's exact mixed-drive flexibility.
-- **Future `OBR2` extension (roadmap):** Modern host CPUs (`x86_64` AVX2/SSSE3 and `arm64` NEON) compute **Cauchy Reed-Solomon over `GF(2^8)`** at **5–15 GB/s per core**, making configurable `k`-of-`n` parity (`t = 1, 2, 3, or 4` simultaneous drive failures) trivial to support for 8–24+ bay modern NAS pools!
+**YES — and it ALREADY DOES!** Thanks to **Rico Trevisan (`@ricotrevisan`, PR #8)**, our native Rust workspace under [`rust/`](../../rust/openbeyondraid/README.md) breaks every single legacy hardware limit:
+- **`OBR1` (Python + Byte-Compatible Rust):** Implements 1-drive XOR (`SDR`) and 2-drive RS (`DDR`) with per-block `CRC32C` (`6.4 GB/s` single-core in Rust!).
+- **`OBR2` (Native Rust [`rust/openbeyondraid/`](../../rust/openbeyondraid/README.md)):** Runs hardware `CRC32C` (`13.8 GB/s`) + runtime-detected x86_64 `SSSE3` (`PSHUFB`) **Cauchy Reed-Solomon over `GF(2^8)`** with configurable **`t = 1..=4` simultaneous drive failures (`SDR`, `DDR`, `TDR` = 3-drive parity @ `3.5 GB/s`, `QDR` = 4-drive parity!)** AND replicated `zstd`-compressed CoW metadata trees (verified across all 56 three-drive failures on 8-bay TDR and 4-drive simultaneous failures on 12-bay QDR!).
 
 ---
 

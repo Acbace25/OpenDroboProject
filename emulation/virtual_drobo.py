@@ -506,6 +506,51 @@ class VirtualDroboServer:
         self._pulled_bays: dict[int, tuple[str, Path, Any]] = {}
         self._last_bitrot_note: str = ""
 
+        # Stateful virtual hardware subsystems (full DDService64d TMCmd parity)
+        self.admin_enabled: bool = False
+        self.spindown_delay: int = 15
+        self.email_alerts_enabled: bool = False
+        self.standby_mode: bool = False
+        self.virtual_shares: list[dict[str, Any]] = [
+            {"name": "Public", "state": 1, "tm_enabled": 0, "tm_max_gb": 0},
+        ]
+        self.virtual_users: list[str] = ["Admin"]
+        self.virtual_luns: list[dict[str, Any]] = [
+            {"id": 0, "name": "DroboLUN0", "size_tb": 64, "formatted": True},
+        ]
+        self.virtual_drobodr: dict[str, Any] = {
+            "enabled": False,
+            "role": "Source",
+            "target_host": "",
+            "schedule_hours": 24,
+            "sync_running": False,
+            "last_sync": "Never",
+            "logs": ["[DroboDR] Virtual DroboDR replication engine ready (rsync TCP 873 protocol)."],
+        }
+        eng_name = "Legacy-BeyondRAID-RO" if self.is_legacy_ro else "OpenBeyondRAID-OBR1"
+        eng_desc = (
+            "Strictly read-only dead-chassis BeyondRAID recovery passthrough"
+            if self.is_legacy_ro
+            else "Clean-room CoW mixed-drive storage engine"
+        )
+        self.virtual_droboapps: dict[str, dict[str, Any]] = {
+            eng_name: {"version": "1.0", "description": eng_desc, "stopped": 0},
+            "MSP430F2252-PMU-Sim": {
+                "version": "1.0.0x307C",
+                "description": "Tier 1 TI MSP430 Immortal PMU simulator",
+                "stopped": 0,
+            },
+            "Dropbear-SSH": {"version": "2024.85", "description": "Hardened OpenDrobo Admin SSH", "stopped": 0},
+            "Rsync-DroboDR": {"version": "3.2.7", "description": "DroboDR Disaster Recovery daemon", "stopped": 1},
+        }
+        self.virtual_events: list[dict[str, str]] = [
+            {
+                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "type": "BOOT",
+                "msg": f"Virtual {self.profile['model']} ({self.serial}) booted cleanly.",
+            }
+        ]
+
         # Tier 1 MSP430 PMU + Tier 4 Armada XP MMIO Bus + VxWorks 6.8 Shell Engine
         if enable_pmu_sim and self.profile.get("pmu_chip") != "none":
             self.pmu_sim, self.pmu_version, self.pmu_state, self.pmu_fctl3_unlocks = _boot_emulated_pmu()
@@ -1519,18 +1564,35 @@ class VirtualDroboServer:
 
             return f"Unhandled playground verb: {verb}"
 
+    def _record_event(self, ev_type: str, msg: str) -> None:
+        self.virtual_events.append({
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "type": ev_type,
+            "msg": msg,
+        })
+        if len(self.virtual_events) > 200:
+            self.virtual_events = self.virtual_events[-200:]
+
     def _build_shares_config_xml(self) -> str:
+        users_xml = "".join(
+            f"<User><Username>{html.escape(u)}</Username></User>"
+            for u in self.virtual_users
+        )
+        shares_xml = "".join(
+            "<Share>"
+            f"<ShareName>{html.escape(str(s['name']))}</ShareName>"
+            f"<ShareState>{int(s.get('state', 1))}</ShareState>"
+            f"<TimeMachineEnabled>{int(s.get('tm_enabled', 0))}</TimeMachineEnabled>"
+            f"<ShareMaxTMSizeGB>{int(s.get('tm_max_gb', 0))}</ShareMaxTMSizeGB>"
+            "<ShareUsers/>"
+            "</Share>"
+            for s in self.virtual_shares
+        )
         return (
             "<DRIShareConfig>"
             "<ConfigVersionBasis>1</ConfigVersionBasis>"
-            "<UserList><User><Username>Admin</Username></User></UserList>"
-            "<Shares><Share>"
-            "<ShareName>Public</ShareName>"
-            "<ShareState>1</ShareState>"
-            "<TimeMachineEnabled>0</TimeMachineEnabled>"
-            "<ShareMaxTMSizeGB>0</ShareMaxTMSizeGB>"
-            "<ShareUsers/>"
-            "</Share></Shares>"
+            f"<UserList>{users_xml}</UserList>"
+            f"<Shares>{shares_xml}</Shares>"
             "</DRIShareConfig>"
         )
 
@@ -1558,10 +1620,115 @@ class VirtualDroboServer:
         if cmd_id not in (61, 77, 82):
             self._log(f"[TCP {self.cmd_port}] TMCmd CmdID={cmd_id} from {peer_ip}")
 
+        if cmd_id == 0:  # eCmdSetAdmin
+            if "<AdminEnabled>1</AdminEnabled>" in text:
+                self.admin_enabled = True
+            elif "<AdminEnabled>0</AdminEnabled>" in text:
+                self.admin_enabled = False
+            self._record_event("ADMIN", f"AdminEnabled={int(self.admin_enabled)}")
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id == 1:  # eCmdGetAdmin
+            return self._wrap_tm_reply(
+                cmd_id,
+                f"<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>{int(self.admin_enabled)}</AdminEnabled></DRINasAdminConfig>",
+                raw_xml=True,
+            )
+
+        if cmd_id in (2, 60):  # eCmdCreateLUN / eCmdAddVolume
+            if self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Strictly Read-Only Legacy BeyondRAID mode (writes blocked)")
+            next_id = max((int(l["id"]) for l in self.virtual_luns), default=-1) + 1
+            m_ln = re.search(r"<(?:LUNName|VolumeName|Name)>(.*?)</", text)
+            lname = html.unescape(m_ln.group(1).strip()) if m_ln and m_ln.group(1).strip() else f"DroboLUN{next_id}"
+            self.virtual_luns.append({"id": next_id, "name": lname, "size_tb": 64, "formatted": True})
+            self._record_event("LUN", f"Created virtual LUN {next_id} ({lname})")
+            self.push_status_update_to_all()
+            return self._wrap_tm_reply(cmd_id, f"<LUNID>{next_id}</LUNID>", raw_xml=True)
+
+        if cmd_id == 3:  # eCmdDeleteLUN
+            if self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Strictly Read-Only Legacy BeyondRAID mode")
+            m_lid = re.search(r"<LUNID>\s*(\d+)\s*</LUNID>", text)
+            if m_lid:
+                lid = int(m_lid.group(1))
+                self.virtual_luns = [l for l in self.virtual_luns if int(l["id"]) != lid]
+                self._record_event("LUN", f"Deleted virtual LUN {lid}")
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id == 4:  # eCmdRenameLUN
+            if self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Strictly Read-Only Legacy BeyondRAID mode")
+            m_lid = re.search(r"<LUNID>\s*(\d+)\s*</LUNID>", text)
+            m_nm = re.search(r"<(?:New)?Name>(.*?)</", text)
+            if m_lid and m_nm:
+                lid = int(m_lid.group(1))
+                for l in self.virtual_luns:
+                    if int(l["id"]) == lid:
+                        l["name"] = html.unescape(m_nm.group(1).strip())
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id == 5:  # eCmdGetNextUniqueLUNID
+            next_id = max((int(l["id"]) for l in self.virtual_luns), default=-1) + 1
+            return self._wrap_tm_reply(cmd_id, f"<LUNID>{next_id}</LUNID>", raw_xml=True)
+
+        if cmd_id == 15:  # eCmdGetDiskPackId
+            pack_id = self.pool.pool_uuid if self.pool is not None else (
+                self.legacy_pack.diskpack_id if self.legacy_pack is not None else "00000000"
+            )
+            return self._wrap_tm_reply(cmd_id, f"<DiskPackID>{html.escape(str(pack_id))}</DiskPackID>", raw_xml=True)
+
+        if cmd_id in (16, 73):  # eCmdRepair / eCmdForceRepair
+            if self.is_legacy_ro or self.pool is None:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Repair disabled in strictly Read-Only Legacy BeyondRAID mode")
+            stats = self.pool.scrub(repair=True)
+            self._record_event("REPAIR", f"Scrub/Repair complete: {stats}")
+            return self._wrap_tm_reply(cmd_id, f"Virtual Repair/Scrub OK: {stats}")
+
+        if cmd_id in (18, 19):  # eCmdSendTestEmail / eCmdSendDashboardTestEmail
+            self._record_event("EMAIL", "Offline test email acknowledged (zero cloud phone-home)")
+            return self._wrap_tm_reply(cmd_id, "Test email simulated locally (OpenDrobo zero phone-home)")
+
         if cmd_id == 61:  # GetSysInfo
             uptime = int(time.monotonic() - self.started_at)
             inner = f'<?xml version="1.0" encoding="UTF-8"?><SysInfo><UpTime>{uptime}</UpTime><Temperature>36</Temperature></SysInfo>'
             return self._wrap_tm_reply(cmd_id, inner)
+
+        if cmd_id == 62:  # eCmdGetPerformance
+            return self._wrap_tm_reply(
+                cmd_id,
+                "<Performance><ReadIOPS>420</ReadIOPS><WriteIOPS>210</WriteIOPS><ReadMBps>114</ReadMBps><WriteMBps>98</WriteMBps></Performance>",
+                raw_xml=True,
+            )
+
+        if cmd_id == 63:  # eCmdGetFanInfo
+            return self._wrap_tm_reply(
+                cmd_id,
+                "<FanInfo><Fan><ID>0</ID><Status>OK</Status><RPM>1450</RPM><PWM>35</PWM></Fan></FanInfo>",
+                raw_xml=True,
+            )
+
+        if cmd_id == 64:  # eCmdGetPowerInfo
+            return self._wrap_tm_reply(
+                cmd_id,
+                "<PowerInfo><ACmV>12145</ACmV><Status>Normal</Status><Watts>24</Watts></PowerInfo>",
+                raw_xml=True,
+            )
+
+        if cmd_id in (65, 66):  # eCmdGetControllerCard / eCmdGetExpanderCard
+            tag = "ControllerCard" if cmd_id == 65 else "ExpanderCard"
+            return self._wrap_tm_reply(
+                cmd_id,
+                f"<{tag}><Status>OK</Status><Arch>{html.escape(self.profile['arch'])}</Arch><PMU>{html.escape(self.pmu_version)}</PMU></{tag}>",
+                raw_xml=True,
+            )
+
+        if cmd_id == 67:  # eCmdCacheBattery
+            return self._wrap_tm_reply(
+                cmd_id,
+                f"<CacheBattery><Status>Good</Status><VoltageMV>4120</VoltageMV><ChargePercent>100</ChargePercent><PMU>{html.escape(self.pmu_version)}</PMU><FCTL3Unlocks>{self.pmu_fctl3_unlocks}</FCTL3Unlocks></CacheBattery>",
+                raw_xml=True,
+            )
 
         if cmd_id == 30:  # GetConfig (dispatches Network / Admin / Shares / General / Email / DroboApps / Domain)
             if "<Shares" in text or ">Shares<" in text:
@@ -1569,19 +1736,19 @@ class VirtualDroboServer:
             if "<Admin" in text or ">Admin<" in text:
                 return self._wrap_tm_reply(
                     cmd_id,
-                    "<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>0</AdminEnabled></DRINasAdminConfig>",
+                    f"<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>{int(self.admin_enabled)}</AdminEnabled></DRINasAdminConfig>",
                     raw_xml=True,
                 )
             if "<General" in text or ">General<" in text:
                 return self._wrap_tm_reply(
                     cmd_id,
-                    f"<DRINASConfig><General><FeatureStates>6</FeatureStates><SpindownDelay>15</SpindownDelay><Dim>{self.dim_level}</Dim></General></DRINASConfig>",
+                    f"<DRINASConfig><General><FeatureStates>6</FeatureStates><SpindownDelay>{self.spindown_delay}</SpindownDelay><Dim>{self.dim_level}</Dim></General></DRINASConfig>",
                     raw_xml=True,
                 )
             if "<Email" in text or "<Alert" in text:
                 return self._wrap_tm_reply(
                     cmd_id,
-                    "<DRINasEmailAlertConfig><Enabled>0</Enabled></DRINasEmailAlertConfig>",
+                    f"<DRINasEmailAlertConfig><Enabled>{int(self.email_alerts_enabled)}</Enabled></DRINasEmailAlertConfig>",
                     raw_xml=True,
                 )
             if "<DroboApps" in text:
@@ -1598,55 +1765,205 @@ class VirtualDroboServer:
                 )
             return self._wrap_tm_reply(cmd_id, self._build_network_config_xml(local_ip), raw_xml=True)
 
-        if cmd_id == 29:  # SetConfig
+        if cmd_id == 29:  # eCmdUploadDiags (verified from DDService64d __ZL10TMCmdNames!)
+            diag_xml = (
+                "<Diagnostics>"
+                f"<Model>{html.escape(self.profile['model'])}</Model>"
+                f"<Serial>{html.escape(self.serial)}</Serial>"
+                f"<PMU>{html.escape(self.pmu_version)}</PMU>"
+                f"<Events>{len(self.virtual_events)}</Events>"
+                "</Diagnostics>"
+            )
+            self._record_event("DIAGS", f"Diagnostic bundle requested by {peer_ip}")
+            return self._wrap_tm_reply(cmd_id, diag_xml, raw_xml=True)
+
+        if cmd_id == 31:  # eCmdSetConfig (verified from DDService64d __ZL10TMCmdNames!)
             m_name = re.search(r"<NasName>(.*?)</NasName>", text)
             if m_name and m_name.group(1).strip():
                 self.name = html.unescape(m_name.group(1).strip())
             m_dim = re.search(r"<Dim>(\d+)</Dim>", text)
             if m_dim:
                 self.dim_level = int(m_dim.group(1))
+            m_spin = re.search(r"<SpindownDelay>(\d+)</SpindownDelay>", text)
+            if m_spin:
+                self.spindown_delay = int(m_spin.group(1))
+            if "<DRINasEmailAlertConfig>" in text:
+                m_em = re.search(r"<Enabled>(\d+)</Enabled>", text)
+                if m_em:
+                    self.email_alerts_enabled = (m_em.group(1) == "1")
+            if "<Shares>" in text and "<ShareName>" in text:
+                parsed_shares = []
+                for sm in re.finditer(r"<Share>(.*?)</Share>", text, re.DOTALL):
+                    body = sm.group(1)
+                    sn = re.search(r"<ShareName>(.*?)</ShareName>", body)
+                    if sn and sn.group(1).strip():
+                        tm = re.search(r"<TimeMachineEnabled>(\d+)</TimeMachineEnabled>", body)
+                        tmgb = re.search(r"<ShareMaxTMSizeGB>(\d+)</ShareMaxTMSizeGB>", body)
+                        parsed_shares.append({
+                            "name": html.unescape(sn.group(1).strip()),
+                            "state": 1,
+                            "tm_enabled": int(tm.group(1)) if tm else 0,
+                            "tm_max_gb": int(tmgb.group(1)) if tmgb else 0,
+                        })
+                if parsed_shares:
+                    self.virtual_shares = parsed_shares
+            self._record_event("CONFIG", f"Configuration updated by {peer_ip}")
             self.push_status_update_to_all()
             return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id in (33, 34):  # eCmdFormatDevice / eCmdFormatLUN
+            if self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Format strictly blocked in Read-Only Legacy BeyondRAID mode")
+            self._record_event("FORMAT", f"Virtual format requested by {peer_ip} (safe virtual ack)")
+            return self._wrap_tm_reply(cmd_id, "Virtual Format OK")
+
+        if cmd_id == 35:  # eCmdGetDroboSyncSettings (DroboDR)
+            dr = self.virtual_drobodr
+            return self._wrap_tm_reply(
+                cmd_id,
+                f"<DroboSyncSettings><Enabled>{int(dr['enabled'])}</Enabled><Role>{html.escape(dr['role'])}</Role>"
+                f"<TargetHost>{html.escape(dr['target_host'])}</TargetHost><ScheduleHours>{int(dr['schedule_hours'])}</ScheduleHours>"
+                f"<LastSync>{html.escape(dr['last_sync'])}</LastSync></DroboSyncSettings>",
+                raw_xml=True,
+            )
+
+        if cmd_id == 36:  # eCmdSetDroboSyncSettings (DroboDR)
+            m_en = re.search(r"<Enabled>(\d+)</Enabled>", text)
+            if m_en:
+                self.virtual_drobodr["enabled"] = (m_en.group(1) == "1")
+            m_role = re.search(r"<Role>(.*?)</Role>", text)
+            if m_role:
+                self.virtual_drobodr["role"] = html.unescape(m_role.group(1).strip())
+            m_tgt = re.search(r"<TargetHost>(.*?)</TargetHost>", text)
+            if m_tgt:
+                self.virtual_drobodr["target_host"] = html.unescape(m_tgt.group(1).strip())
+            m_hr = re.search(r"<ScheduleHours>(\d+)</ScheduleHours>", text)
+            if m_hr:
+                self.virtual_drobodr["schedule_hours"] = int(m_hr.group(1))
+            self._record_event("DROBODR", f"Updated DroboDR settings: enabled={self.virtual_drobodr['enabled']} role={self.virtual_drobodr['role']}")
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id in (37, 38, 39):  # eCmdGetDroboSyncSummaryLog / DetailedLog / Log
+            entries = "".join(
+                f"<DRIReplicationLogEntry><DRIReplicationLogEntryTime>{time.strftime('%Y-%m-%d %H:%M:%S')}</DRIReplicationLogEntryTime>"
+                f"<DRIReplicationLogEntryResult>OK</DRIReplicationLogEntryResult>"
+                f"<DRIReplicationLogEntryExtraInfo>{html.escape(line)}</DRIReplicationLogEntryExtraInfo></DRIReplicationLogEntry>"
+                for line in self.virtual_drobodr["logs"][-20:]
+            )
+            return self._wrap_tm_reply(cmd_id, f"<DRIReplicationLog><DRIReplicationLogEntries>{entries}</DRIReplicationLogEntries></DRIReplicationLog>", raw_xml=True)
+
+        if cmd_id == 40:  # eCmdSyncNow (DroboDR)
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            self.virtual_drobodr["sync_running"] = False
+            self.virtual_drobodr["last_sync"] = ts
+            self.virtual_drobodr["logs"].append(f"[{ts}] Virtual DroboDR incremental sync completed (0 errors).")
+            self._record_event("DROBODR", "Manual DroboDR SyncNow completed")
+            return self._wrap_tm_reply(cmd_id, "DroboDR SyncNow OK")
+
+        if cmd_id == 41:  # eCmdStopSync (DroboDR)
+            self.virtual_drobodr["sync_running"] = False
+            self._record_event("DROBODR", "DroboDR sync stopped")
+            return self._wrap_tm_reply(cmd_id, "DroboDR StopSync OK")
 
         if cmd_id == 25:  # Rename
             m_nm = re.search(r"<(?:New)?Name>(.*?)</(?:New)?Name>", text)
             if m_nm and m_nm.group(1).strip():
                 self.name = html.unescape(m_nm.group(1).strip())
+                self._record_event("RENAME", f"Renamed virtual Drobo to {self.name}")
                 self.push_status_update_to_all()
             return self._wrap_tm_reply(cmd_id, "OK")
 
-        if cmd_id in (22, 23):  # Shutdown / Restart (virtual safe ack)
-            action = "Shutdown" if cmd_id == 22 else "Restart"
+        if cmd_id in (21, 22, 23, 24):  # Restart / Standby / Shutdown / Reset (exact __ZL10TMCmdNames!)
+            names = {21: "Restart", 22: "Standby", 23: "Shutdown", 24: "Reset"}
+            action = names[cmd_id]
+            if cmd_id == 24 and self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Factory Reset strictly blocked in Read-Only Legacy BeyondRAID mode")
+            if cmd_id == 22:
+                self.standby_mode = not self.standby_mode
+                self.power_led = "amber" if self.standby_mode else "green"
+            self._record_event("POWER", f"Virtual {action} acknowledged from {peer_ip}")
             self._log(f"[DASHBOARD] Virtual {action} requested by {peer_ip} (acknowledged safely)")
+            self.push_status_update_to_all()
             return self._wrap_tm_reply(cmd_id, f"Virtual {action} OK")
 
-        if cmd_id == 77:  # GetUpdate -> returns DroboApps AND triggers fresh TCP 5000 ESATMUpdate push!
+        if cmd_id in (27, 28):  # eCmdInstallFirmware / eCmdRevertFirmware
+            action = "InstallFirmware" if cmd_id == 27 else "RevertFirmware"
+            self._record_event("FIRMWARE", f"Virtual {action} acknowledged (use emulation/firmware_verifier.py for 4-tier verification)")
+            return self._wrap_tm_reply(cmd_id, f"Virtual {action} OK (4-Tier Verifier Ready)")
+
+        if cmd_id == 48:  # eCmdGetUpdate
             self.push_status_update_to_all()
-            eng_name = "Legacy-BeyondRAID-RO" if self.is_legacy_ro else "OpenBeyondRAID-OBR1"
-            eng_desc = (
-                "Strictly read-only dead-chassis BeyondRAID recovery passthrough"
-                if self.is_legacy_ro
-                else "Clean-room CoW mixed-drive storage engine"
-            )
-            apps_xml = (
-                "<DroboApps>"
-                f"<App><Name>{eng_name}</Name><Version>1.0</Version>"
-                f"<Description>{eng_desc}</Description><Stopped>0</Stopped></App>"
-                f"<App><Name>MSP430F2252-PMU-Sim</Name><Version>{html.escape(self.pmu_version)}</Version>"
-                "<Description>Tier 1 TI MSP430 Immortal PMU simulator</Description><Stopped>0</Stopped></App>"
-                "</DroboApps>"
-            )
+            return self._wrap_tm_reply(cmd_id, "OK")
+
+        if cmd_id == 49:  # eCmdInsertDrive (virtual bay reinsert!)
+            if self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Read-Only Legacy BeyondRAID mode")
+            m_s = re.search(r"<Slot>\s*(\d+)\s*</Slot>", text)
+            slot = int(m_s.group(1)) if m_s else (next(iter(self._pulled_bays.keys()), 0))
+            res = self.playground_action("reinsert_bay", slot=slot)
+            self._record_event("DISK", f"Inserted virtual bay {slot}: {res.get('message', 'OK')}")
+            return self._wrap_tm_reply(cmd_id, str(res.get("message", "OK")))
+
+        if cmd_id == 50:  # eCmdRemoveDrive (virtual bay pull!)
+            if self.is_legacy_ro:
+                return self._wrap_tm_reply(cmd_id, "ERROR: Read-Only Legacy BeyondRAID mode")
+            m_s = re.search(r"<Slot>\s*(\d+)\s*</Slot>", text)
+            slot = int(m_s.group(1)) if m_s else 0
+            res = self.playground_action("pull_bay", slot=slot)
+            self._record_event("DISK", f"Removed virtual bay {slot}: {res.get('message', 'OK')}")
+            return self._wrap_tm_reply(cmd_id, str(res.get("message", "OK")))
+
+        if cmd_id == 77:  # eCmdGetDroboAppsStatus -> returns DroboApps AND triggers fresh TCP 5000 ESATMUpdate push!
+            self.push_status_update_to_all()
+            self.virtual_droboapps["MSP430F2252-PMU-Sim"]["version"] = self.pmu_version
+            apps_xml = "<DroboApps>" + "".join(
+                f"<App><Name>{html.escape(name)}</Name><Version>{html.escape(str(info['version']))}</Version>"
+                f"<Description>{html.escape(str(info['description']))}</Description>"
+                f"<Stopped>{int(info['stopped'])}</Stopped></App>"
+                for name, info in self.virtual_droboapps.items()
+            ) + "</DroboApps>"
             return self._wrap_tm_reply(cmd_id, apps_xml, raw_xml=True)
+
+        if cmd_id == 78:  # eCmdDroboAppsAction (start / stop / install / uninstall)
+            m_app = re.search(r"<(?:AppName|Name)>(.*?)</", text)
+            m_act = re.search(r"<Action>(.*?)</Action>", text)
+            app_name = html.unescape(m_app.group(1).strip()) if m_app else ""
+            act = (m_act.group(1).strip().lower() if m_act else "start")
+            if app_name:
+                if act == "stop" and app_name in self.virtual_droboapps:
+                    self.virtual_droboapps[app_name]["stopped"] = 1
+                elif act == "start" and app_name in self.virtual_droboapps:
+                    self.virtual_droboapps[app_name]["stopped"] = 0
+                elif act == "install":
+                    self.virtual_droboapps[app_name] = {"version": "1.0", "description": "Virtual DroboApp", "stopped": 0}
+                elif act == "uninstall":
+                    self.virtual_droboapps.pop(app_name, None)
+                self._record_event("DROBOAPPS", f"DroboApp {app_name}: {act}")
+            return self._wrap_tm_reply(cmd_id, f"DroboApp {app_name} {act} OK")
+
+        if cmd_id == 79:  # eCmdAuthenticateUser
+            return self._wrap_tm_reply(cmd_id, "<Authenticated>1</Authenticated>", raw_xml=True)
 
         if cmd_id == 80:  # GetAdminConfig
             return self._wrap_tm_reply(
                 cmd_id,
-                "<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>0</AdminEnabled></DRINasAdminConfig>",
+                f"<DRINasAdminConfig><Username>Admin</Username><AdminEnabled>{int(self.admin_enabled)}</AdminEnabled></DRINasAdminConfig>",
                 raw_xml=True,
             )
 
         if cmd_id == 81:  # GetSharesConfig
             return self._wrap_tm_reply(cmd_id, self._build_shares_config_xml(), raw_xml=True)
+
+        if cmd_id == 90:  # eCmdGetUserGroupList
+            users_xml = "".join(f"<User><Username>{html.escape(u)}</Username></User>" for u in self.virtual_users)
+            return self._wrap_tm_reply(cmd_id, f"<DRIUserGroupList>{users_xml}</DRIUserGroupList>", raw_xml=True)
+
+        if cmd_id == 92:  # eCmdUpdateUserGroupList
+            found_users = [html.unescape(m.group(1).strip()) for m in re.finditer(r"<Username>(.*?)</Username>", text) if m.group(1).strip()]
+            if found_users:
+                self.virtual_users = found_users
+                self._record_event("USERS", f"Updated virtual user list ({len(self.virtual_users)} users)")
+            return self._wrap_tm_reply(cmd_id, "OK")
 
         if cmd_id == 9:  # GetDimming
             return self._wrap_tm_reply(cmd_id, f"<DimLevel>{self.dim_level}</DimLevel>", raw_xml=True)
@@ -1667,6 +1984,7 @@ class VirtualDroboServer:
 
         if cmd_id == 26:  # Identify / Blink Lights
             self.blink_until = time.monotonic() + 10.0
+            self._record_event("LED", f"Blink Identify triggered by {peer_ip} (10s)")
             self._log(f"[DASHBOARD] Blink Identify triggered by {peer_ip} (10s)!")
             return self._wrap_tm_reply(cmd_id, "Virtual Drobo Identify Blink OK")
 
@@ -1674,11 +1992,13 @@ class VirtualDroboServer:
             m_d = re.search(r"<Dim(?:Level)?>\s*(\d+)\s*</Dim", text)
             if m_d:
                 self.dim_level = int(m_d.group(1))
+            self._record_event("LED", f"Dim level set to {self.dim_level}")
             self._log(f"[DASHBOARD] Dim level set to {self.dim_level} by {peer_ip}")
             return self._wrap_tm_reply(cmd_id, f"Dim={self.dim_level}")
 
         if cmd_id == 76:  # Night mode
             self.night_mode = not self.night_mode
+            self._record_event("LED", f"Night Mode -> {self.night_mode}")
             self._log(f"[DASHBOARD] Night Mode -> {self.night_mode} by {peer_ip}")
             return self._wrap_tm_reply(cmd_id, f"NightMode={int(self.night_mode)}")
 
@@ -1686,7 +2006,18 @@ class VirtualDroboServer:
             return self._wrap_tm_reply(cmd_id, "Time synced")
 
         if cmd_id in (83, 91):  # EventLogs / UserEventLogs
-            return self._wrap_tm_reply(cmd_id, "<EventLogs></EventLogs>")
+            ev_xml = "".join(
+                f"<Event><Time>{html.escape(e['time'])}</Time><Type>{html.escape(e['type'])}</Type>"
+                f"<Message>{html.escape(e['msg'])}</Message></Event>"
+                for e in self.virtual_events[-50:]
+            )
+            return self._wrap_tm_reply(cmd_id, f"<EventLogs>{ev_xml}</EventLogs>", raw_xml=True)
+
+        if cmd_id == 99:  # eCmdPostUserEvent
+            m_ev = re.search(r"<(?:Event|Message)>(.*?)</", text)
+            msg = html.unescape(m_ev.group(1).strip()) if m_ev else "UserEvent"
+            self._record_event("USER", msg)
+            return self._wrap_tm_reply(cmd_id, "OK")
 
         if cmd_id == 51:  # RunESACommand
             m_cmd = re.search(r"<ESACommand>(.*?)</ESACommand>", text, re.DOTALL)

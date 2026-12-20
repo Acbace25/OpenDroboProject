@@ -306,6 +306,82 @@ class FullEmulationAndVerifierTests(unittest.TestCase):
         self.assertEqual(report["passed"], 8)
         self.assertEqual(report["experiments"][0]["models_tested"], 21)
 
+    def test_virtual_drobo_full_tmcmd_hardware_parity_and_ro_guards(self) -> None:
+        from beyondraid.open_beyondraid import OpenBeyondRaidPool
+        from beyondraid.recovery import BeyondRaidPack
+        from emulation.legacy_pack_synthesizer import synthesize_legacy_pack
+
+        with tempfile.TemporaryDirectory(prefix="odp_tmcmd_parity_") as td:
+            pdir = Path(td) / "obr1"
+            pdir.mkdir()
+            disks = []
+            for i, mb in enumerate((2, 3, 4, 6)):
+                p = pdir / f"bay{i}.img"
+                with open(p, "wb") as f:
+                    f.truncate(mb * 1024 * 1024)
+                disks.append(p)
+            pool = OpenBeyondRaidPool.create(disks, redundancy=1, fsync=False)
+            try:
+                srv = VirtualDroboServer(
+                    pool=pool,
+                    pool_dir=pdir,
+                    model_key="5n2",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=-1,
+                    enable_pmu_sim=False,
+                )
+                def tm(cid: int, inner: str = "") -> str:
+                    xml = f"<TMCmd><CmdID>{cid}</CmdID>{inner}</TMCmd>".encode("utf-8")
+                    return srv._handle_tmcmd(xml, "127.0.0.1").decode("utf-8", "replace")
+
+                # SetConfig (CmdID 31, fixed from old 29!) updates shares & name
+                self.assertIn("OK", tm(31, "<NasName>Lab-5N2</NasName><Shares><Share><ShareName>Backups</ShareName></Share><Share><ShareName>Media</ShareName></Share></Shares>"))
+                self.assertEqual(srv.name, "Lab-5N2")
+                shares_xml = tm(81)
+                self.assertIn("<ShareName>Backups</ShareName>", shares_xml)
+                self.assertIn("<ShareName>Media</ShareName>", shares_xml)
+
+                # DroboDR (CmdIDs 35..41)
+                self.assertIn("OK", tm(36, "<Enabled>1</Enabled><Role>Source</Role><TargetHost>192.168.0.50</TargetHost><ScheduleHours>6</ScheduleHours>"))
+                self.assertIn("<TargetHost>192.168.0.50</TargetHost>", tm(35))
+                self.assertIn("SyncNow OK", tm(40))
+                self.assertIn("incremental sync completed", tm(37))
+
+                # DroboApps (77/78), Sensors (62..67), LUNs (2/4/5/3), Repair (16), Diags (29), Events (83/99), Standby (22)
+                self.assertIn("OK", tm(78, "<AppName>plex</AppName><Action>install</Action>"))
+                self.assertIn("<Name>plex</Name>", tm(77))
+                self.assertIn("<VoltageMV>4120</VoltageMV>", tm(67))
+                self.assertIn("<RPM>1450</RPM>", tm(63))
+                self.assertIn("<LUNID>1</LUNID>", tm(2, "<Name>VMStore</Name>"))
+                self.assertIn("Virtual Repair/Scrub OK", tm(16))
+                self.assertIn("<Diagnostics>", tm(29))
+                self.assertIn("OK", tm(99, "<Message>Bench test event</Message>"))
+                self.assertIn("Bench test event", tm(83))
+                self.assertIn("Virtual Standby OK", tm(22))
+                self.assertTrue(srv.standby_mode)
+            finally:
+                pool.close()
+
+            # Verify strict Read-Only guards block mutating TMCmds (2, 16, 24, 33, 49, 50) on Legacy BeyondRAID!
+            ldir = Path(td) / "legacy"
+            ldir.mkdir()
+            info = synthesize_legacy_pack(ldir, profile_key="5d")
+            with BeyondRaidPack([Path(p) for p in info["disk_paths"]]) as lpack:
+                ro_srv = VirtualDroboServer(
+                    legacy_pack=lpack,
+                    model_key="5n2",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=-1,
+                    enable_pmu_sim=False,
+                )
+                for blocked_cid in (2, 16, 24, 33, 49, 50):
+                    rep = ro_srv._handle_tmcmd(f"<TMCmd><CmdID>{blocked_cid}</CmdID></TMCmd>".encode(), "127.0.0.1").decode("utf-8", "replace")
+                    self.assertIn("ERROR", rep, f"CmdID {blocked_cid} MUST be blocked in legacy RO mode")
+
 
 if __name__ == "__main__":
     unittest.main()
