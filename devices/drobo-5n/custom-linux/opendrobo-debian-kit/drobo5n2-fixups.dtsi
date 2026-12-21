@@ -1,0 +1,67 @@
+/*
+ * OpenDrobo Drobo 5N2 ("Baymax 1.0", MV78460 Rev2 1.6 GHz Dual-GbE) Device Tree Fixups.
+ * Drop-in replacement for `drobo5n-fixups.dtsi` when running mainline Debian 13 on Drobo 5N2!
+ *
+ * Verified live on Acbace25's Drobo 5N2 (`ethtool eth1` -> `PHYAD: 1`, 1000Mb/s Full):
+ *   - eth0 = ethernet@70000 (MDIO PHY 0, rgmii-id, bm,pool-long = 0)
+ *   - eth1 = ethernet@74000 (MDIO PHY 1, rgmii-id, bm,pool-long = 1)
+ * Only the two unwired SGMII ports (`ethernet@30000` & `ethernet@34000`) and PHYs 2/3 are disabled.
+ */
+
+&{/} {
+	model = "Drobo 5N2 (Baymax 1.0)";
+};
+
+/* Enable BOTH wired Gigabit ports on Drobo 5N2 (eth0 @ 0x70000 PHY 0, eth1 @ 0x74000 PHY 1). */
+&{/soc/internal-regs/ethernet@70000} {
+	status = "okay";
+};
+
+&{/soc/internal-regs/ethernet@74000} {
+	status = "okay";
+};
+
+/* Disable only the two unwired SGMII Ethernet ports & unused PHYs on the reference DB-78460-BP tree. */
+&{/soc/internal-regs/ethernet@30000} { status = "disabled"; /delete-property/ phy; };
+&{/soc/internal-regs/ethernet@34000} { status = "disabled"; /delete-property/ phy; };
+/delete-node/ &{/soc/internal-regs/mdio@72004/ethernet-phy@2};
+/delete-node/ &{/soc/internal-regs/mdio@72004/ethernet-phy@3};
+
+/* mSATA power is SoC GPIO 66 (bank 2, line 2), active high. Keep it on: the slot isn't hot-swap. */
+&{/soc/internal-regs/gpio@18180} {
+	msata-power-hog {
+		gpio-hog;
+		gpios = <2 0>;
+		output-high;
+		line-name = "msata-power";
+	};
+};
+
+/* Same 5-slot backplane PCA9555 expanders (`U13` @ 0x20 LEDs, `U15` @ 0x23 power/detect) as Drobo 5N. */
+&{/soc/internal-regs/i2c@11100} {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	bay_leds: gpio@20 {
+		compatible = "nxp,pca9555";
+		reg = <0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names =
+			"bay3-led-a", "bay3-led-b", "bay2-led-a", "bay2-led-b",
+			"bay1-led-a", "bay1-led-b", "bay0-led-a", "bay0-led-b",
+			"bay4-led-a", "bay4-led-b", "", "", "", "", "", "";
+	};
+
+	bay_power: gpio@23 {
+		compatible = "nxp,pca9555";
+		reg = <0x23>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names =
+			"bay3-power", "bay2-power", "bay1-power", "bay0-power",
+			"bay4-power", "", "", "",
+			"bay3-detect", "bay2-detect", "bay1-detect", "bay0-detect",
+			"bay4-detect", "", "", "";
+	};
+};

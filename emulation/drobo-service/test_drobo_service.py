@@ -40,17 +40,18 @@ class TestDroboLegacyService(unittest.TestCase):
             self.assertEqual(ser[7:10], p.ddservice_hex_id)
 
     def test_hardware_hal_pca9555_bay_blue_and_thermal_math(self) -> None:
-        # Real 5N/5N2 U13 (0x20) backplane bit order: Bay 0=P06/P07, Bay 1=P04/P05, Bay 2=P02/P03, Bay 3=P00/P01, Bay 4=P10/P11
-        # Bay 0=green (10b @ bits 7:6), Bay 1=red (01b @ 5:4), Bay 2=yellow (00b @ 3:2), Bay 3=off (11b @ 1:0), Bay 4=green (10b @ 9:8)
+        # Live-verified active-HIGH on real 5N/5N2 U13 (0x20): Bay 0=P06/P07, Bay 1=P04/P05, Bay 2=P02/P03, Bay 3=P00/P01, Bay 4=P10/P11
+        # Even bit (line A)=Green (01b), Odd bit (line B)=Red (10b), Yellow=11b, Off=00b
+        # Bay 0=green (01b @ bits 7:6), Bay 1=red (10b @ 5:4), Bay 2=yellow (11b @ 3:2), Bay 3=off (00b @ 1:0), Bay 4=green (01b @ 9:8)
         p0, p1 = encode_bay_leds_pca9555(["green", "red", "yellow", "off", "green"])
-        # Bits [7:6]=10, [5:4]=01, [3:2]=00, [1:0]=11 -> 0b10_01_00_11 = 0x93
-        self.assertEqual(p0, 0x93)
-        # Bay 4 at bits [9:8]=10, rest 11 -> 0b111111_10 = 0xFE
-        self.assertEqual(p1, 0xFE)
-        # All 5 bays solid green matches leds-and-i2c.md (`i2cset -y 1 0x20 0x02 0xAA`, P1 bits 1:0 = 0b10)
-        p0_all, p1_all = encode_bay_leds_pca9555(["green"] * 5)
-        self.assertEqual(p0_all, 0xAA)
-        self.assertEqual(p1_all & 0x03, 0x02)
+        # Bits [7:6]=01, [5:4]=10, [3:2]=11, [1:0]=00 -> 0b01_10_11_00 = 0x6C
+        self.assertEqual(p0, 0x6C)
+        # Bay 4 at bits [9:8]=01, rest 00 -> 0x01
+        self.assertEqual(p1, 0x01)
+        # All 5 bays solid green (0b01 per bay -> P0 = 0x55, P1 = 0x01)
+        self.assertEqual(encode_bay_leds_pca9555(["green"] * 5), (0x55, 0x01))
+        # All 5 bays off -> (0x00, 0x00)
+        self.assertEqual(encode_bay_leds_pca9555(["off"] * 5), (0x00, 0x00))
 
         # Real U15 (0x23) Port 1 active-LOW disk presence (`R 23 01 :: F7 / 17` -> Slot 0 inserted!)
         self.assertEqual(decode_bay_presence_pca9555(0xFF, 5), [False, False, False, False, False])
@@ -82,9 +83,13 @@ class TestDroboLegacyService(unittest.TestCase):
         self.assertIn("LT00", hal.state.last_pmu_cmds)
 
         triggered = []
+        self.assertEqual(hal.pmu_command("K"), "k")
+        self.assertTrue(hal.state.pmu_cpu_awake_sent)
         hal.state.power_button_pressed = True
+        hal.state.ac_power_lost = True
         self.assertTrue(hal.poll_power_button(on_press=lambda: triggered.append(True)))
         self.assertEqual(triggered, [True])
+        self.assertEqual(hal.state.last_shutdown_reason, "ac_power_loss_battery")
 
         res = hal.power_off_chassis(execute_os_shutdown=False)
         self.assertEqual(res["bay_power_mask"], "0x00")

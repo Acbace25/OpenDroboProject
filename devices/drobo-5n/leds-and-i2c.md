@@ -26,17 +26,21 @@ Scanning every `mvTwsiRead` / `mvTwsiWrite` call site across `vxWorks` (`4.2.1`)
 
 ## 2. The 5 Front-Panel Drive Bay LEDs (`i2c-1` @ `0x20`)
 
-Proven from `slotToI2CExpanderTableBumblebee` (`0x013a304c`, shared across 5-slot platforms **Bumblebee 5D / Shockwave 5N / Baymax 5Dt / Bev 5N2**), `bspSetDriveLEDColor` (`0x01074b04`), and `runesa.vxe` `SystemPolicy::SetLED` (`0x001c0d94`):
+Proven from `slotToI2CExpanderTableBumblebee` (`0x013a304c`, shared across 5-slot platforms **Bumblebee 5D / Shockwave 5N / Baymax 5N2 / Bev 5C**), `bspSetDriveLEDColor` (`0x01074b04`), `runesa.vxe` `SystemPolicy::SetLED` (`0x001c0d94`), and **live physical bench verification on Debian 13 by [`github.com/georgestephanis/drobo-5n`](https://github.com/georgestephanis/drobo-5n)** & **1 MHz PulseView captures by [`github.com/xsrf/Drobo5N`](https://github.com/xsrf/Drobo5N)**:
 
-- **Polarity:** **Active-LOW (`0 = LED ON`, `1 = LED OFF`)**.
-- **Color Truth Table (`(Red_n, Green_n)` 2-bit pair):**
+> [!IMPORTANT]
+> **Live Silicon Polarity Confirmation (Debian 13 Physical Bench, Nov 2026):**
+> Driving each PCA9555 pin directly on a real Drobo 5N under mainline Linux (`gpioset`) proved that the physical LED pins on `U13` (`0x20`), `0x21`, and SoC GPIOs `26`/`28`/`35` are **Active-HIGH (`1 = LED ON`, `0 = LED OFF`)** — which also explains why power-on default `0xFF`/`0x03` lights all 5 bays yellow/amber!
+> - **Bay LEDs (`U13` @ `0x20`):** Even bit (`line A`) = **Green**, Odd bit (`line B`) = **Red** (`0b00 = Off`, `0b01 = Green`, `0b10 = Red`, `0b11 = Yellow`).
+> - **Power LED:** **`GPIO 28` = Red**, **`GPIO 35` = Green** (active-HIGH: `28=0, 35=1` → Green; `28=1, 35=0` → Red; `28=1, 35=1` → Yellow; `28=0, 35=0` → Off).
+> - **Activity LED:** **`GPIO 26`** = active-HIGH (`1 = ON`, `0 = OFF`).
 
-| 2-Bit Value `(odd bit = Red_n, even bit = Green_n)` | Binary | Visible Front-Panel Color | Used By Drobo OS For |
+| 2-Bit Physical Value `(odd bit = Red, even bit = Green)` | Binary | Visible Front-Panel Color | Used By Drobo OS For |
 |---|---|---|---|
-| **`0`** | `00` | **Yellow / Amber** *(Red + Green ON)* | Early boot, capacity warning, FlashYellowGreen rebuild (`0 ↔ 2`) |
-| **`1`** | `01` | **Red** *(Red ON, Green OFF)* | Failed / critically full / replace drive (`1 ↔ 3` flashing red) |
-| **`2`** | `10` | **Green** *(Green ON, Red OFF)* | Healthy drive bay |
-| **`3`** | `11` | **Off** *(Red + Green OFF)* | Empty bay, Night Mode, shutdown/hibernation *(power-on default: `0xFF` / `0x03`)* |
+| **`0`** | `00` | **Off** *(Red + Green OFF)* | Empty bay, Night Mode, shutdown/hibernation |
+| **`1`** | `01` | **Green** *(Green ON, Red OFF)* | Healthy drive bay |
+| **`2`** | `10` | **Red** *(Red ON, Green OFF)* | Failed / critically full / replace drive (`2 ↔ 0` flashing red) |
+| **`3`** | `11` | **Yellow / Amber** *(Red + Green ON)* | Early boot *(power-on default `0xFF`/`0x03`)*, capacity warning, rebuild (`3 ↔ 1`) |
 
 ### Per-Bay Bit & Register Map (`TWSI1` / `i2c-1` @ `0x20` — Backplane **`U13`**, `A0=A1=A2=GND`)
 
@@ -69,13 +73,21 @@ Verified live via 1 MHz PulseView I²C capture (`xsrf/Drobo5N`): SATA Connector 
 i2cset -y 1 0x20 0x06 0x00
 i2cset -y 1 0x20 0x07 0x00
 
-# All 5 bays SOLID GREEN (0b10 per bay -> P0 = 0xAA, P1 = 0x02)
+# All 5 bays SOLID GREEN (0b01 per bay -> P0 = 0x55, P1 = 0x01)
+i2cset -y 1 0x20 0x02 0x55
+i2cset -y 1 0x20 0x03 0x01
+
+# All 5 bays SOLID RED (0b10 per bay -> P0 = 0xAA, P1 = 0x02)
 i2cset -y 1 0x20 0x02 0xAA
 i2cset -y 1 0x20 0x03 0x02
 
-# All 5 bays SOLID RED (0b01 per bay -> P0 = 0x55, P1 = 0x01)
-i2cset -y 1 0x20 0x02 0x55
-i2cset -y 1 0x20 0x03 0x01
+# All 5 bays SOLID YELLOW (0b11 per bay -> P0 = 0xFF, P1 = 0x03)
+i2cset -y 1 0x20 0x02 0xFF
+i2cset -y 1 0x20 0x03 0x03
+
+# All 5 bays OFF (0b00 per bay -> P0 = 0x00, P1 = 0x00)
+i2cset -y 1 0x20 0x02 0x00
+i2cset -y 1 0x20 0x03 0x00
 
 # All 5 bays SOLID YELLOW/AMBER (0b00 per bay -> P0 = 0x00, P1 = 0x00)
 i2cset -y 1 0x20 0x02 0x00
@@ -141,25 +153,25 @@ Proven from `bspSetGPIO` (`0x010763b4`), `bspGetGPIO` (`0x01076328`), `bspSetPow
 
 | SoC GPIO # | Bank / Bit Mask | Direction | Polarity | Function & `vxWorks` Symbol |
 |---:|---|---|---|---|
-| **GPIO 26** | Bank 0, `0x04000000` | Output | **Active-LOW (`0 = ON`)** | **Front-Panel Activity LED** (next to the 10 blue LEDs) — `bspSetHDActivity` (`0x01076560`) |
-| **GPIO 28** | Bank 0, `0x10000000` | Output | **Active-LOW (`0 = ON`)** | **Power LED — Green channel** — `bspSetPowerLED` (`0x010742ac`) |
+| **GPIO 26** | Bank 0, `0x04000000` | Output | **Active-HIGH (`1 = ON`)** | **Front-Panel Activity LED** (next to the 10 blue LEDs) — `bspSetHDActivity` (`0x01076560`) |
+| **GPIO 28** | Bank 0, `0x10000000` | Output | **Active-HIGH (`1 = ON`)** | **Power LED — Red channel** — `bspSetPowerLED` (`0x010742ac`, live-verified on 5N!) |
 | **GPIO 29** | Bank 0, `0x20000000` | Input / IRQ | — | Disk Detected backplane interrupt |
-| **GPIO 32** | Bank 1, `0x00000001` | Input / IRQ | — | PMU Panic interrupt |
-| **GPIO 35** | Bank 1, `0x00000008` | Output | **Active-LOW (`0 = ON`)** | **Power LED — Red channel** — `bspSetPowerLED` (`0x010742ac`) |
-| **GPIO 40** | Bank 1, `0x00000100` | Input / IRQ | **Active-HIGH (`1 = Pressed`)** | **Front Power Button / `PMU PowerDownReq`** — `bspIsPowerDownReq` (`0x01077b88`) |
+| **GPIO 32** | Bank 1, `0x00000001` | Input / IRQ | **Active-LOW (`0 = AC Lost`)** | **PMU Panic / AC Power-Fail interrupt** *(drops LOW simultaneously with `GPIO 40` rising on power loss!)* |
+| **GPIO 35** | Bank 1, `0x00000008` | Output | **Active-HIGH (`1 = ON`)** | **Power LED — Green channel** — `bspSetPowerLED` (`0x010742ac`, live-verified on 5N!) |
+| **GPIO 40** | Bank 1, `0x00000100` | Input / IRQ | **Active-HIGH (`1 = Pressed`)** | **Power-Down Request (`PMU PowerDownReq`)** — requires sending **`K\n`** (`pmuCpuAwake`) to `/dev/ttyS2` at boot! |
 | **GPIO 56** | Bank 1, `0x01000000` | Input | **Active-LOW (`0 = Present`)** | **mSATA Accelerator SSD Present Detect** — `bspIsMsataPresent` (`0x01077030`) |
 | **GPIO 57** | Bank 1, `0x02000000` | Input / IRQ | — | PMU OverTemp interrupt |
 | **GPIO 65** | Bank 2, `0x00000002` | Input | **Active-LOW (`0 = Pressed`)** | **Rear Pinhole Reset / Clear-Disk Button** — `bspGetClearDiskButtonState` (`0x01076530`) |
 | **GPIO 66** | Bank 2, `0x00000004` | Output | **Active-HIGH (`1 = ON`)** | **mSATA Accelerator SSD Power Enable** — `bspSetDrivesPowered` (`0x01077584`) |
 
-### Power LED Truth Table (`GPIO 28` = Green_n, `GPIO 35` = Red_n)
+### Power LED Truth Table (`GPIO 28` = Red, `GPIO 35` = Green — Active-HIGH)
 
-| `bspSetPowerLED(arg)` | `GPIO 28` (Green_n) | `GPIO 35` (Red_n) | Visible Color |
+| `bspSetPowerLED(arg)` | `GPIO 28` (Red) | `GPIO 35` (Green) | Visible Color |
 |---:|---:|---:|---|
-| `0` | `0` | `0` | **Yellow / Amber** |
-| `1` | `1` | `0` | **Red** *(Over-temp / critical alert)* |
+| `0` | `0` | `0` | **Off** *(Shutdown / standby)* |
+| `1` | `1` | `0` | **Red** *(Shutting down / critical alert)* |
 | `2` | `0` | `1` | **Green** *(Normal healthy operation)* |
-| `3` | `1` | `1` | **Off** *(Shutdown / standby)* |
+| `3` | `1` | `1` | **Yellow / Amber** *(Early boot / degraded)* |
 
 ---
 

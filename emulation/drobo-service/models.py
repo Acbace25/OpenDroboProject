@@ -32,9 +32,10 @@ class LegacyDroboHardwareProfile:
     i2c_bay_pwr_bus: int = 1
     i2c_bay_pwr_addr: int = 0x23
     gpio_activity_led: int = 26
-    gpio_power_green: int = 28
-    gpio_power_red: int = 35
-    gpio_power_btn: int = 40
+    gpio_power_red: int = 28      # Live-verified on real 5N Debian 13 (active-HIGH)
+    gpio_pmu_panic: int = 32      # Active-LOW on AC power loss (running on 18650 battery)
+    gpio_power_green: int = 35    # Live-verified on real 5N Debian 13 (active-HIGH)
+    gpio_power_btn: int = 40      # Active-HIGH PowerDownReq (requires PMU `K` handshake at boot!)
     gpio_msata_detect: int = 56
     gpio_msata_power: int = 66
     pmu_uart_dev: str = "/dev/ttyS2"

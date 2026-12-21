@@ -4,15 +4,15 @@ Implements 100% of our reverse-engineered Drobo 5N/5N2/5D front-panel & power ha
 for mainline Linux (e.g., `george-debian-drobo-5n` Debian 13 ARMv7) while cleanly falling back
 to an in-memory hardware state model on desktop Linux / Windows / macOS hosts:
 
-  - 5 Drive Bay LEDs (`TWSI1 /dev/i2c-1 @ 0x20`, PCA9555, active-LOW):
-      Even bit = Green_n, Odd bit = Red_n (0=Yellow, 1=Red, 2=Green, 3=Off)
+  - 5 Drive Bay LEDs (`TWSI1 /dev/i2c-1 @ 0x20`, PCA9555 `U13`, live-verified active-HIGH):
+      Even bit (line A) = Green, Odd bit (line B) = Red (0b00=Off, 0b01=Green, 0b10=Red, 0b11=Yellow)
   - 10 Blue Capacity-Gauge LEDs (`TWSI0 /dev/i2c-0 @ 0x21`, PCA9555, active-HIGH):
       Mapped via exact VXI2 `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`
-  - Staggered Drive-Bay Power (`TWSI1 /dev/i2c-1 @ 0x23`, PCA9555, 4-second stagger)
-  - Power & Activity LEDs (SoC `GPIO 28` Power Green_n, `GPIO 35` Power Red_n, `GPIO 26` Activity_n)
-  - Power Button Watchdog (SoC `GPIO 40` active-HIGH `PMU PowerDownReq`)
+  - Staggered Drive-Bay Power (`TWSI1 /dev/i2c-1 @ 0x23`, PCA9555 `U15`, 4-second stagger)
+  - Power & Activity LEDs (live-verified active-HIGH: SoC `GPIO 28` Power Red, `GPIO 35` Power Green, `GPIO 26` Activity)
+  - Power Button & AC-Loss Watchdog (sends `K` `pmuCpuAwake` at boot; watches `GPIO 40` `PowerDownReq` + `GPIO 32` `PMU Panic` active-LOW)
   - TI MSP430F2252/F2272 PMU UART2 (`/dev/ttyS2` @ 38400 8N1, `flock`-serialized):
-      `V` (version), `Y` (status), `LT00`..`LT31` (LED PWM), `FT16`..`FT31` (30s fan keepalive), `S` (power-off)
+      `K` (CPU awake), `V` (version), `Y` (status), `LT00`..`LT31` (LED PWM), `FT16`..`FT31` (30s fan keepalive), `S` (power-off)
 
 License: GNU GPL-3.0 (OpenDroboProject)
 """
@@ -31,30 +31,33 @@ from typing import Callable
 
 from models import BSP_BLUE_LED_MAP, LegacyDroboHardwareProfile, get_profile
 
+# Live-verified active-HIGH encoding on real Drobo 5N backplane U13 (0x20) under Debian 13
+# (credit: github.com/georgestephanis/drobo-5n live bench mapping + github.com/xsrf/Drobo5N pinout):
+#   even bit (line A) = Green, odd bit (line B) = Red; both HIGH = Yellow, both LOW = Off.
 BAY_COLOR_BITS: dict[str, int] = {
-    "yellow": 0b00,  # Green_n=0, Red_n=0 (both ON -> Yellow)
-    "red":    0b01,  # Green_n=1, Red_n=0 (Red ON)
-    "green":  0b10,  # Green_n=0, Red_n=1 (Green ON)
-    "off":    0b11,  # Green_n=1, Red_n=1 (both OFF)
+    "off":    0b00,  # Green=0, Red=0 (both OFF)
+    "green":  0b01,  # Green=1, Red=0 (Green ON)
+    "red":    0b10,  # Green=0, Red=1 (Red ON)
+    "yellow": 0b11,  # Green=1, Red=1 (both ON -> Yellow/Amber)
 }
-
 
 # Physical Drobo 5N/5N2 backplane pin order on TCA9555 U13 (0x20 LEDs) & U15 (0x23 Power/Detect):
 # Logical bay 0 (top) -> pin 3 (P06/P07 LED, P03 power 0x08, P13 detect 0x08),
 # bay 1 -> pin 2, bay 2 -> pin 1, bay 3 -> pin 0, bay 4 (bottom) -> pin 4 (P10/P11 LED, P04 power 0x10).
-# Independently verified via VXI2 disassembly (`leds-and-i2c.md`) and physical PCB/PulseView traces (`github.com/xsrf/Drobo5N`).
+# Independently verified via VXI2 disassembly (`leds-and-i2c.md`), live Debian 13 (`georgestephanis/drobo-5n`),
+# and physical PCB/PulseView traces (`github.com/xsrf/Drobo5N`).
 BAY_5N_PIN_MAP: tuple[int, ...] = (3, 2, 1, 0, 4, 5, 6, 7)
 
 
 def encode_bay_leds_pca9555(colors: list[str]) -> tuple[int, int]:
     """Encode up to 8 drive bay colors into PCA9555 U13 Port 0 (reg 0x02) & Port 1 (reg 0x03) bytes.
 
-    Matches verified Drobo 5N/5N2 `TWSI1 0x20` active-LOW bit pairs (2 bits per bay) using the
-    physical backplane slot order: Bay 0=P06/P07, Bay 1=P04/P05, Bay 2=P02/P03, Bay 3=P00/P01, Bay 4=P10/P11.
+    Matches live-verified Drobo 5N/5N2 `TWSI1 0x20` active-HIGH bit pairs (even=Green, odd=Red)
+    using physical backplane slot order: Bay 0=P06/P07, Bay 1=P04/P05, Bay 2=P02/P03, Bay 3=P00/P01, Bay 4=P10/P11.
     """
-    word = 0xFFFF
+    word = 0x0000
     for idx, col in enumerate(colors[:8]):
-        bits = BAY_COLOR_BITS.get(col.lower(), 0b11)
+        bits = BAY_COLOR_BITS.get(col.lower(), 0b00)
         pin_idx = BAY_5N_PIN_MAP[idx]
         shift = pin_idx * 2
         word = (word & ~(0b11 << shift)) | (bits << shift)
@@ -111,7 +114,10 @@ class HardwareState:
     max_disk_temp_c: float = 34.0
     pmu_version: str = "1.0.0x307C (simulated)"
     pmu_status: str = "0x0180,0:00.00,0,0,0"
+    pmu_cpu_awake_sent: bool = False
     power_button_pressed: bool = False
+    ac_power_lost: bool = False
+    last_shutdown_reason: str = ""
     msata_present: bool = False
     last_i2c_ops: list[tuple[int, int, int, int]] = field(default_factory=list)
     last_pmu_cmds: list[str] = field(default_factory=list)
@@ -173,7 +179,11 @@ class DroboHardwareHAL:
 
     def _gpio_read(self, pin: int) -> int:
         if not self.state.live_hardware:
-            return 1 if (pin == self.profile.gpio_power_btn and self.state.power_button_pressed) else 0
+            if pin == self.profile.gpio_power_btn:
+                return 1 if self.state.power_button_pressed else 0
+            if pin == self.profile.gpio_pmu_panic:
+                return 0 if self.state.ac_power_lost else 1  # active-LOW: 0 = AC failed, on battery
+            return 0
         val_path = Path(f"/sys/class/gpio/gpio{pin}/value")
         try:
             if val_path.exists():
@@ -190,6 +200,9 @@ class DroboHardwareHAL:
             if len(self.state.last_pmu_cmds) > 64:
                 self.state.last_pmu_cmds = self.state.last_pmu_cmds[-64:]
         if not self.state.live_hardware or self.profile.pmu_mcu == "None":
+            if cmd_clean == "K":
+                self.state.pmu_cpu_awake_sent = True
+                return "k"
             if cmd_clean == "V":
                 return self.state.pmu_version
             if cmd_clean == "Y":
@@ -259,17 +272,17 @@ class DroboHardwareHAL:
         return (p0, p1)
 
     def set_power_and_activity_leds(self, power_color: str = "green", activity: bool = False) -> None:
-        """Set active-LOW SoC GPIO 28 (Power Green_n), GPIO 35 (Power Red_n), GPIO 26 (Activity_n)."""
+        """Set live-verified active-HIGH SoC GPIO 28 (Power Red), GPIO 35 (Power Green), GPIO 26 (Activity)."""
         col = power_color.lower()
         with self._lock:
             self.state.power_led = col
             self.state.activity_led = bool(activity)
-        green_n = 0 if col in ("green", "yellow") else 1
-        red_n = 0 if col in ("red", "yellow") else 1
-        act_n = 0 if activity else 1
-        self._gpio_write(self.profile.gpio_power_green, green_n)
-        self._gpio_write(self.profile.gpio_power_red, red_n)
-        self._gpio_write(self.profile.gpio_activity_led, act_n)
+        red_hi = 1 if col in ("red", "yellow") else 0
+        green_hi = 1 if col in ("green", "yellow") else 0
+        act_hi = 1 if activity else 0
+        self._gpio_write(self.profile.gpio_power_red, red_hi)
+        self._gpio_write(self.profile.gpio_power_green, green_hi)
+        self._gpio_write(self.profile.gpio_activity_led, act_hi)
 
     def set_brightness(self, pwm: int, *, night_mode: bool = False) -> str:
         """Set master front-panel PWM brightness (`LT00`..`LT31`) via MSP430 PMU UART2."""
@@ -337,10 +350,18 @@ class DroboHardwareHAL:
         return {"bay_power_mask": "0x00", "pmu_reply": pmu_reply, "os_shutdown_invoked": execute_os_shutdown and self.state.live_hardware}
 
     def poll_power_button(self, on_press: Callable[[], None] | None = None) -> bool:
-        """Check SoC `GPIO 40` (`PMU PowerDownReq`, active-HIGH). Invokes `on_press` if asserted."""
+        """Check SoC `GPIO 40` (`PMU PowerDownReq`, active-HIGH) & `GPIO 32` (`PMU Panic`, active-LOW AC fail).
+
+        Note: On real Drobo 5N/5N2 hardware, `pmu_command("K")` (`pmuCpuAwake`) MUST be sent at boot
+        so the MSP430 raises `GPIO 40` instead of cutting power immediately on button press.
+        """
         pressed = bool(self._gpio_read(self.profile.gpio_power_btn))
+        ac_failed = self._gpio_read(self.profile.gpio_pmu_panic) == 0
         with self._lock:
             self.state.power_button_pressed = pressed
+            self.state.ac_power_lost = ac_failed
+            if pressed:
+                self.state.last_shutdown_reason = "ac_power_loss_battery" if ac_failed else "power_button"
         if pressed and on_press is not None:
             on_press()
         return pressed
@@ -376,5 +397,8 @@ class DroboHardwareHAL:
                 "max_disk_temp_c": round(self.state.max_disk_temp_c, 1),
                 "pmu_version": self.state.pmu_version,
                 "pmu_status": self.state.pmu_status,
+                "pmu_cpu_awake_sent": self.state.pmu_cpu_awake_sent,
                 "power_button_pressed": self.state.power_button_pressed,
+                "ac_power_lost": self.state.ac_power_lost,
+                "last_shutdown_reason": self.state.last_shutdown_reason,
             }

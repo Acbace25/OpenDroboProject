@@ -153,6 +153,10 @@ class LegacyDroboService:
     def start(self, *, run_cylon: bool = True) -> int:
         """Start HTTP control API, hardware fan/button watchdog, and optional Drobo LAN protocol."""
         self._stop.clear()
+        # Critical on real Drobo 5N/5N2 silicon (live-verified by georgestephanis/drobo-5n):
+        # send `K` (`pmuCpuAwake`) at boot so pressing the rear power button raises GPIO 40
+        # for clean shutdown instead of cutting 12V rails immediately!
+        self.hal.pmu_command("K")
         self.hal.pmu_command("V")
         self.hal.set_power_and_activity_leds("green", activity=False)
         if run_cylon:

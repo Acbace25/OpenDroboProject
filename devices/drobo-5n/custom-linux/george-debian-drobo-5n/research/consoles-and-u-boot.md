@@ -6,10 +6,12 @@ Both are 3.3 V, 115200 8N1.
 
 | Header | UART | What it carries |
 |---|---|---|
-| `JP3` (front, populated, with a `J3` jumper) | UART0, `0xD0012000` | BootROM, U-Boot, the vxWorks console (`[vxWorks *]#`), and mainline Linux (`ttyS0`, with the registers left at `0xD0000000`) |
-| `JP2` (rear, unpopulated) | UART1, `0xD0012100` | The stock Linux 3.2 console: a `shockwave:/ #` root shell, no login |
+| `J2` (four bare holes under the RF shield; no header fitted) | UART0, `0xD0012000` | BootROM, U-Boot, the vxWorks console (`[vxWorks *]#`), and mainline Linux (`ttyS0`, with the registers left at `0xD0000000`) |
+| `J3` (4-pin header fitted at the factory) | UART1, `0xD0012100` | The stock Linux 3.2 console: a `shockwave:/ #` root shell, no login |
 
-`JP3` pinout in the working setup: pin 2 = board RX, pin 3 = board TX, pin 4 = ground. Notes taken before a wiring fault was found had these the other way round, so check with a scope or a listen-only adapter first. A bad ground crimp gave a console that printed perfectly but ignored everything typed, which looked like the board freezing. If input is ignored, check the jumper and the ground first.
+Notes before 11 November 2026 had `J2` and `J3` the other way round, and called them `JP2`/`JP3` in places. The factory-fitted header is the less useful one: the console that matters is `J2`, which needs wires soldered on. Solder wires straight to its holes and route them out through the case, rather than fitting pins that must stay reachable.
+
+`J2` pinout in the working setup: pin 2 = board RX, pin 3 = board TX, pin 4 = ground. Notes taken before a wiring fault was found had these the other way round, so check with a scope or a listen-only adapter first. A bad ground crimp gave a console that printed perfectly but ignored everything typed, which looked like the board freezing. If input is ignored, check the jumper and the ground first.
 
 UART2 (`0xD0012200`) goes to the PMU at 38400 baud ([pmu-protocol.md](pmu-protocol.md)).
 
@@ -22,6 +24,9 @@ UART2 (`0xD0012200`) goes to the PMU at 38400 baud ([pmu-protocol.md](pmu-protoc
 ### Stock behaviour
 
 - **Catching autoboot:** with `bootdelay=0` it checks for a key only once, at "Hit any key to stop autoboot". To catch it reliably, send a space continuously from power-on (every 100 ms worked), then run `setenv bootdelay 3; saveenv`.
+- **Hush shell:** `if`/`then`/`else`, `||`, `test`, `itest` and `source` (U-Boot script images from `mkimage -T script`) all work, and `run a b c` stops at the first command that fails and returns failure. There's no `setexpr`. **`test` drops empty quoted strings:** with `x` unset, `test "$x" = "1"` is *true*, so compare `"x$x" = "x1"`.
+- **`gpio s|c <n>`** makes the pin an output and drives it; `gpio s 28; gpio s 35` lights the power LED yellow from U-Boot.
+- **`gpio r <n>`** prints `GPIO Read <n>: <v>` but always succeeds, so `if gpio r 65` can't test a pin. `itest.l *d0018190 == 3` (a register read, no `0x` needed) can, and `run` on a variable holding `a || b || c` returns whether any matched. That's how the kit reads the pinhole button.
 - **`amp_enable=yes` rewrites `bootcmd=amp_boot` on every boot**, whatever you saved. With `amp_enable=no`, a saved `bootcmd` survives a reset. `amp_boot` with no vxWorks to load hangs the board, and the power button may not get it out of that.
 - **Drobo's AMP rules:** with `amp_enable=yes`, `bootm` enforces Drobo's AMP layout ("Load address != mem base + 0x8000"). Even with AMP off, it takes the kernel command line from `bootargs_g0`, not `bootargs`.
 - **`bootm` never reaches a modern kernel's entry point:** a probe stub placed at the entry point never ran.

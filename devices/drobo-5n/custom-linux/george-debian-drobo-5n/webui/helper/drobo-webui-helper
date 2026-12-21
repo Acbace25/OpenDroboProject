@@ -1,0 +1,341 @@
+#!/usr/bin/php
+<?php
+/**
+ * drobo-webui-helper VERB [ARGS...] : the only way the web UI touches anything that needs root.
+ *
+ * The web server (www-data) may run this through sudo (see /etc/sudoers.d/drobo-webui), so every
+ * verb validates its own arguments: nothing from the command line or stdin reaches a shell, and
+ * only the files and commands listed here can be changed or run. Output is one JSON object.
+ */
+declare(strict_types=1);
+
+namespace DroboWebui;
+
+require '/usr/share/drobo-webui/lib/bootstrap.php';
+
+const FAN_DEFAULTS = ['FLOOR' => 16, 'SOC_LO' => 50, 'SOC_HI' => 75, 'DISK_LO' => 35, 'DISK_HI' => 50];
+const LOG_UNITS = [
+    'drobo-fan', 'drobo-leds', 'drobo-bays', 'drobo-powerbtn', 'drobo-boot-ok',
+    'drobo-webui', 'drobo-webui-alerts', 'drobo-webui-apt', 'smartd', 'smbd', 'nmbd', 'ssh', 'kernel',
+];
+
+function reply(array $data, int $code = 0): never
+{
+    echo json_encode(['ok' => $code === 0] + $data, JSON_UNESCAPED_SLASHES), "\n";
+    exit($code);
+}
+
+function fail(string $msg): never
+{
+    reply(['error' => $msg], 1);
+}
+
+function stdinJson(): array
+{
+    $raw = stream_get_contents(STDIN, 65536);
+    $j = json_decode((string) $raw, true);
+    is_array($j) || fail('expected a JSON object on stdin');
+    return $j;
+}
+
+/** True when run by the web server rather than by an administrator. */
+function fromWeb(): bool
+{
+    return getenv('SUDO_USER') === 'www-data';
+}
+
+/** Restart the web server a moment from now, so the reply to this request gets out first. */
+function restartWebSoon(): void
+{
+    Shell::run(['systemd-run', '--unit=drobo-webui-restart', '--collect', '--on-active=2',
+        '/usr/bin/systemctl', 'restart', 'drobo-webui.service']);
+}
+
+if (posix_geteuid() !== 0) {
+    fail('must run as root (through sudo)');
+}
+
+$args = array_slice($argv, 1);
+$verb = array_shift($args) ?? '';
+
+try {
+    switch ($verb) {
+        case 'status':
+            reply([
+                'bays' => Privileged::bays(),
+                'pmu' => Privileged::pmu(),
+            ]);
+
+        case 'smart':
+            reply(['smart' => Privileged::smart(($args[0] ?? '') === '--fresh')]);
+
+        case 'problems':
+            reply(['problems' => Alerts::evaluate(Config::load(), Privileged::bays(), Privileged::smart(), Privileged::pmu())]);
+
+        case 'settings-get':
+            $fan = array_map('intval', array_intersect_key(
+                Privileged::readDefaults('/etc/default/drobo-fan') + FAN_DEFAULTS,
+                FAN_DEFAULTS
+            ));
+            reply([
+                'hostname' => gethostname(),
+                'fan' => $fan,
+                'time' => Privileged::timeInfo(),
+                'disks' => Privileged::diskSettings(),
+            ]);
+
+        case 'set-hostname':
+            $name = strtolower($args[0] ?? '');
+            preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/', $name)
+                || fail('A device name uses letters, digits and hyphens (1-63, not starting or ending with a hyphen)');
+            $old = gethostname();
+            [$code, , $err] = Shell::run(['hostnamectl', 'set-hostname', $name]);
+            $code === 0 || fail("hostnamectl failed: $err");
+            $hosts = (string) file_get_contents('/etc/hosts');
+            copy('/etc/hosts', '/etc/hosts.bak');
+            $hosts = preg_replace_callback('/^(127\.0\.1\.1\s+)(.*)$/m', static fn($m) => $m[1] . $name, $hosts, 1, $n);
+            if ($n === 0) {
+                $hosts .= "127.0.1.1\t$name\n";
+            }
+            file_put_contents('/etc/hosts', $hosts);
+            Shell::run(['systemctl', 'try-restart', 'avahi-daemon.service']);
+            // The HTTPS certificate names the host; the restart makes a new one (drobo-webui-cert ensure).
+            if ($name !== $old) {
+                restartWebSoon();
+            }
+            reply(['hostname' => $name, 'previous' => $old]);
+
+        case 'https':
+            ($args[0] ?? '') === 'renew' || fail('Unknown action');
+            [$code, $out, $err] = Shell::run(['/usr/sbin/drobo-webui-cert', 'renew']);
+            $code === 0 || fail('drobo-webui-cert failed: ' . trim($err . $out));
+            restartWebSoon();
+            reply(['restarting' => true]);
+
+        case 'set-timezone':
+            $tz = $args[0] ?? '';
+            $zones = explode("\n", (string) Shell::out(['timedatectl', 'list-timezones']));
+            ($tz !== '' && in_array($tz, $zones, true)) || fail('Unknown timezone');
+            [$code, , $err] = Shell::run(['timedatectl', 'set-timezone', $tz]);
+            $code === 0 || fail("timedatectl failed: $err");
+            reply(['timezone' => $tz]);
+
+        case 'set-ntp':
+            // set-ntp on|off [SERVER...]: no servers means Debian's default pool
+            $mode = array_shift($args) ?? '';
+            in_array($mode, ['on', 'off'], true) || fail('set-ntp on|off [SERVER...]');
+            count($args) <= 8 || fail('At most 8 time servers');
+            foreach ($args as $srv) {
+                Privileged::validNtpServer($srv) || fail("Not a valid time server: $srv");
+            }
+            if ($args) {
+                @mkdir(dirname(Privileged::NTP_DROPIN), 0755, true);
+                file_put_contents(Privileged::NTP_DROPIN,
+                    "# Written by drobo-webui (Settings > Date and time)\n[Time]\nNTP=" . implode(' ', $args) . "\n");
+            } elseif (is_file(Privileged::NTP_DROPIN)) {
+                rename(Privileged::NTP_DROPIN, Privileged::NTP_DROPIN . '.bak');
+            }
+            [$code, , $err] = Shell::run(['timedatectl', 'set-ntp', $mode === 'on' ? 'true' : 'false']);
+            $code === 0 || fail("timedatectl failed: $err");
+            if ($mode === 'on') {
+                Shell::run(['systemctl', 'restart', 'systemd-timesyncd.service']);
+            }
+            reply(['ntp' => $mode === 'on', 'servers' => $args]);
+
+        case 'set-time':
+            // set-time EPOCH_SECONDS: only while network time is off (it would undo the change)
+            $t = $args[0] ?? '';
+            ctype_digit($t) || fail('set-time EPOCH_SECONDS');
+            $t = (int) $t;
+            ($t >= 1704067200 && $t < 4102444800) || fail('That date is out of range (2024 to 2099)');
+            Privileged::timeInfo()['ntp'] && fail('Turn network time off before setting the clock by hand');
+            [$code, , $err] = Shell::run(['timedatectl', 'set-time', date('Y-m-d H:i:s', $t)]);
+            $code === 0 || fail("timedatectl failed: $err");
+            reply(['now' => time()]);
+
+        case 'set-fan':
+            count($args) === 5 || fail('set-fan FLOOR SOC_LO SOC_HI DISK_LO DISK_HI');
+            [$floor, $sl, $sh, $dl, $dh] = $args;
+            $v = [
+                'FLOOR' => Config::int($floor, 1, 31, 'Minimum fan speed'),
+                'SOC_LO' => Config::int($sl, 30, 90, 'Processor temperature for minimum fan'),
+                'SOC_HI' => Config::int($sh, 35, 100, 'Processor temperature for full fan'),
+                'DISK_LO' => Config::int($dl, 20, 60, 'Disk temperature for minimum fan'),
+                'DISK_HI' => Config::int($dh, 25, 70, 'Disk temperature for full fan'),
+            ];
+            $v['SOC_LO'] < $v['SOC_HI'] || fail('The processor\'s full-fan temperature must be above its minimum-fan temperature');
+            $v['DISK_LO'] < $v['DISK_HI'] || fail('The disks\' full-fan temperature must be above their minimum-fan temperature');
+            Privileged::setDefaults('/etc/default/drobo-fan', $v);
+            Shell::run(['systemctl', 'try-restart', 'drobo-fan.service']);
+            reply(['fan' => $v]);
+
+        case 'bay-power':
+            $bay = Config::int($args[0] ?? '', 0, 4, 'Bay');
+            $on = match ($args[1] ?? '') {
+                'on' => true,
+                'off' => false,
+                default => fail('bay-power N on|off'),
+            };
+            if (!$on) {
+                foreach (Hardware::disks() as $d) {
+                    if ($d['slot'] === "bay$bay") {
+                        Sharing::releaseDisk($d['name']);  // our own shares unmount first
+                    }
+                    if ($d['slot'] === "bay$bay" && Hardware::diskMounted($d['name'])) {
+                        fail("The disk in bay $bay is in use (mounted or part of an array). Unmount it first.");
+                    }
+                }
+            }
+            Privileged::setBayPower($bay, $on);
+            reply(['bay' => $bay, 'powered' => $on]);
+
+        // --- Sharing page: bay disks on the network -------------------------------
+        case 'sharing':
+            reply(['sharing' => Sharing::state()]);
+
+        case 'sharing-enable':
+            $on = match ($args[0] ?? '') {
+                'on' => true,
+                'off' => false,
+                default => fail('sharing-enable on|off'),
+            };
+            $on && !Sharing::sambaInstalled() && fail('Samba is not installed: sudo apt install --no-install-recommends samba wsdd2');
+            Sharing::setEnabled($on);
+            reply(['sharing' => Sharing::state()]);
+
+        case 'sharing-teardown':   // package removal: unmount everything ours, drop the include line
+            fromWeb() && fail('not available from the web UI');
+            foreach (Sharing::bayDevices() as $dev => $p) {
+                Sharing::detach((string) $dev);
+            }
+            Sharing::removeInclude();
+            Shell::run(['systemctl', 'try-reload-or-restart', 'smbd.service']);
+            reply([]);
+
+        case 'disk-attach':   // from drobo-webui-disk@.service (udev), or by hand
+            reply(Sharing::attach($args[0] ?? ''));
+
+        case 'disk-detach':
+            reply(Sharing::detach($args[0] ?? ''));
+
+        case 'disk-set':
+            // disk-set UUID writable on|off  |  disk-set UUID name NEW-NAME
+            $uuid = $args[0] ?? '';
+            preg_match('/^[A-Za-z0-9-]{1,64}$/', $uuid) || fail('bad disk id');
+            match ($args[1] ?? '') {
+                'writable' => Sharing::setWritable($uuid, match ($args[2] ?? '') {
+                    'on' => true, 'off' => false, default => fail('disk-set UUID writable on|off'),
+                }),
+                'name' => Sharing::rename($uuid, (string) ($args[2] ?? '')),
+                default => fail('disk-set UUID writable|name VALUE'),
+            };
+            reply(['sharing' => Sharing::state()]);
+
+        case 'disk-eject':
+            $uuid = $args[0] ?? '';
+            preg_match('/^[A-Za-z0-9-]{1,64}$/', $uuid) || fail('bad disk id');
+            reply(Sharing::eject($uuid));
+
+        case 'disk-mount':
+        case 'disk-power-on':
+            $uuid = $args[0] ?? '';
+            preg_match('/^[A-Za-z0-9-]{1,64}$/', $uuid) || fail('bad disk id');
+            reply($verb === 'disk-mount' ? Sharing::mount($uuid) : Sharing::powerOn($uuid));
+
+        case 'disk-forget':
+            $uuid = $args[0] ?? '';
+            preg_match('/^[A-Za-z0-9-]{1,64}$/', $uuid) || fail('bad disk id');
+            Sharing::forget($uuid);
+            reply(['sharing' => Sharing::state()]);
+
+        case 'smb-user':
+            // smb-user add|access|password|remove, details as JSON on stdin
+            $in = stdinJson();
+            match ($args[0] ?? '') {
+                'add' => Sharing::addUser($in),
+                'access' => Sharing::setAccess($in),
+                'password' => Sharing::setPassword($in),
+                'remove' => Sharing::removeUser((string) ($in['name'] ?? '')),
+                default => fail('smb-user add|access|password|remove'),
+            };
+            reply(['sharing' => Sharing::state()]);
+
+        case 'config-update':
+            $cfg = Config::applyUpdate(Config::load(), stdinJson());
+            Config::save($cfg);
+            reply(['config' => Config::public($cfg)]);
+
+        case 'set-password':
+            $in = stdinJson();
+            $new = (string) ($in['new'] ?? '');
+            strlen($new) >= 8 || fail('Use at least 8 characters');
+            strlen($new) <= 200 || fail('That password is too long');
+            $cfg = Config::load();
+            if (fromWeb() || isset($in['current'])) {
+                // The web UI must prove it knows the current password; only an admin at a shell can reset it.
+                $hash = $cfg['passwordHash'];
+                ($hash && password_verify((string) ($in['current'] ?? ''), $hash)) || fail('The current password is wrong');
+            }
+            $cfg['passwordHash'] = password_hash($new, PASSWORD_DEFAULT);
+            Config::save($cfg);
+            reply([]);
+
+        case 'test-email':
+            $cfg = Config::load();
+            ($cfg['alerts']['to'] !== '' && $cfg['alerts']['server'] !== '') || fail('Save a To address and a mail server first');
+            Smtp::send($cfg['alerts'], 'Test message from ' . gethostname(), "This is a test alert from drobo-webui.\n\nIf you can read it, alert mail works.\n");
+            reply(['sentTo' => $cfg['alerts']['to']]);
+
+        case 'set-disks':
+            // set-disks SPINDOWN_MINUTES SCHEDULE
+            $min = Config::int($args[0] ?? '', 0, 240, 'Spin-down minutes');
+            $before = Privileged::diskSettings();
+            $applied = [];
+            if ($min !== $before['spindownMinutes']) {
+                $applied = Privileged::setSpindown($min);
+            }
+            $sched = $args[1] ?? '';
+            if ($sched !== $before['smartSchedule']) {
+                Privileged::setSmartSchedule($sched);
+            }
+            reply(['disks' => Privileged::diskSettings(), 'applied' => $applied]);
+
+        case 'updates':
+            // updates [check|install]: no argument only reports
+            if (($args[0] ?? '') !== '') {
+                Privileged::startApt($args[0]);
+                usleep(300000);
+            }
+            reply(['updates' => Privileged::updatesInfo()]);
+
+        case 'alert-check':
+            fromWeb() && fail('not available from the web UI');
+            reply(['summary' => Alerts::check()]);
+
+        case 'logs':
+            $unit = $args[0] ?? '';
+            in_array($unit, LOG_UNITS, true) || fail('unknown log');
+            $lines = Config::int($args[1] ?? '200', 10, 2000, 'Lines');
+            $sel = $unit === 'kernel' ? ['-k'] : ['-u', $unit];
+            [, $out] = Shell::run(array_merge(['journalctl', '--no-pager', '-o', 'short-iso', '-n', (string) $lines], $sel), null, 20);
+            reply(['unit' => $unit, 'text' => $out]);
+
+        case 'power':
+            $action = match ($args[0] ?? '') {
+                'reboot' => 'reboot',
+                'poweroff' => 'poweroff',
+                default => fail('power reboot|poweroff'),
+            };
+            // A few seconds' delay so the web page gets its answer before the network goes away.
+            [$code, , $err] = Shell::run(['systemd-run', '--on-active=3', '--unit=drobo-webui-' . $action, 'systemctl', $action]);
+            $code === 0 || fail("systemd-run failed: $err");
+            reply(['action' => $action]);
+
+        default:
+            fail('unknown verb; see the comments in ' . __FILE__);
+    }
+} catch (\InvalidArgumentException $e) {
+    fail($e->getMessage());
+} catch (\Throwable $e) {
+    fail(get_class($e) . ': ' . $e->getMessage());
+}

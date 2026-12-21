@@ -44,6 +44,8 @@ BASH_SCRIPTS = [
     "emulation/drobo-service/launchers/launch_linux.sh",
     "emulation/drobo-service/launchers/launch_macos.command",
     "emulation/drobo-service/systemd/install_debian_drobo5n.sh",
+    "devices/drobo-5n/custom-linux/opendrobo-debian-kit/drobo-brightness.sh",
+    "devices/drobo-5n/custom-linux/opendrobo-debian-kit/initramfs-pmu-awake",
     "rust/opendrobo-app/macos/package.sh",
 ]
 

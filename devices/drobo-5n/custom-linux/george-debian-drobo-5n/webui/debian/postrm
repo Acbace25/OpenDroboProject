@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+  rm -f /etc/drobo-webui/config.json /etc/drobo-webui/config.json.new
+  rm -f /etc/drobo-webui/sharing.json /etc/drobo-webui/sharing.json.new /etc/samba/drobo-webui-shares.conf
+  rmdir /srv/disks 2>/dev/null || true
+  # Samba accounts and the drobo-share user are kept: files on the disks may belong to them.
+  rm -rf /etc/drobo-webui/tls
+  rmdir /etc/drobo-webui 2>/dev/null || true
+  rm -rf /var/lib/drobo-webui /run/drobo-webui
+  # Time servers chosen in Settings: back to Debian's defaults
+  if [ -e /etc/systemd/timesyncd.conf.d/drobo-webui.conf ]; then
+    rm -f /etc/systemd/timesyncd.conf.d/drobo-webui.conf
+    systemctl try-restart systemd-timesyncd.service 2>/dev/null || true
+  fi
+  rm -f /etc/systemd/timesyncd.conf.d/drobo-webui.conf.bak
+  rmdir /etc/systemd/timesyncd.conf.d 2>/dev/null || true
+  # Disk spin-down rule from Settings (smartd.conf edits are kept; its .bak is the original)
+  rm -f /etc/udev/rules.d/69-drobo-webui-spindown.rules
+fi
+systemctl daemon-reload 2>/dev/null || true
+udevadm control --reload 2>/dev/null || true
+exit 0

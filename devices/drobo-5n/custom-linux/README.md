@@ -32,25 +32,28 @@ Because stock U-Boot `2009.08` only supports ATAGs (no Device Tree), has an 8 MB
 
 ## 3. Phase 5 Goals — Completing 100% Hardware Support ("North Star")
 
-> **✅ READY TO INSTALL — [`emulation/drobo-service/`](../../../emulation/drobo-service/README.md) (`systemd` Turnkey Installer Included!):**
-> You can now install our standalone **Classic / Legacy Drobo Hardware & BeyondRAID Service** directly onto `george-debian-drobo-5n` with one command:
+> **✅ NEW — [OpenDrobo Enhanced Mainline Debian 13 Kit (`opendrobo-debian-kit/`)](./opendrobo-debian-kit/README.md) & [`emulation/drobo-service/`](../../../emulation/drobo-service/README.md):**
+> Our local snapshot of [`george-debian-drobo-5n/`](./george-debian-drobo-5n/README.md) is synced to upstream commit **`a64cdd2`** (mSATA `79s` boot, pinhole rescue boot, live front-panel LEDs, `K`/`S` power button, and `drobo-webui v0.4.3`), and our companion **[`opendrobo-debian-kit/`](./opendrobo-debian-kit/README.md)** solves every remaining pain point:
+> - **100% Solderless `ENVY.bin` Setup ([`generate_solderless_envy.py`](./opendrobo-debian-kit/generate_solderless_envy.py)):** Zero `J2` UART soldering + early `pmu K` right inside U-Boot + `--msata-boot` + `--rescue-button` + 1-file `--restore-stock`!
+> - **Front-Panel LED Brightness & Night Mode ([`drobo-brightness.sh`](./opendrobo-debian-kit/drobo-brightness.sh)):** Drives the MSP430 PMU master PWM rail (`LT00`–`LT31`) over `/dev/ttyS2`!
+> - **Drobo 5N2 (`Baymax 1.0`) Dual-GbE Overlay ([`drobo5n2-fixups.dtsi`](./opendrobo-debian-kit/drobo5n2-fixups.dtsi)):** Enables both live-verified Gigabit ports (`eth0` PHY 0 + `eth1` PHY 1)!
+> - **Immortal PMU (`v124`) Pre-Check + Strictly-RO Legacy BeyondRAID + Official/OpenDrobo Dashboard LAN Protocol ([`emulation/drobo-service/`](../../../emulation/drobo-service/README.md)):**
 > ```bash
 > sudo bash emulation/drobo-service/systemd/install_debian_drobo5n.sh 5n
 > ```
-> It drives the real `PCA9555` 5-bay & 10-blue capacity LEDs, staggers drive-bay power (`TWSI1 0x23`), refreshes PMU fan speed `FT16`–`FT31` every 30s on `/dev/ttyS2`, monitors `GPIO 40` power button for clean bay unpower + `S\n` power-off, mounts Legacy BeyondRAID packs strictly read-only, and responds natively to Official & OpenDrobo Dashboards!
+> *(Includes live-verified active-HIGH LED polarity, `K` `pmuCpuAwake` boot handshake, `GPIO 32` AC power-fail detection, `U13`/`U15` `[3, 2, 1, 0, 4]` bay bit order, and 30s PMU fan keepalive!)*
 
 What `george-debian-drobo-5n` left unfinished — and what we have now **completely reverse-engineered from unstripped `vxWorks` & `runesa.vxe`** (full register/GPIO tables and Linux `i2cset` commands in **[`../leds-and-i2c.md`](../leds-and-i2c.md)** and **[`../pmu-msp430-protocol.md`](../pmu-msp430-protocol.md)**):
 
-1. **Front-Panel LED Control (Project "North Star") — ✅ Reverse-Engineered (Ready for Live Debian 13 Testing):**
-   - **5 Drive Bay LEDs (`TWSI1 0x20`):** Active-LOW (`0 = ON`), even bit = Green_n, odd bit = Red_n (`0 = Yellow`, `1 = Red`, `2 = Green`, `3 = Off`).
-   - **10 Blue Capacity-Gauge LEDs (`TWSI0 0x21`):** Mystery `0x21` chip **SOLVED** — it is a PCA9555 driving all 10 blue LEDs (**active-HIGH**) via `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`!
-   - **Power & Activity LEDs:** SoC `GPIO 28` (Power Green_n), `GPIO 35` (Power Red_n), and `GPIO 26` (Activity LED_n) — all active-LOW, with master brightness PWM via PMU `LT00`–`LT31` (`25` default).
-2. **Power Button & Real Hardware Power-Off — ✅ Reverse-Engineered (Ready for Live Debian 13 Testing):**
-   - Monitor SoC **`GPIO 40`** (`PMU PowerDownReq`, active-HIGH) → run clean `systemctl poweroff` → power down drive bays (`i2c-1 0x23` P0 = `0x00`) → send **`S\n`** on `/dev/ttyS2` (`38400 8N1`, `pmuShutdownNow` expecting `'s'`) to cut chassis power cleanly!
-3. **mSATA Verification & I²C Chips:**
-   - `TWSI0 0x21` = **Solved** (10 Blue Capacity LEDs); `TWSI0 0x50` = **Solved** (8 KiB 2-byte-addressed AT24C64 SEEPROM); `TWSI0 0x6E` = unreferenced by `vxWorks` (not needed for LEDs/storage/power).
-   - mSATA Present Detect = SoC `GPIO 56` (active-LOW); Power Enable = SoC `GPIO 66` (active-HIGH). Next: verify `sata_mv` port 1 with a real mSATA SSD under Debian 13.
-4. **Drobo 5N2 ("Baymax 1.0") Exploration:**
-   - Live 5N2 DOM dump confirmed `MV88F7846 Rev 2` clocked at **1.6 GHz / L2 800 MHz** (vs. 5N's 1.2 GHz), `60 MiB` `LXFS` rootfs, and dual-GbE bridging ([`../dom/README.md`](../dom/README.md#6-drobo-5n2-baymax-10-internal-eusb-dom-deltas-vs-5n)) — strong candidate for extending `george-debian-drobo-5n` via a 5N2 DTB overlay.
+1. **Front-Panel LED Control (Project "North Star") — ✅ Live-Verified on Real 5N Silicon:**
+   - **5 Drive Bay LEDs (`TWSI1 0x20`, Backplane `U13`):** **Active-HIGH (`1 = ON`)**, even bit (`line A`) = Green, odd bit (`line B`) = Red (`0 = Off`, `1 = Green`, `2 = Red`, `3 = Yellow`), slot order `(3, 2, 1, 0, 4)`.
+   - **10 Blue Capacity-Gauge LEDs (`TWSI0 0x21`):** PCA9555 driving all 10 blue LEDs (**active-HIGH**) via `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`.
+   - **Power & Activity LEDs:** Active-HIGH SoC `GPIO 28` (Power **Red**), `GPIO 35` (Power **Green**), and `GPIO 26` (Activity LED), with master brightness PWM via PMU `LT00`–`LT31` (`25` default; [`drobo-brightness.sh`](./opendrobo-debian-kit/drobo-brightness.sh)).
+2. **Power Button, AC-Fail Battery Shutdown & Real Hardware Power-Off — ✅ Live-Verified on Real 5N Silicon:**
+   - Send **`K\n`** (`pmuCpuAwake`) to `/dev/ttyS2` at boot (via U-Boot `pmu K`, [`initramfs-pmu-awake`](./opendrobo-debian-kit/initramfs-pmu-awake), or `opendrobo-legacy.service`) → monitor **`GPIO 40`** (`PMU PowerDownReq`, active-HIGH) & **`GPIO 32`** (`PMU Panic`, active-LOW on AC power loss) → run clean `systemctl poweroff` → cut bay power (`i2c-1 0x23` P0 = `0x00`) → send **`S\n`** on `/dev/ttyS2` (`38400 8N1`).
+3. **mSATA & I²C Chips — ✅ Solved:**
+   - `TWSI0 0x21` = 10 Blue Capacity LEDs; `TWSI0 0x50` = 8 KiB Boot SEEPROM (read-only!); `TWSI0 0x6E` = IDT/ICS SMBus reference clock generator (leave untouched); mSATA verified booting Debian 13 in ~79 s (`GPIO 66` power, `GPIO 56` detect).
+4. **Drobo 5N2 ("Baymax 1.0") Support — ✅ Dual-GbE DTB Overlay Ready ([`drobo5n2-fixups.dtsi`](./opendrobo-debian-kit/drobo5n2-fixups.dtsi)):**
+   - Enables both live-verified Gigabit ports (`ethernet@70000` `PHY 0` + `ethernet@74000` `PHY 1`) on `MV88F7846 Rev 2` (`1.6 GHz / L2 800 MHz`).
 5. **Stock Kernel Module Reference (`droboports/kernel-drobo5n`):**
    - For building out-of-tree kernel modules targeting the stock `3.2.x` AMP kernel (rather than mainline Debian 13), [`github.com/droboports/kernel-drobo5n`](https://github.com/droboports/kernel-drobo5n) archives official stock Drobo 5N `3.2.27` kernel configs (`3.1.1`–`3.3.0`) and documents the required ARM long-call flag: `make modules ARCH=arm CROSS_COMPILE=${HOST}- CFLAGS_MODULE="-DMODULE -mlong-calls"`.

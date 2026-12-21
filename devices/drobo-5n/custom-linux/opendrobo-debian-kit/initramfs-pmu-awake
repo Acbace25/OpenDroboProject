@@ -1,0 +1,17 @@
+#!/bin/sh
+# /etc/initramfs-tools/scripts/init-top/drobo-pmu-awake
+#
+# Sends `K` (`pmuCpuAwake`) to the TI MSP430F2252 PMU over `/dev/ttyS2` (38400 8N1)
+# as early as possible during Linux initramfs startup so pressing the rear power button
+# during boot raises GPIO 40 cleanly instead of cutting 12 V rails immediately!
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
+
+if [ -c /dev/ttyS2 ]; then
+  if command -v stty >/dev/null 2>&1; then
+    stty -F /dev/ttyS2 38400 cs8 -cstopb -parenb raw -echo -ixon -ixoff -crtscts clocal 2>/dev/null || true
+  fi
+  printf 'K\n' > /dev/ttyS2 2>/dev/null || true
+fi
+exit 0
