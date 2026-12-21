@@ -17,13 +17,13 @@ A standalone, zero-dependency, cross-platform (**Linux / Debian 13 ARMv7 on real
 
 ## What It Supports Across All 24 Drobo Models (`19` Released + `5` Unreleased)
 
-1. **Mainline Linux Real Drobo Hardware Driver (`hardware_hal.py` — Built for [`george-debian-drobo-5n`](../../devices/drobo-5n/custom-linux/README.md)):**
-   - **5 Drive Bay LEDs (`TWSI1 /dev/i2c-1 @ 0x20`, `PCA9555`, active-LOW):** Exact 2-bit encoding (`0=Yellow`, `1=Red`, `2=Green`, `3=Off`).
+1. **Mainline Linux Real Drobo Hardware Driver (`hardware_hal.py` — Built for [`george-debian-drobo-5n`](../../devices/drobo-5n/custom-linux/README.md) & [`opendrobo-debian-kit`](../../devices/drobo-5n/custom-linux/opendrobo-debian-kit/README.md)):**
+   - **5 Drive Bay LEDs (`TWSI1 /dev/i2c-1 @ 0x20`, Backplane `U13` `PCA9555`, live-verified active-HIGH):** Exact physical slot order `(3, 2, 1, 0, 4)` and 2-bit encoding (`0=Off`, `1=Green`, `2=Red`, `3=Yellow`).
    - **10 Blue Capacity-Gauge LEDs (`TWSI0 /dev/i2c-0 @ 0x21`, `PCA9555`, active-HIGH):** Exact `VXI2` `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`.
-   - **Staggered SATA Bay Power (`TWSI1 /dev/i2c-1 @ 0x23`, `PCA9555`):** 4-second staggered bay spin-up protecting the PSU.
-   - **Power & Activity LEDs:** SoC `GPIO 28` (Power Green_n), `GPIO 35` (Power Red_n), `GPIO 26` (Activity LED_n).
-   - **TI MSP430 PMU `UART2` (`/dev/ttyS2 @ 38400 8N1`, `flock`-serialized):** `V` (version), `Y` (status), `LT00`–`LT31` (master brightness PWM / Night Mode), 30-second **`FT16`–`FT31` fan keepalive** (countering PMU 1-min decay), and **`S`** clean rail power-off.
-   - **`GPIO 40` Power Button Watchdog:** Polls active-HIGH `PMU PowerDownReq` → unpowers drive bays (`i2c-1 0x23 = 0x00`) → sends PMU `S` → invokes `systemctl poweroff`.
+   - **Staggered SATA Bay Power & Presence (`TWSI1 /dev/i2c-1 @ 0x23`, Backplane `U15` `PCA9555`):** 4-second staggered bay spin-up (`0x08 → 0x0C → 0x0E → 0x0F → 0x1F`) + active-LOW SATA Pin 6 presence detect (`reg 0x01`).
+   - **Power & Activity LEDs (live-verified active-HIGH):** SoC `GPIO 28` (Power **Red**), `GPIO 35` (Power **Green**), `GPIO 26` (Activity LED).
+   - **TI MSP430 PMU `UART2` (`/dev/ttyS2 @ 38400 8N1`, `flock`-serialized):** Sends **`K`** (`pmuCpuAwake`) at boot, plus `V` (version), `Y` (status), `LT00`–`LT31` (master brightness PWM / Night Mode), 30-second **`FT16`–`FT31` fan keepalive** (countering PMU 1-min decay), and **`S`** clean rail power-off.
+   - **`GPIO 40` Power Button & `GPIO 32` AC-Fail Watchdog:** Polls active-HIGH `GPIO 40` (`PMU PowerDownReq`) & active-LOW `GPIO 32` (`PMU Panic` on AC loss / battery backup) → unpowers drive bays (`i2c-1 0x23 = 0x00`) → sends PMU `S` → invokes `systemctl poweroff`.
    - **Automatic Safe Dry-Run Fallback:** On non-Drobo Linux, Windows, or macOS hosts, hardware registers run safely in-memory without touching host I²C/GPIO hardware!
 2. **Pure Legacy BeyondRAID Pack Host (`beyondraid_host.py` — Strictly Read-Only):**
    - Auto-detects physical Legacy BeyondRAID drives (`DIS`/`RMMD`/`ZoneTabl`/`CAT`/`J1`/`J2`/`hibHdr`, Layout Major `1`/`2`/`3`, `HStripe` + `DRStripe` RDP) or opens raw `.img` clones strictly read-only and mirrors real fill percentage & bay health onto the front-panel LEDs.
@@ -34,9 +34,16 @@ A standalone, zero-dependency, cross-platform (**Linux / Debian 13 ARMv7 on real
 
 ## Quick Start
 
-### 1. Install on Mainline Debian 13 (`george-debian-drobo-5n` Real Drobo 5N/5N2 Hardware)
+### 1. Install on Mainline Debian 13 (Real Drobo 5N / 5N2 Hardware)
+
+> **Haven't installed Debian 13 on your Drobo 5N / 5N2 yet?**
+> Start with our [**OpenDrobo Enhanced Solderless Mainline Debian 13 Kit (`opendrobo-debian-kit/`)**](../../devices/drobo-5n/custom-linux/opendrobo-debian-kit/README.md) (extending [`george-debian-drobo-5n`](../../devices/drobo-5n/custom-linux/george-debian-drobo-5n/README.md)):
+> - **Solderless `ENVY.bin` U-Boot setup** ([`generate_solderless_envy.py`](../../devices/drobo-5n/custom-linux/opendrobo-debian-kit/generate_solderless_envy.py)) — zero `J2` UART soldering, early `pmu K`, optional `--msata-boot` & `--rescue-button`, and 1-file `--restore-stock` revert!
+> - **Drobo 5N2 (`Baymax 1.0`) Dual-GbE overlay** ([`drobo5n2-fixups.dtsi`](../../devices/drobo-5n/custom-linux/opendrobo-debian-kit/drobo5n2-fixups.dtsi)), **LED brightness / Night Mode** ([`drobo-brightness.sh`](../../devices/drobo-5n/custom-linux/opendrobo-debian-kit/drobo-brightness.sh)), and **Immortal PMU (`v124`)** pre-flash safety guide!
+
+Once Debian 13 is running on your Drobo 5N or 5N2, install and enable this service with one command:
 ```bash
-sudo bash emulation/drobo-service/systemd/install_debian_drobo5n.sh 5n
+sudo bash emulation/drobo-service/systemd/install_debian_drobo5n.sh 5n   # or `5n2` for Drobo 5N2!
 # Verify live status:
 systemctl status opendrobo-legacy.service
 curl -s http://127.0.0.1:8095/api/status
