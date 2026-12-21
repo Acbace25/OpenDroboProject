@@ -19,13 +19,13 @@ A Drobo 5N suffering from the `MSP430F2252` brownout-corruption brick exhibits:
 
 ---
 
-## 2. Exact 1×4 Spy-Bi-Wire (`SBW`) Header & Mandatory Blue Isolation Jumper (`U30`)
+## 2. Exact 1×4 Spy-Bi-Wire (`SBW`) Header (`J11`) & Mandatory Blue Isolation Jumper (`J13` / `U30`)
 
-Direct multimeter continuity probing on physical Drobo **5N, 5N2, and 5D** motherboards proved that all three Armada XP boards share the **exact same `U30` `TI MSP430F2252` (38-pin TSSOP) + unpopulated 1×4 Spy-Bi-Wire (`SBW`) header + adjacent 2-pin Blue Isolation Jumper**:
+Direct multimeter continuity probing on physical Drobo **5N, 5N2, and 5D** motherboards (plus independent PCB silkscreen mapping by **[`github.com/xsrf/Drobo5N`](https://github.com/xsrf/Drobo5N)**) proved that all three Armada XP boards share the **exact same `U30` `TI MSP430F2252` (38-pin TSSOP) + unpopulated 1×4 Spy-Bi-Wire (`SBW`) header (`J11`) + adjacent 2-pin Blue Isolation Jumper (`J13`)**:
 
 - ❌ **`J18` (14-pin `2×7`)** is the **Marvell Armada XP CPU JTAG** header — **zero continuity** to `U30` (`MSP430F2252`).
 - ❌ **`J19` (underside 2×4 populated header)** is **NOT** MSP430.
-- ✅ **THE REAL MSP430 PROGRAMMING PORT** is the **unpopulated 1×4 through-hole header** along the board edge right beside `J6` and the **adjacent 2-pin BLUE ISOLATION JUMPER**!
+- ✅ **THE REAL MSP430 PROGRAMMING PORT** is **`J11`** (unpopulated 1×4 `0.1"` through-hole header along the board edge right beside `J6`) paired with **`J13`** (the adjacent 2-pin **BLUE ISOLATION JUMPER**)!
 
 ![Drobo 1x4 Spy-Bi-Wire header and adjacent 2-pin blue isolation jumper](../../drobo-5n2/hardware-recovery/photos/sbw_header_and_blue_jumper.jpg)
 
@@ -151,15 +151,62 @@ Before erasing a single byte, we dumped `5N #1` strictly read-only (`ext_mV=2972
 
 ---
 
-## 6. Internal Apacer eUSB DOM & Serial Console (`UART0`) Recovery
+## 6. Internal eUSB DOM (`Apacer` / `ADATA IUM01`) & Dual Serial Consoles (`J3` Linux / `J2` VxWorks)
 
 If your Drobo 5N boots past the PMU (quiet fan, front LEDs light) but stalls or loops during VxWorks/Linux boot (for example after a failed software update or dead flash):
-- **Internal Apacer eUSB DOM (`128 MB`, 10-pin 2.0 mm USB header):** Holds the active `vxWorks`, `runesa.vxe`, `LxImage`, `LxFs`, and event logs! Pull it off the motherboard, attach via a cheap 10-pin 2.0 mm USB-A header adapter, back up a raw `.img`, and restore a clean `4.2.1` image — see [**Internal Apacer eUSB DOM Guide (`../dom/README.md`)**](../dom/README.md).
-- **3.3 V Serial Console (`UART0`, `115200 8N1`):** Gives direct access to `U-Boot`, VxWorks boot logs, and Linux shell — see [**Serial Console & `U-Boot` Guide (`../serial-and-uboot.md`)**](../serial-and-uboot.md).
+- **Internal eUSB DOM (`128 MB` Apacer or `1 GB` FAT16 ADATA `IUM01`, 2.0 mm pitch internal USB header):** Holds the active `vxWorks`, `runesa.vxe`, `LxImage`, `LxFs`, and `Crashlogs/`! Pull it off the motherboard, attach via a cheap 2.0 mm-pitch USB-A header adapter, back up a raw `.img`, and inspect crashlogs or restore a clean `4.2.1` image — see [**Internal eUSB DOM Guide (`../dom/README.md`)**](../dom/README.md).
+- **Dual 3.3 V Serial Consoles (`115200 8N1`, 2.54 mm 4-pin headers — pinout verified by `xsrf/Drobo5N`):**
+  - **`J3` (populated — Linux UART):** `Pin 1 = 3.3 V (marked)`, `Pin 2 = RX (send to Drobo)`, `Pin 3 = TX (3.3 V from Drobo)`, `Pin 4 = GND`
+  - **`J2` (unpopulated — VxWorks UART):** `Pin 1 = 3.3 V (marked)`, `Pin 2 = RX (send to Drobo)`, `Pin 3 = TX (3.3 V from Drobo)`, `Pin 4 = GND`
+  - See [**Serial Console & `U-Boot` Guide (`../serial-and-uboot.md`)**](../serial-and-uboot.md).
 
 ---
 
-## 7. Related Guides & Tools
+## 7. Non-PMU Motherboard Failure: Dead Marvell `88SE9120` SATA Controller `1.0 V` Rail (`Q1` / `Q2` Repair)
+
+> **Community Hardware Discovery — Credit: [`github.com/xsrf/Drobo5N`](https://github.com/xsrf/Drobo5N)**
+> If your Drobo 5N **powers on and appears in Drobo Dashboard, but refuses to spin up ANY drives** (top bay red, remaining bays dark, and crashlogs on the USB DOM show **`diskInterfaceInitialise: Adapter 1 Init Failed`** → **`Disk Controller Failed to initialise: Forcing system shutdown...`**), the PMU is NOT the culprit — one of the two PCIe Marvell `88SE9120` SATA controllers has lost its **`1.0 V` `VCONT_10` core rail**!
+
+### Verified Drobo 5N SATA Adapter-to-Slot & Power Transistor Map
+
+| VxWorks Adapter | Physical IC & SPI Flash | Bottom-Side `1.0 V` (`VCONT_10`) PNP Pass Transistor | Drive Slots Served |
+|---:|---|---|---|
+| **Adapter 0** | **`U19`** (Marvell `88SE9120`) + `U20` (`4M` SPI Flash) | **`Q1`** (`1.0 V` normal) | **Slot 3** (ch 0) & **Slot 4** (ch 1) |
+| **Adapter 1** | **`U21`** (Marvell `88SE9120`) + `U22` (`4M` SPI Flash) | **`Q2`** (`1.0 V` normal; failed unit measured **`0.5 V`**!) | **Slot 1** (ch 0) & **Slot 2** (ch 1) |
+| **Adapter 2** | Armada XP integrated `mvSata` | SoC core rail | **Slot 0** (top bay, ch 0) & **Slot 5** (underside mSATA, ch 1) |
+
+- **How to Diagnose:** Check `UBSW/Crashlogs/` on the internal USB DOM for `Adapter 0 Init Failed` or `Adapter 1 Init Failed`. On a thermal camera, the dead `88SE9120` runs **~10 °C cooler** than its working sibling and never toggles CS# on its SPI flash (`U20`/`U22`). Measure **`VCONT_10`** at bottom-side PNP transistors **`Q1`** (for `U19`) and **`Q2`** (for `U21`): a healthy rail reads **`1.0 V`**; a burnt-out `Q1`/`Q2` collapses to **`~0.5 V`**.
+- **Repair:** Replacing the failed PNP pass transistor (`Q2` for Adapter 1 / `Q1` for Adapter 0) restores a rock-solid `1.0 V` rail and brings all 5 SATA bays back to life!
+
+---
+
+## 8. Rear Power-Switch Pinout, LED Blink Decoder & Bench Resources (Credit: `xsrf/Drobo5N`)
+
+### Rear Power-Switch 3-Wire Cable Mapping (`MSP430F2252`)
+
+| Wire Color | Circuit & `MSP430F2252` Pin |
+|---|---|
+| **White** | `+3 V` standby supply & Power-Switch green LED anode |
+| **Blue** | Switched to White when pressed → pulls up **`MSP430 P1.1`** |
+| **Red** | Power-Switch LED cathode → pulled LOW by **`MSP430 P4.6` via `Q87`** *(holding MSP430 in reset turns both the Fan and Power-Switch LED ON; every UART2 command parsed briefly pulses `P4.6` OFF)* |
+
+### Rear Power-Switch LED Diagnostic Blink Decoder
+
+| Rear Power-Switch LED Pattern | Verified Meaning |
+|---|---|
+| **Solid ON** | System running normally |
+| **Solid OFF** | Normal standby / powered off |
+| **3× `790 ms`, 4× `160 ms` (repeating)** | Performing graceful shutdown |
+| **`256 ms` ON / `256 ms` OFF (repeating) + full-speed fan** | Running in **PMU Failsafe mode** (`v78` / `Failsafe_v3`) |
+| **Extremely faint short flash every `~500 ms`** *(look in a dark room!)* | **PMU reset-loop** — classic signature of brownout-corrupted `Info C` + `0xF32C = 0x0000`! |
+| **1× `330 ms` flash (+ short fan twitch)** | PMU (`v78`) entering Failsafe Standby after AC connect / reset |
+| **1× `300 ms`, 3× `80 ms`, 3× `160 ms`, 3× `80 ms`, 2× `160 ms` (+ short fan spin-up)** | PMU (`v7a` / `v122`) entering regular Standby after AC connect / reset |
+
+- **Disassembly & 3D-Printable Bench Carrier:** See **[`github.com/xsrf/Drobo5N`](https://github.com/xsrf/Drobo5N)** for a 25-step photo disassembly guide (`PH1`, `PH2`, 3 mm flathead) and OpenSCAD/STL 3D-printable Drobo 5N PCB bench carriers (`Drobo-PCB-Carrier*.scad`).
+
+---
+
+## 9. Related Guides & Tools
 
 - [**Unified PMU Family Hub & Immortal PMU (`devices/pmu/README.md`)**](../../pmu/README.md) 🔥
 - [**Drobo 5N Immortal PMU Stock `.tdf` (`../pmu/README.md`)**](../pmu/README.md) · [**Drobo 5N Custom Firmware Hub (`../custom-firmware/README.md`)**](../custom-firmware/README.md)

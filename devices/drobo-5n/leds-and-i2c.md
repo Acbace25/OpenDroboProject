@@ -38,7 +38,9 @@ Proven from `slotToI2CExpanderTableBumblebee` (`0x013a304c`, shared across 5-slo
 | **`2`** | `10` | **Green** *(Green ON, Red OFF)* | Healthy drive bay |
 | **`3`** | `11` | **Off** *(Red + Green OFF)* | Empty bay, Night Mode, shutdown/hibernation *(power-on default: `0xFF` / `0x03`)* |
 
-### Per-Bay Bit & Register Map (`TWSI1` / `i2c-1` @ `0x20`)
+### Per-Bay Bit & Register Map (`TWSI1` / `i2c-1` @ `0x20` — Backplane **`U13`**, `A0=A1=A2=GND`)
+
+*(Independently verified by physical backplane continuity tracing & 1 MHz Sigrok/PulseView logic-analyzer captures from [`github.com/xsrf/Drobo5N`](https://github.com/xsrf/Drobo5N); unused `U13` pins `P12`–`P17` route to test pads `TP22`–`TP17`.)*
 
 | Bay | PCA9555 Port | Output Reg | Config Reg | **Green_n** Bit (even) | **Red_n** Bit (odd) | Shift |
 |---|---|---:|---:|---:|---:|---:|
@@ -47,6 +49,18 @@ Proven from `slotToI2CExpanderTableBumblebee` (`0x013a304c`, shared across 5-slo
 | **Bay 2** | Port 0 | `0x02` | `0x06` | Bit `2` (`0x04`) | Bit `3` (`0x08`) | `<< 2` |
 | **Bay 3** | Port 0 | `0x02` | `0x06` | Bit `0` (`0x01`) | Bit `1` (`0x02`) | `<< 0` |
 | **Bay 4 (Bottom)** | Port 1 | `0x03` | `0x07` | Bit `0` (`0x01`) | Bit `1` (`0x02`) | `<< 0` |
+
+### Backplane Disk Power & Presence Map (`TWSI1` / `i2c-1` @ `0x23` — Backplane **`U15`**, `A0=A1=Vcc, A2=GND`)
+
+Verified live via 1 MHz PulseView I²C capture (`xsrf/Drobo5N`): SATA Connector Pin 6 (`GND`) connects through a `5 kΩ` series resistor (`R1`/`R2`/`R7`/`R8`/`R20`) to `U15` Port 1, pulling the active-LOW presence pin to `0` when a drive is inserted (unused pins `P05`–`P07` = `TP26`–`TP28`):
+
+| Bay | **Disk Power** (`U15` Port 0, reg `0x02`, active-HIGH) | **Disk Presence** (`U15` Port 1, reg `0x01`, active-LOW, `reg 0x07 = 0x1F`) | Live PulseView Proof (`Slot 0` Populated) |
+|---|---|---|---|
+| **Bay 0 (Top)** | `P03` (`0x08`) | `P13` (`0x08`) | `R 23 01 :: F7` / `17` (bit 3 LOW) → **`W 23 02 08`** powers Slot 0! |
+| **Bay 1** | `P02` (`0x04`) | `P12` (`0x04`) | — |
+| **Bay 2** | `P01` (`0x02`) | `P11` (`0x02`) | — |
+| **Bay 3** | `P00` (`0x01`) | `P10` (`0x01`) | — |
+| **Bay 4 (Bottom)** | `P04` (`0x10`) | `P14` (`0x10`) | Power-off cuts all bays via **`W 23 02 00`** |
 
 ### Quick Linux `i2cset` Examples (Drive Bay LEDs)
 

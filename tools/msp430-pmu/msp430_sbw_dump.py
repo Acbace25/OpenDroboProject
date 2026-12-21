@@ -59,7 +59,12 @@ def analyze_dump(info: bytes, main: bytes) -> None:
     calc_fs_crc = crc16_pmu(info_b + main[0x2800:0x3FDE] + main[0x3FE0:0x4000])
 
     info_c_non_ff = sum(1 for b in info_c if b != 0xFF)
-    info_c_magic = struct.unpack_from("<H", info_c, 0x3E)[0]
+    # Info C tail magic bytes at 0x107E..0x107F are literal D3 6C (big-endian 0xD36C).
+    # Live runtime counters discovered by github.com/xsrf/Drobo5N:
+    #   0x105A..0x105B (BE u16) = system boot counter; 0x1064..0x1065 (BE u16) = PMU start/reset counter.
+    info_c_magic = struct.unpack_from(">H", info_c, 0x3E)[0]
+    info_c_boot_cnt = struct.unpack_from(">H", info_c, 0x1A)[0]
+    info_c_pmu_starts = struct.unpack_from(">H", info_c, 0x24)[0]
     dco_cal = info_a[0x38:0x40]  # 0x10F8..0x10FF
     op_f32c = struct.unpack_from("<H", main, 0xF32C - 0xC000)[0]
 
@@ -84,7 +89,10 @@ def analyze_dump(info: bytes, main: bytes) -> None:
     if info_c_non_ff == 0:
         c_state = "BLANK (freshly erased / never booted)"
     elif info_c_magic == 0xD36C:
-        c_state = f"VALID ({info_c_non_ff}/64 non-0xFF, magic=0xD36C intact)"
+        c_state = (
+            f"VALID ({info_c_non_ff}/64 non-0xFF, magic=0xD36C intact; "
+            f"sys_boots@0x105A={info_c_boot_cnt}, pmu_starts@0x1064={info_c_pmu_starts})"
+        )
     else:
         c_state = (
             f"INCOMPLETE / ABORTED MID-WRITE! ({info_c_non_ff}/64 non-0xFF, "

@@ -39,17 +39,36 @@ BAY_COLOR_BITS: dict[str, int] = {
 }
 
 
-def encode_bay_leds_pca9555(colors: list[str]) -> tuple[int, int]:
-    """Encode up to 8 drive bay colors into PCA9555 Port 0 (reg 0x02) & Port 1 (reg 0x03) bytes.
+# Physical Drobo 5N/5N2 backplane pin order on TCA9555 U13 (0x20 LEDs) & U15 (0x23 Power/Detect):
+# Logical bay 0 (top) -> pin 3 (P06/P07 LED, P03 power 0x08, P13 detect 0x08),
+# bay 1 -> pin 2, bay 2 -> pin 1, bay 3 -> pin 0, bay 4 (bottom) -> pin 4 (P10/P11 LED, P04 power 0x10).
+# Independently verified via VXI2 disassembly (`leds-and-i2c.md`) and physical PCB/PulseView traces (`github.com/xsrf/Drobo5N`).
+BAY_5N_PIN_MAP: tuple[int, ...] = (3, 2, 1, 0, 4, 5, 6, 7)
 
-    Matches verified Drobo 5N/5N2 `TWSI1 0x20` active-LOW bit pairs (2 bits per bay).
+
+def encode_bay_leds_pca9555(colors: list[str]) -> tuple[int, int]:
+    """Encode up to 8 drive bay colors into PCA9555 U13 Port 0 (reg 0x02) & Port 1 (reg 0x03) bytes.
+
+    Matches verified Drobo 5N/5N2 `TWSI1 0x20` active-LOW bit pairs (2 bits per bay) using the
+    physical backplane slot order: Bay 0=P06/P07, Bay 1=P04/P05, Bay 2=P02/P03, Bay 3=P00/P01, Bay 4=P10/P11.
     """
     word = 0xFFFF
     for idx, col in enumerate(colors[:8]):
         bits = BAY_COLOR_BITS.get(col.lower(), 0b11)
-        shift = idx * 2
+        pin_idx = BAY_5N_PIN_MAP[idx]
+        shift = pin_idx * 2
         word = (word & ~(0b11 << shift)) | (bits << shift)
     return (word & 0xFF, (word >> 8) & 0xFF)
+
+
+def decode_bay_presence_pca9555(port1_byte: int, bay_count: int = 5) -> list[bool]:
+    """Decode active-LOW drive presence bits from PCA9555 U15 (`TWSI1 0x23` Port 1, reg 0x01).
+
+    Verified live via 1 MHz PulseView I2C trace (`github.com/xsrf/Drobo5N`):
+    `R 23 01 :: 0xF7` / `0x17` (bit 3 LOW) indicates a disk inserted in Slot 0 (top bay).
+    """
+    n = min(max(1, bay_count), 8)
+    return [not bool((port1_byte >> BAY_5N_PIN_MAP[i]) & 1) for i in range(n)]
 
 
 def encode_blue_gauge_pca9555(lit_count: int) -> tuple[int, int]:
@@ -288,12 +307,17 @@ class DroboHardwareHAL:
         return self.state.soc_temp_c
 
     def stagger_power_on_bays(self, bay_count: int | None = None, delay_s: float = 0.0) -> int:
-        """Power up drive bays sequentially via `TWSI1 0x23` PCA9555 (4s stagger on real 5N PSU)."""
+        """Power up drive bays sequentially via `TWSI1 0x23` U15 PCA9555 (4s stagger on real 5N PSU).
+
+        Uses verified physical U15 Port 0 bit order (Slot 0=0x08, Slot 1=0x04, Slot 2=0x02, Slot 3=0x01, Slot 4=0x10)
+        and configures Port 1 bits 0..4 (`0x1F`) as active-LOW disk presence inputs.
+        """
         n = min(bay_count or self.profile.bays, 8)
         mask = 0
         self._i2c_write_byte(self.profile.i2c_bay_pwr_bus, self.profile.i2c_bay_pwr_addr, 0x06, 0x00)
+        self._i2c_write_byte(self.profile.i2c_bay_pwr_bus, self.profile.i2c_bay_pwr_addr, 0x07, 0x1F)
         for i in range(n):
-            mask |= 1 << i
+            mask |= 1 << BAY_5N_PIN_MAP[i]
             self._i2c_write_byte(self.profile.i2c_bay_pwr_bus, self.profile.i2c_bay_pwr_addr, 0x02, mask)
             if delay_s > 0:
                 time.sleep(delay_s)

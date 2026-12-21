@@ -23,6 +23,7 @@ from drobo_svc import LegacyDroboService  # noqa: E402
 from hardware_hal import (  # noqa: E402
     DroboHardwareHAL,
     compute_fan_pwm,
+    decode_bay_presence_pca9555,
     encode_bay_leds_pca9555,
     encode_blue_gauge_pca9555,
 )
@@ -39,12 +40,23 @@ class TestDroboLegacyService(unittest.TestCase):
             self.assertEqual(ser[7:10], p.ddservice_hex_id)
 
     def test_hardware_hal_pca9555_bay_blue_and_thermal_math(self) -> None:
-        # Bay 0=green (10b), Bay 1=red (01b), Bay 2=yellow (00b), Bay 3=off (11b), Bay 4=green (10b)
+        # Real 5N/5N2 U13 (0x20) backplane bit order: Bay 0=P06/P07, Bay 1=P04/P05, Bay 2=P02/P03, Bay 3=P00/P01, Bay 4=P10/P11
+        # Bay 0=green (10b @ bits 7:6), Bay 1=red (01b @ 5:4), Bay 2=yellow (00b @ 3:2), Bay 3=off (11b @ 1:0), Bay 4=green (10b @ 9:8)
         p0, p1 = encode_bay_leds_pca9555(["green", "red", "yellow", "off", "green"])
-        # Bits [1:0]=10, [3:2]=01, [5:4]=00, [7:6]=11 -> 0b11_00_01_10 = 0xC6
-        self.assertEqual(p0, 0xC6)
+        # Bits [7:6]=10, [5:4]=01, [3:2]=00, [1:0]=11 -> 0b10_01_00_11 = 0x93
+        self.assertEqual(p0, 0x93)
         # Bay 4 at bits [9:8]=10, rest 11 -> 0b111111_10 = 0xFE
         self.assertEqual(p1, 0xFE)
+        # All 5 bays solid green matches leds-and-i2c.md (`i2cset -y 1 0x20 0x02 0xAA`, P1 bits 1:0 = 0b10)
+        p0_all, p1_all = encode_bay_leds_pca9555(["green"] * 5)
+        self.assertEqual(p0_all, 0xAA)
+        self.assertEqual(p1_all & 0x03, 0x02)
+
+        # Real U15 (0x23) Port 1 active-LOW disk presence (`R 23 01 :: F7 / 17` -> Slot 0 inserted!)
+        self.assertEqual(decode_bay_presence_pca9555(0xFF, 5), [False, False, False, False, False])
+        self.assertEqual(decode_bay_presence_pca9555(0xF7, 5), [True, False, False, False, False])
+        self.assertEqual(decode_bay_presence_pca9555(0x17, 5), [True, False, False, False, False])
+        self.assertEqual(decode_bay_presence_pca9555(0x00, 5), [True, True, True, True, True])
 
         # Blue gauge uses exact VXI2 bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]
         self.assertEqual(encode_blue_gauge_pca9555(0), (0x00, 0x00))
@@ -61,6 +73,9 @@ class TestDroboLegacyService(unittest.TestCase):
         hal = DroboHardwareHAL("5n", allow_live_hardware=False)
         mask = hal.stagger_power_on_bays(delay_s=0.0)
         self.assertEqual(mask, 0x1F)
+        # First bay powered must be Slot 0 = U15 P03 (`W 23 02 08`, verified on live PulseView trace!)
+        p0_writes = [op[3] for op in hal.state.last_i2c_ops if op[1] == 0x23 and op[2] == 0x02]
+        self.assertEqual(p0_writes, [0x08, 0x0C, 0x0E, 0x0F, 0x1F])
         hal.set_brightness(20)
         self.assertIn("LT20", hal.state.last_pmu_cmds)
         hal.set_brightness(20, night_mode=True)
