@@ -55,15 +55,26 @@ COMMON_DAS_MODEPAGES: list[dict[str, Any]] = [
     {"subpage": 0x04, "hex": "0x04", "name": "ESALUNInfo", "desc": "Thin-provisioned SCSI LUN list & capacities"},
     {"subpage": 0x05, "hex": "0x05", "name": "ESASystemSettings", "desc": "Drobo clock epoch, GMT offset & device name"},
     {"subpage": 0x06, "hex": "0x06", "name": "ESAProtocolVersion", "desc": "ESA management protocol revision"},
+    {"subpage": 0x07, "hex": "0x07", "name": "ESALUNInfo2", "desc": "Extended LUN partition count & host filesystem bitmask"},
     {"subpage": 0x08, "hex": "0x08", "name": "ESAFirmwareInfo", "desc": "Firmware version string, build date, arch & feature mask"},
     {"subpage": 0x09, "hex": "0x09", "name": "ESAStatusInfo", "desc": "Overall health status flags & relayout block count"},
     {"subpage": 0x11, "hex": "0x11", "name": "ESADiskPackInfo", "desc": "BeyondRAID disk pack metadata & redundancy status"},
+    {"subpage": 0x15, "hex": "0x15", "name": "ESALUNIdentity", "desc": "Per-LUN NAA / WWN identity descriptors"},
     {"subpage": 0x30, "hex": "0x30", "name": "ESAOptions", "desc": "Dual-Disk Redundancy & spindown option flags"},
-    {"subpage": 0x31, "hex": "0x31", "name": "ESAOptions2", "desc": "Extended options (mSATA cache / LED settings)"},
+    {"subpage": 0x31, "hex": "0x31", "name": "ESAOptions2", "desc": "Extended options (DDR, spindown delay, MVM, static IP, admin)"},
     {"subpage": 0x33, "hex": "0x33", "name": "ESASysStatus", "desc": "Live chassis uptime (seconds) & backplane temperature (°C)"},
-    {"subpage": 0x35, "hex": "0x35", "name": "ESASlotInfo2", "desc": "Extended per-bay slot & mSATA accelerator details"},
+    {"subpage": 0x34, "hex": "0x34", "name": "ESASysPerformance", "desc": "Live host IOPS & throughput telemetry"},
+    {"subpage": 0x35, "hex": "0x35", "name": "ESASlotInfo2", "desc": "108B/bay telemetry: serial, FW, SMART temp (°C), SSD life %, RPM & mSATA"},
     {"subpage": 0x3A, "hex": "0x3A", "name": "ESABatteryInfo", "desc": "Internal Li-Ion backup battery status"},
 ]
+
+DAS_DRIVE_TYPE_LABELS: dict[int, str] = {
+    0: "SATA HDD",
+    1: "SAS HDD",
+    2: "SATA SSD",
+    3: "SAS SSD",
+    4: "mSATA Cache",
+}
 
 DROBO_VENDOR_MARKERS = ("DROBO", "TRUSTED", "DATAROB")
 
@@ -144,19 +155,6 @@ def extract_mode_page_3a(raw: bytes, subpage: int) -> bytes:
     return b""
 
 
-def parse_config_01(page: bytes) -> dict[str, int]:
-    """Parse Subpage 0x01 (`ESAConfigurationInfo`)."""
-    out: dict[str, int] = {"slot_count": 5, "max_luns": 0, "max_lun_size": 0}
-    if len(page) < 14:
-        return out
-    # Byte 4 or 5 holds slot count (standard Drobo: +4=slot_count, +5=max_luns, +6..13=max_lun_size)
-    sc = page[4] if 1 <= page[4] <= 12 else (page[5] if 1 <= page[5] <= 12 else 5)
-    out["slot_count"] = sc
-    out["max_luns"] = page[5]
-    out["max_lun_size"] = struct.unpack_from(">Q", page, 6)[0]
-    return out
-
-
 def parse_capacity_02(page: bytes) -> dict[str, int]:
     """Parse Subpage 0x02 (`ESACapacityInfo`: free, used, total protected, unallocated)."""
     if len(page) < 28:
@@ -220,6 +218,83 @@ def parse_slots_03(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
     while len(bay_leds) < 5:
         bay_leds.append("off")
     return slots, bay_leds[:5]
+
+
+def parse_slots_35(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse Subpage 0x35 (`ESASlotInfo2` — Ghidra-verified `HAManager::GetSlotInfo2 @ 0x13bed0`).
+
+    Header (12 bytes):
+      +0x00=0x7A, +0x01=0x35, +0x02..0x03=payload_len (u16 BE), +0x04..0x05=total_len (u16 LE),
+      +0x06=ver (1), +0x08=slot_count (e.g. 6 on 5D = 5 bays + mSATA), +0x09=stride (0x6C = 108 B).
+    Per-slot record (108 bytes, big-endian swapped multi-byte ints):
+      +0x00 u8 slot_num, +0x01 u8 led_status, +0x02 u16BE error_count, +0x04 u32BE flags,
+      +0x08 u8 drive_type (0..4), +0x09 u8 temp_c (SMART 0xC2), +0x0A u8 ssd_life_pct (0..100),
+      +0x0B u8 rpm_div_200 (1=SSD, 27=5400, 36=7200), +0x0C char[44] model, +0x38 char[12] fw,
+      +0x44 char[24] serial, +0x5C u64BE capacity_bytes, +0x64 u64BE reserved.
+    """
+    if len(page) < 12:
+        return [], ["off"] * 5
+    slot_count = min(12, page[8])
+    stride = page[9]
+    if slot_count == 0 or stride < 100:
+        return [], ["off"] * 5
+
+    slots: list[dict[str, Any]] = []
+    bay_leds: list[str] = []
+    for i in range(slot_count):
+        start = 12 + i * stride
+        end = start + stride
+        if end > len(page):
+            break
+        rec = page[start:end]
+        slot_num = rec[0]
+        status_b = rec[1]
+        err_cnt = struct.unpack_from(">H", rec, 2)[0]
+        flags = struct.unpack_from(">I", rec, 4)[0]
+        drive_type_code = rec[8]
+        temp_raw = rec[9]
+        ssd_life = rec[10]
+        rpm_code = rec[11]
+        make = _clean_ascii(rec[12:56])
+        drive_fw = _clean_ascii(rec[56:68])
+        drive_serial = _clean_ascii(rec[68:92])
+        phys_cap = struct.unpack_from(">Q", rec, 92)[0]
+
+        health, led = _das_slot_health_and_led(status_b, phys_cap)
+        if health != "empty" and (flags & 0x80000000):
+            health, led = "Failed", "red"
+        temp_str = str(temp_raw) if (health != "empty" and 1 <= temp_raw < 110) else ""
+        rpm_str = (
+            "SSD"
+            if (health != "empty" and rpm_code == 1)
+            else (f"{rpm_code * 200} RPM" if (health != "empty" and rpm_code >= 2) else "")
+        )
+        drive_type = DAS_DRIVE_TYPE_LABELS.get(drive_type_code, f"Type {drive_type_code}") if health != "empty" else ""
+        slots.append(
+            {
+                "slot": str(slot_num),
+                "health": health,
+                "make": make,
+                "serial": drive_serial,
+                "fw": drive_fw,
+                "capacity": phys_cap,
+                "temp_c": temp_str,
+                "errors": str(err_cnt),
+                "flags": flags,
+                "drive_type": drive_type,
+                "ssd_life_pct": int(ssd_life) if (health != "empty" and ssd_life <= 100) else None,
+                "rpm": rpm_str,
+                "is_cache": bool((flags & 0x20) or drive_type_code == 4),
+            }
+        )
+        # Front-panel bay LEDs are physical HDD bays (exclude mSATA accelerator slot)
+        if drive_type_code != 4:
+            bay_leds.append(led)
+
+    target_bays = max(5, len(bay_leds)) if len(bay_leds) > 5 else 5
+    while len(bay_leds) < target_bays:
+        bay_leds.append("off")
+    return slots, bay_leds[:target_bays]
 
 
 def parse_settings_05(page: bytes) -> dict[str, Any]:
@@ -927,11 +1002,11 @@ def make_demo_5d_status(custom_v3: bool = False) -> dict[str, Any]:
         "temps": temps,
         "history": hist,
         "slots": [
-            {"slot": "0", "health": "Good", "make": "Hitachi HDS721050CLA362", "serial": "", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "31" if custom_v3 else "", "errors": "0"},
-            {"slot": "1", "health": "Good", "make": "WDC WD10EZRX-00D8PB0", "serial": "", "fw": "80.00A80", "capacity": 1_000_204_886_016, "temp_c": "30" if custom_v3 else "", "errors": "0"},
-            {"slot": "2", "health": "Good", "make": "ST2000DM008-2FR102", "serial": "", "fw": "0001", "capacity": 2_000_398_934_016, "temp_c": "32" if custom_v3 else "", "errors": "0"},
-            {"slot": "3", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
-            {"slot": "4", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0"},
+            {"slot": "0", "health": "Good", "make": "Hitachi HDS721050CLA362", "serial": "JP1570HR1D2K9A", "fw": "JP2OA3MA", "capacity": 500_107_862_016, "temp_c": "31", "errors": "0", "drive_type": "SATA HDD", "ssd_life_pct": 100, "rpm": "7200 RPM", "is_cache": False},
+            {"slot": "1", "health": "Good", "make": "WDC WD10EZRX-00D8PB0", "serial": "WD-WCC1S4928102", "fw": "80.00A80", "capacity": 1_000_204_886_016, "temp_c": "30", "errors": "0", "drive_type": "SATA HDD", "ssd_life_pct": 100, "rpm": "5400 RPM", "is_cache": False},
+            {"slot": "2", "health": "Good", "make": "ST2000DM008-2FR102", "serial": "ZFL19X8Q", "fw": "0001", "capacity": 2_000_398_934_016, "temp_c": "32", "errors": "0", "drive_type": "SATA HDD", "ssd_life_pct": 100, "rpm": "7200 RPM", "is_cache": False},
+            {"slot": "3", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0", "drive_type": "", "ssd_life_pct": None, "rpm": "", "is_cache": False},
+            {"slot": "4", "health": "empty", "make": "", "serial": "", "fw": "", "capacity": 0, "temp_c": "", "errors": "0", "drive_type": "", "ssd_life_pct": None, "rpm": "", "is_cache": False},
         ],
         "shares": [],
         "apps": [],
@@ -985,7 +1060,25 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
         cap = parse_capacity_02(cli.mode_sense_3a(0x02, alloc_len=128))
-        slots, bay_leds = parse_slots_03(cli.mode_sense_3a(0x03, alloc_len=1024))
+        slots_03, bay_leds_03 = parse_slots_03(cli.mode_sense_3a(0x03, alloc_len=1024))
+        slots, bay_leds = slots_03, bay_leds_03
+        # Prefer Subpage 0x35 (ESASlotInfo2) when supported: exposes serial, FW, SMART temp (°C), SSD life %, RPM & mSATA
+        try:
+            slots_35, bay_leds_35 = parse_slots_35(cli.mode_sense_3a(0x35, alloc_len=1536))
+            if slots_35:
+                by03 = {s["slot"]: s for s in slots_03}
+                for s35 in slots_35:
+                    s03 = by03.get(s35["slot"])
+                    if s03:
+                        if not s35["make"] and s03["make"]:
+                            s35["make"] = s03["make"]
+                        if not s35["fw"] and s03["fw"]:
+                            s35["fw"] = s03["fw"]
+                        if not s35["capacity"] and s03["capacity"]:
+                            s35["capacity"] = s03["capacity"]
+                slots, bay_leds = slots_35, bay_leds_35
+        except Exception:  # noqa: BLE001
+            pass
         settings = parse_settings_05(cli.mode_sense_3a(0x05, alloc_len=128))
         fw = parse_firmware_08(cli.mode_sense_3a(0x08, alloc_len=512))
         st09 = parse_status_09(cli.mode_sense_3a(0x09, alloc_len=128))

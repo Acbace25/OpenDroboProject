@@ -71,6 +71,16 @@ jobs:
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt;devices/drobo-5n/firmware/pmu" `
             --add-data "dashboard/web/static;dashboard/web/static" `
             emulation/launchers/entry_emulator_gui.py
+      - name: Build OpenDrobo-Legacy-Service-win64.exe (Classic Drobo Emulator #1 — CLI + GUI)
+        run: |
+          pyinstaller --onefile --name OpenDrobo-Legacy-Service-win64 `
+            --paths . `
+            --paths emulation/drobo-service `
+            emulation/drobo-service/drobo_svc.py
+          pyinstaller --onefile --windowed --name OpenDrobo-Legacy-Service-GUI-win64 `
+            --paths . `
+            --paths emulation/drobo-service `
+            emulation/drobo-service/drobo_service_gui.py
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -133,6 +143,16 @@ jobs:
             --add-data "devices/drobo-5n/firmware/pmu/PMU_Full_v307a.txt:devices/drobo-5n/firmware/pmu" \
             --add-data "dashboard/web/static:dashboard/web/static" \
             emulation/launchers/entry_emulator_gui.py
+      - name: Build opendrobo-legacy-service-linux-x64 (Classic Drobo Emulator #1 — CLI + GUI)
+        run: |
+          pyinstaller --onefile --name opendrobo-legacy-service-linux-x64 \
+            --paths . \
+            --paths emulation/drobo-service \
+            emulation/drobo-service/drobo_svc.py
+          pyinstaller --onefile --name opendrobo-legacy-service-gui-linux-x64 \
+            --paths . \
+            --paths emulation/drobo-service \
+            emulation/drobo-service/drobo_service_gui.py
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -143,6 +163,8 @@ jobs:
             dist/opendrobo-web-dashboard-linux-x64
             dist/opendrobo-virtual-5n-linux-x64
             dist/opendrobo-emulator-gui-linux-x64
+            dist/opendrobo-legacy-service-linux-x64
+            dist/opendrobo-legacy-service-gui-linux-x64
 
   build-macos:
     name: Build macOS Standalone App & Dashboard (macOS x64 / Rosetta 2)
@@ -196,6 +218,18 @@ jobs:
             --add-data "dashboard/web/static:dashboard/web/static" \
             emulation/launchers/entry_emulator_gui.py
           ditto -c -k --sequesterRsrc --keepParent "dist/OpenDrobo Emulator GUI.app" dist/OpenDrobo-Emulator-GUI-macos.zip
+      - name: Build OpenDrobo-Legacy-Service (Classic Drobo Emulator #1 — macOS CLI + GUI.app)
+        run: |
+          pyinstaller --onefile --name OpenDrobo-Legacy-Service-macos \
+            --paths . \
+            --paths emulation/drobo-service \
+            emulation/drobo-service/drobo_svc.py
+          zip -j dist/OpenDrobo-Legacy-Service-macos.zip dist/OpenDrobo-Legacy-Service-macos
+          pyinstaller --windowed --name "OpenDrobo Legacy Service GUI" \
+            --paths . \
+            --paths emulation/drobo-service \
+            emulation/drobo-service/drobo_service_gui.py
+          ditto -c -k --sequesterRsrc --keepParent "dist/OpenDrobo Legacy Service GUI.app" dist/OpenDrobo-Legacy-Service-GUI-macos.zip
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v6
         with:

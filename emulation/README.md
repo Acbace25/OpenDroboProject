@@ -1,10 +1,17 @@
 # OpenDrobo Emulation Suite (`emulation/`)
 
-Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-Defined Virtual Appliance Emulation Hub** for **Windows, macOS, and Linux** — including a native Desktop GUI (`.exe` / `.app` / Linux binary) that **Official Drobo Dashboard `3.5.0` (`DDService.exe`)** AND **OpenDrobo Web Dashboard** discover and connect to live!
+Complete, zero-dependency, cross-platform **Drobo Emulation Hub** for **Windows, macOS, and Linux** — cleanly split into **two purpose-built emulators** (plus our Tier 1–4 real-firmware QEMU `9.2.0` lab), both fully manageable from our unified [**OpenDrobo Web & Android Dashboard (`dashboard/`)**](../dashboard/README.md) AND **Official Drobo Dashboard `3.5.0`**!
+
+## Pick Your Emulator (2 Clean Emulators Inside `emulation/`)
+
+| Emulator | Location | What It Focuses On | Best For |
+|---|---|---|---|
+| **Emulator #1 — Classic / Legacy Drobo Service** | [**`emulation/drobo-service/`**](./drobo-service/README.md) | **Pure authentic legacy Drobo hardware + Legacy BeyondRAID (zero `OpenBeyondRAID`):** Real mainline Linux I²C `PCA9555` 17-LEDs, staggered bay power, 30s PMU fan keepalive, `GPIO 40` power button shutdown, strictly-RO Legacy BeyondRAID pack host, and Official Dashboard LAN protocol across all 24 profiles | Installing on **mainline Debian 13 on real Drobo 5N/5N2 (`george-debian-drobo-5n`)** or hosting authentic Legacy BeyondRAID packs on Windows/macOS/Linux |
+| **Emulator #2 — `OpenBeyondRAID` Virtual Drobo (+ Tier 1–4 QEMU `9.2.0`)** | [**`virtual_drobo_gui.py`**](./virtual_drobo_gui.py) & [**`qemu/`**](./qemu/README.md) | **Next-gen `OpenBeyondRAID` (`OBR1`) Virtual Drobo Appliance** (R/W Playground across all 21 models, Official Dashboard `3.5.0` discovery, NBD, iSCSI, virtual file share) **+ Tier 1–4 real-firmware QEMU `9.2.0`** (10 real Drobo models + custom `ODP-CF` firmwares live-booted!) | Experimenting with the new `OpenBeyondRAID` standard, Official Dashboard `3.5.0` demos, and live-booting real Drobo firmware binaries in QEMU `9.2.0` |
 
 ---
 
-## 1. Quick Launch — Desktop GUI & Standalone Executables
+## 1. Quick Launch — Desktop GUIs & Standalone Executables
 
 | Platform | 1-Click Script Launcher (Zero `pip install`) | Automated Standalone Release Binary (`release.yml`) |
 |---|---|---|
@@ -61,7 +68,8 @@ Complete, zero-dependency, cross-platform **Drobo Hardware, Firmware & Software-
 | [`tier3_unicorn_oracle.py`](./tier3_unicorn_oracle.py) | **Tier 3 (ARM32 Oracle)** | Zero-dep ARM32 `runesa.vxe` ELF parser (`10,464` symbols) + live Unicorn Engine execution for `understandLayout` / `InLabMode` | [`tools/test_emulation_tiers.py`](../tools/test_emulation_tiers.py) |
 | [`tier4_armada_xp.py`](./tier4_armada_xp.py) | **Tier 4 (Full `+0x20000` MBus/MPIC)** | Complete Marvell Armada XP/385/Kirkwood MMIO Bus with **live `+0x20080` dynamic `0xD0000000 ↔ 0xF1000000` remap**, **MPIC + `SHMQueue` Doorbell (`+0x20A00`/`+0x21800`)**, **`mvXor` (`+0x60000`)**, `UART0`/`TWSI0-1`/`GPIO`/`Timers`/`mvSata` + Live Dual-CPU `UART2 ↔ MSP430` Bridge | [`tools/test_tier4_armada_xp.py`](../tools/test_tier4_armada_xp.py) |
 | [`vxworks_emu.py`](./vxworks_emu.py) | **VxWorks 6.8 + `runesa.vxe`** | Zero-dep `VXI2` (`27,921` kernel syms) + `RTPI` (`10,464` syms) ELF inspector, interactive `vxworks>` shell (`i`, `lkup`, `InLabMode`, `setWatermarks`, `mmio`, live `UART2 ↔ MSP430` `pmu`) & optional Unicorn `SVC 0x1a52` harness | [`tools/test_vxworks_emu.py`](../tools/test_vxworks_emu.py) |
-| [`qemu/`](./qemu/README.md) | **Tier 4 Multi-SoC QEMU 9.2.0** | **8 modular QEMU 9.2.0 C drivers** (`drobo_armada_xp.c`, `armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvxor.c`, `armada_xp_mvsata.c`) registering `-M drobo-armada-xp`, `-M drobo-armada-385`, & `-M drobo-kirkwood` + `Dockerfile` + `pmu_uart2_bridge.py`! | [`tools/test_full_emulation_and_verifier.py`](../tools/test_full_emulation_and_verifier.py) |
+| [`drobo-service/`](./drobo-service/README.md) | **Emulator #1 (Classic / Legacy Drobo)** | Pure authentic legacy Drobo hardware daemon + Desktop GUI (`george-debian-drobo-5n` I²C/GPIO/MSP430 + strictly-RO Legacy BeyondRAID + Official Dashboard LAN protocol across all 24 profiles — zero `OpenBeyondRAID`) | [`drobo-service/test_drobo_service.py`](./drobo-service/test_drobo_service.py) (`5/5` PASS) |
+| [`qemu/`](./qemu/README.md) | **Tier 4 Multi-SoC QEMU `9.2.0`** | **10 modular QEMU `9.2.0` C drivers** (`drobo-armada-xp`, `drobo-armada-xp-amp`, `drobo-armada-385`, `drobo-kirkwood`) + `Dockerfile` + `pmu_uart2_bridge.py` + `run_tier4_qemu.py` — **live-verified booting 10 real Drobo models + custom `ODP-CF` firmwares!** | [`tools/test_tier4_armada_xp.py`](../tools/test_tier4_armada_xp.py) |
 
 See also:
 - [**4-Tier Pre-Flash Firmware Verification & Drobo SCSI / iSCSI Guide**](../docs/emulation/firmware-verification-and-scsi-guide.md)

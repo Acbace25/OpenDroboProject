@@ -1,6 +1,12 @@
 # Open Drobo Dashboard (`dashboard/`)
 
-Open-source cross-platform companion & replacement for the discontinued Drobo Dashboard application, talking directly over our byte-verified LAN protocol (**UDP 5002 `DRINETTM` announce → TCP 5000 `<ESATMUpdate>` → TCP 5001 `<TMCmd>` XML**) AND local USB 3.0 / Thunderbolt SCSI (**Mode Page `0x3A` + `0xEA` SysOps**) with **zero Drobo cloud servers required**!
+Open-source cross-platform companion & replacement for the discontinued Drobo Dashboard application — with **full unified support for ALL Drobos (both real physical hardware AND both of our emulators inside [`emulation/`](../emulation/README.md))**, talking directly over our byte-verified LAN protocol (**UDP 5002 `DRINETTM` announce → TCP 5000 `<ESATMUpdate>` → TCP 5001 `<TMCmd>` XML**) AND local USB 3.0 / Thunderbolt SCSI (**Mode Page `0x3A` + `0xEA` SysOps**) with **zero Drobo cloud servers required**!
+
+> [!TIP]
+> **How OpenDroboProject's Apps Fit Together:**
+> - **Dashboard (`dashboard/`, THIS FOLDER):** One unified control center (Web + Android) for **all Drobos** — real hardware (`5N`/`5N2`/`5D`/`5D3`/`Mini`/`5C`/`B800fs`/`B810n`/`DroboShare`) **and** both emulators.
+> - **Emulators (`emulation/`):** Two clean emulators — **Emulator #1 ([`emulation/drobo-service/`](../emulation/drobo-service/README.md))** for **classic/legacy Drobo hardware & BeyondRAID** (including `george-debian-drobo-5n` Debian 13), and **Emulator #2 ([`emulation/virtual_drobo_gui.py`](../emulation/README.md) + [`emulation/qemu/`](../emulation/qemu/README.md))** for the **new `OpenBeyondRAID` (`OBR1`) Virtual Drobo** & real-firmware QEMU `9.2.0`.
+> - **Recovery & Rust Bench:** [`beyondraid/recovery/`](../beyondraid/recovery/README.md) (one-shot dead-chassis extraction) and [`rust/opendrobo-app/`](../rust/opendrobo-app/README.md) (native Rust `OBR1`/`OBR2` workbench by `@ricotrevisan`).
 
 > [!NOTE]
 > **100% Compatible with Official Drobo Dashboard:** Both the OpenDrobo Web Dashboard and OpenDrobo Custom Firmware (`v1`/`v2`/`v3`) run cleanly **side-by-side** with the official Drobo Dashboard app without replacing, breaking, or interfering with it!

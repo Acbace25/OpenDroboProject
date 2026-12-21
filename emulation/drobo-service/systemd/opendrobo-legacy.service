@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenDrobo Legacy Hardware & BeyondRAID Service (I2C 17-LEDs, PMU Fan, GPIO 40 Power Button, Legacy BeyondRAID RO)
+After=local-fs.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/opendrobo-legacy-service
+ExecStart=/usr/bin/python3 /opt/opendrobo-legacy-service/drobo_svc.py run --model 5n --live-hardware --stagger-bays --auto-detect-pack --enable-drobo-protocol --http-host 0.0.0.0 --http-port 8095
+Restart=on-failure
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

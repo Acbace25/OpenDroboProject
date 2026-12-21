@@ -20,16 +20,24 @@ struct ArmadaXpTimersState {
     SysBusDevice parent_obj;
     MemoryRegion global_iomem;
     MemoryRegion local_iomem;
-    qemu_irq irq[2];
-    ptimer_state *ptimer[2];
+    qemu_irq irq[3]; /* 0=Global0 (IRQ 37), 1=Global1 (IRQ 38), 2=Local0 (IRQ 5) */
+    ptimer_state *ptimer[3];
 
     uint32_t ctrl;
     uint32_t events;
     uint32_t reload[2];
     uint32_t local_ctrl;
+    uint32_t local_events;
     uint32_t local_reload;
     uint32_t local_val;
 };
+
+static void axp_local_timer0_tick(void *opaque)
+{
+    ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
+    s->local_events |= (1U << 0);
+    qemu_irq_raise(s->irq[2]);
+}
 
 static void axp_timer0_tick(void *opaque)
 {
@@ -74,6 +82,7 @@ static void axp_timers_global_write(void *opaque, hwaddr offset, uint64_t val, u
     case 0x00:
         s->ctrl = v;
         ptimer_transaction_begin(s->ptimer[0]);
+        ptimer_set_freq(s->ptimer[0], (v & (1U << 11)) ? AXP_TIMER_FREQ_HZ : (AXP_TIMER_FREQ_HZ * 10U));
         if (v & (1U << 0)) {
             ptimer_run(s->ptimer[0], !(v & (1U << 1)));
         } else {
@@ -127,11 +136,9 @@ static uint64_t axp_timers_local_read(void *opaque, hwaddr offset, unsigned size
     switch (offset) {
     case 0x00: return s->local_ctrl;
     case 0x10: return s->local_reload;
-    case 0x14:
-        s->local_val = (s->local_val > 1000U) ? (s->local_val - 1000U) : (s->local_reload ? s->local_reload : 250000U);
-        return s->local_val;
-    default:
-        return 0;
+    case 0x14: return (uint32_t)ptimer_get_count(s->ptimer[2]);
+    case 0x28: return s->local_events;
+    default:   return 0;
     }
 }
 
@@ -139,9 +146,38 @@ static void axp_timers_local_write(void *opaque, hwaddr offset, uint64_t val, un
 {
     ArmadaXpTimersState *s = ARMADA_XP_TIMERS(opaque);
     uint32_t v = (uint32_t)val;
-    if (offset == 0x00) { s->local_ctrl = v; }
-    else if (offset == 0x10) { s->local_reload = v; }
-    else if (offset == 0x14) { s->local_val = v; }
+    switch (offset) {
+    case 0x00:
+        s->local_ctrl = v;
+        ptimer_transaction_begin(s->ptimer[2]);
+        if (v & (1U << 0)) {
+            ptimer_run(s->ptimer[2], !(v & (1U << 1)));
+        } else {
+            ptimer_stop(s->ptimer[2]);
+        }
+        ptimer_transaction_commit(s->ptimer[2]);
+        break;
+    case 0x10:
+        s->local_reload = v;
+        ptimer_transaction_begin(s->ptimer[2]);
+        ptimer_set_limit(s->ptimer[2], v ? v : 250000U, 0);
+        ptimer_transaction_commit(s->ptimer[2]);
+        break;
+    case 0x14:
+        s->local_val = v;
+        ptimer_transaction_begin(s->ptimer[2]);
+        ptimer_set_count(s->ptimer[2], v);
+        ptimer_transaction_commit(s->ptimer[2]);
+        break;
+    case 0x28: /* Local Timer Event Cause (write-0-to-clear bit 0) */
+        s->local_events &= v;
+        if (!(s->local_events & (1U << 0))) {
+            qemu_irq_lower(s->irq[2]);
+        }
+        break;
+    default:
+        break;
+    }
 }
 
 static const MemoryRegionOps axp_timers_global_ops = {
@@ -161,21 +197,32 @@ static void armada_xp_timers_init(Object *obj)
     ArmadaXpTimersState *s = ARMADA_XP_TIMERS(obj);
     SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
 
-    s->reload[0] = s->reload[1] = 250000U;
+    s->reload[0] = 0xFFFFFFFFU;
+    s->reload[1] = 250000U;
+    s->ctrl = 0x00000803U; /* Leave Global Timer 0 free-running @ 25 MHz as U-Boot does for VXI2.bin */
     s->local_reload = s->local_val = 250000U;
     s->ptimer[0] = ptimer_init(axp_timer0_tick, s, PTIMER_POLICY_LEGACY);
     s->ptimer[1] = ptimer_init(axp_timer1_tick, s, PTIMER_POLICY_LEGACY);
+    s->ptimer[2] = ptimer_init(axp_local_timer0_tick, s, PTIMER_POLICY_LEGACY);
     ptimer_transaction_begin(s->ptimer[0]);
-    ptimer_set_freq(s->ptimer[0], AXP_TIMER_FREQ_HZ);
+    ptimer_set_freq(s->ptimer[0], AXP_TIMER_FREQ_HZ * 10U); /* 250 MHz TClock default for U-Boot/VXI2 */
+    ptimer_set_limit(s->ptimer[0], 0xFFFFFFFFU, 1);
+    ptimer_run(s->ptimer[0], 0);
     ptimer_transaction_commit(s->ptimer[0]);
     ptimer_transaction_begin(s->ptimer[1]);
     ptimer_set_freq(s->ptimer[1], AXP_TIMER_FREQ_HZ);
     ptimer_transaction_commit(s->ptimer[1]);
+    ptimer_transaction_begin(s->ptimer[2]);
+    ptimer_set_freq(s->ptimer[2], AXP_TIMER_FREQ_HZ);
+    ptimer_set_limit(s->ptimer[2], 250000U, 1);
+    ptimer_transaction_commit(s->ptimer[2]);
 
     sysbus_init_irq(sbd, &s->irq[0]);
     sysbus_init_irq(sbd, &s->irq[1]);
+    sysbus_init_irq(sbd, &s->irq[2]);
     memory_region_init_io(&s->global_iomem, obj, &axp_timers_global_ops, s, "armada-xp-timers-global", 0x100);
-    memory_region_init_io(&s->local_iomem, obj, &axp_timers_local_ops, s, "armada-xp-timers-local", 0xC0);
+    /* Local timers occupy ONLY +0x21040..+0x2106F (leaving +0x21070..+0x210FF to Per-CPU MPIC!) */
+    memory_region_init_io(&s->local_iomem, obj, &axp_timers_local_ops, s, "armada-xp-timers-local", 0x30);
     sysbus_init_mmio(sbd, &s->global_iomem);
     sysbus_init_mmio(sbd, &s->local_iomem);
 }

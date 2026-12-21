@@ -1,0 +1,356 @@
+"""Drobo Hardware Abstraction Layer (HAL) — Real Mainline Linux I2C/GPIO/PMU + Safe Cross-Platform Dry-Run.
+
+Implements 100% of our reverse-engineered Drobo 5N/5N2/5D front-panel & power hardware controls
+for mainline Linux (e.g., `george-debian-drobo-5n` Debian 13 ARMv7) while cleanly falling back
+to an in-memory hardware state model on desktop Linux / Windows / macOS hosts:
+
+  - 5 Drive Bay LEDs (`TWSI1 /dev/i2c-1 @ 0x20`, PCA9555, active-LOW):
+      Even bit = Green_n, Odd bit = Red_n (0=Yellow, 1=Red, 2=Green, 3=Off)
+  - 10 Blue Capacity-Gauge LEDs (`TWSI0 /dev/i2c-0 @ 0x21`, PCA9555, active-HIGH):
+      Mapped via exact VXI2 `bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]`
+  - Staggered Drive-Bay Power (`TWSI1 /dev/i2c-1 @ 0x23`, PCA9555, 4-second stagger)
+  - Power & Activity LEDs (SoC `GPIO 28` Power Green_n, `GPIO 35` Power Red_n, `GPIO 26` Activity_n)
+  - Power Button Watchdog (SoC `GPIO 40` active-HIGH `PMU PowerDownReq`)
+  - TI MSP430F2252/F2272 PMU UART2 (`/dev/ttyS2` @ 38400 8N1, `flock`-serialized):
+      `V` (version), `Y` (status), `LT00`..`LT31` (LED PWM), `FT16`..`FT31` (30s fan keepalive), `S` (power-off)
+
+License: GNU GPL-3.0 (OpenDroboProject)
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from models import BSP_BLUE_LED_MAP, LegacyDroboHardwareProfile, get_profile
+
+BAY_COLOR_BITS: dict[str, int] = {
+    "yellow": 0b00,  # Green_n=0, Red_n=0 (both ON -> Yellow)
+    "red":    0b01,  # Green_n=1, Red_n=0 (Red ON)
+    "green":  0b10,  # Green_n=0, Red_n=1 (Green ON)
+    "off":    0b11,  # Green_n=1, Red_n=1 (both OFF)
+}
+
+
+def encode_bay_leds_pca9555(colors: list[str]) -> tuple[int, int]:
+    """Encode up to 8 drive bay colors into PCA9555 Port 0 (reg 0x02) & Port 1 (reg 0x03) bytes.
+
+    Matches verified Drobo 5N/5N2 `TWSI1 0x20` active-LOW bit pairs (2 bits per bay).
+    """
+    word = 0xFFFF
+    for idx, col in enumerate(colors[:8]):
+        bits = BAY_COLOR_BITS.get(col.lower(), 0b11)
+        shift = idx * 2
+        word = (word & ~(0b11 << shift)) | (bits << shift)
+    return (word & 0xFF, (word >> 8) & 0xFF)
+
+
+def encode_blue_gauge_pca9555(lit_count: int) -> tuple[int, int]:
+    """Encode 0..10 lit blue capacity LEDs via VXI2 `bspBlueLedMap` (TWSI0 0x21, active-HIGH)."""
+    lit = max(0, min(10, int(lit_count)))
+    word = 0x0000
+    for i in range(lit):
+        word |= 1 << BSP_BLUE_LED_MAP[i]
+    return (word & 0xFF, (word >> 8) & 0xFF)
+
+
+def compute_fan_pwm(soc_temp_c: float, max_disk_temp_c: float, floor: int = 16, ceiling: int = 31) -> int:
+    """Compute Drobo PMU `FTnn` fan target (16..31) matching george-debian-drobo-5n thermal curve.
+
+    SoC ramps linearly from 50..75 C; drives ramp linearly from 35..50 C. Highest demand wins.
+    """
+    def _ramp(temp: float, lo: float, hi: float) -> float:
+        if temp <= lo:
+            return 0.0
+        if temp >= hi:
+            return 1.0
+        return (temp - lo) / (hi - lo)
+
+    demand = max(_ramp(soc_temp_c, 50.0, 75.0), _ramp(max_disk_temp_c, 35.0, 50.0))
+    return int(round(floor + demand * (ceiling - floor)))
+
+
+@dataclass
+class HardwareState:
+    live_hardware: bool = False
+    bay_colors: list[str] = field(default_factory=lambda: ["off"] * 5)
+    blue_lit_count: int = 0
+    power_led: str = "green"        # "green", "yellow", "red", "off"
+    activity_led: bool = False
+    brightness_pwm: int = 25        # LT00..LT31
+    fan_pwm: int = 18               # FT16..FT31
+    night_mode: bool = False
+    bay_power_mask: int = 0x1F
+    soc_temp_c: float = 42.0
+    max_disk_temp_c: float = 34.0
+    pmu_version: str = "1.0.0x307C (simulated)"
+    pmu_status: str = "0x0180,0:00.00,0,0,0"
+    power_button_pressed: bool = False
+    msata_present: bool = False
+    last_i2c_ops: list[tuple[int, int, int, int]] = field(default_factory=list)
+    last_pmu_cmds: list[str] = field(default_factory=list)
+
+
+class DroboHardwareHAL:
+    """Unified hardware controller for mainline Linux on real Drobo boards + safe cross-platform mode."""
+
+    def __init__(self, model_key: str = "5n", *, allow_live_hardware: bool = False) -> None:
+        self.profile: LegacyDroboHardwareProfile = get_profile(model_key)
+        self._lock = threading.RLock()
+        self.state = HardwareState(
+            bay_colors=["off"] * self.profile.bays,
+            bay_power_mask=(1 << min(self.profile.bays, 8)) - 1,
+        )
+        self.state.live_hardware = allow_live_hardware and self.detect_real_drobo_linux_host()
+
+    @staticmethod
+    def detect_real_drobo_linux_host() -> bool:
+        """Return True ONLY when running on Linux with real Drobo I2C/PMU device nodes present."""
+        if platform.system() != "Linux":
+            return False
+        dt_model = Path("/proc/device-tree/model")
+        if dt_model.is_file():
+            try:
+                txt = dt_model.read_bytes().decode("ascii", "replace").lower()
+                if "drobo" in txt or "armada-xp" in txt or "shockwave" in txt or "baymax" in txt:
+                    return Path("/dev/i2c-0").exists() or Path("/dev/i2c-1").exists()
+            except Exception:
+                pass
+        return False
+
+    def _i2c_write_byte(self, bus: int, addr: int, reg: int, val: int) -> None:
+        val &= 0xFF
+        with self._lock:
+            self.state.last_i2c_ops.append((bus, addr, reg, val))
+            if len(self.state.last_i2c_ops) > 64:
+                self.state.last_i2c_ops = self.state.last_i2c_ops[-64:]
+        if not self.state.live_hardware:
+            return
+        i2cset = shutil.which("i2cset")
+        if i2cset:
+            subprocess.run(
+                [i2cset, "-y", str(bus), f"0x{addr:02x}", f"0x{reg:02x}", f"0x{val:02x}"],
+                check=False, capture_output=True, timeout=3,
+            )
+
+    def _gpio_write(self, pin: int, value: int) -> None:
+        if not self.state.live_hardware:
+            return
+        val_path = Path(f"/sys/class/gpio/gpio{pin}/value")
+        try:
+            if not val_path.exists():
+                Path("/sys/class/gpio/export").write_text(str(pin), encoding="ascii")
+                Path(f"/sys/class/gpio/gpio{pin}/direction").write_text("out", encoding="ascii")
+            val_path.write_text("1" if value else "0", encoding="ascii")
+        except Exception:
+            pass
+
+    def _gpio_read(self, pin: int) -> int:
+        if not self.state.live_hardware:
+            return 1 if (pin == self.profile.gpio_power_btn and self.state.power_button_pressed) else 0
+        val_path = Path(f"/sys/class/gpio/gpio{pin}/value")
+        try:
+            if val_path.exists():
+                return int(val_path.read_text(encoding="ascii").strip() or "0")
+        except Exception:
+            pass
+        return 0
+
+    def pmu_command(self, cmd: str) -> str:
+        """Send a serialized UART2 command to the TI MSP430 PMU (`V`, `Y`, `LTnn`, `FTnn`, `S`)."""
+        cmd_clean = cmd.strip()
+        with self._lock:
+            self.state.last_pmu_cmds.append(cmd_clean)
+            if len(self.state.last_pmu_cmds) > 64:
+                self.state.last_pmu_cmds = self.state.last_pmu_cmds[-64:]
+        if not self.state.live_hardware or self.profile.pmu_mcu == "None":
+            if cmd_clean == "V":
+                return self.state.pmu_version
+            if cmd_clean == "Y":
+                return self.state.pmu_status
+            if cmd_clean == "S":
+                return "s"
+            return "OK"
+
+        # Real Linux /dev/ttyS2 transaction (flock-protected so fan daemon & CLI never collide)
+        dev = Path(self.profile.pmu_uart_dev)
+        if not dev.exists():
+            return "ERR_NO_UART2"
+        try:
+            import fcntl
+            import termios
+
+            lock_fd = os.open("/run/opendrobo-pmu.lock", os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                fd = os.open(str(dev), os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+                try:
+                    attrs = termios.tcgetattr(fd)
+                    baud = getattr(termios, f"B{self.profile.pmu_uart_baud}", termios.B38400)
+                    attrs[4] = baud
+                    attrs[5] = baud
+                    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+                    os.write(fd, (cmd_clean + "\n").encode("ascii"))
+                    time.sleep(0.12)
+                    try:
+                        reply = os.read(fd, 128).decode("ascii", "replace").strip()
+                    except BlockingIOError:
+                        reply = ""
+                    return reply
+                finally:
+                    os.close(fd)
+            finally:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+        except Exception as ex:
+            return f"ERR:{ex}"
+
+    def set_bay_leds(self, colors: list[str]) -> tuple[int, int]:
+        """Update drive bay LEDs (`green`, `yellow`, `red`, `off`) on PCA9555 TWSI1 @ 0x20."""
+        normalized = [c.lower() for c in colors[: self.profile.bays]]
+        while len(normalized) < self.profile.bays:
+            normalized.append("off")
+        p0, p1 = encode_bay_leds_pca9555(normalized)
+        with self._lock:
+            self.state.bay_colors = normalized
+        # Configure PCA9555 ports as outputs (regs 0x06/0x07 = 0x00) and write P0/P1 (0x02/0x03)
+        self._i2c_write_byte(self.profile.i2c_bay_led_bus, self.profile.i2c_bay_led_addr, 0x06, 0x00)
+        self._i2c_write_byte(self.profile.i2c_bay_led_bus, self.profile.i2c_bay_led_addr, 0x07, 0x00)
+        self._i2c_write_byte(self.profile.i2c_bay_led_bus, self.profile.i2c_bay_led_addr, 0x02, p0)
+        self._i2c_write_byte(self.profile.i2c_bay_led_bus, self.profile.i2c_bay_led_addr, 0x03, p1)
+        return (p0, p1)
+
+    def set_blue_capacity_bar(self, lit_count: int) -> tuple[int, int]:
+        """Update 0..10 blue capacity LEDs on PCA9555 TWSI0 @ 0x21 via `bspBlueLedMap`."""
+        lit = max(0, min(10, int(lit_count)))
+        p0, p1 = encode_blue_gauge_pca9555(lit)
+        with self._lock:
+            self.state.blue_lit_count = lit
+        self._i2c_write_byte(self.profile.i2c_blue_led_bus, self.profile.i2c_blue_led_addr, 0x06, 0x00)
+        self._i2c_write_byte(self.profile.i2c_blue_led_bus, self.profile.i2c_blue_led_addr, 0x07, 0x00)
+        self._i2c_write_byte(self.profile.i2c_blue_led_bus, self.profile.i2c_blue_led_addr, 0x02, p0)
+        self._i2c_write_byte(self.profile.i2c_blue_led_bus, self.profile.i2c_blue_led_addr, 0x03, p1)
+        return (p0, p1)
+
+    def set_power_and_activity_leds(self, power_color: str = "green", activity: bool = False) -> None:
+        """Set active-LOW SoC GPIO 28 (Power Green_n), GPIO 35 (Power Red_n), GPIO 26 (Activity_n)."""
+        col = power_color.lower()
+        with self._lock:
+            self.state.power_led = col
+            self.state.activity_led = bool(activity)
+        green_n = 0 if col in ("green", "yellow") else 1
+        red_n = 0 if col in ("red", "yellow") else 1
+        act_n = 0 if activity else 1
+        self._gpio_write(self.profile.gpio_power_green, green_n)
+        self._gpio_write(self.profile.gpio_power_red, red_n)
+        self._gpio_write(self.profile.gpio_activity_led, act_n)
+
+    def set_brightness(self, pwm: int, *, night_mode: bool = False) -> str:
+        """Set master front-panel PWM brightness (`LT00`..`LT31`) via MSP430 PMU UART2."""
+        clamped = 0 if night_mode else max(0, min(31, int(pwm)))
+        with self._lock:
+            self.state.night_mode = night_mode
+            if not night_mode:
+                self.state.brightness_pwm = clamped
+        return self.pmu_command(f"LT{clamped:02d}")
+
+    def update_fan_from_temps(self, soc_temp_c: float | None = None, max_disk_temp_c: float | None = None) -> int:
+        """Refresh PMU fan speed `FT16`..`FT31` (must run every <=30s on live 5N to beat PMU 1-min decay)."""
+        if soc_temp_c is None:
+            soc_temp_c = self._read_linux_soc_temp()
+        if max_disk_temp_c is None:
+            max_disk_temp_c = self.state.max_disk_temp_c
+        pwm = compute_fan_pwm(soc_temp_c, max_disk_temp_c)
+        with self._lock:
+            self.state.soc_temp_c = soc_temp_c
+            self.state.max_disk_temp_c = max_disk_temp_c
+            self.state.fan_pwm = pwm
+        self.pmu_command(f"FT{pwm:02d}")
+        return pwm
+
+    def _read_linux_soc_temp(self) -> float:
+        if not self.state.live_hardware:
+            return self.state.soc_temp_c
+        for p in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")):
+            try:
+                mv = int(p.read_text(encoding="ascii").strip())
+                if mv > 1000:
+                    return mv / 1000.0
+            except Exception:
+                pass
+        return self.state.soc_temp_c
+
+    def stagger_power_on_bays(self, bay_count: int | None = None, delay_s: float = 0.0) -> int:
+        """Power up drive bays sequentially via `TWSI1 0x23` PCA9555 (4s stagger on real 5N PSU)."""
+        n = min(bay_count or self.profile.bays, 8)
+        mask = 0
+        self._i2c_write_byte(self.profile.i2c_bay_pwr_bus, self.profile.i2c_bay_pwr_addr, 0x06, 0x00)
+        for i in range(n):
+            mask |= 1 << i
+            self._i2c_write_byte(self.profile.i2c_bay_pwr_bus, self.profile.i2c_bay_pwr_addr, 0x02, mask)
+            if delay_s > 0:
+                time.sleep(delay_s)
+        with self._lock:
+            self.state.bay_power_mask = mask
+        return mask
+
+    def power_off_chassis(self, *, execute_os_shutdown: bool = False) -> dict[str, object]:
+        """Safe Drobo power-off sequence: cut bay power (`TWSI1 0x23 = 0x00`) -> send PMU `S`."""
+        self.set_power_and_activity_leds("yellow", activity=False)
+        self._i2c_write_byte(self.profile.i2c_bay_pwr_bus, self.profile.i2c_bay_pwr_addr, 0x02, 0x00)
+        with self._lock:
+            self.state.bay_power_mask = 0x00
+        pmu_reply = self.pmu_command("S")
+        if execute_os_shutdown and self.state.live_hardware:
+            subprocess.run(["systemctl", "poweroff"], check=False)
+        return {"bay_power_mask": "0x00", "pmu_reply": pmu_reply, "os_shutdown_invoked": execute_os_shutdown and self.state.live_hardware}
+
+    def poll_power_button(self, on_press: Callable[[], None] | None = None) -> bool:
+        """Check SoC `GPIO 40` (`PMU PowerDownReq`, active-HIGH). Invokes `on_press` if asserted."""
+        pressed = bool(self._gpio_read(self.profile.gpio_power_btn))
+        with self._lock:
+            self.state.power_button_pressed = pressed
+        if pressed and on_press is not None:
+            on_press()
+        return pressed
+
+    def run_boot_cylon(self, cycles: int = 1, step_delay_s: float = 0.02) -> None:
+        """Sweep 10 blue capacity LEDs back and forth (authentic OpenDrobo boot confirmation)."""
+        for _ in range(max(1, cycles)):
+            for idx in list(range(1, 11)) + list(range(9, 0, -1)):
+                self.set_blue_capacity_bar(idx)
+                if step_delay_s > 0:
+                    time.sleep(step_delay_s)
+        self.set_blue_capacity_bar(self.state.blue_lit_count)
+
+    def to_dict(self) -> dict[str, object]:
+        with self._lock:
+            return {
+                "model": self.profile.key,
+                "display_name": self.profile.display_name,
+                "codename": self.profile.codename,
+                "bays": self.profile.bays,
+                "soc": self.profile.soc,
+                "pmu_mcu": self.profile.pmu_mcu,
+                "live_hardware": self.state.live_hardware,
+                "bay_colors": list(self.state.bay_colors),
+                "blue_lit_count": self.state.blue_lit_count,
+                "power_led": self.state.power_led,
+                "activity_led": self.state.activity_led,
+                "brightness_pwm": self.state.brightness_pwm,
+                "fan_pwm": self.state.fan_pwm,
+                "night_mode": self.state.night_mode,
+                "bay_power_mask": f"0x{self.state.bay_power_mask:02X}",
+                "soc_temp_c": round(self.state.soc_temp_c, 1),
+                "max_disk_temp_c": round(self.state.max_disk_temp_c, 1),
+                "pmu_version": self.state.pmu_version,
+                "pmu_status": self.state.pmu_status,
+                "power_button_pressed": self.state.power_button_pressed,
+            }

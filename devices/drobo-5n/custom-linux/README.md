@@ -32,6 +32,13 @@ Because stock U-Boot `2009.08` only supports ATAGs (no Device Tree), has an 8 MB
 
 ## 3. Phase 5 Goals — Completing 100% Hardware Support ("North Star")
 
+> **✅ READY TO INSTALL — [`emulation/drobo-service/`](../../../emulation/drobo-service/README.md) (`systemd` Turnkey Installer Included!):**
+> You can now install our standalone **Classic / Legacy Drobo Hardware & BeyondRAID Service** directly onto `george-debian-drobo-5n` with one command:
+> ```bash
+> sudo bash emulation/drobo-service/systemd/install_debian_drobo5n.sh 5n
+> ```
+> It drives the real `PCA9555` 5-bay & 10-blue capacity LEDs, staggers drive-bay power (`TWSI1 0x23`), refreshes PMU fan speed `FT16`–`FT31` every 30s on `/dev/ttyS2`, monitors `GPIO 40` power button for clean bay unpower + `S\n` power-off, mounts Legacy BeyondRAID packs strictly read-only, and responds natively to Official & OpenDrobo Dashboards!
+
 What `george-debian-drobo-5n` left unfinished — and what we have now **completely reverse-engineered from unstripped `vxWorks` & `runesa.vxe`** (full register/GPIO tables and Linux `i2cset` commands in **[`../leds-and-i2c.md`](../leds-and-i2c.md)** and **[`../pmu-msp430-protocol.md`](../pmu-msp430-protocol.md)**):
 
 1. **Front-Panel LED Control (Project "North Star") — ✅ Reverse-Engineered (Ready for Live Debian 13 Testing):**

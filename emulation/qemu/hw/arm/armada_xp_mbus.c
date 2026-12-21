@@ -43,6 +43,13 @@ static uint64_t axp_mbus_read(void *opaque, hwaddr offset, unsigned size)
     if (offset == 0x80) {
         return s->regs_base;
     }
+    /* Armada XP SDRAM CS0 Base (+0x20180) & CS0 Size (+0x20184: 512 MiB enabled) */
+    if (offset == 0x180 && s->windows[0x180 >> 2] == 0) {
+        return 0x00000000U;
+    }
+    if (offset == 0x184 && s->windows[0x184 >> 2] == 0) {
+        return 0x1FFFF001U; /* 512 MiB CS0 window enabled */
+    }
     if ((offset >> 2) < 128) {
         return s->windows[offset >> 2];
     }

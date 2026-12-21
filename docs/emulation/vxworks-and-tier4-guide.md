@@ -1,10 +1,10 @@
 # VxWorks 6.8 & Tier 4 Armada XP (`MV78460`) Emulation Guide
 
-Deep technical reference and hands-on guide for **Drobo's Core 0 Wind River VxWorks 6.8 kernel (`VXI2`)**, **`runesa.vxe` Real-Time Process (`RTPI`)**, our **live Dual-CPU ARM32 ↔ TI `MSP430F2252` MMIO Bridge**, and our **GCC-verified Tier 4 QEMU `9.2.0` Multi-SoC C Driver Suite (`-M drobo-armada-xp`, `-M drobo-armada-385`, `-M drobo-kirkwood`)**.
+Deep technical reference and hands-on guide for **Drobo's Core 0 Wind River VxWorks 6.8 kernel (`VXI2`)**, **`runesa.vxe` Real-Time Process (`RTPI`)**, our **live Dual-CPU ARM32 ↔ TI `MSP430F2252` MMIO Bridge**, and our **live-booting Tier 4 QEMU `9.2.0` 10-Driver Multi-SoC C Suite (`-M drobo-armada-xp`, `-M drobo-armada-xp-amp`, `-M drobo-armada-385`, `-M drobo-kirkwood`)**.
 
 - **VxWorks 6.8 Inspector & Shell:** [`emulation/vxworks_emu.py`](../../emulation/vxworks_emu.py)
 - **Tier 4 Armada XP MMIO Bus & `.tdf` Boot-Kit Extractor:** [`emulation/tier4_armada_xp.py`](../../emulation/tier4_armada_xp.py)
-- **Real Modular QEMU `9.2.0` C Driver Suite (`gcc -Wall -Wextra -Werror` verified):** [`emulation/qemu/README.md`](../../emulation/qemu/README.md) (`armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvxor.c`, `armada_xp_mvsata.c`, `drobo_armada_xp.c`, `Dockerfile`, `pmu_uart2_bridge.py`)
+- **Live-Booting QEMU `9.2.0` 10-Driver C Suite & Turnkey Launcher:** [`emulation/qemu/README.md`](../../emulation/qemu/README.md) (`drobo_armada_xp.c`, `armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_spi.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_pcie_usb3380.c`, `armada_xp_mvxor.c`, `armada_xp_mvsata.c`, `Dockerfile`, `pmu_uart2_bridge.py`, `run_tier4_qemu.py`)
 - **Automated Tests:** [`tools/test_vxworks_emu.py`](../../tools/test_vxworks_emu.py) & [`tools/test_tier4_armada_xp.py`](../../tools/test_tier4_armada_xp.py)
 
 ---
@@ -100,6 +100,24 @@ python emulation/tier4_armada_xp.py extract-boot-kit \
   --out-dir ./tier4_boot_kit
 ```
 Inside `./tier4_boot_kit/`:
-- **`emulation/qemu/hw/arm/`** contains our full **8-driver GCC-verified QEMU `9.2.0` Multi-SoC suite** (`drobo_armada_xp.c` registering `-M drobo-armada-xp`, `-M drobo-armada-385`, and `-M drobo-kirkwood`, plus `armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_mvxor.c`, and block-backed `armada_xp_mvsata.c`), while `./tier4_boot_kit/drobo_armada_xp_board.c` provides a minimal single-file extraction snippet for quick `VXI2.bin`/`LXKI.zImage` inspection.
+- **`emulation/qemu/hw/arm/`** contains our full **10-driver QEMU `9.2.0` Multi-SoC suite** (`drobo_armada_xp.c` registering `-M drobo-armada-xp`, `-M drobo-armada-xp-amp`, `-M drobo-armada-385`, and `-M drobo-kirkwood`, plus `armada_xp_mbus.c`, `armada_xp_mpic.c`, `armada_xp_timers.c`, `armada_xp_spi.c`, `armada_xp_twsi.c`, `armada_xp_gpio_soc.c`, `armada_xp_pcie_usb3380.c`, `armada_xp_mvxor.c`, and block-backed `armada_xp_mvsata.c`).
+- **`emulation/qemu/run_tier4_qemu.py`** provides a turnkey one-command launcher (`linux`, `vxworks`, `uboot`, `verify-all`) supporting native Linux, WSL2, and Docker builds!
 - **`armada_xp_memory_map.json`** provides a machine-readable hardware map ready to import into Ghidra, QEMU, or Unicorn scripts.
 - **Optional Live ARM32 `SVC` + MMIO Execution (`pip install unicorn`):** `emulation/vxworks_emu.py`'s `run_vxworks_syscall_smoke()` and `emulation/tier4_armada_xp.py`'s `run_arm32_mmio_smoke()` execute real ARM32 machine code directly on `ArmadaXpMmioBus`, intercepting VxWorks RTP `SVC #0x1a52` (`InLabMode`) and forwarding real ARM32 `STR` stores to `0xF1012200` straight into the emulated TI MSP430F2252 CPU!
+
+---
+
+## 4. Live Upstream QEMU `9.2.0` Real-Firmware Boot Proofs (Verified on Unmodified Stock Binaries)
+
+Compiled directly into upstream QEMU `v9.2.0` (`qemu-system-arm`), our 10-driver suite boots **all three unmodified Drobo firmware stages live**:
+
+| Firmware Stage | Model(s) Live-Verified | QEMU Machine & Flags | Live Milestone Achieved |
+|---|---|---|---|
+| **Linux `3.2.96-3` (`LXKI.zImage`) + `LXFS.jffs2`** | **Drobo 5N (`4.2.1`)** | `-M drobo-armada-xp-amp -m 2048M -drive if=pflash,format=raw,file=nor64m.bin` | Zero panics/oopses; probes `cfi_flash_0` `64 MiB` NOR (`0xD8000000`), initializes `SHARED_MEM` (`0x7BFFC000`) & `dri_dnas_scsi_init`, mounts stock `LXFS.jffs2`, and drops to **live `/ #` BusyBox root shell** (`nasd_version=114093.10`, `samba_version=4.4.16`)! |
+| **U-Boot `2009.08` (`UBSW.bin`, `shockwave-uboot-2.18`) + Live MSP430 PMU** | **Drobo 5N** | `-M drobo-armada-xp -m 512M -serial tcp:127.0.0.1:4302` (`pmu_uart2_bridge.py`) | Probes `512 MB` DDR3, `64 MB` CFI NOR, Macronix `MX25L12805D` (`16 MiB` SPI NOR), `USB 0/1/2 EHCI 1.00`, AND executes **live ARMv7 ↔ TI MSP430F2252 dual-CPU `UART2`**: `pmuCmd: "V" --> "1.0.0x307C"`, `pmuCmd: "Y" --> "0x0180,0:00.00,0,0,0"` (`0` `FCTL3` flash unlocks)! |
+| **Wind River VxWorks `6.8` (`VXI2.bin`)** | **Drobo 5N (`Shockwave 1.0`), Drobo 5N2 (`Baymax 1.0`), Drobo 5D (`Bumblebee 1.0`)** | `-M drobo-armada-xp -m 512M` (`1024M` on 5D) + AMP bootline @ `0x00001100` (`:mstr:cpus=1:mem=0x20000000`) | Passes PJ4B CP15, coherency barrier (`0xD0021020` bit 8), ARMv7 MMU enable (`0x1fe70000`), `esaXORSystemInit`, `VxBus`, `UART2 @ 38.4K`, `5-Slot I2C`, `10,603` standalone symbols, full **VxWorks `6.8` (`WIND version 2.13`) ASCII Banner**, and Drobo `kCmdInit` + `diskCmdRegister`! |
+
+Run the entire automated 3-stage verification suite in one command:
+```bash
+python emulation/qemu/run_tier4_qemu.py verify-all
+```

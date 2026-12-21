@@ -13,8 +13,8 @@ Implements:
        `REPORT LUNS (0xA0)`, `READ(10/16)`, `WRITE(10/16)` (rejected cleanly with
        `WRITE_PROTECT` when backing is read-only Legacy BeyondRAID!).
      - **`MODE SENSE(10) (0x5A)` Page `0x3A` (`0x7A` SPF)** subpages `0x01`, `0x02`,
-       `0x03`, `0x05`, `0x08`, `0x09`, `0x0B`, `0x33` — 100% round-trip verified
-       against `dashboard/web/drobo_das.py`!
+       `0x03`, `0x05`, `0x08`, `0x09`, `0x0B`, `0x33`, **`0x35` (`ESASlotInfo2`)** — 100%
+       round-trip verified against `dashboard/web/drobo_das.py`!
      - **`DROBO VENDOR UNIQUE (0xEA)`** `SYSOP_IDENTIFY (0x06)`, `SYSOP_SET_DIM_LEVEL (0x18)`,
        `SYSOP_GET_DIM_LEVEL (0x21)`, and `SYSOP_RUN_ESA_COMMAND (0x0A)`.
   2. **Pure-Python RFC 3720 iSCSI Target Server (`DroboIscsiTargetServer`, default `TCP 3260`):**
@@ -206,6 +206,43 @@ class DroboScsiDevice:
             uptime_s = int(time.time() - self.started_at)
             temp_c = int(snap.get("temp_c", 36))
             payload = struct.pack(">III", 0, uptime_s, temp_c)
+        elif subpage == 0x35:  # ESASlotInfo2 (Ghidra-verified HAManager::GetSlotInfo2 @ 0x13bed0)
+            slots = list(snap.get("slots") or [])
+            by_idx = {int(s.get("slot", idx)): s for idx, s in enumerate(slots)}
+            n_slots = max([self.slot_count, *(k + 1 for k in by_idx.keys())])
+            stride = 0x6C  # 108 bytes per slot record
+            total_len = 12 + n_slots * stride
+            # Payload starts at page+4: [4..5]=total_len (u16 LE), [6]=ver(1), [7]=0, [8]=count, [9]=0x6C, [10..11]=0
+            body = bytearray(struct.pack("<HBBBBH", total_len, 1, 0, n_slots, stride, 0))
+            for idx in range(n_slots):
+                s = by_idx.get(idx)
+                cap = int(s.get("capacity", 0)) if s else 0
+                status_b = int(s.get("status_byte", 0x03 if cap > 0 else 0x80)) if s else 0x80
+                err_cnt = int(s.get("errors", 0)) if s else 0
+                flags = int(s.get("flags", 0x10 if cap > 0 else 0)) if s else 0
+                drive_type = int(s.get("drive_type_code", 0)) if s else 0
+                temp_c = int(s.get("temp_c", 32 if cap > 0 else 0)) if s else 0
+                ssd_life = int(s.get("ssd_life_pct", 100 if cap > 0 else 0)) if s else 0
+                rpm_val = int(s.get("rpm_val", 7200 if cap > 0 else 0)) if s else 0
+                rpm_code = 1 if rpm_val == 1 else (min(255, rpm_val // 200) if rpm_val >= 200 else 0)
+                make = str(s.get("make", "")) if s else ""
+                dfw = str(s.get("fw", "")) if s else ""
+                dser = str(s.get("serial", f"ODP-BAY{idx:02d}" if cap > 0 else "")) if s else ""
+                rec = bytearray(stride)
+                rec[0] = idx & 0xFF
+                rec[1] = status_b & 0xFF
+                struct.pack_into(">H", rec, 2, err_cnt & 0xFFFF)
+                struct.pack_into(">I", rec, 4, flags & 0xFFFFFFFF)
+                rec[8] = drive_type & 0xFF
+                rec[9] = temp_c & 0xFF
+                rec[10] = ssd_life & 0xFF
+                rec[11] = rpm_code & 0xFF
+                rec[12:56] = _pad_ascii(make, 44)
+                rec[56:68] = _pad_ascii(dfw, 12)
+                rec[68:92] = _pad_ascii(dser, 24)
+                struct.pack_into(">Q", rec, 92, cap)
+                body.extend(rec)
+            payload = bytes(body)
         else:
             payload = b"\x00" * 16
 

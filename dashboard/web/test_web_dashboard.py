@@ -202,6 +202,90 @@ class TestOpenDroboWebV2(unittest.TestCase):
         with self.assertRaises(ValueError):
             web._handle_api_post("/api/virtual/action", {"host": "demo-virtual", "action": "rm -rf /"})
 
+    def test_das_subpage_0x35_emulator_roundtrip(self) -> None:
+        """Verify byte-exact Mode Page 0x3A Subpage 0x35 (ESASlotInfo2) round-trip across emulator & DAS parser."""
+        import struct
+        import drobo_das
+        emu_dir = WEB_DIR.parent.parent / "emulation"
+        if str(emu_dir) not in sys.path:
+            sys.path.insert(0, str(emu_dir))
+        from drobo_scsi_iscsi import DroboScsiDevice, SCSI_STATUS_GOOD
+
+        dev = DroboScsiDevice(
+            model_label="Drobo 5D",
+            slot_count=5,
+            get_telemetry=lambda: {
+                "total": 4_000_000_000_000,
+                "used": 1_000_000_000_000,
+                "free": 3_000_000_000_000,
+                "temp_c": 34,
+                "slots": [
+                    {
+                        "slot": 0,
+                        "capacity": 2_000_398_934_016,
+                        "status_byte": 0x03,
+                        "errors": 2,
+                        "flags": 0x10,
+                        "drive_type_code": 0,
+                        "temp_c": 37,
+                        "ssd_life_pct": 100,
+                        "rpm_val": 7200,
+                        "make": "WDC WD20EFRX-68EUZN0",
+                        "fw": "82.00A82",
+                        "serial": "WD-WCC4M1234567",
+                    },
+                    {
+                        "slot": 5,
+                        "capacity": 128_035_676_160,
+                        "status_byte": 0x03,
+                        "errors": 0,
+                        "flags": 0x20,
+                        "drive_type_code": 4,
+                        "temp_c": 41,
+                        "ssd_life_pct": 94,
+                        "rpm_val": 1,
+                        "make": "Crucial_CT128M550SSD3",
+                        "fw": "MU01",
+                        "serial": "14120C123456",
+                    },
+                ],
+            },
+        )
+        # Real MODE SENSE(10) CDB for Page 0x3A Subpage 0x35
+        cdb = struct.pack(">BBBBBBBH B", 0x5A, 0x00, 0x3A, 0x35, 0, 0, 0, 1536, 0)
+        status, raw = dev.execute_cdb(cdb)
+        self.assertEqual(status, SCSI_STATUS_GOOD)
+        page = drobo_das.extract_mode_page_3a(raw, 0x35)
+        self.assertEqual(page[0], 0x7A)
+        self.assertEqual(page[1], 0x35)
+        self.assertEqual(page[9], 0x6C)
+
+        slots, bay_leds = drobo_das.parse_slots_35(page)
+        self.assertEqual(len(slots), 6)  # Slots 0..4 + mSATA slot 5
+        self.assertEqual(len(bay_leds), 5)  # 5 front-panel HDD bay LEDs (excludes mSATA)
+        self.assertEqual(bay_leds[0], "green")
+        self.assertEqual(bay_leds[1], "off")
+
+        s0 = next(s for s in slots if s["slot"] == "0")
+        self.assertEqual(s0["health"], "Good")
+        self.assertEqual(s0["make"], "WDC WD20EFRX-68EUZN0")
+        self.assertEqual(s0["fw"], "82.00A82")
+        self.assertEqual(s0["serial"], "WD-WCC4M1234567")
+        self.assertEqual(s0["capacity"], 2_000_398_934_016)
+        self.assertEqual(s0["temp_c"], "37")
+        self.assertEqual(s0["errors"], "2")
+        self.assertEqual(s0["rpm"], "7200 RPM")
+        self.assertEqual(s0["drive_type"], "SATA HDD")
+        self.assertEqual(s0["ssd_life_pct"], 100)
+        self.assertFalse(s0["is_cache"])
+
+        s5 = next(s for s in slots if s["slot"] == "5")
+        self.assertEqual(s5["drive_type"], "mSATA Cache")
+        self.assertEqual(s5["temp_c"], "41")
+        self.assertEqual(s5["ssd_life_pct"], 94)
+        self.assertEqual(s5["rpm"], "SSD")
+        self.assertTrue(s5["is_cache"])
+
 
 if __name__ == "__main__":
     unittest.main()

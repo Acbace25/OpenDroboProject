@@ -2,8 +2,9 @@
 
 > [!NOTE]
 > **Which OpenDrobo App Should I Use?**
-> - **Use THIS app (`dashboard/web/` + [`dashboard/android/`](../android/README.md))** to **control real Drobo hardware** (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `5C`, `B800fs`, `DroboShare`) over LAN or local USB/Thunderbolt — including 17-LED Studio, VxWorks console, Power/Standby/Reboot, DroboDR Sync, Lifetime Stats, Custom `.tdf` Builder/Verifier, Android APK, and Virtual Drobo / `OBR1` Playground.
-> - **Use [`rust/opendrobo-app`](../../rust/opendrobo-app/README.md)** *(native GPUI app by `@ricotrevisan`)* if you want a **native macOS/Linux desktop workbench for high-speed Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`)** or **strictly read-only remote monitoring of a Linux-attached Drobo 5D over Tailscale**.
+> - **Dashboard (THIS APP — `dashboard/web/` + [`dashboard/android/`](../android/README.md)):** Full unified control center for **ALL Drobos — real hardware (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `5C`, `B800fs`, `B810n`, `DroboShare`) AND both emulators** — including 17-LED Studio, VxWorks console, Power/Standby/Reboot, DroboDR Sync, Lifetime Stats, Custom `.tdf` Builder/Verifier, Android APK, and Virtual Drobo / `OBR1` Playground.
+> - **Emulators ([`emulation/`](../../emulation/README.md)):** Two clear emulators — **Emulator #1 ([`emulation/drobo-service/`](../../emulation/drobo-service/README.md))** for pure classic Drobo hardware & Legacy BeyondRAID (`george-debian-drobo-5n` + Win/macOS/Linux), and **Emulator #2 ([`emulation/virtual_drobo_gui.py`](../../emulation/README.md) + [`emulation/qemu/`](../../emulation/qemu/README.md))** for the new `OpenBeyondRAID` (`OBR1`) Virtual Drobo & real-firmware QEMU `9.2.0`.
+> - **Native Rust Bench ([`rust/opendrobo-app`](../../rust/opendrobo-app/README.md)):** Native macOS/Linux GPUI workbench by `@ricotrevisan` for high-speed Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`) and strictly-RO remote 5D monitoring over Tailscale.
 
 A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N/5N2/B800fs/DroboShare (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
 

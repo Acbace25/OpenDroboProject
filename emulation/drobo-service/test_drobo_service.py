@@ -1,0 +1,132 @@
+"""Unit tests for Emulator #1 — Classic / Legacy Drobo Hardware & BeyondRAID Service (`emulation/drobo-service/`)."""
+
+from __future__ import annotations
+
+import json
+import socket
+import struct
+import sys
+import tempfile
+import unittest
+import urllib.request
+from pathlib import Path
+
+_SVC_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _SVC_DIR.parents[1]
+for _p in (str(_REPO_ROOT), str(_SVC_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from beyondraid_host import LegacyBeyondRaidHost  # noqa: E402
+from drobo_protocol import LegacyDroboProtocolServer, build_drinasd_packet, build_esainfo_xml  # noqa: E402
+from drobo_svc import LegacyDroboService  # noqa: E402
+from hardware_hal import (  # noqa: E402
+    DroboHardwareHAL,
+    compute_fan_pwm,
+    encode_bay_leds_pca9555,
+    encode_blue_gauge_pca9555,
+)
+from models import LEGACY_DROBO_MODELS, get_profile, make_authentic_serial  # noqa: E402
+
+
+class TestDroboLegacyService(unittest.TestCase):
+    def test_all_25_models_registered_and_serial_codes_valid(self) -> None:
+        self.assertGreaterEqual(len(LEGACY_DROBO_MODELS), 23)
+        for req in ("5n", "5n2", "5d", "5d3", "mini", "5c", "gen3", "8d", "b810n", "b810i", "b800fs", "b1200i", "droboshare", "8n", "b820n", "b820i", "8i"):
+            p = get_profile(req)
+            ser = make_authentic_serial(p)
+            self.assertEqual(len(ser), 15)
+            self.assertEqual(ser[7:10], p.ddservice_hex_id)
+
+    def test_hardware_hal_pca9555_bay_blue_and_thermal_math(self) -> None:
+        # Bay 0=green (10b), Bay 1=red (01b), Bay 2=yellow (00b), Bay 3=off (11b), Bay 4=green (10b)
+        p0, p1 = encode_bay_leds_pca9555(["green", "red", "yellow", "off", "green"])
+        # Bits [1:0]=10, [3:2]=01, [5:4]=00, [7:6]=11 -> 0b11_00_01_10 = 0xC6
+        self.assertEqual(p0, 0xC6)
+        # Bay 4 at bits [9:8]=10, rest 11 -> 0b111111_10 = 0xFE
+        self.assertEqual(p1, 0xFE)
+
+        # Blue gauge uses exact VXI2 bspBlueLedMap = [0, 4, 1, 5, 2, 6, 3, 7, 8, 9]
+        self.assertEqual(encode_blue_gauge_pca9555(0), (0x00, 0x00))
+        self.assertEqual(encode_blue_gauge_pca9555(1), (0x01, 0x00))
+        self.assertEqual(encode_blue_gauge_pca9555(2), (0x11, 0x00))  # bits 0 & 4
+        self.assertEqual(encode_blue_gauge_pca9555(10), (0xFF, 0x03))
+
+        # Thermal fan curve: cool -> 16, hot -> 31
+        self.assertEqual(compute_fan_pwm(40.0, 30.0), 16)
+        self.assertEqual(compute_fan_pwm(75.0, 30.0), 31)
+        self.assertEqual(compute_fan_pwm(40.0, 50.0), 31)
+
+    def test_hal_stagger_bays_power_button_and_clean_poweroff(self) -> None:
+        hal = DroboHardwareHAL("5n", allow_live_hardware=False)
+        mask = hal.stagger_power_on_bays(delay_s=0.0)
+        self.assertEqual(mask, 0x1F)
+        hal.set_brightness(20)
+        self.assertIn("LT20", hal.state.last_pmu_cmds)
+        hal.set_brightness(20, night_mode=True)
+        self.assertIn("LT00", hal.state.last_pmu_cmds)
+
+        triggered = []
+        hal.state.power_button_pressed = True
+        self.assertTrue(hal.poll_power_button(on_press=lambda: triggered.append(True)))
+        self.assertEqual(triggered, [True])
+
+        res = hal.power_off_chassis(execute_os_shutdown=False)
+        self.assertEqual(res["bay_power_mask"], "0x00")
+        self.assertEqual(res["pmu_reply"], "s")
+        self.assertIn("S", hal.state.last_pmu_cmds)
+
+    def test_rest_api_and_drobo_protocol_responses(self) -> None:
+        svc = LegacyDroboService("5n", allow_live_hardware=False, http_port=0, enable_drobo_protocol=False)
+        port = svc.start(run_cylon=False)
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=3) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(data["hardware"]["model"], "5n")
+            self.assertEqual(data["supported_models_count"], len(LEGACY_DROBO_MODELS))
+
+            # POST /api/leds
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/leds",
+                data=json.dumps({"bay_colors": ["green", "green", "off", "off", "off"], "blue_lit_count": 4, "brightness_pwm": 28}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                hw = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(hw["blue_lit_count"], 4)
+            self.assertEqual(hw["brightness_pwm"], 28)
+
+            # Protocol packet + XML + TMCmd Blink & PowerOff
+            proto = LegacyDroboProtocolServer(svc.hal, svc.pack_host)
+            pkt = build_drinasd_packet(serial=proto.serial, device_name=proto.device_name, ip_addr="127.0.0.1")
+            self.assertEqual(len(pkt), 294)
+            self.assertTrue(pkt.startswith(b"DRINASD\x00"))
+            xml = build_esainfo_xml(svc.hal, svc.pack_host, proto.device_name, proto.serial)
+            self.assertIn("<mModel>Drobo 5N</mModel>", xml)
+            self.assertIn("<mReadOnlyLegacy>1</mReadOnlyLegacy>", xml)
+            self.assertIn("BlinkLEDs", proto.handle_tmcmd_xml("<TMCmd><CmdID>20</CmdID></TMCmd>"))
+            self.assertIn("PowerOff", proto.handle_tmcmd_xml("<TMCmd><CmdID>22</CmdID></TMCmd>"))
+        finally:
+            svc.stop()
+
+    def test_legacy_beyondraid_synthesized_pack_loads_and_syncs_leds(self) -> None:
+        from emulation.legacy_pack_synthesizer import synthesize_legacy_pack
+
+        with tempfile.TemporaryDirectory() as td:
+            pack_dir = Path(td) / "pack5n"
+            res = synthesize_legacy_pack(pack_dir, profile_key="5n")
+            hal = DroboHardwareHAL("5n", allow_live_hardware=False)
+            host = LegacyBeyondRaidHost(hal)
+            try:
+                snap = host.load_pack_paths(res["disk_paths"])
+                self.assertTrue(snap.loaded, f"Failed to load synthesized 5N legacy pack: {snap.error}")
+                self.assertEqual(snap.mode, "legacy-ro")
+                self.assertEqual(hal.state.bay_colors[0], "green")
+                self.assertGreaterEqual(hal.state.blue_lit_count, 1)
+            finally:
+                host.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

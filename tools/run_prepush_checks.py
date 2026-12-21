@@ -41,6 +41,9 @@ BASH_SCRIPTS = [
     "dashboard/web/launch_macos.command",
     "emulation/launchers/launch_linux.sh",
     "emulation/launchers/launch_macos.command",
+    "emulation/drobo-service/launchers/launch_linux.sh",
+    "emulation/drobo-service/launchers/launch_macos.command",
+    "emulation/drobo-service/systemd/install_debian_drobo5n.sh",
     "rust/opendrobo-app/macos/package.sh",
 ]
 
@@ -81,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         steps.append(("BeyondRAID Recovery, HFS+/exFAT, OpenBeyondRAID Chaos & NBD Tests", [py, "-W", "error", "-m", "unittest", "discover", "-s", "beyondraid/tests", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("Tools, Emulation Tiers 1-4 & Firmware Preflight Ship-Gate", [py, "-W", "error", "-m", "unittest", "discover", "-s", "tools", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("OpenDrobo Web Dashboard v2.1 API Unit Tests", [py, "-W", "error", "-m", "unittest", "discover", "-s", "dashboard/web", "-p", "test_*.py", "-v"], REPO_ROOT))
+        steps.append(("OpenDrobo Classic / Legacy Drobo Service Tests (emulation/drobo-service/)", [py, "-W", "error", "-m", "unittest", "discover", "-s", "emulation/drobo-service", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("Repository Hygiene & Markdown Link Audit", [py, "tools/ci_audit.py"], REPO_ROOT))
 
     t_start = time.perf_counter()

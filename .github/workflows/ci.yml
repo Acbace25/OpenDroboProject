@@ -38,6 +38,9 @@ jobs:
       - name: Run OpenDrobo Web Dashboard v2.0 API unit tests
         run: python -W error -m unittest discover -s dashboard/web -p "test_*.py" -v
 
+      - name: Run OpenDrobo Classic / Legacy Drobo Service tests (emulation/drobo-service/)
+        run: python -W error -m unittest discover -s emulation/drobo-service -p "test_*.py" -v
+
       - name: Run repository hygiene & Markdown link audit
         run: python tools/ci_audit.py
 
@@ -51,6 +54,9 @@ jobs:
           bash -n dashboard/web/launch_macos.command
           bash -n emulation/launchers/launch_linux.sh
           bash -n emulation/launchers/launch_macos.command
+          bash -n emulation/drobo-service/launchers/launch_linux.sh
+          bash -n emulation/drobo-service/launchers/launch_macos.command
+          bash -n emulation/drobo-service/systemd/install_debian_drobo5n.sh
           bash -n rust/opendrobo-app/macos/package.sh
 
   rust-workspace-tests:

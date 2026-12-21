@@ -101,6 +101,11 @@ static void armada_xp_gpio_soc_init(Object *obj)
     ArmadaXpGpioSocState *s = ARMADA_XP_GPIO_SOC(obj);
     SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
 
+    /* Drobo 5N Shockwave board defaults expected by VXI2.bin early hw init */
+    s->misc_regs[0x10 >> 2] = 0x00000040U;  /* MPP33 Config (0xD0018010) */
+    s->sdram_regs[0x00 >> 2] = 0x72000000U; /* DDR3 SDRAM Config (0xD0001400) */
+    s->sdram_regs[0x180 >> 2] = 0x00000000U;/* DRAM TBsAddr (0xD0001580) */
+
     memory_region_init_io(&s->misc_iomem, obj, &axp_misc_ops, s, "armada-xp-soc-misc", 0x1000);
     memory_region_init_io(&s->sdram_iomem, obj, &axp_sdram_ops, s, "armada-xp-sdram", 0x200);
     memory_region_init_io(&s->fabric_iomem, obj, &axp_fabric_ops, s, "armada-xp-fabric", 0x100);
