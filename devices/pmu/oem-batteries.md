@@ -19,7 +19,7 @@ Physical reference catalog of **genuine OEM internal Li-ion backup battery packs
 |---|---|---|---|---|---|---|---|
 | **Single-Cell 18650 (Early Rev — Panasonic)** | Drobo 5N, Drobo 5D *(Bumblebee / Shockwave)* | `668-00008-001` | `55-003234-01` (`Model: Bumblebee b`) | **Panasonic `CGR18650 CH`** (1S1P) | `3.6 V`, `2150 mAh` (`~7.7 Wh`) | 4-pin white JST-style (`Black`, `Black`, `Red`, `Green` — includes NTC thermistor) | `09/04/2013`, `08/04/2016` |
 | **Single-Cell 18650 (Late Rev — Samsung SDI)** | Drobo 5N2, later 5N / 5D / 5D3 | `668-00008-001` / `668-00009-001` | `TDBT-SAM20Q-1S1P` | **Samsung SDI `INR18650-20Q`** (`1INR19/65`, 1S1P) | `3.6 V`, `2000 mAh`, `7.2 Wh` | 4-pin white JST-style (`Black`, `Black`, `Red`, `Green` — drop-in pin-compatible!) | `2017-02-11` |
-| **3-Cell Parallel 18650 Pack (8-Bay Chassis)** | DroboPro *(and 8-bay B800fs / B800i class)* | — | `55-002011-01` (`Rev. 01`, `Drobopro Rechargeable Battery`) | 3× Japanese Li-ion 18650 cells in parallel (**1S3P**), assembled in Taiwan at JM (Joules Miles) | `3.7 V`, `7500 mAh`, `27.75 Wh` | 2-wire `Red` / `Black` | `131202-0299` (`Dec 2013`) |
+| **3-Cell Parallel 18650 Pack (8-Bay Chassis)** | **Drobo B800fs** *(physically verified on `DroboPro MB V3.1` `CON5`!)* & DroboPro / B800i class | — | `55-002011-01` (`Rev. 01`, `Drobopro Rechargeable Battery`) | 3× Japanese Li-ion 18650 cells in parallel (**1S3P**), assembled in Taiwan at JM (Joules Miles) | `3.7 V`, `7500 mAh`, `27.75 Wh` | 2-wire `Red` / `Black` into 3-pin `CON5` header | `131202-0299` (`Dec 2013`), `140225-0077` (`Feb 2014`) |
 
 ---
 
@@ -66,3 +66,4 @@ High-capacity 3-cell parallel (`1S3P`) pack (`P/N: 55-002011-01 Drobopro Recharg
 - [**Armada XP `MSP430F2252` Family Hub (`5N` · `5N2` · `5D` · `5D3`)**](armada-xp-msp430f2252/README.md)
 - [**Why Dead/Removed Batteries Brick Stock `MSP430F2252` PMUs**](../drobo-5n/pmu-battery-and-death-analysis.md)
 - [**Drobo 5D Teardown & Battery Removal Photos**](../drobo-5d/teardown-guide.md)
+- [**Drobo B800fs Teardown & `55-002011-01` Battery Removal Photos**](../drobo-b800fs/hardware-teardown/README.md)

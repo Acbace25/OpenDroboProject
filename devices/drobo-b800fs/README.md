@@ -1,6 +1,8 @@
-# Drobo B800fs / ProFS ("Fugitoid", 8-Bay NAS) — Static Firmware Reverse Engineering & Teardown Prep
+# Drobo B800fs / ProFS ("Fugitoid", 8-Bay NAS) — Static Firmware RE & Full Physical Teardown
 
-8-Bay Gigabit Ethernet **Network-Attached Storage (NAS)** unit (**2 × 1 GbE with Linux link bonding**, dual-OS Marvell `MV78200`), owned by **Acbace25** — static firmware reverse engineering of `FW 2.1.8` is now **complete**, ready for physical teardown and 6–8 bay live BeyondRAID verification!
+8-Bay Gigabit Ethernet **Network-Attached Storage (NAS)** unit (**2 × 1 GbE with Linux link bonding**, dual-OS Marvell `MV78200`), owned by **Acbace25** — both **static firmware reverse engineering (`FW 2.1.8`)** AND **complete physical teardown + 50 MP silicon BOM verification** are now **complete**!
+
+- 🔧 **[Complete Step-by-Step Hardware Teardown Guide, Screw Map & Verified Silicon BOM (19 EXIF-Stripped Photos)](hardware-teardown/README.md)** 🆕 — Full disassembly, high-voltage internal PSU safety warning (`FSP180-1H01`), `55-002011-01` 3-cell battery removal, `DroboPro MB V3.1` & `BP V3.1` silicon BOM, and `J2`/`J3` UART + `CON1` JTAG + `J13` header guide!
 
 ---
 
@@ -8,14 +10,19 @@
 
 Unpacked and statically analyzed from official `Drobo-B800fs-ProFS-firmware-2.1.8.zip` → `Drobo-B800fs-Firmware-2.1.8.tdz` (standard ZIP wrapping `release.Fugitoid.tdf`, `28,510,175` bytes):
 
-| Property | Verified Static RE Finding |
+| Property | Verified Hardware & Static RE Finding |
 |---|---|
-| **Model & Codename** | **Drobo B800fs** (also sold as **DroboPro FS**), TDIH model = **`Fugitoid`** |
+| **Model & Codename** | **Drobo B800fs** (also sold as **DroboPro FS**), chassis P/N `913-20001-001`, TDIH model = **`Fugitoid`** |
+| **PCB Revisions (Verified)** | Mainboard **`DroboPro MB V3.1`** (`Data Robotics 200-00021-004` / `100-00032-001`) · Backplane **`DroboPro BP V3.1`** (`200-00022-004`) |
 | **Container Format** | `.tdz` (standard ZIP) wrapping **`TDIH v5`** (`556`-byte header, identical `imageKey = 0x18812005` XOR signature and IEEE CRC-32 as 5N/5N2/5D!) |
-| **Bays & Network** | 8 × 3.5" SATA front bays, **2 × Gigabit Ethernet** (`eth0` + `eth1`, supports active Linux `bond0` via `/sbin/ifenslave bond0 eth0 eth1` when `/var/network/bonding` exists) |
-| **SoC / Dual-OS AMP** | Marvell **`MV78200`** Discovery Innovation dual-core ARMv5TE AMP — **Core 0 runs VxWorks 5.5** (`Fugitoid.release.bin`, BeyondRAID engine) and **Core 1 runs Linux `2.6.22.18`** (Samba, Netatalk AFP, Dropbear SSH, DroboSync, DroboApps, `nasd-fugi`), communicating over **`/lib/modules/shared_mem.ko`** |
-| **Dual Flash Banks** | Stores **two firmware banks in flash** (`flashboot 1` / `flashboot 2` via U-Boot serial console — same family as Drobo FS / DroboPro) |
-| **BeyondRAID Layout** | **NAS (Major `2`, `ext4`, up to two 16 TiB volumes: `/mnt/DroboFS` & `/mnt/DroboFS1`)** — supports **6- to 8-bay** SDR and DDR stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`, `PQStripe*`) |
+| **Bays & SATA Silicon** | 8 × 3.5" SATA front bays driven by **2 × Marvell `88SX7042-BDU1`** (`U24`, `U25` — **8 dedicated native PCIe SATA-II lanes, zero port multipliers!**) |
+| **Network Silicon** | **2 × Gigabit Ethernet** (`eth0` + `eth1` via **Marvell `88E1121R-TFE1`** dual RGMII PHY `U46`, supports Linux `bond0` via `/sbin/ifenslave bond0 eth0 eth1` when `/var/network/bonding` exists) |
+| **SoC, RAM & Dual-OS AMP** | Marvell **`MV78200`** Discovery Innovation dual-core ARMv5TE AMP + **`512 MiB` DDR2-800** (`4 × SK hynix H5PS1G63JFR-S5C`) — **Core 0 runs VxWorks 5.5** (`Fugitoid.release.bin`) and **Core 1 runs Linux `2.6.22.18`** (`nasd-fugi`, Samba, AFP, Dropbear SSH, DroboSync, DroboApps), over `/lib/modules/shared_mem.ko` |
+| **Flash (`U5`, Verified)** | **Spansion `S29GL512P11TFI01`** (**`64 MiB` parallel CFI NOR**, TSOP-56, paired with TI `SN74ALVCH162260` buffer `U4`) — 100% confirms `@iGino`'s Issue #10 live `mtdparts=cfi_flash_0:3m@1m(kernel),21m@4m(root_fs),2m@59m(var)` & dual U-Boot banks (`flashboot 1` / `flashboot 2`) |
+| **PMU & Power (Verified)** | **TI `MSP430F2132`** (`U47`, 28-pin TSSOP) · Internal **FSP `FSP180-1H01`** (`+12 V === 15 A`, `180 W`) PSU · **`55-002011-01` Rev. 01** (`3.7 V 7500 mAh / 27.75 Wh` 3-cell 18650 pack on `CON5`) + `CR2032`/`BR2032` RTC cell |
+| **Backplane Silicon** | **`2 × NXP PCA9555`** (`U19`, `U21` I²C GPIO expanders) · **`2 × TI/National LM95234`** (`U18`, `U20` 4-channel SMBus thermal sensors) · **`16 × Fairchild FDS4435BZ`** (`U2`–`U17` per-bay `+12 V`/`+5 V` MOSFETs) |
+| **Debug Headers (Verified)** | **`J2` & `J3`** (populated 4-pin 3.3 V dual UARTs: Linux + VxWorks) · **`CON1`** (unpopulated 20-pin ARM JTAG) · **`J13`** (populated 4-pin front-edge candidate `MSP430F2132` SBW header — verify continuity first) |
+| **BeyondRAID Layout** | **NAS (Major `2`, `ext4`, up to two 16 TiB volumes: `/mnt/DroboFS` & `/mnt/DroboFS1`)** — supports **6- to 8-bay** SDR and DDR stripes (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`; static RE proved **zero `PQStripe`** compiled!) |
 
 ### `release.Fugitoid.tdf` Segment Map (`TDIH v5`)
 
@@ -50,24 +57,26 @@ Unpacked and statically analyzed from official `Drobo-B800fs-ProFS-firmware-2.1.
 
 ---
 
-## 3. VxWorks (`VXIM`) & Legacy MSP430 PMU Findings
+## 3. VxWorks (`VXIM`) & Physically Verified `TI MSP430F2132` PMU Findings
 
-- **Legacy TI MSP430 PMU Embedded in `Fugitoid.release.bin`:**
+- **Physically Verified `U47 = TI MSP430F2132` PMU (Matches `Fugitoid.release.bin` 100%!):**
   - `B800fs` does **NOT** use the `5N`/`5N2`/`5D`/`5D3` `MSP430F2252` `Pmu_DVT_Firmware` (`0xC000..0xE7FE`) or `5C`/`8D`/`B810n` `MSP430F2272` (`0x8000..0xDFFE`).
-  - Instead, `Fugitoid.release.bin` embeds an **earlier-generation MSP430 S-Record image** (`657` lines: `S0070000436F6D6D6C` `"Comm"`, `S1` code across **`0xE000..0xF4F7`**, `S9131000...` Info D header) that already uses Drobo's signature PIC epilogue (`A1 52 00 00 30 41` = `ADD #4, 0(SP); RET`)!
-  - **CRITICAL:** Do **NOT** flash `PMU_Full_v307a.txt` or `patch_tdf_immortal_pmu.py` to a `B800fs`! Verify the physical PMU silicon markings during teardown first.
+  - Our 50 MP mainboard teardown ([`hardware-teardown/README.md`](hardware-teardown/README.md)) physically confirmed **`U47 = Texas Instruments MSP430F2132`** (`M430F2132`, 28-pin TSSOP, `8 KiB` main flash `0xE000..0xFFFF` + `256 B` Info Flash + `512 B` RAM).
+  - That **100% matches** the earlier-generation MSP430 S-Record image embedded inside `Fugitoid.release.bin` (`657` lines: `S0070000436F6D6D6C` `"Comm"`, `S1` code across **`0xE000..0xF4F7`**, `S9131000...` Info D header) using Drobo's signature PIC epilogue (`A1 52 00 00 30 41` = `ADD #4, 0(SP); RET`)!
+  - **CRITICAL:** Do **NOT** flash `PMU_Full_v307a.txt` or `patch_tdf_immortal_pmu.py` (designed for `MSP430F2252`/`F2272`) to a `B800fs`! Dedicated `MSP430F2132` disassembly & Info-segment analysis should be done after dumping `U47` (candidate header `J13` — verify continuity to `U47` pins 1/2/3/4/5 first).
 - **BeyondRAID Layout & Disk-Pack Compatibility:**
   - `Fugitoid.release.bin` contains `DiskPackManager::understandLayout`, `DiskPackManager::diskPackLoadStatus`, and `"updating pack layout from "` strings using the same conceptual state machine as modern Armada XP units (`understandLayout` pattern candidates at `VXIM_uncompressed+0x1128CC` and `+0x13E890`, pending live UART/symbol confirmation before patching).
 
 ---
 
-## 4. Physical Teardown & Next Hardware Milestones
+## 4. Physical Teardown Status & Next Hardware Milestones
 
-1. **Pre-Teardown & Flash Backup:**
-   - Photograph PCB top/bottom, Marvell `MV78200` SoC, SATA port multipliers/controllers, internal battery pack (and safely remove aged Li-ion cells!), and the PMU microcontroller markings (`photos/`).
-   - Locate and verify dual UART headers (Linux console + VxWorks console) and capture full U-Boot `printenv` + NAND/NOR flash backup.
-2. **Live 6- to 8-Bay BeyondRAID Recovery Verification:**
-   - Capture live 6-, 7-, and 8-bay SDR & DDR disk-pack dumps and prove 100% SHA-256 recovery (including 2-disk failure on **`DRStripe6`**, **`DRStripe8`**, **`HStripe7`**, **`HStripe9`**, **`MStripe8`**, and **`PQStripe*`** if emitted).
-   - Test **Stage 4A Plug-and-Play External Caddy Recovery (`R:\` WebDAV & `/dev/nbd0` NBD)** directly on 8-bay B800fs packs!
-3. **Custom OpenDrobo B800fs Firmware:**
-   - Enable persistent Dropbear SSH on boot via `/etc/init.d/rcS`, add OpenDrobo Web Dashboard telemetry support, and verify `.tdf` round-trip repacking with [`tools/tdf_pack.py`](../../tools/tdf_pack.py).
+1. **✅ Physical Teardown, Screw Map & Silicon BOM — COMPLETED (`2026-12-22`):**
+   - Full step-by-step disassembly guide, 4-group screw map, `FSP180-1H01` high-voltage safety warnings, `55-002011-01` battery removal, and 19 EXIF-stripped / privacy-redacted photos published in **[`hardware-teardown/README.md`](hardware-teardown/README.md)**!
+2. **Next Bench Step — Dual UART (`J2`/`J3`), U-Boot `printenv` & Full `64 MiB` CFI NOR Backup:**
+   - Connect a **3.3 V USB-TTL adapter** (GND + TX + RX only — never connect VCC!) to `J2` and `J3` (`115200 8N1`) to capture both Linux `2.6.22.18` and VxWorks `5.5` boot consoles, record U-Boot `printenv` (`flashboot 1` / `flashboot 2`), and back up the full `64 MiB` Spansion `S29GL512P11TFI01` (`U5`) CFI NOR flash before any custom `.tdf` flashing.
+   - Continuity-check `J13` (4-pin front-edge header) against `U47` (`MSP430F2132`) `SBWTCK`/`SBWTDIO`/`VCC`/`GND` to confirm whether `J13` is a plug-in Spy-Bi-Wire PMU backup header.
+3. **Live 6- to 8-Bay BeyondRAID Recovery Verification (Coordinating with `@iGino` on Issue #10):**
+   - Validate 6-, 7-, and 8-bay SDR & DDR disk-pack dumps (`HStripe7`, `HStripe9`, `DRStripe6`, `DRStripe8`, `MStripe8`) and prove 100% SHA-256 recovery + **Stage 4A Plug-and-Play External Caddy Recovery (`R:\` WebDAV & `/dev/nbd0` NBD)** directly on 8-bay B800fs packs!
+4. **Custom OpenDrobo B800fs Firmware:**
+   - Enable persistent Dropbear SSH on boot via `/etc/init.d/rcS`, add OpenDrobo Web Dashboard telemetry support, investigate dedicated `MSP430F2132` PMU hardening once `U47` is dumped, and verify `.tdf` round-trip repacking with [`tools/tdf_pack.py`](../../tools/tdf_pack.py).
