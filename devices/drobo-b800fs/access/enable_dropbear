@@ -1,0 +1,14 @@
+#!/bin/sh
+# enable_dropbear — matched to the STOCK B800fs dropbear binary.
+# That build supports RSA + DSS only (NO ecdsa / ed25519) and the single-key
+# CLI (-r rsakeyfile, -d dsskeyfile, -p port, -P pidfile). The upstream app's
+# version made an ecdsa key and ran `dropbear -r ecdsa_host_key`, which this
+# binary can't load, so it exited. RSA alone is enough. (homelab 2026-12-21)
+PORT="${DROPBEAR_PORT:-22}"
+PIDFILE="${DROPBEAR_PIDFILE:-/var/run/dropbear.pid}"
+mkdir -p /etc/dropbear /var/log "$(dirname "${PIDFILE}")"
+touch /var/log/lastlog
+if [ ! -f /etc/dropbear/dropbear_rsa_host_key ]; then
+  /bin/dropbearkey -t rsa -f /etc/dropbear/dropbear_rsa_host_key
+fi
+exec /sbin/dropbear -p "${PORT}" -P "${PIDFILE}" -r /etc/dropbear/dropbear_rsa_host_key

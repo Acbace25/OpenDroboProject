@@ -1,0 +1,3 @@
+# Put ONE line here: your own ssh-rsa public key (dropbear v0.52 = RSA/DSS only, no ed25519/ecdsa).
+# Example (replace with yours):
+# ssh-rsa AAAAB3NzaC1yc2E... you@host
