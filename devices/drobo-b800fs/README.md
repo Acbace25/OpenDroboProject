@@ -72,7 +72,7 @@ Unpacked and statically analyzed from official `Drobo-B800fs-ProFS-firmware-2.1.
 ## 4. Physical Teardown Status & Next Hardware Milestones
 
 1. **✅ Physical Teardown, Screw Map & Silicon BOM — COMPLETED (`2026-12-22`):**
-   - Full step-by-step disassembly guide, 4-group screw map, `FSP180-1H01` high-voltage safety warnings, `55-002011-01` battery removal, and 19 EXIF-stripped / privacy-redacted photos published in **[`hardware-teardown/README.md`](hardware-teardown/README.md)**!
+   - Full step-by-step disassembly guide, 4-group screw map, `FSP180-1H01` high-voltage safety warnings, `55-002011-01` battery removal, and 19 EXIF-stripped photos published in **[`hardware-teardown/README.md`](hardware-teardown/README.md)**!
 2. **Next Bench Step — Dual UART (`J2`/`J3`), U-Boot `printenv` & Full `64 MiB` CFI NOR Backup:**
    - Connect a **3.3 V USB-TTL adapter** (GND + TX + RX only — never connect VCC!) to `J2` and `J3` (`115200 8N1`) to capture both Linux `2.6.22.18` and VxWorks `5.5` boot consoles, record U-Boot `printenv` (`flashboot 1` / `flashboot 2`), and back up the full `64 MiB` Spansion `S29GL512P11TFI01` (`U5`) CFI NOR flash before any custom `.tdf` flashing.
    - Continuity-check `J13` (4-pin front-edge header) against `U47` (`MSP430F2132`) `SBWTCK`/`SBWTDIO`/`VCC`/`GND` to confirm whether `J13` is a plug-in Spy-Bi-Wire PMU backup header.
