@@ -6,6 +6,9 @@ Complete step-by-step physical disassembly, internal **`FSP180-1H01` `180 W` PSU
 > **HIGH-VOLTAGE INTERNAL PSU & SAFETY NOTICE:**
 > Unlike the 5N/5N2/5D (which use external 12 V power bricks), the **Drobo B800fs houses an open-frame `180 W` mains AC-to-DC switching power supply (`FSP180-1H01`) directly inside the chassis!** Primary-side bulk capacitors can hold lethal DC charge hours or even days after unplugging. Always shut the unit down cleanly, remove all 8 front HDDs, unplug AC power, let the PSU discharge, and **verify `0 V` across the primary capacitors with a multimeter before touching the PSU PCB!** Never power the unit on with the open-frame PSU exposed. Provided **AS-IS with no warranty** under GNU GPL-3.0.
 
+> [!TIP]
+> **BACK UP ACTIVE FLASH BEFORE OPENING THE CHASSIS!** If your B800fs still boots, run [`@iGino`](https://github.com/iGino)'s zero-teardown, fully reversible **[Dropbear `v0.52` Root SSH + Active-Bank CFI NOR (`/dev/mtd0`–`mtd2`) Backup Guide](../access/README.md)** first so you have a verified snapshot of your active firmware bank and `/mnt/DroboFS/System/DNAS/configs/` before touching a single screw!
+
 **Tools Needed:** Phillips #1 / #2 screwdriver, **4-compartment magnetic screw tray** (CRITICAL — the B800fs uses **4 distinct screw lengths/threads**!), digital multimeter (to verify PSU discharge), and a soft ESD-safe workbench mat.
 
 ---

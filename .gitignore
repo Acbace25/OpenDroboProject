@@ -12,6 +12,10 @@ local-assets/
 # Local user-built custom firmware images generated via Web Dashboard Builder
 dashboard/web/builds/
 
+# User-specific B800fs Dropbear SSH key & locally built DroboApp tarball (devices/drobo-b800fs/access/)
+devices/drobo-b800fs/access/authorized_keys
+devices/drobo-b800fs/access/dropbear.tgz
+
 # Android Studio / Gradle local SDK paths & build caches
 .gradle/
 local.properties
