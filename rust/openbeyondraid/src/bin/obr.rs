@@ -144,10 +144,15 @@ fn run_bench() {
 }
 
 fn create_private_bench_dir() -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
     for _ in 0..32 {
         let dir = std::env::temp_dir().join(format!("obr2-bench-{}", uuid::Uuid::new_v4().simple()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

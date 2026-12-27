@@ -452,10 +452,30 @@ pub fn theme_config_path() -> Option<PathBuf> {
             return Some(PathBuf::from(xdg).join("opendrobo").join("theme"));
         }
     }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(|h| PathBuf::from(h).join(".config").join("opendrobo").join("theme"))
+    if let Some(home) = std::env::var("HOME").ok().filter(|h| !h.trim().is_empty()) {
+        return Some(PathBuf::from(home).join(".config").join("opendrobo").join("theme"));
+    }
+    #[cfg(windows)]
+    {
+        if let Some(app_data) = std::env::var("APPDATA")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+        {
+            return Some(PathBuf::from(app_data).join("opendrobo").join("theme"));
+        }
+        if let Some(profile) = std::env::var("USERPROFILE")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+        {
+            return Some(
+                PathBuf::from(profile)
+                    .join(".config")
+                    .join("opendrobo")
+                    .join("theme"),
+            );
+        }
+    }
+    None
 }
 
 pub fn load_saved_theme_from(path: &Path) -> Option<&'static Theme> {
