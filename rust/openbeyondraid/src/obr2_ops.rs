@@ -4,6 +4,7 @@
 //! Built cleanly upon Rico Trevisan's (`@ricotrevisan`) `Obr2Pool` core in [`crate::obr2`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,12 +12,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::block_pool::{
-    BlockPool, BlockSizeMigrationReport, DetailedScrubReport, ExpandPlan, ExpandReport,
+    AutoHealReport, BlockPool, BlockSizeMigrationReport, CompressionCodec, DataServicesReport,
+    DetailedScrubReport, DiskTier, DiskTierEntry, EncryptionStatusReport, ExpandPlan, ExpandReport,
     FailureSurvivalPoint, MembershipDiskEntry, MembershipMap, MembershipVerifyReport,
     MigrationReport, Obr2HealthReport, Obr2LunHint, Obr2Profile, OptimizePlan,
     OptimizeProfileReport, PoolFormat, PoolHealthState, ReplaceReport, ScenarioPlan,
-    SnapshotSummary, VirtualExpandReport, WhatIfRemoval,
+    SnapshotDiffReport, SnapshotRollbackReport, SnapshotSummary, TierMigrationReport,
+    TierStatsReport, VirtualExpandReport, WhatIfRemoval,
 };
+use crate::crypto::KeyMaterial;
 use crate::disk::{
     calc_usable_chunks, read_exact_file_at, short_id, write_all_file_at, BlockRangeIter,
     LockedMember, WriteKind,
@@ -30,6 +34,10 @@ use crate::obr2::{
     OBR2_DISK_HEADER_SIZE, OBR2_SB_SLOT_SIZE,
 };
 use crate::parity::{cauchy_encode, crc32c};
+use crate::perf::{IoSchedulerConfig, PoolTelemetrySnapshot};
+use crate::replication::{
+    receive_snapshot_stream, send_snapshot_stream, ReceiveStreamReport, SendStreamReport,
+};
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -372,7 +380,7 @@ impl Obr2Pool {
                 SlotAllocator::from_pool_with_opts(self, &joining_refs, &BTreeSet::new(), true);
             let ids: Vec<u64> = self.stripes.keys().copied().collect();
             for id in ids {
-                let (blocks, _) = self.read_stripe(id)?;
+                let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc_many(
                     &refs,
@@ -648,7 +656,7 @@ impl Obr2Pool {
                 ));
             }
             let same_t = self.stripes[&id].t as usize == target_t;
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, target_t, &mut alloc)?;
             if let Some(ref mut p) = pacer {
@@ -813,7 +821,7 @@ impl Obr2Pool {
                 stripes_untouched += 1;
                 continue;
             }
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc_many(
                 &refs,
@@ -833,13 +841,14 @@ impl Obr2Pool {
         // Also rebuild any CoW snapshot stripes that lived on `old_slot`!
         let mut next_ext = self.ext_meta.clone();
         next_ext.spare_slots.remove(&old_slot);
+        next_ext.disk_tiers.remove(&old_slot);
         for snap in next_ext.snapshots.values_mut() {
             let sids: Vec<u64> = snap.stripes.keys().copied().collect();
             for sid in sids {
                 if !snap.stripes[&sid].cols.iter().any(|c| c.disk_slot == old_slot) {
                     continue;
                 }
-                let (blocks, _) = self.read_stripe_entry(sid, &snap.stripes[&sid])?;
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &snap.stripes[&sid])?;
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc_many(
                     &refs,
@@ -1031,7 +1040,7 @@ impl Obr2Pool {
                 }
             }
             if !corrupt.is_empty() {
-                match self.read_stripe(id) {
+                match self.read_stripe_raw_entry(id, &entry) {
                     Err(_) => {
                         rep.unrecoverable_stripes += 1;
                     }
@@ -1153,7 +1162,7 @@ impl Obr2Pool {
                 if !self.stripes[&id].cols.iter().any(|c| c.disk_slot == slot) {
                     continue;
                 }
-                let (blocks, _) = self.read_stripe(id)?;
+                let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
                 next_stripes.insert(id, staged);
@@ -1267,7 +1276,7 @@ impl Obr2Pool {
                 stripes_untouched += 1;
                 continue;
             }
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
             bytes_rebuilt = bytes_rebuilt.saturating_add((staged.cols.len() as u64).saturating_mul(bs));
@@ -1278,13 +1287,14 @@ impl Obr2Pool {
         let mut next_ext = self.ext_meta.clone();
         next_ext.spare_slots.remove(&spare_slot);
         next_ext.spare_slots.remove(&old_slot);
+        next_ext.disk_tiers.remove(&old_slot);
         for snap in next_ext.snapshots.values_mut() {
             let sids: Vec<u64> = snap.stripes.keys().copied().collect();
             for sid in sids {
                 if !snap.stripes[&sid].cols.iter().any(|c| c.disk_slot == old_slot) {
                     continue;
                 }
-                let (blocks, _) = self.read_stripe_entry(sid, &snap.stripes[&sid])?;
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &snap.stripes[&sid])?;
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
                 snap.stripes.insert(sid, staged);
@@ -1366,6 +1376,8 @@ impl Obr2Pool {
             virtual_size: self.virtual_size,
             stripe_count: self.stripes.len() as u64,
             stripes: self.stripes.clone(),
+            stripe_auth_tags: self.ext_meta.stripe_auth_tags.clone(),
+            compressed_blocks: self.ext_meta.compressed_blocks.clone(),
         };
         let mut next_ext = self.ext_meta.clone();
         next_ext.snapshots.insert(trimmed.to_string(), snap);
@@ -1469,7 +1481,12 @@ impl Obr2Pool {
             .stripes
             .get(&stripe_id)
             .ok_or(ObrError::Unallocated(stripe_id))?;
-        self.read_stripe_entry(stripe_id, entry)
+        self.read_stripe_entry_with_meta(
+            stripe_id,
+            entry,
+            &snap.stripe_auth_tags,
+            &snap.compressed_blocks,
+        )
     }
 
     /// Read arbitrary bytes from a named CoW snapshot at point-in-time `offset..offset+length`.
@@ -1495,7 +1512,12 @@ impl Obr2Pool {
         let mut out = Vec::with_capacity(length);
         for slice in iter {
             if let Some(entry) = snap.stripes.get(&slice.block_idx) {
-                let (blks, _) = self.read_stripe_entry(slice.block_idx, entry)?;
+                let (blks, _) = self.read_stripe_entry_with_meta(
+                    slice.block_idx,
+                    entry,
+                    &snap.stripe_auth_tags,
+                    &snap.compressed_blocks,
+                )?;
                 out.extend_from_slice(
                     &blks[0][slice.in_block_offset..slice.in_block_offset + slice.len],
                 );
@@ -1530,7 +1552,12 @@ impl Obr2Pool {
         let mut logical_bytes = 0u64;
         let mut bitrot_healed = 0usize;
         for (&sid, entry) in &snap.stripes {
-            let (blocks, notes) = self.read_stripe_entry(sid, entry)?;
+            let (blocks, notes) = self.read_stripe_entry_with_meta(
+                sid,
+                entry,
+                &snap.stripe_auth_tags,
+                &snap.compressed_blocks,
+            )?;
             bitrot_healed += notes.iter().filter(|n| n.contains("BIT-ROT")).count();
             logical_bytes =
                 logical_bytes.saturating_add((blocks.len() as u64) * u64::from(self.block_size));
@@ -1557,6 +1584,564 @@ impl Obr2Pool {
             source_bitrot_healed_during_copy: bitrot_healed,
             verified_byte_for_byte: true,
         })
+    }
+
+    /// Atomic O(1) CoW rollback of the live pool back to a named snapshot in a single generation!
+    ///
+    /// Preserves all existing snapshots (including the target snapshot) and advances the
+    /// generation monotonically so crash-recovery and replication lineage never regress.
+    pub fn rollback_snapshot(&mut self, name: &str) -> Result<SnapshotRollbackReport> {
+        self.require_writable()?;
+        let snap = self.ext_meta.snapshots.get(name).cloned().ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Snapshot '{name}' not found"))
+        })?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.stripe_auth_tags = snap.stripe_auth_tags.clone();
+        next_ext.compressed_blocks = snap.compressed_blocks.clone();
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: rolled back live pool to snapshot '{}' (gen {}, {} stripes)",
+                self.generation + 1,
+                name,
+                snap.generation,
+                snap.stripes.len()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            snap.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            Some(snap.virtual_size),
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(SnapshotRollbackReport {
+            snapshot_name: snap.name,
+            rolled_back_to_generation: snap.generation,
+            new_generation: self.generation,
+            restored_stripes: self.stripes.len(),
+            virtual_size: self.virtual_size,
+        })
+    }
+
+    /// Compare two snapshots (or a snapshot against live pool state when `to_snapshot` is `None`).
+    pub fn diff_snapshots(
+        &self,
+        from_snapshot: &str,
+        to_snapshot: Option<&str>,
+    ) -> Result<SnapshotDiffReport> {
+        let from = self.ext_meta.snapshots.get(from_snapshot).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Snapshot '{from_snapshot}' not found"))
+        })?;
+        let (to_label, to_stripes) = match to_snapshot {
+            Some(name) => {
+                let s = self.ext_meta.snapshots.get(name).ok_or_else(|| {
+                    ObrError::InvalidArgument(format!("Snapshot '{name}' not found"))
+                })?;
+                (name.to_string(), &s.stripes)
+            }
+            None => ("@live".to_string(), &self.stripes),
+        };
+        let all_ids: BTreeSet<u64> = from
+            .stripes
+            .keys()
+            .chain(to_stripes.keys())
+            .copied()
+            .collect();
+        let bs = u64::from(self.block_size);
+        let mut added = Vec::new();
+        let mut modified = Vec::new();
+        let mut removed = Vec::new();
+        let mut unchanged = 0usize;
+        let mut transfer = 0u64;
+        for sid in all_ids {
+            match (from.stripes.get(&sid), to_stripes.get(&sid)) {
+                (None, Some(new_st)) => {
+                    added.push(sid);
+                    transfer = transfer.saturating_add(u64::from(new_st.k).saturating_mul(bs));
+                }
+                (Some(_), None) => removed.push(sid),
+                (Some(old_st), Some(new_st)) => {
+                    if old_st == new_st {
+                        unchanged += 1;
+                    } else {
+                        modified.push(sid);
+                        transfer = transfer.saturating_add(u64::from(new_st.k).saturating_mul(bs));
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(SnapshotDiffReport {
+            from_snapshot: from_snapshot.to_string(),
+            to_target: to_label,
+            added_stripes: added,
+            modified_stripes: modified,
+            removed_stripes: removed,
+            unchanged_stripes: unchanged,
+            estimated_transfer_bytes: transfer,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 19. Pool-Level Encryption, Key Rotation & Native Replication Wrappers
+    // -----------------------------------------------------------------------
+
+    /// Inspect the pool's native AEAD encryption configuration and lock state.
+    pub fn encryption_status(&self) -> EncryptionStatusReport {
+        match &self.ext_meta.encryption {
+            Some(meta) => EncryptionStatusReport {
+                enabled: true,
+                cipher: Some(meta.cipher.name().to_string()),
+                kdf_iterations: meta.kdf_iterations,
+                key_version: meta.key_generation as u32,
+                unlocked: self.crypto.is_some(),
+            },
+            None => EncryptionStatusReport {
+                enabled: false,
+                cipher: None,
+                kdf_iterations: 0,
+                key_version: 0,
+                unlocked: true,
+            },
+        }
+    }
+
+    /// Rotate the pool's passphrase or keyfile in O(1) without rewriting user data chunks.
+    pub fn rotate_encryption_key(
+        &mut self,
+        new_key: &KeyMaterial,
+        kdf_iterations: Option<u32>,
+    ) -> Result<EncryptionStatusReport> {
+        self.require_writable()?;
+        let Some(ref mut ctx) = self.crypto else {
+            return Err(ObrError::PolicyBlocked(
+                "Pool is not encrypted; create an encrypted pool to use key rotation".into(),
+            ));
+        };
+        let new_meta = ctx.rotate_key(new_key, kdf_iterations)?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.encryption = Some(new_meta);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: rotated pool encryption KEK -> key_gen={}",
+                self.generation + 1,
+                ctx.key_generation()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(self.encryption_status())
+    }
+
+    /// Serialize a snapshot (full or incremental) as an `OBR2SEND` v1 replication stream.
+    pub fn send_snapshot<W: Write>(
+        &self,
+        snapshot_name: &str,
+        incremental_base: Option<&str>,
+        writer: W,
+    ) -> Result<SendStreamReport> {
+        send_snapshot_stream(self, snapshot_name, incremental_base, writer)
+    }
+
+    /// Verify and apply an `OBR2SEND` v1 replication stream onto this pool.
+    pub fn receive_snapshot<R: Read>(&mut self, reader: R) -> Result<ReceiveStreamReport> {
+        receive_snapshot_stream(self, reader)
+    }
+
+    // -----------------------------------------------------------------------
+    // 20. Tiered Storage & SSD Caching (`obr tier`)
+    // -----------------------------------------------------------------------
+
+    /// Assign a performance tier (`CapacityHdd`, `FastSsd`, `ReadCache`, `WriteLog`) to a disk.
+    pub fn set_disk_tier(&mut self, disk_uuid: &str, tier: DiskTier) -> Result<()> {
+        self.require_writable()?;
+        let Some(&slot) = self.uuid_to_slot.get(disk_uuid) else {
+            return Err(ObrError::InvalidArgument(format!(
+                "Disk UUID '{disk_uuid}' is not a member of this OBR2 pool"
+            )));
+        };
+        let mut next_ext = self.ext_meta.clone();
+        if tier == DiskTier::CapacityHdd {
+            next_ext.disk_tiers.remove(&slot);
+        } else {
+            next_ext.disk_tiers.insert(slot, tier);
+        }
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: disk {} tier -> {}",
+                self.generation + 1,
+                short_id(disk_uuid, 8),
+                tier.display_name()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    /// Report per-disk tier distribution and hot/cold stripe placement statistics.
+    pub fn tier_stats(&self) -> TierStatsReport {
+        let used = self.used_chunks_per_slot();
+        let mut disks = Vec::with_capacity(self.disk_table.len());
+        let mut total_fast_free = 0u64;
+        let mut total_cap_free = 0u64;
+        for (&slot, entry) in &self.disk_table {
+            let tier = self
+                .ext_meta
+                .disk_tiers
+                .get(&slot)
+                .copied()
+                .unwrap_or(DiskTier::CapacityHdd);
+            let present = self.disks.contains_key(&slot);
+            let u = used.get(&slot).map_or(0, BTreeSet::len) as u64;
+            let free = if present {
+                entry.total_chunks.saturating_sub(u)
+            } else {
+                0
+            };
+            if present && !self.ext_meta.spare_slots.contains(&slot) {
+                if tier.is_fast() {
+                    total_fast_free = total_fast_free.saturating_add(free);
+                } else {
+                    total_cap_free = total_cap_free.saturating_add(free);
+                }
+            }
+            disks.push(DiskTierEntry {
+                disk_slot: slot,
+                disk_uuid: entry.disk_uuid.clone(),
+                tier,
+                present,
+                total_chunks: entry.total_chunks,
+                used_chunks: u,
+                free_chunks: free,
+            });
+        }
+        let mut fast_stripes = 0usize;
+        let mut cap_stripes = 0usize;
+        let mut mixed_stripes = 0usize;
+        for st in self.stripes.values() {
+            let mut has_fast = false;
+            let mut has_cap = false;
+            for c in &st.cols {
+                let is_f = self
+                    .ext_meta
+                    .disk_tiers
+                    .get(&c.disk_slot)
+                    .is_some_and(|t| t.is_fast());
+                if is_f {
+                    has_fast = true;
+                } else {
+                    has_cap = true;
+                }
+            }
+            match (has_fast, has_cap) {
+                (true, false) => fast_stripes += 1,
+                (false, true) => cap_stripes += 1,
+                (true, true) => mixed_stripes += 1,
+                (false, false) => {}
+            }
+        }
+        TierStatsReport {
+            disks,
+            fast_tier_stripes: fast_stripes,
+            capacity_tier_stripes: cap_stripes,
+            mixed_tier_stripes: mixed_stripes,
+            total_fast_free_chunks: total_fast_free,
+            total_capacity_free_chunks: total_cap_free,
+        }
+    }
+
+    fn migrate_stripes_tier(
+        &mut self,
+        stripe_ids: &[u64],
+        target_tier: DiskTier,
+    ) -> Result<TierMigrationReport> {
+        self.require_writable()?;
+        let prefer_fast = target_tier.is_fast();
+        let target_ids: Vec<u64> = if stripe_ids.is_empty() {
+            self.stripes.keys().copied().collect()
+        } else {
+            stripe_ids.to_vec()
+        };
+        let mut alloc = SlotAllocator::from_pool(self, None);
+        let mut next_stripes = self.stripes.clone();
+        let mut moved = 0usize;
+        let mut skipped = 0usize;
+        for id in target_ids {
+            let Some(entry) = self.stripes.get(&id) else {
+                skipped += 1;
+                continue;
+            };
+            let (blocks, _) = self.read_stripe_raw_entry(id, entry)?;
+            let refs: Vec<&[u8]> = blocks.iter().map(Vec::as_slice).collect();
+            let staged = self.stage_stripe_with_tier_many(
+                &refs,
+                self.redundancy,
+                &mut alloc,
+                &[],
+                Some(prefer_fast),
+            )?;
+            next_stripes.insert(id, staged);
+            moved += 1;
+        }
+        if moved > 0 {
+            let mut next_ext = self.ext_meta.clone();
+            push_audit_event(
+                &mut next_ext.audit.recent_events,
+                format!(
+                    "gen {}: migrated {} stripe(s) toward tier {}",
+                    self.generation + 1,
+                    moved,
+                    target_tier.display_name()
+                ),
+            );
+            self.commit_generation_full(
+                self.generation + 1,
+                next_stripes,
+                self.redundancy,
+                self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
+                None,
+                Some(next_ext),
+                None,
+                false,
+            )?;
+        }
+        Ok(TierMigrationReport {
+            stripes_moved: moved,
+            stripes_skipped: skipped,
+            target_tier,
+            generation: self.generation,
+        })
+    }
+
+    /// Promote hot stripes onto `FastSsd`/`WriteLog` disks (preserving full `t`-disk fault isolation).
+    pub fn promote_stripes_to_fast_tier(&mut self, stripe_ids: &[u64]) -> Result<TierMigrationReport> {
+        self.migrate_stripes_tier(stripe_ids, DiskTier::FastSsd)
+    }
+
+    /// Evict cold stripes down onto `CapacityHdd` disks (freeing SSD tier headroom).
+    pub fn evict_stripes_to_capacity_tier(
+        &mut self,
+        stripe_ids: &[u64],
+    ) -> Result<TierMigrationReport> {
+        self.migrate_stripes_tier(stripe_ids, DiskTier::CapacityHdd)
+    }
+
+    // -----------------------------------------------------------------------
+    // 21. Transparent Compression & Opt-In Deduplication (`obr compression|dedup`)
+    // -----------------------------------------------------------------------
+
+    /// Enable or configure transparent per-block `zstd` compression (auto-skips incompressible blocks).
+    pub fn set_compression(&mut self, codec: CompressionCodec) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.compression = codec;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: compression codec -> {}",
+                self.generation + 1,
+                codec.display_name()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    /// Enable or disable opt-in content-addressed SHA-256 deduplication.
+    ///
+    /// Note: deduplication maintains an in-metadata SHA-256 index (~128 B per unique block);
+    /// keep disabled on memory-constrained hosts unless workloads have high duplicate ratios.
+    pub fn set_dedup(&mut self, enabled: bool) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.dedup_enabled = enabled;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: dedup_enabled={enabled}", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    /// Report live compression, deduplication, and encryption status & space savings.
+    pub fn data_services_status(&self) -> DataServicesReport {
+        let bs = u64::from(self.block_size);
+        let compression_saved_bytes: u64 = self
+            .ext_meta
+            .compressed_blocks
+            .values()
+            .map(|&clen| bs.saturating_sub(u64::from(clen)))
+            .sum();
+
+        // Count how many live stripes share identical physical chunk sets (dedup savings!)
+        let mut seen_sets: BTreeSet<Vec<(u16, u64)>> = BTreeSet::new();
+        let mut shared_stripes = 0usize;
+        for st in self.stripes.values() {
+            let sig: Vec<(u16, u64)> = st.cols.iter().map(|c| (c.disk_slot, c.chunk)).collect();
+            if !seen_sets.insert(sig) {
+                shared_stripes += 1;
+            }
+        }
+        DataServicesReport {
+            compression: self.ext_meta.compression,
+            dedup_enabled: self.ext_meta.dedup_enabled,
+            dedup_ram_warning: "Opt-in feature: SHA-256 dedup table consumes RAM & metadata (~128 B per unique block). Recommended for VM/container/backup workloads with high duplication.".into(),
+            dedup_unique_hashes: self.ext_meta.dedup_table.len(),
+            dedup_shared_stripes: shared_stripes,
+            dedup_saved_bytes: (shared_stripes as u64).saturating_mul(bs),
+            compressed_blocks: self.ext_meta.compressed_blocks.len(),
+            compression_saved_bytes,
+            encrypted: self.ext_meta.encryption.is_some(),
+            encryption_cipher: self
+                .ext_meta
+                .encryption
+                .as_ref()
+                .map(|m| m.cipher.name().to_string()),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 22. Automated Hot-Spare Auto-Heal & Proactive Live Hot-Replace
+    // -----------------------------------------------------------------------
+
+    /// Automatically promote healthy standby hot-spares to replace every missing primary disk!
+    pub fn auto_heal_with_spares(&mut self) -> Result<AutoHealReport> {
+        self.require_writable()?;
+        let missing_uuids: Vec<String> = self
+            .disk_table
+            .iter()
+            .filter(|(slot, _)| {
+                !self.disks.contains_key(slot) && !self.ext_meta.spare_slots.contains(slot)
+            })
+            .map(|(_, entry)| entry.disk_uuid.clone())
+            .collect();
+        let spares_initial = self
+            .ext_meta
+            .spare_slots
+            .iter()
+            .filter(|s| self.disks.contains_key(s))
+            .count();
+        let mut replacements = Vec::new();
+        let mut remaining = Vec::new();
+        for uuid in &missing_uuids {
+            let has_spare = self
+                .ext_meta
+                .spare_slots
+                .iter()
+                .any(|s| self.disks.contains_key(s));
+            if has_spare {
+                let rep = self.activate_hot_spare(uuid)?;
+                replacements.push(rep);
+            } else {
+                remaining.push(uuid.clone());
+            }
+        }
+        Ok(AutoHealReport {
+            auto_replace_enabled: self.ext_meta.auto_replace_spare,
+            missing_disks_found: missing_uuids.len(),
+            spares_available: spares_initial,
+            replacements,
+            remaining_missing_uuids: remaining,
+        })
+    }
+
+    /// Proactive live hot-replace of a present aging (or missing) disk with a fresh replacement
+    /// in ONE atomic CoW generation — zero degradation window when the old drive is still online!
+    pub fn hot_replace_disk<P: AsRef<Path>>(
+        &mut self,
+        old_uuid: &str,
+        new_disk_path: P,
+    ) -> Result<ReplaceReport> {
+        self.replace_disk(old_uuid, new_disk_path, None, None)
+    }
+
+    // -----------------------------------------------------------------------
+    // 23. Live Telemetry & Persistent I/O Scheduler Tuning (`obr perf`)
+    // -----------------------------------------------------------------------
+
+    /// Read a lock-light snapshot of live IOPS, read/write latency percentiles, and tier/dedup/compression stats.
+    pub fn telemetry_snapshot(&self) -> PoolTelemetrySnapshot {
+        self.telemetry.snapshot(self.ext_meta.scheduler.clone())
+    }
+
+    /// Persist validated I/O scheduler & parallelism parameters into `OBR2MET2`.
+    pub fn set_io_scheduler(&mut self, cfg: IoSchedulerConfig) -> Result<()> {
+        self.require_writable()?;
+        cfg.validate()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.scheduler = cfg.clone();
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: io_scheduler queue_depth={} coalesce={} threads={}",
+                self.generation + 1,
+                cfg.queue_depth,
+                cfg.coalesce_window_blocks,
+                cfg.parallel_parity_threads
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
     }
 
     // -----------------------------------------------------------------------

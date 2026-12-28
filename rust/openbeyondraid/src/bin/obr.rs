@@ -6,21 +6,41 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use openbeyondraid::block_pool::BlockPool;
+use openbeyondraid::iscsi::{generate_share_config, IscsiTargetServer};
 use openbeyondraid::nbd::NbdServer;
 use openbeyondraid::parity::{cauchy_encode, cauchy_recover, crc32c, rs_encode_pq};
 use openbeyondraid::{
     compare_obr2_profiles, detect_disk_format, migrate_obr1_to_obr2, plan_obr2_scenario,
-    verify_membership_map, LunIntent, MembershipMap, Obr1OpenOptions, Obr1Pool, Obr2LunHint,
-    Obr2OpenOptions, Obr2Pool, Obr2Profile, PoolFormat,
+    run_mixed_workload_benchmark, verify_membership_map, CompressionCodec, DiskTier,
+    EncryptionCipher, KeyMaterial, LunIntent, MembershipMap, Obr1OpenOptions, Obr1Pool,
+    Obr2LunHint, Obr2OpenOptions, Obr2Pool, Obr2Profile, PoolFormat,
 };
+
+fn resolve_key_material(
+    passphrase: Option<&str>,
+    key_file: Option<&std::path::Path>,
+) -> openbeyondraid::Result<Option<KeyMaterial>> {
+    if let Some(kf) = key_file {
+        return Ok(Some(KeyMaterial::from_key_file(kf)?));
+    }
+    if let Some(p) = passphrase {
+        return Ok(Some(KeyMaterial::Passphrase(p.to_string())));
+    }
+    if let Ok(env_pass) = env::var("OBR2_PASSPHRASE") {
+        if !env_pass.is_empty() {
+            return Ok(Some(KeyMaterial::Passphrase(env_pass)));
+        }
+    }
+    Ok(None)
+}
 
 fn usage() -> ! {
     eprintln!(
         "OpenBeyondRAID Rust CLI (OBR1 + OBR2)\n\n\
          Usage:\n\
          \tobr plan [--sizes 2TB,4TB,8TB,12TB] [--desired-usable <size>] [--max-failures 1..4] [--block-size <bytes>] [<disk1> <disk2> ...]\n\
-         \tobr create [--format obr1|obr2] [--profile max-speed|balanced|max-protection] [--redundancy 1..4] [--block-size 4096] [--virtual-size <size>] <disk1> <disk2> ...\n\
-         \tobr status [--read-only-force] [--verify-reads] <disk1> [disk2 ...]\n\
+         \tobr create [--format obr1|obr2] [--profile max-speed|balanced|max-protection] [--redundancy 1..4] [--block-size 4096] [--virtual-size <size>] [--encrypt aes-256-gcm|chacha20-poly1305 --passphrase <p>|--key-file <f>] <disk1> <disk2> ...\n\
+         \tobr status [--read-only-force] [--verify-reads] [--passphrase <p>|--key-file <f>] <disk1> [disk2 ...]\n\
          \tobr inspect [--verbose] [--read-only-force] <disk1> [disk2 ...]\n\
          \tobr optimize --profile max-speed|balanced|max-protection [--dry-run] [--force] [--max-bandwidth-mbps <N>] <disk1> [disk2 ...]\n\
          \tobr pin-profile (--profile max-speed|balanced|max-protection | --clear) <disk1> [disk2 ...]\n\
@@ -32,10 +52,18 @@ fn usage() -> ! {
          \tobr shrink (--disk <path> | --uuid <uuid>)... [--allow-degraded-write] <disk1> [disk2 ...]\n\
          \tobr shrink-virtual --virtual-size <size> <disk1> [disk2 ...]\n\
          \tobr replace --old-uuid <uuid> --new-disk <path> [--max-bandwidth-mbps <N>] [--allow-degraded-write] <disk1> [disk2 ...]\n\
+         \tobr hot-replace --old-uuid <uuid> --new-disk <path> <disk1> [disk2 ...]\n\
          \tobr evacuate (--disk <path> | --uuid <uuid>) [--allow-degraded-write] <disk1> [disk2 ...]\n\
          \tobr scrub [--repair] [--start-stripe <N>] [--max-stripes <N>] [--max-bandwidth-mbps <N>] [--allow-degraded-write] <disk1> [disk2 ...]\n\
-         \tobr spare (set --uuid <u> | clear --uuid <u> | policy --auto-replace true|false --reserved-chunks <N> | activate --failed-uuid <u>) <disk1> [disk2 ...]\n\
-         \tobr snapshot (create --name <n> | list | delete --name <n> | clone --name <n> --out-disk <p>...) <disk1> [disk2 ...]\n\
+         \tobr spare (set --uuid <u> | clear --uuid <u> | policy --auto-replace true|false --reserved-chunks <N> | activate --failed-uuid <u> | auto-heal [--allow-degraded-write]) <disk1> [disk2 ...]\n\
+         \tobr snapshot (create --name <n> | list | delete --name <n> | rollback --name <n> | diff --from <n> [--to <n>] | clone --name <n> --out-disk <p>...) <disk1> [disk2 ...]\n\
+         \tobr crypto (status | rotate-key (--new-passphrase <p> | --new-key-file <f>)) [--passphrase <p>|--key-file <f>] <disk1> [disk2 ...]\n\
+         \tobr send --snapshot <name> [--base <base_snap>] [--out <file>] <disk1> [disk2 ...]\n\
+         \tobr receive [--in <file>] <disk1> [disk2 ...]\n\
+         \tobr tier (set --uuid <u> --tier hdd|ssd|read-cache|write-log | status | promote [--stripes 0,1,2] | evict [--stripes 0,1,2]) <disk1> [disk2 ...]\n\
+         \tobr compression (set --codec none|zstd-fast|zstd-balanced|zstd-max | status) <disk1> [disk2 ...]\n\
+         \tobr dedup (enable | disable | status) <disk1> [disk2 ...]\n\
+         \tobr perf (bench [--blocks 64] | stats | tune [--queue-depth N] [--coalesce N] [--threads N]) <disk1> [disk2 ...]\n\
          \tobr lun (add --name <n> --offset <sz> --length <sz> --intent general|media|db|backup [--block-size N] [--read-only] | list | remove --name <n>) <disk1> [disk2 ...]\n\
          \tobr freeze <disk1> [disk2 ...]\n\
          \tobr thaw <disk1> [disk2 ...]\n\
@@ -47,6 +75,8 @@ fn usage() -> ! {
          \tobr rebalance <disk1> [disk2 ...]\n\
          \tobr relayout --redundancy <1..4> <disk1> [disk2 ...]\n\
          \tobr serve-nbd [--addr 127.0.0.1:10810] [--export obr] [--read-only] [--allow-remote] <disk1> [disk2 ...]\n\
+         \tobr serve-iscsi [--addr 127.0.0.1:3260] [--iqn iqn.2026-01.org.opendrobo:obr2] [--read-only] [--allow-remote] <disk1> [disk2 ...]\n\
+         \tobr share-config --protocol nfs|smb --name <share> --mount <path> [--cidr 192.168.0.0/24] [--read-only]\n\
          \tobr bench"
     );
     std::process::exit(2);
@@ -294,15 +324,25 @@ fn run() -> openbeyondraid::Result<()> {
         "status" => {
             let mut ro_force = false;
             let mut verify_reads = false;
+            let mut passphrase: Option<String> = None;
+            let mut key_file: Option<PathBuf> = None;
             let mut disks = Vec::new();
-            for a in &args[1..] {
-                if a == "--read-only-force" {
-                    ro_force = true;
-                } else if a == "--verify-reads" {
-                    verify_reads = true;
-                } else {
-                    disks.push(PathBuf::from(a));
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--read-only-force" => ro_force = true,
+                    "--verify-reads" => verify_reads = true,
+                    "--passphrase" => {
+                        i += 1;
+                        passphrase = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--key-file" => {
+                        i += 1;
+                        key_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    a => disks.push(PathBuf::from(a)),
                 }
+                i += 1;
             }
             if disks.is_empty() {
                 usage();
@@ -319,6 +359,8 @@ fn run() -> openbeyondraid::Result<()> {
                         Obr2OpenOptions::read_only()
                     };
                     opts.verify_reads = verify_reads;
+                    opts.encryption_key =
+                        resolve_key_material(passphrase.as_deref(), key_file.as_deref())?;
                     let pool = Obr2Pool::open(&disks, opts)?;
                     println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
                 }
@@ -331,6 +373,9 @@ fn run() -> openbeyondraid::Result<()> {
             let mut redundancy: Option<usize> = None;
             let mut block_size: Option<u32> = None;
             let mut virtual_size: Option<u64> = None;
+            let mut encrypt_cipher: Option<EncryptionCipher> = None;
+            let mut passphrase: Option<String> = None;
+            let mut key_file: Option<PathBuf> = None;
             let mut disks = Vec::new();
             let mut i = 1;
             while i < args.len() {
@@ -369,9 +414,59 @@ fn run() -> openbeyondraid::Result<()> {
                             args.get(i).unwrap_or_else(|| usage()),
                         )?);
                     }
+                    "--encrypt" => {
+                        i += 1;
+                        encrypt_cipher = Some(
+                            args.get(i)
+                                .and_then(|s| EncryptionCipher::parse(s))
+                                .unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--passphrase" => {
+                        i += 1;
+                        passphrase = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--key-file" => {
+                        i += 1;
+                        key_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
                     p => disks.push(PathBuf::from(p)),
                 }
                 i += 1;
+            }
+            if let Some(cipher) = encrypt_cipher {
+                if format != PoolFormat::Obr2 {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "--encrypt is supported on OBR2 pools only".into(),
+                    ));
+                }
+                let key = resolve_key_material(passphrase.as_deref(), key_file.as_deref())?
+                    .ok_or_else(|| {
+                        openbeyondraid::ObrError::InvalidArgument(
+                            "--encrypt requires --passphrase, --key-file, or OBR2_PASSPHRASE".into(),
+                        )
+                    })?;
+                let red = redundancy.unwrap_or(1);
+                let bs = block_size.unwrap_or(4096);
+                if disks.len() < red + 1 {
+                    usage();
+                }
+                let pool = Obr2Pool::create_encrypted(
+                    &disks,
+                    red,
+                    bs,
+                    virtual_size,
+                    true,
+                    cipher,
+                    &key,
+                    None,
+                )?;
+                let out = serde_json::json!({
+                    "summary": pool.summary(),
+                    "encryption": pool.encryption_status(),
+                });
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
             }
             if let Some(prof) = profile {
                 if format != PoolFormat::Obr2 {
@@ -594,6 +689,7 @@ fn run() -> openbeyondraid::Result<()> {
             let mut uuid: Option<String> = None;
             let mut auto_replace = false;
             let mut reserved_chunks = 0u64;
+            let mut allow_degraded_write = false;
             let mut disks = Vec::new();
             let mut i = 2;
             while i < args.len() {
@@ -616,6 +712,7 @@ fn run() -> openbeyondraid::Result<()> {
                             .and_then(|s| s.parse::<u64>().ok())
                             .unwrap_or_else(|| usage());
                     }
+                    "--allow-degraded-write" => allow_degraded_write = true,
                     p => disks.push(PathBuf::from(p)),
                 }
                 i += 1;
@@ -623,7 +720,9 @@ fn run() -> openbeyondraid::Result<()> {
             if disks.is_empty() {
                 usage();
             }
-            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            let mut opts = Obr2OpenOptions::durable();
+            opts.allow_degraded_write = allow_degraded_write;
+            let mut pool = Obr2Pool::open(&disks, opts)?;
             match sub {
                 "set" => {
                     pool.set_hot_spare(uuid.as_deref().unwrap_or_else(|| usage()), true)?;
@@ -641,8 +740,41 @@ fn run() -> openbeyondraid::Result<()> {
                     let rep = pool.activate_hot_spare(uuid.as_deref().unwrap_or_else(|| usage()))?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
                 }
+                "auto-heal" => {
+                    let rep = pool.auto_heal_with_spares()?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
                 _ => usage(),
             }
+            Ok(())
+        }
+        "hot-replace" => {
+            let mut old_uuid: Option<String> = None;
+            let mut new_disk: Option<PathBuf> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--old-uuid" => {
+                        i += 1;
+                        old_uuid = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--new-disk" => {
+                        i += 1;
+                        new_disk = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            let old_u = old_uuid.unwrap_or_else(|| usage());
+            let new_d = new_disk.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            let rep = pool.hot_replace_disk(&old_u, &new_d)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
             Ok(())
         }
         "snapshot" => {
@@ -651,6 +783,8 @@ fn run() -> openbeyondraid::Result<()> {
             }
             let sub = args[1].as_str();
             let mut name: Option<String> = None;
+            let mut from_name: Option<String> = None;
+            let mut to_name: Option<String> = None;
             let mut out_disks: Vec<PathBuf> = Vec::new();
             let mut disks = Vec::new();
             let mut i = 2;
@@ -659,6 +793,14 @@ fn run() -> openbeyondraid::Result<()> {
                     "--name" => {
                         i += 1;
                         name = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--from" => {
+                        i += 1;
+                        from_name = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--to" => {
+                        i += 1;
+                        to_name = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
                     }
                     "--out-disk" => {
                         i += 1;
@@ -686,6 +828,17 @@ fn run() -> openbeyondraid::Result<()> {
                     let deleted = pool.delete_snapshot(name.as_deref().unwrap_or_else(|| usage()))?;
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "deleted": deleted }))?);
                 }
+                "rollback" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let rep = pool.rollback_snapshot(name.as_deref().unwrap_or_else(|| usage()))?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                "diff" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    let from = from_name.or(name).unwrap_or_else(|| usage());
+                    let rep = pool.diff_snapshots(&from, to_name.as_deref())?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
                 "clone" => {
                     if out_disks.is_empty() {
                         usage();
@@ -697,6 +850,358 @@ fn run() -> openbeyondraid::Result<()> {
                         None,
                     )?;
                     println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "crypto" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut passphrase: Option<String> = None;
+            let mut key_file: Option<PathBuf> = None;
+            let mut new_passphrase: Option<String> = None;
+            let mut new_key_file: Option<PathBuf> = None;
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--passphrase" => {
+                        i += 1;
+                        passphrase = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--key-file" => {
+                        i += 1;
+                        key_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--new-passphrase" => {
+                        i += 1;
+                        new_passphrase = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--new-key-file" => {
+                        i += 1;
+                        new_key_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            let key = resolve_key_material(passphrase.as_deref(), key_file.as_deref())?;
+            match sub {
+                "status" => {
+                    let mut opts = Obr2OpenOptions::read_only();
+                    opts.encryption_key = key;
+                    let pool = Obr2Pool::open(&disks, opts)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.encryption_status())?);
+                }
+                "rotate-key" => {
+                    let new_key = if let Some(ref kf) = new_key_file {
+                        KeyMaterial::from_key_file(kf)?
+                    } else if let Some(ref np) = new_passphrase {
+                        KeyMaterial::Passphrase(np.clone())
+                    } else {
+                        usage();
+                    };
+                    let mut opts = Obr2OpenOptions::durable();
+                    opts.encryption_key = key;
+                    let mut pool = Obr2Pool::open(&disks, opts)?;
+                    let status = pool.rotate_encryption_key(&new_key, None)?;
+                    println!("{}", serde_json::to_string_pretty(&status)?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "send" => {
+            let mut snap: Option<String> = None;
+            let mut base: Option<String> = None;
+            let mut out_file: Option<PathBuf> = None;
+            let mut passphrase: Option<String> = None;
+            let mut key_file: Option<PathBuf> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--snapshot" => {
+                        i += 1;
+                        snap = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--base" => {
+                        i += 1;
+                        base = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--out" => {
+                        i += 1;
+                        out_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--passphrase" => {
+                        i += 1;
+                        passphrase = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--key-file" => {
+                        i += 1;
+                        key_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            let snap_name = snap.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            let mut opts = Obr2OpenOptions::read_only();
+            opts.encryption_key =
+                resolve_key_material(passphrase.as_deref(), key_file.as_deref())?;
+            let pool = Obr2Pool::open(&disks, opts)?;
+            if let Some(out_p) = out_file {
+                let f = std::fs::File::create(&out_p)?;
+                let rep = pool.send_snapshot(&snap_name, base.as_deref(), f)?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                let stdout = std::io::stdout();
+                let _rep = pool.send_snapshot(&snap_name, base.as_deref(), stdout.lock())?;
+            }
+            Ok(())
+        }
+        "receive" => {
+            let mut in_file: Option<PathBuf> = None;
+            let mut passphrase: Option<String> = None;
+            let mut key_file: Option<PathBuf> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--in" => {
+                        i += 1;
+                        in_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--passphrase" => {
+                        i += 1;
+                        passphrase = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--key-file" => {
+                        i += 1;
+                        key_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            let mut opts = Obr2OpenOptions::durable();
+            opts.encryption_key =
+                resolve_key_material(passphrase.as_deref(), key_file.as_deref())?;
+            let mut pool = Obr2Pool::open(&disks, opts)?;
+            let rep = if let Some(in_p) = in_file {
+                let f = std::fs::File::open(&in_p)?;
+                pool.receive_snapshot(f)?
+            } else {
+                let stdin = std::io::stdin();
+                pool.receive_snapshot(stdin.lock())?
+            };
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        "tier" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut uuid: Option<String> = None;
+            let mut tier: Option<DiskTier> = None;
+            let mut stripe_ids: Vec<u64> = Vec::new();
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--uuid" => {
+                        i += 1;
+                        uuid = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--tier" => {
+                        i += 1;
+                        tier = Some(
+                            args.get(i)
+                                .and_then(|s| DiskTier::parse(s))
+                                .unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--stripes" => {
+                        i += 1;
+                        for part in args.get(i).unwrap_or_else(|| usage()).split(',') {
+                            if !part.trim().is_empty() {
+                                stripe_ids.push(part.trim().parse().unwrap_or_else(|_| usage()));
+                            }
+                        }
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "status" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.tier_stats())?);
+                }
+                "set" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    pool.set_disk_tier(
+                        uuid.as_deref().unwrap_or_else(|| usage()),
+                        tier.unwrap_or_else(|| usage()),
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&pool.tier_stats())?);
+                }
+                "promote" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let rep = pool.promote_stripes_to_fast_tier(&stripe_ids)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                "evict" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let rep = pool.evict_stripes_to_capacity_tier(&stripe_ids)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "compression" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut codec: Option<CompressionCodec> = None;
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                if args[i] == "--codec" {
+                    i += 1;
+                    codec = Some(
+                        args.get(i)
+                            .and_then(|s| CompressionCodec::parse(s))
+                            .unwrap_or_else(|| usage()),
+                    );
+                } else {
+                    disks.push(PathBuf::from(&args[i]));
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "status" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.data_services_status())?);
+                }
+                "set" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    pool.set_compression(codec.unwrap_or_else(|| usage()))?;
+                    println!("{}", serde_json::to_string_pretty(&pool.data_services_status())?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "dedup" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let disks: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "status" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.data_services_status())?);
+                }
+                "enable" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    pool.set_dedup(true)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.data_services_status())?);
+                }
+                "disable" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    pool.set_dedup(false)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.data_services_status())?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "perf" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut blocks = 32usize;
+            let mut qd: Option<u16> = None;
+            let mut coalesce: Option<u16> = None;
+            let mut threads: Option<u16> = None;
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--blocks" => {
+                        i += 1;
+                        blocks = args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage());
+                    }
+                    "--queue-depth" => {
+                        i += 1;
+                        qd = Some(args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()));
+                    }
+                    "--coalesce" => {
+                        i += 1;
+                        coalesce = Some(args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()));
+                    }
+                    "--threads" => {
+                        i += 1;
+                        threads = Some(args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "stats" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.telemetry_snapshot())?);
+                }
+                "bench" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::non_durable())?;
+                    let rep = run_mixed_workload_benchmark(&mut pool, blocks)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                "tune" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let mut cfg = pool.telemetry_snapshot().scheduler;
+                    if let Some(v) = qd {
+                        cfg.queue_depth = v;
+                    }
+                    if let Some(v) = coalesce {
+                        cfg.coalesce_window_blocks = v;
+                    }
+                    if let Some(v) = threads {
+                        cfg.parallel_parity_threads = v;
+                    }
+                    pool.set_io_scheduler(cfg)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.telemetry_snapshot())?);
                 }
                 _ => usage(),
             }
@@ -1391,6 +1896,96 @@ fn run() -> openbeyondraid::Result<()> {
                     NbdServer::new(pool, export, read_only).serve_tcp(&addr)?;
                 }
             }
+            Ok(())
+        }
+        "serve-iscsi" => {
+            let mut addr = "127.0.0.1:3260".to_string();
+            let mut iqn = "iqn.2026-01.org.opendrobo:obr2".to_string();
+            let mut read_only = false;
+            let mut allow_remote = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--addr" => {
+                        i += 1;
+                        addr = args.get(i).cloned().unwrap_or_else(|| usage());
+                    }
+                    "--iqn" => {
+                        i += 1;
+                        iqn = args.get(i).cloned().unwrap_or_else(|| usage());
+                    }
+                    "--read-only" => read_only = true,
+                    "--allow-remote" => allow_remote = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            let parsed_addr: std::net::SocketAddr = addr.parse().map_err(|e| {
+                openbeyondraid::ObrError::InvalidArgument(format!("Invalid --addr '{addr}': {e}"))
+            })?;
+            if !parsed_addr.ip().to_canonical().is_loopback() && !allow_remote {
+                return Err(openbeyondraid::ObrError::PolicyBlocked(format!(
+                    "Refusing unauthenticated non-loopback iSCSI bind '{addr}' (pass --allow-remote to override)"
+                )));
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    let opts = if read_only { Obr1OpenOptions::read_only() } else { Obr1OpenOptions::durable() };
+                    let pool = Arc::new(Mutex::new(Obr1Pool::open(&disks, opts)?));
+                    println!("Serving OBR1 pool over RFC 3720 iSCSI on {addr} ({iqn}, read_only={read_only})");
+                    IscsiTargetServer::new(pool, iqn, addr.clone(), read_only).serve_tcp(&addr)?;
+                }
+                PoolFormat::Obr2 => {
+                    let opts = if read_only { Obr2OpenOptions::read_only() } else { Obr2OpenOptions::durable() };
+                    let pool = Arc::new(Mutex::new(Obr2Pool::open(&disks, opts)?));
+                    println!("Serving OBR2 pool over RFC 3720 iSCSI on {addr} ({iqn}, read_only={read_only})");
+                    IscsiTargetServer::new(pool, iqn, addr.clone(), read_only).serve_tcp(&addr)?;
+                }
+            }
+            Ok(())
+        }
+        "share-config" => {
+            let mut protocol: Option<String> = None;
+            let mut share_name = "obr2".to_string();
+            let mut mount_path: Option<String> = None;
+            let mut cidr = "192.168.0.0/24".to_string();
+            let mut read_only = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--protocol" => {
+                        i += 1;
+                        protocol = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--name" => {
+                        i += 1;
+                        share_name = args.get(i).cloned().unwrap_or_else(|| usage());
+                    }
+                    "--mount" => {
+                        i += 1;
+                        mount_path = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--cidr" => {
+                        i += 1;
+                        cidr = args.get(i).cloned().unwrap_or_else(|| usage());
+                    }
+                    "--read-only" => read_only = true,
+                    _ => usage(),
+                }
+                i += 1;
+            }
+            let snippet = generate_share_config(
+                protocol.as_deref().unwrap_or_else(|| usage()),
+                &share_name,
+                mount_path.as_deref().unwrap_or_else(|| usage()),
+                &cidr,
+                read_only,
+            )?;
+            print!("{snippet}");
             Ok(())
         }
         _ => usage(),

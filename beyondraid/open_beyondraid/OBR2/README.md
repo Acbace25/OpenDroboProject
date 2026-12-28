@@ -17,10 +17,24 @@ OpenDroboProject intentionally separates the **three storage specifications** so
 ## What's Inside `rust/`
 
 - [**`rust/README.md`**](../../../rust/README.md) — Workspace overview (`cargo test --workspace`).
-- [**`rust/openbeyondraid/`**](../../../rust/openbeyondraid/README.md) — Native Rust `OBR1` (100% byte-compatible with Python `OBR1`!) + scalable `OBR2` (`t = 1..=4` `SDR`/`DDR`/`TDR`/`QDR`, `OBR2MDIR` multi-level manifests, Linux/macOS/Windows positional I/O & locking, R/W NBD & `ublk`, `obr` CLI).
+- [**`rust/openbeyondraid/`**](../../../rust/openbeyondraid/README.md) — Native Rust `OBR1` (100% byte-compatible with Python `OBR1`!) + scalable `OBR2` (`t = 1..=4` `SDR`/`DDR`/`TDR`/`QDR`, `OBR2MDIR` multi-level manifests, Linux/macOS/Windows positional I/O & locking, R/W NBD, RFC 3720 iSCSI, `ublk`, and `obr` CLI).
 - **`rust/opendrobo-proto/`** — Shared protocol & snapshot types.
-- **`rust/opendrobo-daemon/`** — Hardened HTTP/JSON daemon + compile-time strictly read-only Linux `SG_IO` Drobo 5D Mode Page `0x3A`/`0x35` telemetry provider.
+- **`rust/opendrobo-daemon/`** — Hardened HTTP/JSON daemon + Prometheus `/metrics` + embedded OBR2 Web UI (`GET /`) + compile-time strictly read-only Linux `SG_IO` Drobo 5D Mode Page `0x3A`/`0x35` telemetry provider.
 - [**`rust/opendrobo-app/`**](../../../rust/opendrobo-app/README.md) — Native GPUI Hardware Bench desktop app (11 themes, macOS Apple Silicon/Intel `.app` + Linux `x86_64` builds).
+
+## Full `OBR2` Storage Platform Feature Set
+
+| # | Capability | Implementation & `obr` CLI |
+|---|---|---|
+| 1 | **Native CoW Snapshots, Clones, Rollback & Diff** | Zero-copy `OBR2MET2` bookmarks preserving auth tags & compression metadata (`obr snapshot create\|list\|diff\|rollback\|clone\|delete`). |
+| 2 | **Native Pool-Level Encryption at Rest (AEAD)** | Hardware-accelerated `AES-256-GCM` & `ChaCha20-Poly1305` (`ring`), `PBKDF2-HMAC-SHA256` / 256-bit keyfile, fail-closed `OBR2_FLAG_ENCRYPTED`, O(1) KEK rotation (`obr create --encrypt ...`, `obr crypto status\|rotate-key`). |
+| 3 | **Native `send` / `receive` Replication** | Self-describing `OBR2SEND` v1 full & incremental snapshot streams with per-record `CRC32C`, whole-stream `SHA-256`, and cross-geometry / cross-redundancy support (`obr send`, `obr receive`). |
+| 4 | **Tiered Storage & SSD Caching** | Per-disk `CapacityHdd` / `FastSsd` / `ReadCache` / `WriteLog` tiers, `LunIntent`-aware placement preserving `t`-disk fault isolation, plus live `promote`/`evict` (`obr tier set\|status\|promote\|evict`). |
+| 5 | **Transparent Compression & Opt-In Deduplication** | Pre-encryption `zstd` (`zstd-fast` / `zstd-balanced` / `zstd-max`) with automatic incompressible skip + opt-in `SHA-256` CoW deduplication (`obr compression`, `obr dedup`). |
+| 6 | **Automated Hot-Spare Auto-Heal & Live Hot-Replace** | Standby auto-promotion across all missing drives (`obr spare auto-heal`) + zero-degradation proactive swap of aging drives (`obr hot-replace`). |
+| 7 | **CLI + REST API + Prometheus + Embedded Web UI** | Full `obr` JSON CLI, authenticated `/api/v1/obr2/{status,plan,optimize,snapshots,tiers,services,telemetry}` REST API, OpenMetrics `GET /metrics`, and zero-dependency Management Web UI at `GET /`. |
+| 8 | **Multi-Threaded Parity (`rayon`), I/O Tuning & Telemetry** | Multi-core Cauchy RS encode/recover, persistent `IoSchedulerConfig`, live IOPS + p50/p95/p99 latency telemetry, and mixed-workload benchmark (`obr perf stats\|bench\|tune`). |
+| 9 | **Standard Network Block & File Interfaces** | Pure-Rust RFC 3720 **iSCSI Target** (`obr serve-iscsi`, Login/Discovery/SBC-3 READ/WRITE/UNMAP), R/W **NBD** (`obr serve-nbd`), Linux `ublk`, plus NFSv4 `/etc/exports` & Samba SMB3 `smb.conf` generator (`obr share-config`). |
 
 ## Related Architecture Reading
 - [**`OpenBeyondRAID v2` (`OBR2`) Formal Specification (`docs/beyondraid/open-beyondraid-v2-spec.md`)**](../../../docs/beyondraid/open-beyondraid-v2-spec.md) 🆕 — Byte-exact `OBR2DISK`/`OBR2SB01`/`OBR2MFST`/`OBR2MDIR`/`OBR2META`/`OBR2MET2` binary layouts, Cauchy RS `GF(2^8)` math, CoW publish/quorum/fencing, graceful `evacuate_disk()`, and full `obr` CLI reference!

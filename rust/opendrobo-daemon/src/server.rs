@@ -375,13 +375,19 @@ fn handle_connection(
     }
 
     // Reject browser cross-origin requests (CSRF) on all bindings, including unauthenticated loopback.
-    if origin_header.is_some() {
-        return write_json(
-            &mut stream,
-            403,
-            "Forbidden",
-            &serde_json::json!({"error": "browser cross-origin requests are rejected"}),
-        );
+    // Permit strict same-origin requests from our own embedded OBR2 Management Web UI (`http://<Host>`).
+    if let Some(ref origin) = origin_header {
+        let same_origin = host_header
+            .as_deref()
+            .is_some_and(|h| origin.eq_ignore_ascii_case(&format!("http://{h}")));
+        if !same_origin {
+            return write_json(
+                &mut stream,
+                403,
+                "Forbidden",
+                &serde_json::json!({"error": "browser cross-origin requests are rejected"}),
+            );
+        }
     }
     if let Some(ref host) = host_header {
         if !host_matches_listener(host, local_addr, expected_token.is_some()) {
@@ -392,6 +398,12 @@ fn handle_connection(
                 &serde_json::json!({"error": "Host header does not match daemon listener"}),
             );
         }
+    }
+
+    // Serve the zero-secret embedded OBR2 Management Web UI shell at `GET /` (browser then
+    // authenticates `/api/v1/*` requests with the user's Bearer token when auth is enabled).
+    if method == "GET" && (path == "/" || path == "/index.html") {
+        return write_text(&mut stream, 200, "OK", "text/html; charset=utf-8", EMBEDDED_OBR2_WEB_UI);
     }
 
     // Enforce bearer token BEFORE reading request body.
@@ -470,6 +482,143 @@ fn handle_connection(
                 mgr.snapshot_response()
             };
             write_json(&mut stream, 200, "OK", &resp)
+        }
+        ("GET", "/metrics") => {
+            let body = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.prometheus_metrics()
+            };
+            write_text(
+                &mut stream,
+                200,
+                "OK",
+                "text/plain; version=0.0.4; charset=utf-8",
+                &body,
+            )
+        }
+        ("GET", "/api/v1/obr2/snapshots") => {
+            let res = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_snapshots(None)
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &serde_json::json!({"error": err.to_string()}),
+                ),
+            }
+        }
+        ("POST", "/api/v1/obr2/snapshots") => {
+            #[derive(serde::Deserialize)]
+            struct SnapReq {
+                pool_index: usize,
+                op: String,
+                name: String,
+                #[serde(default)]
+                to: Option<String>,
+            }
+            let req: SnapReq = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid snapshot JSON: {e}")}),
+                    );
+                }
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_snapshot_op(req.pool_index, &req.op, &req.name, req.to.as_deref())
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => {
+                    let (code, reason) = match &err {
+                        ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => (403, "Forbidden"),
+                        ObrError::InvalidArgument(_) => (400, "Bad Request"),
+                        _ => (500, "Internal Server Error"),
+                    };
+                    write_json(&mut stream, code, reason, &serde_json::json!({"error": err.to_string()}))
+                }
+            }
+        }
+        ("GET", "/api/v1/obr2/tiers") => {
+            let tiers = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_tiers()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": tiers }))
+        }
+        ("GET", "/api/v1/obr2/services") => {
+            let svcs = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_services()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": svcs }))
+        }
+        ("POST", "/api/v1/obr2/services") => {
+            #[derive(serde::Deserialize)]
+            struct SvcReq {
+                pool_index: usize,
+                #[serde(default)]
+                compression: Option<String>,
+                #[serde(default)]
+                dedup: Option<bool>,
+                #[serde(default)]
+                queue_depth: Option<u16>,
+            }
+            let req: SvcReq = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid services JSON: {e}")}),
+                    );
+                }
+            };
+            let codec = match req.compression {
+                Some(ref c) => match openbeyondraid::CompressionCodec::parse(c) {
+                    Some(parsed) => Some(parsed),
+                    None => {
+                        return write_json(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            &serde_json::json!({"error": format!("unknown compression codec '{c}'")}),
+                        );
+                    }
+                },
+                None => None,
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_update_services(req.pool_index, codec, req.dedup, req.queue_depth)
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => {
+                    let (code, reason) = match &err {
+                        ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => (403, "Forbidden"),
+                        ObrError::InvalidArgument(_) => (400, "Bad Request"),
+                        _ => (500, "Internal Server Error"),
+                    };
+                    write_json(&mut stream, code, reason, &serde_json::json!({"error": err.to_string()}))
+                }
+            }
+        }
+        ("GET", "/api/v1/obr2/telemetry") => {
+            let tel = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_telemetry()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": tel }))
         }
         ("GET", "/api/v1/obr2/status") => {
             let reports = {
@@ -624,6 +773,88 @@ fn handle_connection(
         ),
     }
 }
+
+fn write_text(
+    stream: &mut TcpStream,
+    code: u16,
+    reason: &str,
+    content_type: &str,
+    body: &str,
+) -> io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {code} {reason}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body.as_bytes())?;
+    stream.flush()
+}
+
+const EMBEDDED_OBR2_WEB_UI: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenBeyondRAID v2 (OBR2) Console</title>
+<style>
+  :root{--bg:#0b1020;--card:#131b30;--border:#24304d;--fg:#e5ecff;--muted:#8fa2c9;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--accent:#38bdf8}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,Segoe UI,sans-serif;padding:20px}
+  h1{margin:0 0 6px;font-size:20px;display:flex;align-items:center;gap:10px}
+  .sub{color:var(--muted);margin-bottom:18px;font-size:13px}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  input,button,select{background:#0f172a;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit}
+  button{background:#1d4ed8;border-color:#2563eb;cursor:pointer;font-weight:600}
+  button:hover{filter:brightness(1.12)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px}
+  .card h2{margin:0 0 8px;font-size:15px;color:var(--accent)}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:#1e293b}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  pre{background:#0a0f1d;border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;max-height:220px;font-size:12px}
+</style>
+</head>
+<body>
+<h1>OpenBeyondRAID v2 (OBR2) Management Console</h1>
+<div class="sub">CoW Snapshots &bull; AEAD Encryption &bull; Tiered Storage &bull; Compression/Dedup &bull; Prometheus <code>/metrics</code></div>
+<div class="bar">
+  <input id="tok" type="password" placeholder="Optional Bearer Token" style="min-width:240px">
+  <button onclick="refreshAll()">Refresh Telemetry</button>
+  <a href="/metrics" target="_blank" style="color:var(--accent);align-self:center;margin-left:8px">Open Prometheus /metrics &rarr;</a>
+</div>
+<div id="status" class="sub">Loading...</div>
+<div class="grid" id="grid"></div>
+<script>
+function hdrs(){const t=document.getElementById('tok').value.trim();return t?{'Authorization':'Bearer '+t}:{};}
+async function getJson(u){const r=await fetch(u,{headers:hdrs()});if(!r.ok)throw new Error(u+': HTTP '+r.status);return r.json();}
+async function refreshAll(){
+  const st=document.getElementById('status'), g=document.getElementById('grid');
+  try{
+    const [status,snaps,svcs,tiers,tel]=await Promise.all([
+      getJson('/api/v1/obr2/status'),getJson('/api/v1/obr2/snapshots'),
+      getJson('/api/v1/obr2/services'),getJson('/api/v1/obr2/tiers'),getJson('/api/v1/obr2/telemetry')
+    ]);
+    st.textContent='Connected — '+status.obr2_pools.length+' OBR2 pool(s) online';
+    g.innerHTML=status.obr2_pools.map((p,i)=>{
+      const sn=(snaps.pools[i]||{}).snapshots||[];
+      const sv=(svcs.pools[i]||{}).services||{};
+      const tl=(tel.pools[i]||{}).telemetry||{};
+      const tr=(tiers.pools[i]||{}).tiers||{};
+      const cls=p.health.state==='Healthy'?'ok':(p.health.state==='Degraded'?'warn':'bad');
+      return `<div class="card"><h2>${p.name} <span class="pill ${cls}">${p.health.state}</span></h2>
+        <div>Gen <b>${p.health.generation}</b> &bull; Redundancy <b>t=${p.health.configured_redundancy}</b> (eff ${p.health.effective_redundancy}) &bull; Disks <b>${p.health.present_disks}/${p.health.known_disks}</b></div>
+        <div>Compression: <b>${sv.compression||'None'}</b> &bull; Dedup: <b>${sv.dedup_enabled?'ON':'OFF'}</b> &bull; Encrypted: <b>${sv.encrypted?(sv.encryption_cipher||'YES'):'NO'}</b></div>
+        <div>Snapshots: <b>${sn.length}</b> &bull; Fast/Cap Stripes: <b>${tr.fast_tier_stripes||0}/${tr.capacity_tier_stripes||0}</b></div>
+        <div>Ops (R/W): <b>${tl.read_ops||0}/${tl.write_ops||0}</b> &bull; Read p99: <b>${tl.read_latency_p99_us||0} &micro;s</b></div>
+        <pre>${JSON.stringify({snapshots:sn.map(x=>x.name),services:sv},null,2)}</pre></div>`;
+    }).join('');
+  }catch(e){st.textContent='Auth required or error: '+e.message;}
+}
+refreshAll();
+</script>
+</body>
+</html>"#;
 
 fn write_json<T: serde::Serialize>(
     stream: &mut TcpStream,

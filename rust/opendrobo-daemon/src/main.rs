@@ -30,14 +30,17 @@ fn usage() -> ! {
 // Match the desktop's token limit. Read one extra byte beyond a possible CRLF
 // so oversized inputs are rejected rather than silently truncated.
 fn read_token(path: &std::path::Path) -> std::io::Result<String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let file = std::fs::File::open(path)?;
-    // systemd can use an ACL on its private credential copy (mode 0440).
-    let managed = std::env::var_os("CREDENTIALS_DIRECTORY")
-        .is_some_and(|dir| path.parent() == Some(std::path::Path::new(&dir)));
-    if !managed && file.metadata()?.permissions().mode() & 0o077 != 0 {
-        eprintln!("Warning: --token-file allows group or other access; use mode 0600");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        // systemd can use an ACL on its private credential copy (mode 0440).
+        let managed = std::env::var_os("CREDENTIALS_DIRECTORY")
+            .is_some_and(|dir| path.parent() == Some(std::path::Path::new(&dir)));
+        if !managed && file.metadata()?.permissions().mode() & 0o077 != 0 {
+            eprintln!("Warning: --token-file allows group or other access; use mode 0600");
+        }
     }
     let mut text = String::new();
     file.take(4099).read_to_string(&mut text)?;

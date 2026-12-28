@@ -434,5 +434,77 @@ fn daemon_obr2_plan_status_and_optimize_endpoints() {
     assert_eq!(st3, 200);
     assert_eq!(opt["feasible"], true);
 
+    // 4. Snapshot lifecycle over REST (`create` -> `list` -> `diff` -> `rollback` -> `delete`)
+    let snap_create = format!(r#"{{"pool_index":{obr2_idx},"op":"create","name":"api-snap1"}}"#);
+    let (st4, sn) = http_json("POST", "/api/v1/obr2/snapshots", Some(&snap_create));
+    assert_eq!(st4, 200);
+    assert_eq!(sn["name"], "api-snap1");
+
+    let (st5, sn_list) = http_json("GET", "/api/v1/obr2/snapshots", None);
+    assert_eq!(st5, 200);
+    assert_eq!(sn_list["pools"][0]["snapshots"].as_array().unwrap().len(), 1);
+
+    let snap_rb = format!(r#"{{"pool_index":{obr2_idx},"op":"rollback","name":"api-snap1"}}"#);
+    let (st6, rb) = http_json("POST", "/api/v1/obr2/snapshots", Some(&snap_rb));
+    assert_eq!(st6, 200);
+    assert_eq!(rb["snapshot_name"], "api-snap1");
+
+    // 5. Data services (compression + dedup + scheduler) + tiers + telemetry
+    let svc_upd = format!(
+        r#"{{"pool_index":{obr2_idx},"compression":"zstd-balanced","dedup":true,"queue_depth":64}}"#
+    );
+    let (st7, sv) = http_json("POST", "/api/v1/obr2/services", Some(&svc_upd));
+    assert_eq!(st7, 200);
+    assert_eq!(sv["services"]["dedup_enabled"], true);
+    assert_eq!(sv["scheduler"]["queue_depth"], 64);
+
+    let (st8, tiers) = http_json("GET", "/api/v1/obr2/tiers", None);
+    assert_eq!(st8, 200);
+    assert!(!tiers["pools"].as_array().unwrap().is_empty());
+
+    let (st9, tel) = http_json("GET", "/api/v1/obr2/telemetry", None);
+    assert_eq!(st9, 200);
+    assert_eq!(tel["pools"][0]["telemetry"]["scheduler"]["queue_depth"], 64);
+
+    // 6. Prometheus OpenMetrics `/metrics` + Embedded Management Web UI `GET /`
+    let http_text = |path: &str, with_auth: bool| -> (u16, String) {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let auth = if with_auth { "Authorization: Bearer obr2-tok\r\n" } else { "" };
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).unwrap();
+        s.flush().unwrap();
+        let mut reader = BufReader::new(s);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).unwrap();
+        let status: u16 = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let mut clen: Option<usize> = None;
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).unwrap();
+            if n == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    clen = v.trim().parse().ok();
+                }
+            }
+        }
+        let mut buf = vec![0u8; clen.unwrap_or(0)];
+        if !buf.is_empty() {
+            reader.read_exact(&mut buf).unwrap();
+        }
+        (status, String::from_utf8_lossy(&buf).into_owned())
+    };
+    let (mst, metrics) = http_text("/metrics", true);
+    assert_eq!(mst, 200);
+    assert!(metrics.contains("obr2_pool_usable_bytes{"));
+    assert!(metrics.contains("obr2_pool_snapshots{"));
+
+    let (ust, ui_html) = http_text("/", false);
+    assert_eq!(ust, 200);
+    assert!(ui_html.contains("OpenBeyondRAID v2 (OBR2) Management Console"));
+
     daemon.shutdown();
 }

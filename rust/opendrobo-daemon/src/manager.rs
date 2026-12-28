@@ -241,6 +241,7 @@ fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
                     fs::create_dir_all(parent)?;
                 }
             }
+            #[allow(unused_mut)]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -1530,5 +1531,248 @@ impl LiveBenchManager {
                 }
             }
         }
+    }
+
+    /// List CoW snapshots for an `OBR2` pool (or all OBR2 pools when `pool_index` is `None`).
+    pub fn obr2_snapshots(&self, pool_index: Option<usize>) -> Result<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if pool_index.is_some_and(|want| want != idx) {
+                continue;
+            }
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "snapshots": obr2.list_snapshots(),
+                    }));
+                }
+            }
+        }
+        Ok(serde_json::json!({ "pools": out }))
+    }
+
+    /// Execute a CoW snapshot lifecycle action (`create`, `rollback`, `delete`, `diff`) on an `OBR2` pool.
+    pub fn obr2_snapshot_op(
+        &mut self,
+        pool_index: usize,
+        op: &str,
+        name: &str,
+        to_target: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked snapshot op: physical Drobo 5D provider is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() && op != "diff" {
+                    return Err(ObrError::ReadOnly(
+                        "Cannot mutate snapshots on a read-only pool".into(),
+                    ));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument(
+                        "Target pool is not an OBR2 pool".into(),
+                    ));
+                };
+                let val = match op {
+                    "create" => serde_json::to_value(obr2.create_snapshot(name)?)?,
+                    "rollback" => serde_json::to_value(obr2.rollback_snapshot(name)?)?,
+                    "delete" => serde_json::json!({ "deleted": obr2.delete_snapshot(name)? }),
+                    "diff" => serde_json::to_value(obr2.diff_snapshots(name, to_target)?)?,
+                    other => {
+                        return Err(ObrError::InvalidArgument(format!(
+                            "Unknown snapshot op '{other}' (expected create|rollback|delete|diff)"
+                        )));
+                    }
+                };
+                pool.summary = obr2.summary();
+                self.revision = self.revision.saturating_add(1);
+                Ok(val)
+            }
+        }
+    }
+
+    /// Return tiered storage stats for all mounted `OBR2` pools.
+    pub fn obr2_tiers(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "tiers": obr2.tier_stats(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Return active data services (compression, dedup, encryption) for all mounted `OBR2` pools.
+    pub fn obr2_services(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "services": obr2.data_services_status(),
+                        "encryption": obr2.encryption_status(),
+                        "scheduler": obr2.telemetry_snapshot().scheduler,
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Update compression, dedup, or I/O scheduler tuning on an `OBR2` pool.
+    pub fn obr2_update_services(
+        &mut self,
+        pool_index: usize,
+        compression: Option<openbeyondraid::CompressionCodec>,
+        dedup: Option<bool>,
+        queue_depth: Option<u16>,
+    ) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked data services update: physical Drobo 5D provider is strictly read-only."
+                    .into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() {
+                    return Err(ObrError::ReadOnly(
+                        "Cannot modify data services on a read-only pool".into(),
+                    ));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument(
+                        "Target pool is not an OBR2 pool".into(),
+                    ));
+                };
+                if let Some(codec) = compression {
+                    obr2.set_compression(codec)?;
+                }
+                if let Some(d) = dedup {
+                    obr2.set_dedup(d)?;
+                }
+                if let Some(qd) = queue_depth {
+                    let mut cfg = obr2.telemetry_snapshot().scheduler;
+                    cfg.queue_depth = qd;
+                    obr2.set_io_scheduler(cfg)?;
+                }
+                pool.summary = obr2.summary();
+                self.revision = self.revision.saturating_add(1);
+                Ok(serde_json::json!({
+                    "services": obr2.data_services_status(),
+                    "scheduler": obr2.telemetry_snapshot().scheduler,
+                }))
+            }
+        }
+    }
+
+    /// Return live performance telemetry for all mounted `OBR2` pools.
+    pub fn obr2_telemetry(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "telemetry": obr2.telemetry_snapshot(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Render Prometheus / OpenMetrics text exposition (`GET /metrics`) across all mounted pools.
+    pub fn prometheus_metrics(&self) -> String {
+        let mut s = String::with_capacity(2048);
+        s.push_str("# HELP obr2_pool_usable_bytes Usable protected pool capacity in bytes\n");
+        s.push_str("# TYPE obr2_pool_usable_bytes gauge\n");
+        s.push_str("# HELP obr2_pool_allocated_bytes Logical allocated bytes in pool\n");
+        s.push_str("# TYPE obr2_pool_allocated_bytes gauge\n");
+        s.push_str("# HELP obr2_pool_generation Current committed CoW superblock generation\n");
+        s.push_str("# TYPE obr2_pool_generation counter\n");
+        s.push_str("# HELP obr2_pool_redundancy Effective minimum surviving redundancy level\n");
+        s.push_str("# TYPE obr2_pool_redundancy gauge\n");
+        s.push_str("# HELP obr2_pool_snapshots Number of committed CoW snapshots\n");
+        s.push_str("# TYPE obr2_pool_snapshots gauge\n");
+        s.push_str("# HELP obr2_pool_read_ops_total Total logical read operations\n");
+        s.push_str("# TYPE obr2_pool_read_ops_total counter\n");
+        s.push_str("# HELP obr2_pool_write_ops_total Total logical write operations\n");
+        s.push_str("# TYPE obr2_pool_write_ops_total counter\n");
+        s.push_str("# HELP obr2_pool_read_latency_p99_us 99th percentile read latency in microseconds\n");
+        s.push_str("# TYPE obr2_pool_read_latency_p99_us gauge\n");
+        s.push_str("# HELP obr2_pool_dedup_saved_bytes Logical bytes saved by deduplication\n");
+        s.push_str("# TYPE obr2_pool_dedup_saved_bytes gauge\n");
+        s.push_str("# HELP obr2_pool_compression_saved_bytes Logical bytes saved by transparent zstd compression\n");
+        s.push_str("# TYPE obr2_pool_compression_saved_bytes gauge\n");
+
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                let name = pool.name.replace('"', "'");
+                let uuid = &pool.summary.pool_uuid;
+                let labels = format!("pool=\"{name}\",uuid=\"{uuid}\",index=\"{idx}\"");
+                s.push_str(&format!(
+                    "obr2_pool_usable_bytes{{{labels}}} {}\n",
+                    pool.summary.usable_capacity
+                ));
+                s.push_str(&format!(
+                    "obr2_pool_allocated_bytes{{{labels}}} {}\n",
+                    pool.summary.logical_allocated_bytes
+                ));
+                s.push_str(&format!(
+                    "obr2_pool_generation{{{labels}}} {}\n",
+                    pool.summary.generation
+                ));
+                s.push_str(&format!(
+                    "obr2_pool_redundancy{{{labels}}} {}\n",
+                    pool.summary.redundancy
+                ));
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    let tel = obr2.telemetry_snapshot();
+                    let svc = obr2.data_services_status();
+                    s.push_str(&format!(
+                        "obr2_pool_snapshots{{{labels}}} {}\n",
+                        obr2.list_snapshots().len()
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_read_ops_total{{{labels}}} {}\n",
+                        tel.read_ops
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_write_ops_total{{{labels}}} {}\n",
+                        tel.write_ops
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_read_latency_p99_us{{{labels}}} {}\n",
+                        tel.read_latency_p99_us
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_dedup_saved_bytes{{{labels}}} {}\n",
+                        svc.dedup_saved_bytes
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_compression_saved_bytes{{{labels}}} {}\n",
+                        svc.compression_saved_bytes
+                    ));
+                }
+            }
+        }
+        s
     }
 }

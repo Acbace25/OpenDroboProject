@@ -2112,3 +2112,491 @@ fn obr_cli_complete_18_point_lifecycle_end_to_end() {
     let sc = run_json(&["scrub", "--repair", d0, d1, d2, d3]);
     assert_eq!(sc["unrecoverable_stripes"], 0);
 }
+
+#[test]
+fn obr2_snapshot_rollback_and_diff_preserves_lineage() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 3]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+    let v1_a = vec![0x11u8; 4096];
+    let v1_b = vec![0x22u8; 4096];
+    pool.write_stripe(0, &[&v1_a]).unwrap();
+    pool.write_stripe(1, &[&v1_b]).unwrap();
+    pool.create_snapshot("snap-v1").unwrap();
+
+    // Mutate stripe 0, add stripe 2, delete stripe 1
+    let v2_a = vec![0x99u8; 4096];
+    let v2_c = vec![0xCCu8; 4096];
+    pool.write_stripe(0, &[&v2_a]).unwrap();
+    pool.write_stripe(2, &[&v2_c]).unwrap();
+    pool.trim_stripe(1).unwrap();
+    pool.create_snapshot("snap-v2").unwrap();
+
+    let diff = pool.diff_snapshots("snap-v1", Some("snap-v2")).unwrap();
+    assert_eq!(diff.added_stripes, vec![2]);
+    assert_eq!(diff.modified_stripes, vec![0]);
+    assert_eq!(diff.removed_stripes, vec![1]);
+    assert_eq!(diff.unchanged_stripes, 0);
+
+    // Atomic O(1) CoW rollback to snap-v1
+    let gen_before = pool.generation();
+    let rb = pool.rollback_snapshot("snap-v1").unwrap();
+    assert_eq!(rb.snapshot_name, "snap-v1");
+    assert!(rb.new_generation > gen_before);
+    assert_eq!(pool.read_stripe(0).unwrap().0[0], v1_a);
+    assert_eq!(pool.read_stripe(1).unwrap().0[0], v1_b);
+    assert!(pool.read_stripe(2).is_err());
+
+    // Snap-v2 must STILL be readable after rollback!
+    assert_eq!(pool.read_snapshot_stripe("snap-v2", 0).unwrap().0[0], v2_a);
+    assert_eq!(pool.read_snapshot_stripe("snap-v2", 2).unwrap().0[0], v2_c);
+}
+
+#[test]
+fn obr2_native_aead_encryption_aes_and_chacha_key_rotation_and_degraded_recovery() {
+    use openbeyondraid::{EncryptionCipher, KeyMaterial};
+
+    for cipher in [EncryptionCipher::Aes256Gcm, EncryptionCipher::ChaCha20Poly1305] {
+        let td = tempfile::tempdir().unwrap();
+        let disks = make_disks(td.path(), &[512; 4]);
+        let key1 = KeyMaterial::Passphrase("hunter2-obr2-secret".into());
+        let key2 = KeyMaterial::Passphrase("rotated-passphrase-2026".into());
+
+        let blk0 = vec![0x42u8; 4096];
+        let blk1 = vec![0x7Au8; 4096];
+        let blk0_new = vec![0xEEu8; 4096];
+        {
+            let mut pool = Obr2Pool::create_encrypted(
+                &disks,
+                2,
+                4096,
+                Some(256 * 1024),
+                false,
+                cipher,
+                &key1,
+                Some(1_000),
+            )
+            .unwrap();
+            assert!(pool.is_encrypted());
+            pool.write_stripe(0, &[&blk0, &blk1]).unwrap();
+            pool.create_snapshot("enc-snap").unwrap();
+            pool.write_stripe(0, &[&blk0_new, &blk1]).unwrap();
+            assert_eq!(pool.read_stripe(0).unwrap().0, vec![blk0_new.clone(), blk1.clone()]);
+            assert_eq!(
+                pool.read_snapshot_stripe("enc-snap", 0).unwrap().0,
+                vec![blk0.clone(), blk1.clone()]
+            );
+
+            // Verify raw disk bytes DO NOT contain the plaintext 4096-byte run!
+            let disk0_raw = std::fs::read(&disks[0]).unwrap();
+            assert!(!disk0_raw.windows(128).any(|w| w == [0x42u8; 128]));
+
+            // Rotate KEK in O(1)
+            let st = pool.rotate_encryption_key(&key2, Some(1_000)).unwrap();
+            assert_eq!(st.key_version, 2);
+        }
+
+        // Opening WITHOUT a key must fail closed!
+        assert!(matches!(
+            Obr2Pool::open(&disks, Obr2OpenOptions::read_only()),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        // Opening with OLD key after rotation must fail closed!
+        assert!(matches!(
+            Obr2Pool::open(&disks, Obr2OpenOptions::read_only().with_encryption_key(key1)),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        // Opening DEGRADED (missing 2 of 4 disks -> full DDR parity recovery!) with NEW key must succeed!
+        let degraded = Obr2Pool::open(
+            &disks[0..2],
+            Obr2OpenOptions::read_only().with_encryption_key(key2),
+        )
+        .unwrap();
+        assert_eq!(degraded.read_stripe(0).unwrap().0, vec![blk0_new, blk1.clone()]);
+        assert_eq!(
+            degraded.read_snapshot_stripe("enc-snap", 0).unwrap().0,
+            vec![blk0, blk1]
+        );
+    }
+}
+
+#[test]
+fn obr2_send_receive_full_and_incremental_replication_across_geometries() {
+    let td = tempfile::tempdir().unwrap();
+    let src_dir = td.path().join("src");
+    let dst_dir = td.path().join("dst");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    let src_disks = make_disks(&src_dir, &[512; 3]);
+    let dst_disks = make_disks(&dst_dir, &[512; 5]);
+
+    // Source: 3-disk SDR; Destination: 5-disk DDR (completely different geometry & redundancy!)
+    let mut src = Obr2Pool::create(&src_disks, 1, 4096, Some(256 * 1024), false).unwrap();
+    let mut dst = Obr2Pool::create(&dst_disks, 2, 4096, Some(256 * 1024), false).unwrap();
+
+    let b0 = vec![0x10u8; 4096];
+    let b1 = vec![0x20u8; 4096];
+    let b2 = vec![0x30u8; 4096];
+    src.write_stripe(0, &[&b0]).unwrap();
+    src.write_stripe(1, &[&b1]).unwrap();
+    src.write_stripe(2, &[&b2]).unwrap();
+    src.create_snapshot("base").unwrap();
+
+    // 1. Full send -> receive
+    let mut full_stream = Vec::new();
+    let srep = src.send_snapshot("base", None, &mut full_stream).unwrap();
+    assert_eq!(srep.stripes_sent, 3);
+    assert_eq!(srep.stripes_deleted, 0);
+
+    // Tampered stream MUST fail SHA-256 verification before mutating dst!
+    let mut tampered = full_stream.clone();
+    let mid = tampered.len() / 2;
+    tampered[mid] ^= 0xFF;
+    assert!(dst.receive_snapshot(&tampered[..]).is_err());
+    assert_eq!(dst.stripe_count(), 0);
+
+    let rrep = dst.receive_snapshot(&full_stream[..]).unwrap();
+    assert_eq!(rrep.stripes_written, 3);
+    assert_eq!(dst.read_stripe(0).unwrap().0[0], b0);
+    assert_eq!(dst.read_stripe(1).unwrap().0[0], b1);
+    assert_eq!(dst.read_stripe(2).unwrap().0[0], b2);
+
+    // 2. Incremental: modify stripe 1, delete stripe 2, add stripe 3
+    let b1_new = vec![0x25u8; 4096];
+    let b3 = vec![0x40u8; 4096];
+    src.write_stripe(1, &[&b1_new]).unwrap();
+    src.trim_stripe(2).unwrap();
+    src.write_stripe(3, &[&b3]).unwrap();
+    src.create_snapshot("inc1").unwrap();
+
+    let mut inc_stream = Vec::new();
+    let srep2 = src
+        .send_snapshot("inc1", Some("base"), &mut inc_stream)
+        .unwrap();
+    assert_eq!(srep2.stripes_sent, 2); // stripe 1 + stripe 3 (stripe 0 skipped!)
+    assert_eq!(srep2.stripes_deleted, 1); // stripe 2
+
+    let rrep2 = dst.receive_snapshot(&inc_stream[..]).unwrap();
+    assert_eq!(rrep2.stripes_written, 2);
+    assert_eq!(rrep2.stripes_deleted, 1);
+    assert_eq!(dst.read_stripe(0).unwrap().0[0], b0);
+    assert_eq!(dst.read_stripe(1).unwrap().0[0], b1_new);
+    assert!(dst.read_stripe(2).is_err());
+    assert_eq!(dst.read_stripe(3).unwrap().0[0], b3);
+    // Base snapshot on dst still holds original b1 & b2!
+    assert_eq!(dst.read_snapshot_stripe("base", 2).unwrap().0[0], b2);
+}
+
+#[test]
+fn obr2_tiered_storage_promote_evict_and_fault_isolation() {
+    use openbeyondraid::DiskTier;
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 4]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+    let layout = pool.layout_info();
+    // Mark disks 0 & 1 as FastSsd, leaving disks 2 & 3 as CapacityHdd
+    pool.set_disk_tier(&layout.disks[0].disk_uuid, DiskTier::FastSsd)
+        .unwrap();
+    pool.set_disk_tier(&layout.disks[1].disk_uuid, DiskTier::FastSsd)
+        .unwrap();
+
+    let data = vec![0x5Au8; 4096];
+    pool.write_stripe(0, &[&data]).unwrap();
+    pool.write_stripe(1, &[&data]).unwrap();
+
+    // Promote stripe 0 to FastSsd tier -> both replicas land on slots 0 & 1!
+    let prom = pool.promote_stripes_to_fast_tier(&[0]).unwrap();
+    assert_eq!(prom.stripes_moved, 1);
+    let ts_after_prom = pool.tier_stats();
+    assert!(ts_after_prom.fast_tier_stripes >= 1);
+
+    // Evict all stripes down to CapacityHdd tier -> both replicas move to slots 2 & 3!
+    let ev = pool.evict_stripes_to_capacity_tier(&[0, 1]).unwrap();
+    assert_eq!(ev.stripes_moved, 2);
+    let ts_after_ev = pool.tier_stats();
+    assert_eq!(ts_after_ev.capacity_tier_stripes, 2);
+    assert_eq!(pool.read_stripe(0).unwrap().0[0], data);
+    assert_eq!(pool.read_stripe(1).unwrap().0[0], data);
+}
+
+#[test]
+fn obr2_compression_and_opt_in_dedup_space_savings_and_cow_safety() {
+    use openbeyondraid::CompressionCodec;
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 3]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+    pool.set_compression(CompressionCodec::ZstdBalanced).unwrap();
+    pool.set_dedup(true).unwrap();
+
+    // Compressible block (repeated ASCII text)
+    let compressible: Vec<u8> = b"OpenBeyondRAID-v2-compressible-payload-".repeat(120)[..4096].to_vec();
+    // Pseudo-random incompressible block
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    let incompressible: Vec<u8> = (0..4096)
+        .map(|_| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng & 0xFF) as u8
+        })
+        .collect();
+
+    pool.write_stripe(0, &[&compressible]).unwrap();
+    pool.write_stripe(1, &[&compressible]).unwrap(); // Dedup hit!
+    pool.write_stripe(2, &[&compressible]).unwrap(); // Dedup hit!
+    pool.write_stripe(3, &[&incompressible]).unwrap(); // Auto-skipped by compressor!
+
+    let svc = pool.data_services_status();
+    assert_eq!(svc.compression, CompressionCodec::ZstdBalanced);
+    assert!(svc.dedup_enabled);
+    assert_eq!(svc.dedup_shared_stripes, 2);
+    assert_eq!(svc.dedup_saved_bytes, 2 * 4096);
+    assert!(svc.compression_saved_bytes > 3000);
+    assert_eq!(pool.read_stripe(0).unwrap().0[0], compressible);
+    assert_eq!(pool.read_stripe(1).unwrap().0[0], compressible);
+    assert_eq!(pool.read_stripe(2).unwrap().0[0], compressible);
+    assert_eq!(pool.read_stripe(3).unwrap().0[0], incompressible);
+
+    // Overwrite original stripe 0 — CoW MUST NOT corrupt dedup aliases 1 & 2!
+    let updated = vec![0x77u8; 4096];
+    pool.write_stripe(0, &[&updated]).unwrap();
+    assert_eq!(pool.read_stripe(0).unwrap().0[0], updated);
+    assert_eq!(pool.read_stripe(1).unwrap().0[0], compressible);
+    assert_eq!(pool.read_stripe(2).unwrap().0[0], compressible);
+
+    // Reopen from disk to prove dedup aliasing passes validate_obr2_state cleanly!
+    drop(pool);
+    let reopened = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.read_stripe(0).unwrap().0[0], updated);
+    assert_eq!(reopened.read_stripe(1).unwrap().0[0], compressible);
+    assert_eq!(reopened.read_stripe(3).unwrap().0[0], incompressible);
+}
+
+#[test]
+fn obr2_auto_heal_with_spares_and_live_hot_replace() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 4]);
+    let fresh_disk = td.path().join("fresh.img");
+    std::fs::File::create(&fresh_disk)
+        .unwrap()
+        .set_len(512 * 1024)
+        .unwrap();
+
+    let (d0_uuid, d3_uuid) = {
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+        let layout = pool.layout_info();
+        let u0 = layout.disks[0].disk_uuid.clone();
+        let u3 = layout.disks[3].disk_uuid.clone();
+        pool.set_hot_spare(&u3, true).unwrap();
+        pool.set_spare_policy(true, 0).unwrap();
+        for s in 0..8u64 {
+            pool.write_stripe(s, &[&vec![(s + 1) as u8; 4096]]).unwrap();
+        }
+        (u0, u3)
+    };
+
+    // Simulate failure of disk 0: open with disks[1..4] (including spare disk 3) and auto-heal!
+    let mut degraded = Obr2Pool::open(&disks[1..4], Obr2OpenOptions::non_durable()).unwrap();
+    let heal = degraded.auto_heal_with_spares().unwrap();
+    assert_eq!(heal.missing_disks_found, 1);
+    assert_eq!(heal.spares_available, 1);
+    assert_eq!(heal.replacements.len(), 1);
+    assert_eq!(heal.replacements[0].old_disk_uuid, d0_uuid);
+    assert_eq!(heal.replacements[0].new_disk_uuid, d3_uuid);
+    assert!(heal.remaining_missing_uuids.is_empty());
+
+    // Now proactively live hot-replace healthy disk 1 with `fresh_disk` (zero degradation!)
+    let d1_uuid = degraded.layout_info().disks[0].disk_uuid.clone();
+    let hrep = degraded.hot_replace_disk(&d1_uuid, &fresh_disk).unwrap();
+    assert_eq!(hrep.vulnerable_stripes_after, 0);
+    for s in 0..8u64 {
+        assert_eq!(degraded.read_stripe(s).unwrap().0[0], vec![(s + 1) as u8; 4096]);
+    }
+}
+
+#[test]
+fn obr2_parallel_parity_scheduler_telemetry_and_mixed_benchmark() {
+    use openbeyondraid::{
+        encode_stripes_parallel, recover_stripes_parallel, run_mixed_workload_benchmark,
+        IoSchedulerConfig,
+    };
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 3]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+    let cfg = IoSchedulerConfig {
+        queue_depth: 64,
+        coalesce_window_blocks: 16,
+        max_inflight_bytes: 16 * 1024 * 1024,
+        parallel_parity_threads: 2,
+        auto_promote_read_threshold: 4,
+    };
+    pool.set_io_scheduler(cfg.clone()).unwrap();
+
+    let bench = run_mixed_workload_benchmark(&mut pool, 8).unwrap();
+    assert_eq!(bench.blocks_tested, 8);
+    assert!(bench.seq_write_mb_s > 0.0);
+    assert!(bench.seq_read_mb_s > 0.0);
+    assert!(bench.parallel_cauchy_tdr_mb_s > 0.0);
+
+    let tel = pool.telemetry_snapshot();
+    assert!(tel.read_ops >= 8);
+    assert!(tel.write_ops >= 8);
+    assert_eq!(tel.scheduler, cfg);
+
+    // Direct parallel Cauchy RS QDR (k=3, t=4) smoke check
+    let batch = vec![vec![vec![0x11; 1024], vec![0x22; 1024], vec![0x33; 1024]]];
+    let pars = encode_stripes_parallel(&batch, 4).unwrap();
+    assert_eq!(pars[0].len(), 4);
+    let rec = recover_stripes_parallel(&[(
+        3,
+        4,
+        vec![
+            (3, pars[0][0].clone()),
+            (4, pars[0][1].clone()),
+            (5, pars[0][2].clone()),
+            (6, pars[0][3].clone()),
+        ],
+    )])
+    .unwrap();
+    assert_eq!(rec, batch);
+}
+
+#[test]
+fn obr2_iscsi_target_rfc3720_session_and_nfs_smb_share_configs() {
+    use openbeyondraid::{generate_share_config, IscsiTargetServer};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{Arc, Mutex};
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 3]);
+    let pool = Arc::new(Mutex::new(
+        Obr2Pool::create(&disks, 1, 4096, Some(128 * 1024), false).unwrap(),
+    ));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = Arc::new(IscsiTargetServer::new(
+        Arc::clone(&pool),
+        "iqn.2026-01.org.opendrobo:test-lun0",
+        addr.to_string(),
+        false,
+    ));
+    let srv_handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        server.handle_stream(&mut stream).unwrap();
+    });
+
+    let send_pdu = |s: &mut TcpStream, bhs: &[u8; 48], data: &[u8]| {
+        s.write_all(bhs).unwrap();
+        if !data.is_empty() {
+            s.write_all(data).unwrap();
+            let pad = (4 - (data.len() % 4)) % 4;
+            if pad > 0 {
+                s.write_all(&[0u8; 3][..pad]).unwrap();
+            }
+        }
+        s.flush().unwrap();
+    };
+    let recv_pdu = |s: &mut TcpStream| -> ([u8; 48], Vec<u8>) {
+        let mut bhs = [0u8; 48];
+        s.read_exact(&mut bhs).unwrap();
+        let dsl = ((bhs[5] as usize) << 16) | ((bhs[6] as usize) << 8) | (bhs[7] as usize);
+        let pad = (4 - (dsl % 4)) % 4;
+        let mut data = vec![0u8; dsl + pad];
+        if !data.is_empty() {
+            s.read_exact(&mut data).unwrap();
+        }
+        data.truncate(dsl);
+        (bhs, data)
+    };
+    let set_dsl = |bhs: &mut [u8; 48], n: usize| {
+        bhs[5] = ((n >> 16) & 0xFF) as u8;
+        bhs[6] = ((n >> 8) & 0xFF) as u8;
+        bhs[7] = (n & 0xFF) as u8;
+    };
+
+    let mut client = TcpStream::connect(addr).unwrap();
+
+    // 1. Login Request -> Login Response
+    let mut login = [0u8; 48];
+    login[0] = 0x03;
+    login[1] = 0x87; // Transit CSG=1 -> NSG=3
+    let ldata = b"InitiatorName=iqn.test:init\0SessionType=Normal\0AuthMethod=None\0";
+    set_dsl(&mut login, ldata.len());
+    send_pdu(&mut client, &login, ldata);
+    let (lresp, _) = recv_pdu(&mut client);
+    assert_eq!(lresp[0] & 0x3F, 0x23);
+
+    // 2. Text Request (SendTargets=All)
+    let mut text = [0u8; 48];
+    text[0] = 0x04;
+    text[1] = 0x80;
+    let tdata = b"SendTargets=All\0";
+    set_dsl(&mut text, tdata.len());
+    send_pdu(&mut client, &text, tdata);
+    let (tresp, tpayload) = recv_pdu(&mut client);
+    assert_eq!(tresp[0] & 0x3F, 0x24);
+    assert!(String::from_utf8_lossy(&tpayload).contains("iqn.2026-01.org.opendrobo:test-lun0"));
+
+    // 3. SCSI INQUIRY (0x12)
+    let mut inq = [0u8; 48];
+    inq[0] = 0x01;
+    inq[1] = 0xC0;
+    inq[20..24].copy_from_slice(&36u32.to_be_bytes());
+    inq[32] = 0x12;
+    inq[36] = 36;
+    send_pdu(&mut client, &inq, &[]);
+    let (iresp, idata) = recv_pdu(&mut client);
+    assert_eq!(iresp[0] & 0x3F, 0x25);
+    assert!(String::from_utf8_lossy(&idata).contains("OPENDROB"));
+
+    // 4. SCSI WRITE(10) 8 sectors (4096 B) at LBA 0
+    let payload = vec![0xABu8; 4096];
+    let mut wcmd = [0u8; 48];
+    wcmd[0] = 0x01;
+    wcmd[1] = 0xA0; // Final + Write
+    set_dsl(&mut wcmd, payload.len());
+    wcmd[20..24].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    wcmd[32] = 0x2A; // WRITE(10)
+    wcmd[39..41].copy_from_slice(&8u16.to_be_bytes());
+    send_pdu(&mut client, &wcmd, &payload);
+    let (wresp, _) = recv_pdu(&mut client);
+    assert_eq!(wresp[0] & 0x3F, 0x21);
+    assert_eq!(wresp[3], 0x00); // SCSI GOOD
+
+    // 5. SCSI READ(10) 8 sectors at LBA 0 -> matches written bytes!
+    let mut rcmd = [0u8; 48];
+    rcmd[0] = 0x01;
+    rcmd[1] = 0xC0;
+    rcmd[20..24].copy_from_slice(&4096u32.to_be_bytes());
+    rcmd[32] = 0x28; // READ(10)
+    rcmd[39..41].copy_from_slice(&8u16.to_be_bytes());
+    send_pdu(&mut client, &rcmd, &[]);
+    let (rresp, rdata) = recv_pdu(&mut client);
+    assert_eq!(rresp[0] & 0x3F, 0x25);
+    assert_eq!(rdata, payload);
+
+    // 6. Logout
+    let mut logout = [0u8; 48];
+    logout[0] = 0x06;
+    logout[1] = 0x80;
+    send_pdu(&mut client, &logout, &[]);
+    let (lo_resp, _) = recv_pdu(&mut client);
+    assert_eq!(lo_resp[0] & 0x3F, 0x26);
+    drop(client);
+    srv_handle.join().unwrap();
+
+    // 7. NFSv4 & Samba SMB3 share config generators
+    let nfs = generate_share_config("nfs", "media", "/mnt/obr2", "10.0.0.0/24", false).unwrap();
+    assert!(nfs.contains("/mnt/obr2 10.0.0.0/24(rw,"));
+    let smb = generate_share_config("smb", "media", "/mnt/obr2", "10.0.0.0/24", true).unwrap();
+    assert!(smb.contains("[media]") && smb.contains("read only = yes"));
+}

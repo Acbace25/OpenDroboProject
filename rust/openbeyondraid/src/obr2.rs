@@ -11,14 +11,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
+use ring::digest;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::block_pool::{
-    BlockPool, EvacuateReport, Obr2LunHint, Obr2OpAudit, Obr2Profile, OptimizeProfileReport,
-    PoolFormat, PoolSummary, ProfileRecommendation, RebalanceReport, RebuildReport, RelayoutReport,
-    ScrubReport, ShrinkPlan, ShrinkReport, VirtualShrinkReport,
+    BlockPool, CompressionCodec, DiskTier, EvacuateReport, LunIntent, Obr2LunHint, Obr2OpAudit,
+    Obr2Profile, OptimizeProfileReport, PoolFormat, PoolSummary, ProfileRecommendation,
+    RebalanceReport, RebuildReport, RelayoutReport, ScrubReport, ShrinkPlan, ShrinkReport,
+    VirtualShrinkReport,
+};
+use crate::crypto::{
+    hex_decode, hex_encode, EncryptionCipher, KeyMaterial, PoolCryptoContext,
+    PoolEncryptionMetadata,
 };
 use crate::disk::{
     calc_usable_chunks, read_exact_file_at, short_id, validate_backing_geometry, write_all_file_at,
@@ -26,6 +33,7 @@ use crate::disk::{
 };
 use crate::error::{ObrError, Result};
 use crate::parity::{cauchy_encode, cauchy_recover_data, crc32c};
+use crate::perf::{IoSchedulerConfig, PoolTelemetry};
 
 pub const OBR2_DISK_MAGIC: &[u8; 8] = b"OBR2DISK";
 pub const OBR2_SB_MAGIC: &[u8; 8] = b"OBR2SB01";
@@ -45,6 +53,10 @@ pub const OBR2_FLAG_FROZEN: u8 = 0x01;
 pub const OBR2_FLAG_PROFILE_PINNED: u8 = 0x02;
 /// Superblock bitflag (`OBR2SB01` body byte 1): paranoid read policy — verify ALL `k+t` shards on read.
 pub const OBR2_FLAG_VERIFY_READS: u8 = 0x04;
+/// Superblock bitflag (`OBR2SB01` body byte 1): native AEAD pool-level encryption at rest enabled.
+pub const OBR2_FLAG_ENCRYPTED: u8 = 0x08;
+/// Framing magic placed inside a compressed data chunk (`[magic:8][comp_len:u32 LE][zstd bytes][zero pad]`).
+const OBR2_COMP_MAGIC: &[u8; 8] = b"OBR2ZS01";
 
 pub const OBR2_DISK_HEADER_SIZE: usize = 4096;
 pub const OBR2_SB_SLOT_SIZE: usize = 4096;
@@ -98,6 +110,29 @@ pub struct Obr2Stripe {
     pub cols: Vec<Obr2Col>,
 }
 
+/// Detached 16-byte AEAD authentication metadata stored per encrypted block in `OBR2MET2`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obr2BlockAuth {
+    pub nonce_epoch: u64,
+    pub tag_hex: String,
+    /// When a block is shared via deduplication on an encrypted pool, records the original
+    /// stripe ID bound into the AEAD AAD so decrypting aliases remains valid even if the
+    /// original stripe is later overwritten or trimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aad_stripe_id: Option<u64>,
+}
+
+/// Content-addressed deduplication index entry (`SHA-256(plaintext) -> physical mirror placement`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obr2DedupEntry {
+    pub cols: Vec<Obr2Col>,
+    pub t: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_auth: Option<Obr2BlockAuth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressed_len: Option<u32>,
+}
+
 /// Named zero-copy CoW generation snapshot stored inside `OBR2MET2`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Obr2Snapshot {
@@ -107,6 +142,10 @@ pub struct Obr2Snapshot {
     pub virtual_size: u64,
     pub stripe_count: u64,
     pub stripes: BTreeMap<u64, Obr2Stripe>,
+    #[serde(default)]
+    pub stripe_auth_tags: BTreeMap<String, Obr2BlockAuth>,
+    #[serde(default)]
+    pub compressed_blocks: BTreeMap<String, u32>,
 }
 
 /// Extended optional `OBR2MET2` pool metadata (zstd-compressed alongside the stripe map).
@@ -124,6 +163,24 @@ pub struct Obr2ExtMeta {
     pub luns: BTreeMap<String, Obr2LunHint>,
     #[serde(default)]
     pub audit: Obr2OpAudit,
+    #[serde(default)]
+    pub encryption: Option<PoolEncryptionMetadata>,
+    #[serde(default)]
+    pub compression: CompressionCodec,
+    #[serde(default)]
+    pub dedup_enabled: bool,
+    #[serde(default)]
+    pub disk_tiers: BTreeMap<u16, DiskTier>,
+    #[serde(default)]
+    pub scheduler: IoSchedulerConfig,
+    #[serde(default)]
+    pub stripe_auth_tags: BTreeMap<String, Obr2BlockAuth>,
+    #[serde(default)]
+    pub compressed_blocks: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub dedup_table: BTreeMap<String, Obr2DedupEntry>,
+    #[serde(default)]
+    pub nonce_counter: u64,
 }
 
 impl Obr2ExtMeta {
@@ -134,6 +191,15 @@ impl Obr2ExtMeta {
             && self.reserved_free_chunks == 0
             && self.luns.is_empty()
             && self.audit == Obr2OpAudit::default()
+            && self.encryption.is_none()
+            && self.compression == CompressionCodec::None
+            && !self.dedup_enabled
+            && self.disk_tiers.is_empty()
+            && self.scheduler == IoSchedulerConfig::default()
+            && self.stripe_auth_tags.is_empty()
+            && self.compressed_blocks.is_empty()
+            && self.dedup_table.is_empty()
+            && self.nonce_counter == 0
     }
 }
 
@@ -179,6 +245,8 @@ pub struct Obr2OpenOptions {
     pub allow_unlocked_read_only: bool,
     /// Force paranoid full-shard (`k + t`) CRC32C verification on every read regardless of superblock flag.
     pub verify_reads: bool,
+    /// Optional passphrase or 256-bit keyfile required to unlock an encrypted `OBR2` pool.
+    pub encryption_key: Option<KeyMaterial>,
     pub write_hook: Option<WriteHook>,
 }
 
@@ -196,6 +264,7 @@ impl Obr2OpenOptions {
             allow_degraded_write: false,
             allow_unlocked_read_only: false,
             verify_reads: false,
+            encryption_key: None,
             write_hook: None,
         }
     }
@@ -207,6 +276,7 @@ impl Obr2OpenOptions {
             allow_degraded_write: false,
             allow_unlocked_read_only: false,
             verify_reads: false,
+            encryption_key: None,
             write_hook: None,
         }
     }
@@ -218,6 +288,7 @@ impl Obr2OpenOptions {
             allow_degraded_write: false,
             allow_unlocked_read_only: false,
             verify_reads: false,
+            encryption_key: None,
             write_hook: None,
         }
     }
@@ -230,8 +301,15 @@ impl Obr2OpenOptions {
             allow_degraded_write: false,
             allow_unlocked_read_only: true,
             verify_reads: false,
+            encryption_key: None,
             write_hook: None,
         }
+    }
+
+    /// Attach key material to unlock an encrypted `OBR2` pool on open.
+    pub fn with_encryption_key(mut self, key: KeyMaterial) -> Self {
+        self.encryption_key = Some(key);
+        self
     }
 }
 
@@ -851,6 +929,7 @@ fn validate_obr2_state(
     manifest_tree_replicas: &[Vec<ChunkReplica>],
     manifest_pages: &[Vec<ChunkReplica>],
     stripes: &BTreeMap<u64, Obr2Stripe>,
+    allow_dedup_aliasing: bool,
 ) -> Result<()> {
     if sb.redundancy == 0 || sb.redundancy as usize > MAX_REDUNDANCY {
         return Err(ObrError::InvalidFormat(format!(
@@ -871,10 +950,10 @@ fn validate_obr2_state(
             )));
         }
     }
-    let mut seen_physical: HashSet<(u16, u64)> = HashSet::new();
+    let mut meta_physical: HashSet<(u16, u64)> = HashSet::new();
     validate_replica_list(&sb.manifest_replicas, disk_table, "manifest")?;
     for rep in &sb.manifest_replicas {
-        if !seen_physical.insert((rep.disk_slot, rep.chunk)) {
+        if !meta_physical.insert((rep.disk_slot, rep.chunk)) {
             return Err(ObrError::InvalidFormat(format!(
                 "OBR2 manifest aliases physical chunk (slot {}, chunk {})",
                 rep.disk_slot, rep.chunk
@@ -884,7 +963,7 @@ fn validate_obr2_state(
     for (idx, tree_reps) in manifest_tree_replicas.iter().enumerate() {
         validate_replica_list(tree_reps, disk_table, &format!("manifest tree chunk {idx}"))?;
         for rep in tree_reps {
-            if !seen_physical.insert((rep.disk_slot, rep.chunk)) {
+            if !meta_physical.insert((rep.disk_slot, rep.chunk)) {
                 return Err(ObrError::InvalidFormat(format!(
                     "OBR2 manifest tree chunk {idx} aliases physical chunk (slot {}, chunk {})",
                     rep.disk_slot, rep.chunk
@@ -895,7 +974,7 @@ fn validate_obr2_state(
     for (idx, page_reps) in manifest_pages.iter().enumerate() {
         validate_replica_list(page_reps, disk_table, &format!("meta page {idx}"))?;
         for rep in page_reps {
-            if !seen_physical.insert((rep.disk_slot, rep.chunk)) {
+            if !meta_physical.insert((rep.disk_slot, rep.chunk)) {
                 return Err(ObrError::InvalidFormat(format!(
                     "OBR2 meta page {idx} aliases physical chunk (slot {}, chunk {})",
                     rep.disk_slot, rep.chunk
@@ -903,6 +982,7 @@ fn validate_obr2_state(
             }
         }
     }
+    let mut seen_physical: HashSet<(u16, u64)> = meta_physical.clone();
     for (&stripe_id, st) in stripes {
         let k = usize::from(st.k);
         let t = usize::from(st.t);
@@ -964,7 +1044,13 @@ fn validate_obr2_state(
                     col.chunk, col.disk_slot, entry.total_chunks
                 )));
             }
-            if !seen_physical.insert((col.disk_slot, col.chunk)) {
+            if meta_physical.contains(&(col.disk_slot, col.chunk)) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR2 stripe {stripe_id} aliases metadata chunk (slot {}, chunk {})",
+                    col.disk_slot, col.chunk
+                )));
+            }
+            if !allow_dedup_aliasing && !seen_physical.insert((col.disk_slot, col.chunk)) {
                 return Err(ObrError::InvalidFormat(format!(
                     "OBR2 stripe {stripe_id} aliases physical chunk (slot {}, chunk {}) already referenced",
                     col.disk_slot, col.chunk
@@ -1038,19 +1124,49 @@ impl SlotAllocator {
     }
 
     pub(crate) fn allocate(&mut self, count: usize) -> Result<Vec<(u16, u64)>> {
-        let mut candidates: Vec<(u64, u16)> = self
+        self.allocate_with_tier(count, &BTreeMap::new(), None)
+    }
+
+    /// Tier-aware CoW chunk allocator: prefers fast SSD/WriteLog disks when `prefer_fast == Some(true)`
+    /// or capacity HDDs when `prefer_fast == Some(false)`, while ALWAYS enforcing `count` distinct
+    /// physical slots so `t`-disk fault isolation is never compromised.
+    pub(crate) fn allocate_with_tier(
+        &mut self,
+        count: usize,
+        disk_tiers: &BTreeMap<u16, DiskTier>,
+        prefer_fast: Option<bool>,
+    ) -> Result<Vec<(u16, u64)>> {
+        let mut candidates: Vec<(u8, u64, u16)> = self
             .slots
             .iter()
             .filter_map(|(&slot, (total, _, used))| {
                 let used_len = used.len() as u64;
                 if used_len < *total {
-                    Some((*total - used_len, slot))
+                    let tier = disk_tiers.get(&slot).copied().unwrap_or(DiskTier::CapacityHdd);
+                    let rank: u8 = match prefer_fast {
+                        Some(true) => match tier {
+                            DiskTier::FastSsd | DiskTier::WriteLog => 2,
+                            DiskTier::ReadCache => 1,
+                            DiskTier::CapacityHdd => 0,
+                        },
+                        Some(false) => match tier {
+                            DiskTier::CapacityHdd => 2,
+                            DiskTier::ReadCache => 1,
+                            DiskTier::FastSsd | DiskTier::WriteLog => 0,
+                        },
+                        None => 0,
+                    };
+                    Some((rank, *total - used_len, slot))
                 } else {
                     None
                 }
             })
             .collect();
-        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        candidates.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
         if candidates.len() < count {
             return Err(ObrError::NoSpace(format!(
                 "Not enough free disks/chunks to allocate {count} columns (have {})",
@@ -1058,7 +1174,7 @@ impl SlotAllocator {
             )));
         }
         let mut chosen = Vec::with_capacity(count);
-        for (_, slot) in candidates.into_iter().take(count) {
+        for (_, _, slot) in candidates.into_iter().take(count) {
             let (total, cursor, used) = self.slots.get_mut(&slot).unwrap();
             let mut ch = *cursor;
             while ch < *total && used.contains(&ch) {
@@ -1221,10 +1337,42 @@ pub struct Obr2Pool {
     pub(crate) pinned_profile: Option<Obr2Profile>,
     pub(crate) verify_reads: bool,
     pub(crate) ext_meta: Obr2ExtMeta,
+    pub(crate) crypto: Option<PoolCryptoContext>,
+    pub(crate) telemetry: PoolTelemetry,
     pub(crate) write_hook: Option<WriteHook>,
 }
 
 impl Obr2Pool {
+    /// Create a brand-new natively encrypted `OBR2` pool (`AES-256-GCM` or `ChaCha20-Poly1305`).
+    pub fn create_encrypted<P: AsRef<Path>>(
+        disk_paths: &[P],
+        redundancy: usize,
+        block_size: u32,
+        virtual_size: Option<u64>,
+        fsync: bool,
+        cipher: EncryptionCipher,
+        key: &KeyMaterial,
+        kdf_iterations: Option<u32>,
+    ) -> Result<Self> {
+        let mut pool = Self::create(disk_paths, redundancy, block_size, virtual_size, fsync)?;
+        let (ctx, enc_meta) = PoolCryptoContext::create(cipher, key, kdf_iterations)?;
+        let mut next_ext = pool.ext_meta.clone();
+        next_ext.encryption = Some(enc_meta);
+        pool.crypto = Some(ctx);
+        pool.commit_generation_full(
+            pool.generation + 1,
+            pool.stripes.clone(),
+            pool.redundancy,
+            pool.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(pool)
+    }
     /// Create a brand-new `OBR2` pool automatically tuned for `MaxSpeed`, `Balanced`, or `MaxProtection`.
     pub fn create_with_profile<P: AsRef<Path>>(
         disk_paths: &[P],
@@ -1378,6 +1526,8 @@ impl Obr2Pool {
             pinned_profile: None,
             verify_reads: false,
             ext_meta: Obr2ExtMeta::default(),
+            crypto: None,
+            telemetry: PoolTelemetry::default(),
             write_hook: None,
         };
         pool.commit_generation(0, pool.stripes.clone(), pool.redundancy, pool.disk_table.clone(), None)?;
@@ -1664,7 +1814,34 @@ impl Obr2Pool {
                 stripes.len()
             )));
         }
-        validate_obr2_state(&sb, &disk_table, &disks, &manifest_tree_replicas, &manifest_pages, &stripes)?;
+        let allow_dedup = ext_meta.dedup_enabled || !ext_meta.dedup_table.is_empty();
+        validate_obr2_state(
+            &sb,
+            &disk_table,
+            &disks,
+            &manifest_tree_replicas,
+            &manifest_pages,
+            &stripes,
+            allow_dedup,
+        )?;
+        // Fail-closed encryption unlock check: if pool is encrypted (superblock flag OR ext_meta),
+        // require valid key material before exposing ANY data or returning a handle!
+        let is_encrypted = (sb.flags & OBR2_FLAG_ENCRYPTED) != 0 || ext_meta.encryption.is_some();
+        let crypto = if is_encrypted {
+            let Some(ref enc_meta) = ext_meta.encryption else {
+                return Err(ObrError::InvalidFormat(
+                    "OBR2 superblock marks pool encrypted, but encryption metadata is missing".into(),
+                ));
+            };
+            let Some(ref key_mat) = opts.encryption_key else {
+                return Err(ObrError::PolicyBlocked(
+                    "OBR2 pool is encrypted at rest — supply passphrase or keyfile to unlock".into(),
+                ));
+            };
+            Some(PoolCryptoContext::unlock(enc_meta, key_mat)?)
+        } else {
+            None
+        };
         // Validate extended metadata references (snapshot chunk bounds + spare slot membership).
         for &sp_slot in &ext_meta.spare_slots {
             if !disk_table.contains_key(&sp_slot) {
@@ -1743,12 +1920,22 @@ impl Obr2Pool {
             pinned_profile: sb.pinned_profile,
             verify_reads,
             ext_meta,
+            crypto,
+            telemetry: PoolTelemetry::default(),
             write_hook: opts.write_hook,
         })
     }
 
     pub fn pool_uuid(&self) -> &str {
         &self.pool_uuid
+    }
+
+    pub fn snapshot_by_name(&self, name: &str) -> Option<&Obr2Snapshot> {
+        self.ext_meta.snapshots.get(name)
+    }
+
+    pub fn is_encrypted(&self) -> bool {
+        self.ext_meta.encryption.is_some()
     }
 
     pub fn redundancy(&self) -> usize {
@@ -2234,6 +2421,9 @@ impl Obr2Pool {
         if next_verify {
             sb_flags |= OBR2_FLAG_VERIFY_READS;
         }
+        if next_ext.encryption.is_some() {
+            sb_flags |= OBR2_FLAG_ENCRYPTED;
+        }
         let sb = Obr2RootSuperblock {
             generation: new_gen,
             redundancy: new_redundancy as u8,
@@ -2343,6 +2533,17 @@ impl Obr2Pool {
         allocator: &mut SlotAllocator,
         joining: &[(u16, &LockedMember)],
     ) -> Result<Obr2Stripe> {
+        self.stage_stripe_with_tier_many(data_blocks, redundancy, allocator, joining, None)
+    }
+
+    pub(crate) fn stage_stripe_with_tier_many(
+        &self,
+        data_blocks: &[&[u8]],
+        redundancy: usize,
+        allocator: &mut SlotAllocator,
+        joining: &[(u16, &LockedMember)],
+        prefer_fast: Option<bool>,
+    ) -> Result<Obr2Stripe> {
         let k = data_blocks.len();
         if k == 0 || data_blocks.iter().any(|b| b.len() != self.block_size as usize) {
             return Err(ObrError::InvalidArgument(format!(
@@ -2352,7 +2553,7 @@ impl Obr2Pool {
         }
 
         let cols_needed = if k == 1 { redundancy + 1 } else { k + redundancy };
-        let alloc = allocator.allocate(cols_needed)?;
+        let alloc = allocator.allocate_with_tier(cols_needed, &self.ext_meta.disk_tiers, prefer_fast)?;
         let mut cols = Vec::with_capacity(cols_needed);
 
         let mode = if k == 1 {
@@ -2409,8 +2610,271 @@ impl Obr2Pool {
         self.stage_stripe_with_alloc_many(data_blocks, redundancy, allocator, &[])
     }
 
+    fn prefer_fast_tier_for_stripe(&self, stripe_id: u64) -> Option<bool> {
+        if self.ext_meta.disk_tiers.is_empty() {
+            return None;
+        }
+        let off = stripe_id.saturating_mul(u64::from(self.block_size));
+        for lun in self.ext_meta.luns.values() {
+            if off >= lun.offset_bytes && off < lun.offset_bytes.saturating_add(lun.length_bytes) {
+                return match lun.intent {
+                    LunIntent::RandomDb => Some(true),
+                    LunIntent::SequentialMedia | LunIntent::BackupArchive => Some(false),
+                    LunIntent::General => None,
+                };
+            }
+        }
+        // If pool has explicit WriteLog (SLOG) disks, prefer them for single-block writes automatically.
+        if self
+            .ext_meta
+            .disk_tiers
+            .values()
+            .any(|&t| matches!(t, DiskTier::WriteLog))
+        {
+            return Some(true);
+        }
+        None
+    }
+
+    fn compress_block_if_beneficial(codec: CompressionCodec, raw: &[u8]) -> (Vec<u8>, Option<u32>) {
+        let Some(level) = codec.zstd_level() else {
+            return (raw.to_vec(), None);
+        };
+        if raw.len() <= 16 {
+            return (raw.to_vec(), None);
+        }
+        if let Ok(compressed) = zstd::bulk::compress(raw, level) {
+            if 12 + compressed.len() < raw.len() {
+                let mut framed = vec![0u8; raw.len()];
+                framed[0..8].copy_from_slice(OBR2_COMP_MAGIC);
+                framed[8..12].copy_from_slice(&(compressed.len() as u32).to_le_bytes());
+                framed[12..12 + compressed.len()].copy_from_slice(&compressed);
+                return (framed, Some(compressed.len() as u32));
+            }
+        }
+        (raw.to_vec(), None)
+    }
+
+    fn decompress_block_if_marked(
+        buf: &[u8],
+        comp_len: Option<u32>,
+        expected_bs: usize,
+    ) -> Result<Vec<u8>> {
+        let Some(clen) = comp_len else {
+            return Ok(buf.to_vec());
+        };
+        let cl = clen as usize;
+        if buf.len() < 12 + cl || &buf[0..8] != OBR2_COMP_MAGIC {
+            return Err(ObrError::Integrity(
+                "Corrupt or missing OBR2ZS01 compressed block header".into(),
+            ));
+        }
+        let stored_len = u32::from_le_bytes(buf[8..12].try_into().unwrap());
+        if stored_len != clen {
+            return Err(ObrError::Integrity(format!(
+                "Compressed block length mismatch ({stored_len} != {clen})"
+            )));
+        }
+        let out = zstd::bulk::decompress(&buf[12..12 + cl], expected_bs)
+            .map_err(|e| ObrError::Integrity(format!("OBR2 zstd block decompress failed: {e}")))?;
+        if out.len() != expected_bs {
+            return Err(ObrError::Integrity(format!(
+                "Decompressed block size mismatch ({} != {expected_bs})",
+                out.len()
+            )));
+        }
+        Ok(out)
+    }
+
+    fn clear_stripe_transform_meta(ext: &mut Obr2ExtMeta, stripe_id: u64, old_k: u16) {
+        for i in 0..old_k {
+            let key = format!("{stripe_id}:{i}");
+            ext.stripe_auth_tags.remove(&key);
+            ext.compressed_blocks.remove(&key);
+        }
+    }
+
+    /// Apply opt-in dedup (for `k == 1`), transparent zstd compression, and native AEAD encryption
+    /// (`dedup -> compress -> encrypt -> parity`) and stage the stripe onto disk.
+    fn stage_logical_stripe(
+        &self,
+        stripe_id: u64,
+        data_blocks: &[&[u8]],
+        redundancy: usize,
+        allocator: &mut SlotAllocator,
+        next_stripes: &BTreeMap<u64, Obr2Stripe>,
+        next_ext: &mut Obr2ExtMeta,
+    ) -> Result<Obr2Stripe> {
+        let k = data_blocks.len();
+        if k == 0 || data_blocks.iter().any(|b| b.len() != self.block_size as usize) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Each block must be exactly {} B",
+                self.block_size
+            )));
+        }
+        let old_k = next_stripes.get(&stripe_id).map_or(0, |s| s.k);
+        Self::clear_stripe_transform_meta(next_ext, stripe_id, old_k);
+
+        // 1. Opt-in SHA-256 content-addressed deduplication for single-block writes (`k == 1`).
+        let dedup_hash = if next_ext.dedup_enabled && k == 1 {
+            let d = digest::digest(&digest::SHA256, data_blocks[0]);
+            Some(hex_encode(d.as_ref()))
+        } else {
+            None
+        };
+        if let Some(ref hash) = dedup_hash {
+            if let Some(existing) = next_ext.dedup_table.get(hash).cloned() {
+                if usize::from(existing.t) == redundancy
+                    && existing.cols.len() == redundancy + 1
+                    && existing.cols.iter().all(|c| self.disks.contains_key(&c.disk_slot))
+                {
+                    // Ensure all shared physical chunks are still referenced by at least one live stripe
+                    // (so CoW allocator could never have reclaimed/overwritten them).
+                    let all_live = existing.cols.iter().all(|ec| {
+                        next_stripes.values().any(|st| {
+                            st.cols
+                                .iter()
+                                .any(|c| c.disk_slot == ec.disk_slot && c.chunk == ec.chunk)
+                        })
+                    });
+                    if all_live {
+                        let key = format!("{stripe_id}:0");
+                        if let Some(clen) = existing.compressed_len {
+                            next_ext.compressed_blocks.insert(key.clone(), clen);
+                        }
+                        if let Some(auth) = existing.block_auth {
+                            next_ext.stripe_auth_tags.insert(key, auth);
+                        }
+                        self.telemetry.record_dedup_hit(u64::from(self.block_size));
+                        return Ok(Obr2Stripe {
+                            mode: Obr2StripeMode::Mirror,
+                            k: 1,
+                            t: redundancy as u8,
+                            cols: existing.cols,
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2. Transparent compression -> native AEAD encryption per block.
+        let mut prepared_blocks: Vec<Vec<u8>> = Vec::with_capacity(k);
+        let mut first_comp_len: Option<u32> = None;
+        let mut first_block_auth: Option<Obr2BlockAuth> = None;
+        for (idx, &raw) in data_blocks.iter().enumerate() {
+            let key = format!("{stripe_id}:{idx}");
+            let (after_comp, comp_len) =
+                Self::compress_block_if_beneficial(next_ext.compression, raw);
+            if let Some(clen) = comp_len {
+                next_ext.compressed_blocks.insert(key.clone(), clen);
+                let saved = raw.len().saturating_sub(clen as usize) as u64;
+                self.telemetry.record_compression(saved);
+                if idx == 0 {
+                    first_comp_len = Some(clen);
+                }
+            }
+            let final_blk = if let Some(ref crypto) = self.crypto {
+                next_ext.nonce_counter = next_ext.nonce_counter.saturating_add(1);
+                let epoch = next_ext.nonce_counter;
+                let (ct, tag) = crypto.seal_fixed_block(
+                    &self.pool_uuid,
+                    stripe_id,
+                    idx as u16,
+                    epoch,
+                    &after_comp,
+                )?;
+                let auth = Obr2BlockAuth {
+                    nonce_epoch: epoch,
+                    tag_hex: hex_encode(&tag),
+                    aad_stripe_id: None,
+                };
+                if idx == 0 {
+                    first_block_auth = Some(Obr2BlockAuth {
+                        nonce_epoch: epoch,
+                        tag_hex: auth.tag_hex.clone(),
+                        aad_stripe_id: Some(stripe_id),
+                    });
+                }
+                next_ext.stripe_auth_tags.insert(key, auth);
+                ct
+            } else {
+                after_comp
+            };
+            prepared_blocks.push(final_blk);
+        }
+
+        let refs: Vec<&[u8]> = prepared_blocks.iter().map(Vec::as_slice).collect();
+        let prefer_fast = self.prefer_fast_tier_for_stripe(stripe_id);
+        let entry = self.stage_stripe_with_tier_many(&refs, redundancy, allocator, &[], prefer_fast)?;
+
+        if let Some(hash) = dedup_hash {
+            next_ext.dedup_table.insert(
+                hash,
+                Obr2DedupEntry {
+                    cols: entry.cols.clone(),
+                    t: entry.t,
+                    block_auth: first_block_auth,
+                    compressed_len: first_comp_len,
+                },
+            );
+        }
+        Ok(entry)
+    }
+
+    pub(crate) fn untransform_blocks_after_read(
+        &self,
+        stripe_id: u64,
+        raw_blocks: Vec<Vec<u8>>,
+        auth_tags: &BTreeMap<String, Obr2BlockAuth>,
+        comp_map: &BTreeMap<String, u32>,
+    ) -> Result<Vec<Vec<u8>>> {
+        let bs = self.block_size as usize;
+        let mut out = Vec::with_capacity(raw_blocks.len());
+        for (idx, blk) in raw_blocks.into_iter().enumerate() {
+            let key = format!("{stripe_id}:{idx}");
+            let after_dec = if let Some(auth) = auth_tags.get(&key) {
+                let Some(ref crypto) = self.crypto else {
+                    return Err(ObrError::PolicyBlocked(
+                        "Cannot decrypt block without unlocked pool crypto context".into(),
+                    ));
+                };
+                let tag_vec = hex_decode(&auth.tag_hex)?;
+                if tag_vec.len() != 16 {
+                    return Err(ObrError::Integrity(format!(
+                        "Invalid AEAD tag length on stripe {stripe_id}:{idx}"
+                    )));
+                }
+                let mut tag = [0u8; 16];
+                tag.copy_from_slice(&tag_vec);
+                let aad_sid = auth.aad_stripe_id.unwrap_or(stripe_id);
+                crypto.open_fixed_block(
+                    &self.pool_uuid,
+                    aad_sid,
+                    idx as u16,
+                    auth.nonce_epoch,
+                    &blk,
+                    &tag,
+                )?
+            } else if self.crypto.is_some() {
+                return Err(ObrError::Integrity(format!(
+                    "Encrypted pool stripe {stripe_id}:{idx} is missing AEAD authentication tag"
+                )));
+            } else {
+                blk
+            };
+            let plain = Self::decompress_block_if_marked(
+                &after_dec,
+                comp_map.get(&key).copied(),
+                bs,
+            )?;
+            out.push(plain);
+        }
+        Ok(out)
+    }
+
     pub fn write_stripe(&mut self, stripe_id: u64, data_blocks: &[&[u8]]) -> Result<Obr2Stripe> {
         self.require_writable()?;
+        let t0 = Instant::now();
         let cols_needed = if data_blocks.len() == 1 {
             self.redundancy + 1
         } else {
@@ -2429,7 +2893,16 @@ impl Obr2Pool {
             )));
         }
         let mut alloc = SlotAllocator::from_pool(self, None);
-        let entry = self.stage_stripe_with_alloc(data_blocks, self.redundancy, &mut alloc)?;
+        let mut next_stripes = self.stripes.clone();
+        let mut next_ext = self.ext_meta.clone();
+        let entry = self.stage_logical_stripe(
+            stripe_id,
+            data_blocks,
+            self.redundancy,
+            &mut alloc,
+            &next_stripes,
+            &mut next_ext,
+        )?;
         if self.ext_meta.reserved_free_chunks > 0
             && alloc.total_free_chunks() < self.ext_meta.reserved_free_chunks
         {
@@ -2439,15 +2912,23 @@ impl Obr2Pool {
                 self.ext_meta.reserved_free_chunks
             )));
         }
-        let mut next_stripes = self.stripes.clone();
         next_stripes.insert(stripe_id, entry.clone());
-        self.commit_generation(
+        self.commit_generation_full(
             self.generation + 1,
             next_stripes,
             self.redundancy,
             self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
             None,
+            Some(next_ext),
+            None,
+            false,
         )?;
+        self.telemetry.record_write(
+            (data_blocks.len() as u64).saturating_mul(u64::from(self.block_size)),
+            t0.elapsed().as_micros() as u64,
+        );
         Ok(entry)
     }
 
@@ -2457,6 +2938,7 @@ impl Obr2Pool {
         if batch.is_empty() {
             return Ok(());
         }
+        let t0 = Instant::now();
         // Pre-flight raw metadata size before staging any data chunks.
         let mut projected_cols: BTreeMap<u64, usize> = BTreeMap::new();
         for (stripe_id, blocks) in batch {
@@ -2484,10 +2966,21 @@ impl Obr2Pool {
         }
         let mut alloc = SlotAllocator::from_pool(self, None);
         let mut next_stripes = self.stripes.clone();
+        let mut next_ext = self.ext_meta.clone();
+        let mut total_bytes = 0u64;
         for (stripe_id, blocks) in batch {
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
-            let entry = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+            let entry = self.stage_logical_stripe(
+                *stripe_id,
+                &refs,
+                self.redundancy,
+                &mut alloc,
+                &next_stripes,
+                &mut next_ext,
+            )?;
             next_stripes.insert(*stripe_id, entry);
+            total_bytes = total_bytes
+                .saturating_add((blocks.len() as u64).saturating_mul(u64::from(self.block_size)));
         }
         if self.ext_meta.reserved_free_chunks > 0
             && alloc.total_free_chunks() < self.ext_meta.reserved_free_chunks
@@ -2498,13 +2991,21 @@ impl Obr2Pool {
                 self.ext_meta.reserved_free_chunks
             )));
         }
-        self.commit_generation(
+        self.commit_generation_full(
             self.generation + 1,
             next_stripes,
             self.redundancy,
             self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
             None,
-        )
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        self.telemetry
+            .record_write(total_bytes, t0.elapsed().as_micros() as u64);
+        Ok(())
     }
 
     pub fn read_stripe(&self, stripe_id: u64) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
@@ -2516,6 +3017,47 @@ impl Obr2Pool {
     }
 
     pub(crate) fn read_stripe_entry(
+        &self,
+        stripe_id: u64,
+        entry: &Obr2Stripe,
+    ) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
+        self.read_stripe_entry_with_meta(
+            stripe_id,
+            entry,
+            &self.ext_meta.stripe_auth_tags,
+            &self.ext_meta.compressed_blocks,
+        )
+    }
+
+    pub(crate) fn read_stripe_entry_with_meta(
+        &self,
+        stripe_id: u64,
+        entry: &Obr2Stripe,
+        auth_tags: &BTreeMap<String, Obr2BlockAuth>,
+        comp_map: &BTreeMap<String, u32>,
+    ) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
+        let t0 = Instant::now();
+        let (raw_blocks, notes) = self.read_stripe_raw_entry(stripe_id, entry)?;
+        let plain =
+            self.untransform_blocks_after_read(stripe_id, raw_blocks, auth_tags, comp_map)?;
+        let is_fast = entry.cols.iter().any(|c| {
+            self.ext_meta
+                .disk_tiers
+                .get(&c.disk_slot)
+                .is_some_and(|t| t.is_fast())
+        });
+        self.telemetry.record_tier_read(is_fast);
+        self.telemetry.record_read(
+            (plain.len() as u64).saturating_mul(u64::from(self.block_size)),
+            t0.elapsed().as_micros() as u64,
+        );
+        Ok((plain, notes))
+    }
+
+    /// Read & CRC32C-verify / Cauchy-reconstruct raw on-disk blocks WITHOUT decrypting or
+    /// decompressing — used by internal physical migrations (`relayout`, `rebalance`, `rebuild`,
+    /// `shrink`, `replace`, `scrub`, `promote`/`evict`) so ciphertext & auth tags stay invariant!
+    pub(crate) fn read_stripe_raw_entry(
         &self,
         stripe_id: u64,
         entry: &Obr2Stripe,
@@ -2649,18 +3191,27 @@ impl Obr2Pool {
 
     pub fn trim_stripe(&mut self, stripe_id: u64) -> Result<bool> {
         self.require_writable()?;
-        if !self.stripes.contains_key(&stripe_id) {
+        let Some(old) = self.stripes.get(&stripe_id) else {
             return Ok(false);
-        }
+        };
+        let old_k = old.k;
         let mut next = self.stripes.clone();
         next.remove(&stripe_id);
-        self.commit_generation(
+        let mut next_ext = self.ext_meta.clone();
+        Self::clear_stripe_transform_meta(&mut next_ext, stripe_id, old_k);
+        self.commit_generation_full(
             self.generation + 1,
             next,
             self.redundancy,
             self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
             None,
+            Some(next_ext),
+            None,
+            false,
         )?;
+        self.telemetry.record_trim();
         Ok(true)
     }
 
@@ -2770,7 +3321,7 @@ impl Obr2Pool {
             if entry.t as usize == target_redundancy {
                 continue;
             }
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, entry)?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, target_redundancy, &mut alloc)?;
             next_stripes.insert(id, staged);
@@ -2882,7 +3433,7 @@ impl Obr2Pool {
                 }
             }
             if !corrupt.is_empty() && repair {
-                let (data_blocks, _) = self.read_stripe(id)?;
+                let (data_blocks, _) = self.read_stripe_raw_entry(id, &entry)?;
                 let parity_blocks = if entry.mode == Obr2StripeMode::CauchyRs {
                     let refs: Vec<&[u8]> = data_blocks.iter().map(|b| b.as_slice()).collect();
                     cauchy_encode(&refs, entry.t as usize)?
@@ -2954,7 +3505,7 @@ impl Obr2Pool {
                 healthy += 1;
                 continue;
             }
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, entry)?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
             next_stripes.insert(id, staged);
@@ -2983,7 +3534,7 @@ impl Obr2Pool {
         let ids: Vec<u64> = self.stripes.keys().copied().collect();
         let moved = ids.len();
         for id in ids {
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
             next_stripes.insert(id, staged);
@@ -3221,7 +3772,7 @@ impl Obr2Pool {
                 stripes_untouched += 1;
                 continue;
             }
-            let (blocks, _) = self.read_stripe(id)?;
+            let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
             next_stripes.insert(id, staged);
@@ -3236,6 +3787,7 @@ impl Obr2Pool {
         let mut next_ext = self.ext_meta.clone();
         for &slot in &excluded {
             next_ext.spare_slots.remove(&slot);
+            next_ext.disk_tiers.remove(&slot);
         }
         for snap in next_ext.snapshots.values_mut() {
             let snap_ids: Vec<u64> = snap.stripes.keys().copied().collect();
@@ -3247,7 +3799,7 @@ impl Obr2Pool {
                 if !touches {
                     continue;
                 }
-                let (blocks, _) = self.read_stripe_entry(sid, &snap.stripes[&sid])?;
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &snap.stripes[&sid])?;
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
                 snap.stripes.insert(sid, staged);
@@ -3471,17 +4023,26 @@ impl BlockPool for Obr2Pool {
         if data.is_empty() {
             return Ok(());
         }
+        let t0 = Instant::now();
         let iter = BlockRangeIter::new(offset, data.len(), self.block_size, self.virtual_size)?;
         self.check_no_multiblock_overlap(offset, iter.end())?;
 
         let bs = self.block_size as usize;
         let mut alloc = SlotAllocator::from_pool(self, None);
         let mut next_stripes = self.stripes.clone();
+        let mut next_ext = self.ext_meta.clone();
 
         for slice in iter {
             let piece = &data[slice.buf_offset..slice.buf_offset + slice.len];
             let stripe = if slice.in_block_offset == 0 && slice.len == bs {
-                self.stage_stripe_with_alloc(&[piece], self.redundancy, &mut alloc)?
+                self.stage_logical_stripe(
+                    slice.block_idx,
+                    &[piece],
+                    self.redundancy,
+                    &mut alloc,
+                    &next_stripes,
+                    &mut next_ext,
+                )?
             } else {
                 let mut cur = if self.stripes.contains_key(&slice.block_idx) {
                     self.read_stripe(slice.block_idx)?.0.into_iter().next().unwrap()
@@ -3490,18 +4051,33 @@ impl BlockPool for Obr2Pool {
                 };
                 cur[slice.in_block_offset..slice.in_block_offset + slice.len]
                     .copy_from_slice(piece);
-                self.stage_stripe_with_alloc(&[&cur], self.redundancy, &mut alloc)?
+                self.stage_logical_stripe(
+                    slice.block_idx,
+                    &[&cur],
+                    self.redundancy,
+                    &mut alloc,
+                    &next_stripes,
+                    &mut next_ext,
+                )?
             };
             next_stripes.insert(slice.block_idx, stripe);
         }
 
-        self.commit_generation(
+        self.commit_generation_full(
             self.generation + 1,
             next_stripes,
             self.redundancy,
             self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
             None,
-        )
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        self.telemetry
+            .record_write(data.len() as u64, t0.elapsed().as_micros() as u64);
+        Ok(())
     }
 
     fn trim_bytes(&mut self, offset: u64, length: u64) -> Result<usize> {
@@ -3525,19 +4101,27 @@ impl BlockPool for Obr2Pool {
         let end_blk = end / bs;
         let mut trimmed = 0;
         let mut next = self.stripes.clone();
+        let mut next_ext = self.ext_meta.clone();
         for blk_idx in start_blk..end_blk {
-            if next.remove(&blk_idx).is_some() {
+            if let Some(old) = next.remove(&blk_idx) {
+                Self::clear_stripe_transform_meta(&mut next_ext, blk_idx, old.k);
                 trimmed += 1;
             }
         }
         if trimmed > 0 {
-            self.commit_generation(
+            self.commit_generation_full(
                 self.generation + 1,
                 next,
                 self.redundancy,
                 self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
                 None,
+                Some(next_ext),
+                None,
+                false,
             )?;
+            self.telemetry.record_trim();
         }
         Ok(trimmed)
     }

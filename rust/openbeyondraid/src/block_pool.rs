@@ -487,6 +487,179 @@ pub struct BlockSizeMigrationReport {
     pub verified_byte_for_byte: bool,
 }
 
+/// Physical performance tier assigned to an `OBR2` member disk (`OBR2MET2`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DiskTier {
+    /// Primary bulk capacity tier (spinning HDDs or default unassigned disks).
+    #[default]
+    CapacityHdd,
+    /// Hot/promote SSD tier for latency-sensitive data and random workloads.
+    FastSsd,
+    /// Dedicated SSD read-cache / hot-read acceleration tier.
+    ReadCache,
+    /// Dedicated low-latency SSD write-log (SLOG / intent tier).
+    WriteLog,
+}
+
+impl DiskTier {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hdd" | "capacity" | "capacity-hdd" | "capacity_hdd" => Some(Self::CapacityHdd),
+            "ssd" | "fast" | "fast-ssd" | "fast_ssd" | "promote" => Some(Self::FastSsd),
+            "read-cache" | "read_cache" | "readcache" | "l2arc" => Some(Self::ReadCache),
+            "write-log" | "write_log" | "writelog" | "slog" => Some(Self::WriteLog),
+            _ => None,
+        }
+    }
+
+    pub fn is_fast(self) -> bool {
+        !matches!(self, Self::CapacityHdd)
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::CapacityHdd => "capacity-hdd",
+            Self::FastSsd => "fast-ssd",
+            Self::ReadCache => "read-cache",
+            Self::WriteLog => "write-log",
+        }
+    }
+}
+
+/// Transparent user-data compression codec (`OBR2MET2`).
+///
+/// Compression runs strictly **before** AEAD encryption (`compress -> encrypt -> parity`),
+/// and automatically falls back to raw storage for incompressible blocks (zero bloat).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompressionCodec {
+    #[default]
+    None,
+    ZstdFast,
+    ZstdBalanced,
+    ZstdMax,
+}
+
+impl CompressionCodec {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "none" | "off" | "disabled" => Some(Self::None),
+            "fast" | "zstd-fast" | "zstd_fast" | "lz4" => Some(Self::ZstdFast),
+            "zstd" | "balanced" | "zstd-balanced" | "zstd_balanced" | "on" => {
+                Some(Self::ZstdBalanced)
+            }
+            "max" | "zstd-max" | "zstd_max" | "best" => Some(Self::ZstdMax),
+            _ => None,
+        }
+    }
+
+    pub fn zstd_level(self) -> Option<i32> {
+        match self {
+            Self::None => None,
+            Self::ZstdFast => Some(1),
+            Self::ZstdBalanced => Some(3),
+            Self::ZstdMax => Some(9),
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ZstdFast => "zstd-fast",
+            Self::ZstdBalanced => "zstd-balanced",
+            Self::ZstdMax => "zstd-max",
+        }
+    }
+}
+
+/// Point-in-time diff between two snapshots (or between a snapshot and live pool state).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotDiffReport {
+    pub from_snapshot: String,
+    pub to_target: String,
+    pub added_stripes: Vec<u64>,
+    pub modified_stripes: Vec<u64>,
+    pub removed_stripes: Vec<u64>,
+    pub unchanged_stripes: usize,
+    pub estimated_transfer_bytes: u64,
+}
+
+/// Result of an atomic O(1) CoW snapshot rollback (`obr snapshot rollback`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotRollbackReport {
+    pub snapshot_name: String,
+    pub rolled_back_to_generation: u64,
+    pub new_generation: u64,
+    pub restored_stripes: usize,
+    pub virtual_size: u64,
+}
+
+/// Per-disk tier allocation breakdown inside [`TierStatsReport`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskTierEntry {
+    pub disk_slot: u16,
+    pub disk_uuid: String,
+    pub tier: DiskTier,
+    pub present: bool,
+    pub total_chunks: u64,
+    pub used_chunks: u64,
+    pub free_chunks: u64,
+}
+
+/// Pool-wide tiered storage summary (`obr tier status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TierStatsReport {
+    pub disks: Vec<DiskTierEntry>,
+    pub fast_tier_stripes: usize,
+    pub capacity_tier_stripes: usize,
+    pub mixed_tier_stripes: usize,
+    pub total_fast_free_chunks: u64,
+    pub total_capacity_free_chunks: u64,
+}
+
+/// Result of promoting hot stripes to SSD or evicting cold stripes to HDD.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TierMigrationReport {
+    pub stripes_moved: usize,
+    pub stripes_skipped: usize,
+    pub target_tier: DiskTier,
+    pub generation: u64,
+}
+
+/// Summary of active advanced data services (compression, deduplication, encryption).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataServicesReport {
+    pub compression: CompressionCodec,
+    pub dedup_enabled: bool,
+    pub dedup_ram_warning: String,
+    pub dedup_unique_hashes: usize,
+    pub dedup_shared_stripes: usize,
+    pub dedup_saved_bytes: u64,
+    pub compressed_blocks: usize,
+    pub compression_saved_bytes: u64,
+    pub encrypted: bool,
+    pub encryption_cipher: Option<String>,
+}
+
+/// Pool-level AEAD encryption status report (`obr crypto status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncryptionStatusReport {
+    pub enabled: bool,
+    pub cipher: Option<String>,
+    pub kdf_iterations: u32,
+    pub key_version: u32,
+    pub unlocked: bool,
+}
+
+/// Result of automated hot-spare healing across all missing drives (`obr spare auto-heal`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoHealReport {
+    pub auto_replace_enabled: bool,
+    pub missing_disks_found: usize,
+    pub spares_available: usize,
+    pub replacements: Vec<ReplaceReport>,
+    pub remaining_missing_uuids: Vec<String>,
+}
+
 /// Unified byte-addressable block device interface implemented by both `Obr1Pool` and `Obr2Pool`.
 /// Allows NBD (`src/nbd.rs`), Linux `ublk` (`src/ublk.rs`), and the CLI to serve either format transparently.
 pub trait BlockPool: Send {
