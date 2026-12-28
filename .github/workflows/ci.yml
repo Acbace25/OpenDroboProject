@@ -79,3 +79,24 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
         run: cargo test --workspace
+
+      - name: Verify Linux daemon build and systemd/udev files
+        if: runner.os == 'Linux'
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          cargo build --locked -p opendrobo-daemon
+          command -v udevadm >/dev/null || (sudo apt-get update && sudo apt-get install -y udev)
+          udevadm verify --resolve-names=never opendrobo-daemon/systemd/90-opendrobo-5d.rules
+          systemd-sysusers --dry-run "$PWD/opendrobo-daemon/systemd/opendrobo.conf"
+          # Point /usr/local/bin/ at the build to check both units without installing them.
+          unit="$RUNNER_TEMP/opendrobo-daemon.service"
+          mkdir -p "$unit.d"
+          export SYSTEMD_UNIT_PATH="$RUNNER_TEMP:"
+          for file in opendrobo-daemon.service 5d.conf; do
+            out="$unit"
+            if [ "$file" = 5d.conf ]; then out="$unit.d/$file"; fi
+            awk -v bin="$PWD/target/debug/" '{gsub("/usr/local/bin/", bin); print}' "opendrobo-daemon/systemd/$file" > "$out"
+            systemd-analyze verify "$unit"
+          done
