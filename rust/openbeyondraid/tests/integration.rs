@@ -39,6 +39,19 @@ fn pattern(seed: u8, len: usize) -> Vec<u8> {
         .collect()
 }
 
+fn python_command() -> &'static str {
+    for candidate in ["python3", "python"] {
+        if Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return candidate;
+        }
+    }
+    "python3"
+}
+
 #[test]
 fn obr1_python_rust_bidirectional_interop() {
     let td = tempfile::tempdir().unwrap();
@@ -72,7 +85,8 @@ with OpenBeyondRaidPool.create(disks, redundancy=2, block_size=4096, fsync=False
             f.seek(DATA_ARENA_OFFSET + col["chunk"] * 4096 + 77)
             f.write(bytes([b0 ^ 0xFF]))
 "#;
-    let out = Command::new("python3")
+    let py = python_command();
+    let out = Command::new(py)
         .env("PYTHONPATH", repo_root)
         .arg("-c")
         .arg(py_create)
@@ -139,7 +153,7 @@ with OpenBeyondRaidPool.open(disks, fsync=False) as pool:
     rep = pool.scrub(repair=False)
     assert rep["bitrot_detected"] == 0 and rep["missing_cols"] == 0, rep
 "#;
-    let out2 = Command::new("python3")
+    let out2 = Command::new(py)
         .env("PYTHONPATH", repo_root)
         .arg("-c")
         .arg(py_verify)

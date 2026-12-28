@@ -16,7 +16,8 @@ Native GPUI (`0.2.2`) desktop application built from the winning **Variant A ("H
 | **macOS Apple Silicon (`arm64`)** | `OpenDrobo-macOS-arm64.zip` (`OpenDrobo.app`) | Native GPUI `.app` + macOS Keychain connection sheet + 11 themes |
 | **macOS Intel (`x86_64`)** | `OpenDrobo-macOS-x86_64.zip` (`OpenDrobo.app`) | Native GPUI `.app` + macOS Keychain connection sheet + 11 themes |
 | **Linux (`x86_64`)** | `OpenDrobo-Rust-Linux-x86_64.tar.gz` | Built automatically in CI (`obr` CLI + strictly read-only 5D `opendrobo-daemon` + native GPUI `opendrobo-app`) |
-| **Windows / Android** | *Not yet ported for the Rust crate* | `rust/openbeyondraid/src/disk.rs` (`flock` / `FileExt::read_at`), `obr.rs` (`DirBuilderExt`), `manager.rs` (`geteuid` / `DirBuilderExt`), and `remote_integration.rs` (`PermissionsExt`) currently use POSIX Unix APIs — Windows & Android users have full standalone `.exe` / `.apk` support via [`dashboard/web/`](../../dashboard/web/README.md) and [`dashboard/android/`](../../dashboard/android/README.md)! |
+| **Windows** | *CI-tested (`windows-latest`)* | `openbeyondraid`, `opendrobo-daemon` (sandbox/OBR pools), and `opendrobo-app` core build and pass CI tests on Windows using Win32 positional I/O & `LockFileEx` locking (compatible with Python `msvcrt.locking`). Physical Drobo 5D `SG_IO` telemetry remains Linux-only; standalone Windows `.exe` bundles are still shipped via [`dashboard/web/`](../../dashboard/web/README.md). |
+| **Android** | *Not yet ported for the Rust crate* | Full standalone Android `.apk` support is available via [`dashboard/android/`](../../dashboard/android/README.md)! |
 
 > The original three throwaway UI variants (`A`, `B`, `C`) and prototype switcher remain preserved on branch `prototype/gpui-3-variants`.
 

@@ -2,13 +2,12 @@
 //! desktop mode and the remote `opendrobo-daemon` HTTP/JSON server.
 
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use openbeyondraid::block_pool::{BlockPool, PoolFormat, PoolSummary};
-use openbeyondraid::disk::{calc_usable_chunks, short_id};
+use openbeyondraid::disk::{calc_usable_chunks, read_exact_file_at, short_id, write_all_file_at};
 use openbeyondraid::obr1::{DATA_ARENA_OFFSET as OBR1_ARENA_OFF, Obr1OpenOptions, Obr1Pool};
 use openbeyondraid::obr2::{OBR2_DATA_ARENA_OFFSET, Obr2OpenOptions, Obr2Pool};
 use openbeyondraid::{ObrError, Result, detect_disk_format};
@@ -167,14 +166,38 @@ pub fn default_sandbox_dir(app_role: &str) -> PathBuf {
             return PathBuf::from(home).join(".local").join("state").join(&leaf);
         }
     }
-    // Fallback: UID-scoped directory inside temp_dir (created mode 0700 and owner+mode verified).
-    // SAFETY: `geteuid()` has no preconditions and always succeeds.
-    let uid = unsafe { libc::geteuid() };
-    std::env::temp_dir().join(format!("{leaf}-{uid}"))
+    #[cfg(windows)]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            if !local_app_data.is_empty() {
+                return PathBuf::from(local_app_data).join(&leaf);
+            }
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            if !profile.is_empty() {
+                return PathBuf::from(profile)
+                    .join("AppData")
+                    .join("Local")
+                    .join(&leaf);
+            }
+        }
+        let user = std::env::var("USERNAME")
+            .ok()
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "default".to_string());
+        std::env::temp_dir().join(format!("{leaf}-{user}"))
+    }
+    #[cfg(unix)]
+    {
+        // Fallback: UID-scoped directory inside temp_dir (created mode 0700 and owner+mode verified).
+        // SAFETY: `geteuid()` has no preconditions and always succeeds.
+        let uid = unsafe { libc::geteuid() };
+        std::env::temp_dir().join(format!("{leaf}-{uid}"))
+    }
 }
 
-/// Ensure `dir` exists as a private, real (non-symlink) directory owned by the current user
-/// with no group/other permissions (`mode & 0o077 == 0`).
+/// Ensure `dir` exists as a private, real (non-symlink) directory. On Unix, also
+/// verifies ownership by the current user and no group/other permissions (`mode & 0o077 == 0`).
 fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => {
@@ -190,22 +213,26 @@ fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
                     dir.display()
                 )));
             }
-            // SAFETY: `geteuid()` has no preconditions.
-            let euid = unsafe { libc::geteuid() };
-            if meta.uid() != euid {
-                return Err(ObrError::PolicyBlocked(format!(
-                    "Refusing sandbox directory {} not owned by current user (uid {} != {euid})",
-                    dir.display(),
-                    meta.uid()
-                )));
-            }
-            let perms = meta.mode() & 0o777;
-            if (perms & 0o077) != 0 {
-                return Err(ObrError::PolicyBlocked(format!(
-                    "Refusing sandbox directory {} with non-private permissions {:04o} (expected 0700)",
-                    dir.display(),
-                    perms
-                )));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                // SAFETY: `geteuid()` has no preconditions.
+                let euid = unsafe { libc::geteuid() };
+                if meta.uid() != euid {
+                    return Err(ObrError::PolicyBlocked(format!(
+                        "Refusing sandbox directory {} not owned by current user (uid {} != {euid})",
+                        dir.display(),
+                        meta.uid()
+                    )));
+                }
+                let perms = meta.mode() & 0o777;
+                if (perms & 0o077) != 0 {
+                    return Err(ObrError::PolicyBlocked(format!(
+                        "Refusing sandbox directory {} with non-private permissions {:04o} (expected 0700)",
+                        dir.display(),
+                        perms
+                    )));
+                }
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -214,7 +241,13 @@ fn ensure_private_dir_no_symlink(dir: &Path) -> Result<()> {
                     fs::create_dir_all(parent)?;
                 }
             }
-            fs::DirBuilder::new().mode(0o700).create(dir)?;
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(dir)?;
         }
         Err(e) => return Err(e.into()),
     }
@@ -230,6 +263,7 @@ pub fn local_hostname() -> String {
     }
     std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("HOST"))
+        .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "localhost".to_string())
 }
 
@@ -968,11 +1002,11 @@ impl LiveBenchPool {
 
         let f = OpenOptions::new().read(true).write(true).open(&disk_path)?;
         let mut bytes = [0u8; 8];
-        f.read_at(&mut bytes, file_off)?;
+        read_exact_file_at(&f, file_off, &mut bytes)?;
         for b in &mut bytes {
             *b ^= 0xFF;
         }
-        f.write_at(&bytes, file_off)?;
+        write_all_file_at(&f, file_off, &bytes, false)?;
         f.sync_data()?;
 
         let report = match self.handle.as_mut() {

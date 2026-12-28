@@ -2,18 +2,138 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::{FileExt, MetadataExt};
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::error::{ObrError, Result};
 
-/// Unique OS identity for a backing disk file (`(st_dev, st_ino)` on Unix).
+/// Unique OS identity for a backing disk file (`(st_dev, st_ino)` on Unix,
+/// `(volume_serial, file_index)` on Windows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FileIdentity {
     pub dev: u64,
     pub ino: u64,
+}
+
+#[cfg(windows)]
+mod win_fs {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+
+    pub const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x0000_0001;
+    pub const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
+    pub const ERROR_LOCK_VIOLATION: i32 = 33;
+    // Matches Python `beyondraid/open_beyondraid/pool.py` so Rust and Python
+    // share the same mandatory-lock sentinel outside normal data-arena I/O.
+    const SENTINEL_OFFSET_LOW: u32 = 0;
+    const SENTINEL_OFFSET_HIGH: u32 = (1u64 << 60 >> 32) as u32;
+
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        h_event: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        file_attributes: u32,
+        creation_time: [u32; 2],
+        last_access_time: [u32; 2],
+        last_write_time: [u32; 2],
+        volume_serial_number: u32,
+        file_size_high: u32,
+        file_size_low: u32,
+        number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LockFileEx(
+            h_file: *mut c_void,
+            dw_flags: u32,
+            dw_reserved: u32,
+            n_number_of_bytes_to_lock_low: u32,
+            n_number_of_bytes_to_lock_high: u32,
+            lp_overlapped: *mut Overlapped,
+        ) -> i32;
+        fn UnlockFileEx(
+            h_file: *mut c_void,
+            dw_reserved: u32,
+            n_number_of_bytes_to_unlock_low: u32,
+            n_number_of_bytes_to_unlock_high: u32,
+            lp_overlapped: *mut Overlapped,
+        ) -> i32;
+        fn GetFileInformationByHandle(
+            h_file: *mut c_void,
+            lp_file_information: *mut ByHandleFileInformation,
+        ) -> i32;
+    }
+
+    fn sentinel_overlapped() -> Overlapped {
+        Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: SENTINEL_OFFSET_LOW,
+            offset_high: SENTINEL_OFFSET_HIGH,
+            h_event: std::ptr::null_mut(),
+        }
+    }
+
+    pub fn lock_file(file: &File, read_only: bool) -> io::Result<()> {
+        let flags = if read_only {
+            LOCKFILE_FAIL_IMMEDIATELY
+        } else {
+            LOCKFILE_FAIL_IMMEDIATELY | LOCKFILE_EXCLUSIVE_LOCK
+        };
+        let mut overlapped = sentinel_overlapped();
+        // SAFETY: `file.as_raw_handle()` is valid for the borrow duration and
+        // `overlapped` points to a properly initialized `OVERLAPPED` struct.
+        let ok = unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut overlapped) };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn unlock_file(file: &File) {
+        let mut overlapped = sentinel_overlapped();
+        // SAFETY: `file.as_raw_handle()` is valid until `file` drops and
+        // `overlapped` matches the sentinel byte range acquired in `lock_file`.
+        unsafe {
+            UnlockFileEx(file.as_raw_handle(), 0, 1, 0, &mut overlapped);
+        }
+    }
+
+    pub fn file_identity(file: &File) -> io::Result<(u64, u64)> {
+        let mut info = std::mem::MaybeUninit::<ByHandleFileInformation>::zeroed();
+        // SAFETY: `file.as_raw_handle()` is valid and `info` points to writable
+        // memory matching Windows' `BY_HANDLE_FILE_INFORMATION` layout.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `GetFileInformationByHandle` returned nonzero, initializing `info`.
+        let info = unsafe { info.assume_init() };
+        let dev = u64::from(info.volume_serial_number);
+        let ino = (u64::from(info.file_index_high) << 32) | u64::from(info.file_index_low);
+        Ok((dev, ino))
+    }
 }
 
 /// Event kind passed to optional power-cut fault-injection hooks.
@@ -143,7 +263,7 @@ pub struct LockedMember {
 }
 
 impl LockedMember {
-    /// Open and acquire a non-blocking `flock` (exclusive for R/W, shared for RO).
+    /// Open and acquire a non-blocking advisory lock (exclusive for R/W, shared for RO).
     pub fn open_locked(path: &Path, read_only: bool) -> Result<(File, FileIdentity, u64, PathBuf)> {
         let canonical = std::fs::canonicalize(path)?;
         let file = if read_only {
@@ -151,29 +271,46 @@ impl LockedMember {
         } else {
             OpenOptions::new().read(true).write(true).open(&canonical)?
         };
-        let op = if read_only {
-            libc::LOCK_SH | libc::LOCK_NB
-        } else {
-            libc::LOCK_EX | libc::LOCK_NB
-        };
-        // SAFETY: `file.as_raw_fd()` is a valid open descriptor owned by `file`.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), op) };
-        if rc != 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::WouldBlock
-                || err.raw_os_error() == Some(libc::EWOULDBLOCK)
-                || err.raw_os_error() == Some(libc::EAGAIN)
-            {
-                return Err(ObrError::Locked(canonical.display().to_string()));
+        #[cfg(unix)]
+        let id = {
+            let op = if read_only {
+                libc::LOCK_SH | libc::LOCK_NB
+            } else {
+                libc::LOCK_EX | libc::LOCK_NB
+            };
+            // SAFETY: `file.as_raw_fd()` is a valid open descriptor owned by `file`.
+            let rc = unsafe { libc::flock(file.as_raw_fd(), op) };
+            if rc != 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::WouldBlock
+                    || err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                    || err.raw_os_error() == Some(libc::EAGAIN)
+                {
+                    return Err(ObrError::Locked(canonical.display().to_string()));
+                }
+                return Err(ObrError::Io(err));
             }
-            return Err(ObrError::Io(err));
-        }
-        let meta = file.metadata()?;
-        let id = FileIdentity {
-            dev: meta.dev(),
-            ino: meta.ino(),
+            let meta = file.metadata()?;
+            FileIdentity {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            }
         };
-        Ok((file, id, meta.len(), canonical))
+        #[cfg(windows)]
+        let id = {
+            if let Err(err) = win_fs::lock_file(&file, read_only) {
+                if err.kind() == io::ErrorKind::WouldBlock
+                    || err.raw_os_error() == Some(win_fs::ERROR_LOCK_VIOLATION)
+                {
+                    return Err(ObrError::Locked(canonical.display().to_string()));
+                }
+                return Err(ObrError::Io(err));
+            }
+            let (dev, ino) = win_fs::file_identity(&file)?;
+            FileIdentity { dev, ino }
+        };
+        let len = file.metadata()?.len();
+        Ok((file, id, len, canonical))
     }
 
     pub fn from_open(
@@ -265,13 +402,36 @@ impl LockedMember {
 
 impl Drop for LockedMember {
     fn drop(&mut self) {
-        // Explicitly unlock the open file description on drop so concurrent `fork()`
-        // in another thread cannot briefly extend the `flock` lifetime before `exec()`.
+        // Explicitly release the lock on drop (on Unix so concurrent `fork()`
+        // in another thread cannot briefly extend `flock` before `exec()`).
+        #[cfg(unix)]
         // SAFETY: `self.file.as_raw_fd()` is a valid open descriptor until `self.file` drops.
         unsafe {
             libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
         }
+        #[cfg(windows)]
+        win_fs::unlock_file(&self.file);
     }
+}
+
+#[cfg(unix)]
+fn read_at_platform(file: &File, buf: &mut [u8], pos: u64) -> io::Result<usize> {
+    file.read_at(buf, pos)
+}
+
+#[cfg(windows)]
+fn read_at_platform(file: &File, buf: &mut [u8], pos: u64) -> io::Result<usize> {
+    file.seek_read(buf, pos)
+}
+
+#[cfg(unix)]
+fn write_at_platform(file: &File, buf: &[u8], pos: u64) -> io::Result<usize> {
+    file.write_at(buf, pos)
+}
+
+#[cfg(windows)]
+fn write_at_platform(file: &File, buf: &[u8], pos: u64) -> io::Result<usize> {
+    file.seek_write(buf, pos)
 }
 
 pub fn read_exact_file_at(file: &File, offset: u64, buf: &mut [u8]) -> Result<()> {
@@ -280,7 +440,7 @@ pub fn read_exact_file_at(file: &File, offset: u64, buf: &mut [u8]) -> Result<()
         let pos = offset
             .checked_add(read as u64)
             .ok_or_else(|| ObrError::InvalidFormat("positional read offset overflow".into()))?;
-        let n = match file.read_at(&mut buf[read..], pos) {
+        let n = match read_at_platform(file, &mut buf[read..], pos) {
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.into()),
@@ -305,7 +465,7 @@ pub fn write_all_file_at(file: &File, offset: u64, data: &[u8], fsync: bool) -> 
         let pos = offset
             .checked_add(written as u64)
             .ok_or_else(|| ObrError::InvalidFormat("positional write offset overflow".into()))?;
-        let n = match file.write_at(&data[written..], pos) {
+        let n = match write_at_platform(file, &data[written..], pos) {
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.into()),
@@ -336,4 +496,90 @@ pub fn calc_usable_chunks(chunk_counts: &[u64], redundancy: usize) -> u64 {
         .iter()
         .copied()
         .fold(0u64, u64::saturating_add)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locked_member_enforces_shared_exclusive_locks_and_positional_io() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("member.img");
+        std::fs::write(&path, vec![0u8; 64 * 1024]).unwrap();
+
+        let (rw_file, rw_id, len, canon) = LockedMember::open_locked(&path, false).unwrap();
+        assert_eq!(len, 64 * 1024);
+        assert!(matches!(
+            LockedMember::open_locked(&path, false),
+            Err(ObrError::Locked(_))
+        ));
+        assert!(matches!(
+            LockedMember::open_locked(&path, true),
+            Err(ObrError::Locked(_))
+        ));
+
+        let rw = LockedMember::from_open(
+            canon,
+            "test-disk".into(),
+            12,
+            4096,
+            4096,
+            rw_id,
+            rw_file,
+            false,
+        );
+        let payload = vec![0xA5u8; 4096];
+        rw.write_chunk(3, &payload, false).unwrap();
+        assert_eq!(rw.read_chunk(3).unwrap(), payload);
+        drop(rw);
+
+        let (ro1_file, ro1_id, _, ro1_canon) = LockedMember::open_locked(&path, true).unwrap();
+        let (ro2_file, ro2_id, _, ro2_canon) = LockedMember::open_locked(&path, true).unwrap();
+        assert_eq!(ro1_id, rw_id);
+        assert_eq!(ro2_id, rw_id);
+        assert!(matches!(
+            LockedMember::open_locked(&path, false),
+            Err(ObrError::Locked(_))
+        ));
+
+        let ro1 = LockedMember::from_open(
+            ro1_canon,
+            "test-disk".into(),
+            12,
+            4096,
+            4096,
+            ro1_id,
+            ro1_file,
+            true,
+        );
+        let ro2 = LockedMember::from_open(
+            ro2_canon,
+            "test-disk".into(),
+            12,
+            4096,
+            4096,
+            ro2_id,
+            ro2_file,
+            true,
+        );
+        assert_eq!(ro1.read_chunk(3).unwrap(), payload);
+        assert_eq!(ro2.read_chunk(3).unwrap(), payload);
+        drop(ro1);
+        drop(ro2);
+
+        let (file_again, id_again, _, _) = LockedMember::open_locked(&path, false).unwrap();
+        assert_eq!(id_again, rw_id);
+        let member_again = LockedMember::from_open(
+            path,
+            "test-disk".into(),
+            12,
+            4096,
+            4096,
+            id_again,
+            file_again,
+            false,
+        );
+        assert_eq!(member_again.read_chunk(3).unwrap(), payload);
+    }
 }

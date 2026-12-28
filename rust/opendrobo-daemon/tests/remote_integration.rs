@@ -259,6 +259,7 @@ fn remote_client_debug_redacts_bearer_token() {
     assert!(dbg.contains("<redacted>"), "Debug should show redaction marker: {dbg}");
 }
 
+#[cfg(unix)]
 #[test]
 fn open_sandbox_rejects_world_writable_directory() {
     use std::os::unix::fs::PermissionsExt;
