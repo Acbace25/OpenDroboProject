@@ -28,6 +28,7 @@ pub const OBR2_DISK_MAGIC: &[u8; 8] = b"OBR2DISK";
 pub const OBR2_SB_MAGIC: &[u8; 8] = b"OBR2SB01";
 pub const OBR2_META_MAGIC: &[u8; 8] = b"OBR2META";
 pub const OBR2_MANIFEST_MAGIC: &[u8; 8] = b"OBR2MFST";
+pub const OBR2_MANIFEST_DIR_MAGIC: &[u8; 8] = b"OBR2MDIR";
 pub const OBR2_VERSION: u32 = 2;
 
 pub const OBR2_DISK_HEADER_SIZE: usize = 4096;
@@ -43,6 +44,10 @@ pub const MAX_OBR2_BLOCK_SIZE: u32 = 16 * 1024 * 1024;
 pub const MAX_OBR2_META_RAW_BYTES: u32 = 64 * 1024 * 1024;
 /// Upper bound on compressed OBR2 extent-map metadata bytes (64 MiB + 1 MiB framing slack).
 const MAX_OBR2_META_COMPRESSED_BYTES: u32 = MAX_OBR2_META_RAW_BYTES + 1024 * 1024;
+/// Maximum indirection levels for multi-chunk `OBR2MDIR` manifest trees.
+pub const MAX_OBR2_MANIFEST_DEPTH: usize = 4;
+/// Upper bound on serialized `OBR2MFST` / `OBR2MDIR` payload size (8 MiB).
+pub const MAX_OBR2_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 
 /// Physical pointer to a single replicated chunk (used for CoW metadata manifest & pages).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -497,7 +502,93 @@ fn encoded_stripe_entry_len(cols_len: usize) -> usize {
     14usize.saturating_add(cols_len.saturating_mul(16))
 }
 
-fn decode_manifest(raw: &[u8], expected_pages: usize) -> Result<Vec<Vec<ChunkReplica>>> {
+fn encode_manifest_dir(
+    chunks: &[Vec<ChunkReplica>],
+    payload_len: u32,
+    payload_crc: u32,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(20 + chunks.len() * 48);
+    out.extend_from_slice(OBR2_MANIFEST_DIR_MAGIC);
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&payload_crc.to_le_bytes());
+    out.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
+    for reps in chunks {
+        out.extend_from_slice(&(reps.len() as u16).to_le_bytes());
+        for rep in reps {
+            out.extend_from_slice(&rep.disk_slot.to_le_bytes());
+            out.extend_from_slice(&rep.chunk.to_le_bytes());
+            out.extend_from_slice(&rep.crc.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn decode_manifest_dir(
+    raw: &[u8],
+    block_size: u32,
+    exact_len: bool,
+) -> Result<(usize, u32, Vec<Vec<ChunkReplica>>)> {
+    let mut r = BinReader::new(raw);
+    let magic = r.take(8)?;
+    if magic != OBR2_MANIFEST_DIR_MAGIC {
+        return Err(ObrError::InvalidFormat("Bad OBR2 manifest dir magic".into()));
+    }
+    let payload_len = r.u32()? as usize;
+    let payload_crc = r.u32()?;
+    let chunk_count = r.u32()? as usize;
+    if payload_len == 0 || payload_len > MAX_OBR2_MANIFEST_BYTES {
+        return Err(ObrError::InvalidFormat(format!(
+            "OBR2 manifest dir payload_len {payload_len} out of bounds (1..={MAX_OBR2_MANIFEST_BYTES})"
+        )));
+    }
+    let expected_chunks = payload_len.div_ceil(block_size as usize);
+    if chunk_count != expected_chunks {
+        return Err(ObrError::InvalidFormat(format!(
+            "OBR2 manifest dir chunk_count {chunk_count} does not match expected {expected_chunks}"
+        )));
+    }
+    if chunk_count > r.remaining() / 2 {
+        return Err(ObrError::InvalidFormat(format!(
+            "OBR2 manifest dir chunk_count {chunk_count} exceeds remaining chunk bytes ({})",
+            r.remaining()
+        )));
+    }
+    let mut chunks = Vec::with_capacity(chunk_count);
+    for _ in 0..chunk_count {
+        let rep_count = r.u16()? as usize;
+        if rep_count > r.remaining() / 14 {
+            return Err(ObrError::InvalidFormat(format!(
+                "OBR2 manifest dir rep_count {rep_count} exceeds remaining chunk bytes ({})",
+                r.remaining()
+            )));
+        }
+        let mut reps = Vec::with_capacity(rep_count);
+        for _ in 0..rep_count {
+            let disk_slot = r.u16()?;
+            let chunk = r.u64()?;
+            let crc = r.u32()?;
+            reps.push(ChunkReplica {
+                disk_slot,
+                chunk,
+                crc,
+            });
+        }
+        chunks.push(reps);
+    }
+    if exact_len && r.remaining() != 0 {
+        return Err(ObrError::InvalidFormat(format!(
+            "Trailing {} bytes in OBR2 manifest dir payload",
+            r.remaining()
+        )));
+    }
+    Ok((payload_len, payload_crc, chunks))
+}
+
+fn decode_manifest(
+    raw: &[u8],
+    expected_pages: usize,
+    exact_len: bool,
+) -> Result<Vec<Vec<ChunkReplica>>> {
     let mut r = BinReader::new(raw);
     let magic = r.take(8)?;
     if magic != OBR2_MANIFEST_MAGIC {
@@ -538,6 +629,12 @@ fn decode_manifest(raw: &[u8], expected_pages: usize) -> Result<Vec<Vec<ChunkRep
             });
         }
         pages.push(reps);
+    }
+    if exact_len && r.remaining() != 0 {
+        return Err(ObrError::InvalidFormat(format!(
+            "Trailing {} bytes in OBR2 manifest payload",
+            r.remaining()
+        )));
     }
     Ok(pages)
 }
@@ -580,6 +677,7 @@ fn validate_obr2_state(
     sb: &Obr2RootSuperblock,
     disk_table: &BTreeMap<u16, Obr2DiskEntry>,
     present_disks: &BTreeMap<u16, LockedMember>,
+    manifest_tree_replicas: &[Vec<ChunkReplica>],
     manifest_pages: &[Vec<ChunkReplica>],
     stripes: &BTreeMap<u64, Obr2Stripe>,
 ) -> Result<()> {
@@ -610,6 +708,17 @@ fn validate_obr2_state(
                 "OBR2 manifest aliases physical chunk (slot {}, chunk {})",
                 rep.disk_slot, rep.chunk
             )));
+        }
+    }
+    for (idx, tree_reps) in manifest_tree_replicas.iter().enumerate() {
+        validate_replica_list(tree_reps, disk_table, &format!("manifest tree chunk {idx}"))?;
+        for rep in tree_reps {
+            if !seen_physical.insert((rep.disk_slot, rep.chunk)) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR2 manifest tree chunk {idx} aliases physical chunk (slot {}, chunk {})",
+                    rep.disk_slot, rep.chunk
+                )));
+            }
         }
     }
     for (idx, page_reps) in manifest_pages.iter().enumerate() {
@@ -777,9 +886,11 @@ pub struct Obr2Pool {
     /// Multi-block (`k > 1`) stripes indexed by `stripe_id -> k`, making overlap checks O(1)
     /// when a pool only holds single-block (`k == 1`) stripes.
     wide_stripes: BTreeMap<u64, u16>,
-    /// Currently committed CoW metadata chunks (manifest + pages) so new allocations never overwrite them!
+    /// Currently committed CoW metadata chunks (root manifest + child manifest tree + pages)
+    /// so new allocations never overwrite them!
     committed_meta_chunks: BTreeSet<(u16, u64)>,
     manifest_replicas: Vec<ChunkReplica>,
+    manifest_tree_replicas: Vec<Vec<ChunkReplica>>,
     page_replicas: Vec<Vec<ChunkReplica>>,
     has_stale_members: bool,
     fresh_member_count: usize,
@@ -907,6 +1018,7 @@ impl Obr2Pool {
             wide_stripes: BTreeMap::new(),
             committed_meta_chunks: BTreeSet::new(),
             manifest_replicas: Vec::new(),
+            manifest_tree_replicas: Vec::new(),
             page_replicas: Vec::new(),
             has_stale_members: false,
             fresh_member_count,
@@ -1090,18 +1202,75 @@ impl Obr2Pool {
         }
         validate_replica_list(&sb.manifest_replicas, &disk_table, "manifest")?;
 
-        // Load replicated manifest chunk (survives up to `t` missing or bit-rotted drives!)
+        // Load replicated manifest root (single-chunk `OBR2MFST` or multi-level `OBR2MDIR` tree).
         let expected_pages = (sb.meta_compressed_bytes as usize)
             .div_ceil(block_size as usize)
             .max(1);
-        let manifest_bytes = read_replicated_chunk(&disks, &sb.manifest_replicas, "manifest")?;
-        let manifest_pages = decode_manifest(&manifest_bytes, expected_pages)?;
-
-        // Track every committed metadata chunk (manifest + pages) to protect them during CoW!
         let mut committed_meta_chunks = BTreeSet::new();
         for rep in &sb.manifest_replicas {
-            committed_meta_chunks.insert((rep.disk_slot, rep.chunk));
+            if !committed_meta_chunks.insert((rep.disk_slot, rep.chunk)) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR2 manifest aliases physical chunk (slot {}, chunk {})",
+                    rep.disk_slot, rep.chunk
+                )));
+            }
         }
+        let mut manifest_tree_replicas: Vec<Vec<ChunkReplica>> = Vec::new();
+        let mut cur = read_replicated_chunk(&disks, &sb.manifest_replicas, "manifest")?;
+        let manifest_pages = {
+            let mut decoded_pages = None;
+            for depth in 0..=MAX_OBR2_MANIFEST_DEPTH {
+                if cur.starts_with(OBR2_MANIFEST_MAGIC) {
+                    decoded_pages = Some(decode_manifest(&cur, expected_pages, depth > 0)?);
+                    break;
+                } else if cur.starts_with(OBR2_MANIFEST_DIR_MAGIC) {
+                    if depth == MAX_OBR2_MANIFEST_DEPTH {
+                        return Err(ObrError::InvalidFormat(
+                            "OBR2 manifest directory depth exceeds limit".into(),
+                        ));
+                    }
+                    let (payload_len, payload_crc, level_chunks) =
+                        decode_manifest_dir(&cur, block_size, depth > 0)?;
+                    let mut reassembled = Vec::with_capacity(payload_len);
+                    for (idx, child_reps) in level_chunks.into_iter().enumerate() {
+                        let label = format!("manifest tree L{depth}[{idx}]");
+                        validate_replica_list(&child_reps, &disk_table, &label)?;
+                        for rep in &child_reps {
+                            if !committed_meta_chunks.insert((rep.disk_slot, rep.chunk)) {
+                                return Err(ObrError::InvalidFormat(format!(
+                                    "OBR2 {label} aliases physical chunk (slot {}, chunk {})",
+                                    rep.disk_slot, rep.chunk
+                                )));
+                            }
+                        }
+                        let chunk = read_replicated_chunk(&disks, &child_reps, &label)?;
+                        let remaining = payload_len.saturating_sub(reassembled.len());
+                        let take = remaining.min(chunk.len());
+                        reassembled.extend_from_slice(&chunk[..take]);
+                        manifest_tree_replicas.push(child_reps);
+                    }
+                    if reassembled.len() != payload_len {
+                        return Err(ObrError::Integrity(format!(
+                            "OBR2 manifest tree payload truncated ({} != {payload_len})",
+                            reassembled.len()
+                        )));
+                    }
+                    if crc32c(&reassembled) != payload_crc {
+                        return Err(ObrError::Integrity(
+                            "OBR2 manifest tree payload CRC32C mismatch".into(),
+                        ));
+                    }
+                    cur = reassembled;
+                } else {
+                    return Err(ObrError::InvalidFormat("Bad OBR2 manifest magic".into()));
+                }
+            }
+            decoded_pages.ok_or_else(|| {
+                ObrError::InvalidFormat("OBR2 manifest directory depth exceeds limit".into())
+            })?
+        };
+
+        // Track every committed metadata page chunk to protect them during CoW!
         let target_compressed = sb.meta_compressed_bytes as usize;
         let mut compressed = Vec::with_capacity(target_compressed);
         for (page_idx, page_reps) in manifest_pages.iter().enumerate() {
@@ -1135,7 +1304,14 @@ impl Obr2Pool {
                 stripes.len()
             )));
         }
-        validate_obr2_state(&sb, &disk_table, &disks, &manifest_pages, &stripes)?;
+        validate_obr2_state(
+            &sb,
+            &disk_table,
+            &disks,
+            &manifest_tree_replicas,
+            &manifest_pages,
+            &stripes,
+        )?;
 
         // Roll forward any stale present members BEFORE returning a writable handle so
         // subsequent CoW chunk allocations cannot overwrite chunks still referenced by
@@ -1172,6 +1348,7 @@ impl Obr2Pool {
             wide_stripes,
             committed_meta_chunks,
             manifest_replicas: sb.manifest_replicas,
+            manifest_tree_replicas,
             page_replicas: manifest_pages,
             has_stale_members,
             fresh_member_count,
@@ -1206,6 +1383,28 @@ impl Obr2Pool {
 
     pub fn stripe_count(&self) -> usize {
         self.stripes.len()
+    }
+
+    #[cfg(test)]
+    fn manifest_chunk_count(&self) -> usize {
+        usize::from(!self.manifest_replicas.is_empty()) + self.manifest_tree_replicas.len()
+    }
+
+    #[cfg(test)]
+    fn manifest_tree_chunk_on_disk(&self, disk_path: &Path) -> Option<u64> {
+        let canonical = std::fs::canonicalize(disk_path).ok()?;
+        let slot = self.disks.iter().find_map(|(&s, d)| (d.path == canonical).then_some(s))?;
+        self.manifest_tree_replicas
+            .iter()
+            .flat_map(|reps| reps.iter())
+            .find(|r| r.disk_slot == slot)
+            .map(|r| r.chunk)
+    }
+
+    fn all_meta_replica_sets(&self) -> impl Iterator<Item = &[ChunkReplica]> {
+        std::iter::once(self.manifest_replicas.as_slice())
+            .chain(self.manifest_tree_replicas.iter().map(Vec::as_slice))
+            .chain(self.page_replicas.iter().map(Vec::as_slice))
     }
 
     pub fn disk_total_chunks(&self, disk_uuid: &str) -> Option<u64> {
@@ -1412,16 +1611,64 @@ impl Obr2Pool {
             page_pointers.push(reps);
         }
 
-        // 3. Stage the replicated manifest chunk.
-        let manifest_raw = encode_manifest(&page_pointers);
-        if manifest_raw.len() > bs {
+        // 3. Stage the replicated manifest (single-chunk `OBR2MFST`, or multi-level `OBR2MDIR` tree).
+        let mut payload = encode_manifest(&page_pointers);
+        if payload.len() > MAX_OBR2_MANIFEST_BYTES {
             return Err(ObrError::NoSpace(format!(
-                "OBR2 manifest ({} B) exceeds single chunk ({bs} B); increase block_size",
-                manifest_raw.len()
+                "OBR2 manifest ({} B) exceeds maximum ({MAX_OBR2_MANIFEST_BYTES} B)",
+                payload.len()
             )));
         }
+        let mut manifest_tree_replicas: Vec<Vec<ChunkReplica>> = Vec::new();
+        let mut depth = 0usize;
+        while payload.len() > bs {
+            depth += 1;
+            if depth > MAX_OBR2_MANIFEST_DEPTH {
+                return Err(ObrError::NoSpace(format!(
+                    "OBR2 manifest directory depth exceeds maximum ({MAX_OBR2_MANIFEST_DEPTH})"
+                )));
+            }
+            let payload_len = u32::try_from(payload.len())
+                .ok()
+                .filter(|&n| (n as usize) <= MAX_OBR2_MANIFEST_BYTES)
+                .ok_or_else(|| {
+                    ObrError::NoSpace(format!(
+                        "OBR2 manifest ({} B) exceeds maximum ({MAX_OBR2_MANIFEST_BYTES} B)",
+                        payload.len()
+                    ))
+                })?;
+            let payload_crc = crc32c(&payload);
+            let mut level_chunks: Vec<Vec<ChunkReplica>> = Vec::new();
+            for slice in payload.chunks(bs) {
+                let mut padded = vec![0u8; bs];
+                padded[..slice.len()].copy_from_slice(slice);
+                let chunk_crc = crc32c(&padded);
+                let chosen = alloc.allocate(replica_factor)?;
+                let mut reps = Vec::with_capacity(replica_factor);
+                for (slot, ch) in chosen {
+                    self.write_chunk_checked(WriteKind::MetaPage, slot, ch, &padded, joining)?;
+                    new_meta_chunks.insert((slot, ch));
+                    reps.push(ChunkReplica {
+                        disk_slot: slot,
+                        chunk: ch,
+                        crc: chunk_crc,
+                    });
+                }
+                level_chunks.push(reps);
+            }
+            let next_payload = encode_manifest_dir(&level_chunks, payload_len, payload_crc);
+            if next_payload.len() >= payload.len() {
+                return Err(ObrError::NoSpace(format!(
+                    "OBR2 manifest directory failed to shrink ({} B -> {} B); increase block_size",
+                    payload.len(),
+                    next_payload.len()
+                )));
+            }
+            manifest_tree_replicas.extend(level_chunks);
+            payload = next_payload;
+        }
         let mut manifest_chunk = vec![0u8; bs];
-        manifest_chunk[..manifest_raw.len()].copy_from_slice(&manifest_raw);
+        manifest_chunk[..payload.len()].copy_from_slice(&payload);
         let manifest_crc = crc32c(&manifest_chunk);
         let manifest_alloc = alloc.allocate(replica_factor)?;
         let mut manifest_replicas = Vec::with_capacity(replica_factor);
@@ -1507,6 +1754,7 @@ impl Obr2Pool {
                 self.disk_table = new_disk_table;
                 self.committed_meta_chunks = new_meta_chunks;
                 self.manifest_replicas = manifest_replicas;
+                self.manifest_tree_replicas = manifest_tree_replicas;
                 self.page_replicas = page_pointers;
                 self.has_stale_members = false;
                 self.fresh_member_count = self.disks.len() + usize::from(joining.is_some());
@@ -1978,10 +2226,7 @@ impl Obr2Pool {
             }
             healthy_present < target_replicas
         };
-        if check_set(&self.manifest_replicas) {
-            return true;
-        }
-        self.page_replicas.iter().any(|reps| check_set(reps))
+        self.all_meta_replica_sets().any(check_set)
     }
 
     pub fn scrub(&mut self, repair: bool) -> Result<ScrubReport> {
@@ -1990,10 +2235,9 @@ impl Obr2Pool {
         }
         let mut report = ScrubReport::default();
         let target_meta_replicas = self.disks.len().min(self.redundancy + 1).max(1);
-        let mut meta_issues =
-            self.check_meta_replica_set(&self.manifest_replicas, target_meta_replicas, &mut report);
-        for page_reps in &self.page_replicas {
-            meta_issues += self.check_meta_replica_set(page_reps, target_meta_replicas, &mut report);
+        let mut meta_issues = 0usize;
+        for reps in self.all_meta_replica_sets() {
+            meta_issues += self.check_meta_replica_set(reps, target_meta_replicas, &mut report);
         }
 
         let ids: Vec<u64> = self.stripes.keys().copied().collect();
@@ -2326,8 +2570,8 @@ impl BlockPool for Obr2Pool {
             })
             .min()
             .unwrap_or(self.redundancy as i32);
-        let meta_min = std::iter::once(&self.manifest_replicas)
-            .chain(self.page_replicas.iter())
+        let meta_min = self
+            .all_meta_replica_sets()
             .filter(|reps| !reps.is_empty())
             .map(|reps| {
                 let present = reps
@@ -2376,6 +2620,268 @@ impl BlockPool for Obr2Pool {
             logical_allocated_bytes: self.logical_allocated_bytes(),
             metadata_bytes: self.last_meta_compressed_bytes,
             per_disk_used_chunks,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_dir_roundtrip_and_corruption_guards() {
+        let chunks = vec![
+            vec![
+                ChunkReplica {
+                    disk_slot: 0,
+                    chunk: 10,
+                    crc: 0x1122_3344,
+                },
+                ChunkReplica {
+                    disk_slot: 1,
+                    chunk: 11,
+                    crc: 0x1122_3344,
+                },
+            ],
+            vec![
+                ChunkReplica {
+                    disk_slot: 2,
+                    chunk: 12,
+                    crc: 0x5566_7788,
+                },
+                ChunkReplica {
+                    disk_slot: 3,
+                    chunk: 13,
+                    crc: 0x5566_7788,
+                },
+            ],
+        ];
+        let encoded = encode_manifest_dir(&chunks, 6000, 0xDEAD_BEEF);
+        let (len, crc, decoded) = decode_manifest_dir(&encoded, 4096, true).unwrap();
+        assert_eq!(len, 6000);
+        assert_eq!(crc, 0xDEAD_BEEF);
+        assert_eq!(decoded, chunks);
+
+        // Padded buffer allowed when exact_len = false, rejected when exact_len = true.
+        let mut padded = encoded.clone();
+        padded.resize(4096, 0);
+        assert!(decode_manifest_dir(&padded, 4096, false).is_ok());
+        assert!(decode_manifest_dir(&padded, 4096, true).is_err());
+
+        // Bad magic, zero len, oversized len, mismatched chunk_count, truncated replica.
+        let mut bad_magic = encoded.clone();
+        bad_magic[0] ^= 0xFF;
+        assert!(decode_manifest_dir(&bad_magic, 4096, true).is_err());
+
+        let zero_len = encode_manifest_dir(&[], 0, 0);
+        assert!(decode_manifest_dir(&zero_len, 4096, true).is_err());
+
+        let huge_len = encode_manifest_dir(&chunks, (MAX_OBR2_MANIFEST_BYTES as u32) + 1, 0);
+        assert!(decode_manifest_dir(&huge_len, 4096, true).is_err());
+
+        let wrong_chunks = encode_manifest_dir(&chunks, 4096, 0);
+        assert!(decode_manifest_dir(&wrong_chunks, 4096, true).is_err());
+
+        assert!(decode_manifest_dir(&encoded[..encoded.len() - 1], 4096, false).is_err());
+    }
+
+    #[test]
+    fn multichunk_manifest_survives_failures_bitrot_and_power_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk_bytes: u64 = 128 * 1024 * 1024;
+        let disks: Vec<PathBuf> = (0..6)
+            .map(|i| {
+                let p = dir.path().join(format!("d{i}.img"));
+                let f = std::fs::File::create(&p).unwrap();
+                f.set_len(disk_bytes).unwrap();
+                p
+            })
+            .collect();
+
+        // 1. Small pool stays single-chunk (backwards-compatible OBR2MFST).
+        {
+            let small_dir = tempfile::tempdir().unwrap();
+            let small_disks: Vec<PathBuf> = (0..6)
+                .map(|i| {
+                    let p = small_dir.path().join(format!("s{i}.img"));
+                    let f = std::fs::File::create(&p).unwrap();
+                    f.set_len(2 * 1024 * 1024).unwrap();
+                    p
+                })
+                .collect();
+            let mut pool =
+                Obr2Pool::create(&small_disks, 4, 4096, Some(256 * 4096), false).unwrap();
+            let blk = vec![0x42u8; 4096];
+            pool.write_stripe(0, &[&blk]).unwrap();
+            assert_eq!(pool.manifest_chunk_count(), 1);
+            assert!(pool.manifest_tree_replicas.is_empty());
+        }
+
+        // 2. Stage 14,000 high-entropy Mirror5 stripes (6-disk QDR, replica_factor=5) so
+        //    compressed metadata spans >56 pages (manifest > 4,096 B) and promotes to a
+        //    replicated multi-chunk OBR2MDIR tree.
+        let stripe_count = 14_000u64;
+        let mut expected_samples = Vec::new();
+        let mut rng: u64 = 0x51A7_E026_CAFE_1234;
+        let mut next_u64 = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let mut ch_order: Vec<u64> = (16..16 + stripe_count).collect();
+        for i in (1..ch_order.len()).rev() {
+            let j = (next_u64() as usize) % (i + 1);
+            ch_order.swap(i, j);
+        }
+
+        let prev_gen = {
+            let mut pool = Obr2Pool::create(&disks, 4, 4096, Some(1024 * 4096), false).unwrap();
+            let bs = pool.block_size as usize;
+            let mut buf = vec![0u8; bs];
+            let mut next_stripes = BTreeMap::new();
+            for i in 0..stripe_count {
+                let sid = next_u64();
+                let ch = ch_order[i as usize];
+                let seed = next_u64();
+                buf[..8].copy_from_slice(&seed.to_le_bytes());
+                let crc = crc32c(&buf);
+                let mut cols = Vec::with_capacity(5);
+                for slot in 0..5u16 {
+                    let off = OBR2_DATA_ARENA_OFFSET + ch * (bs as u64);
+                    pool.disks[&slot].write_all_at(off, &buf[..8], false).unwrap();
+                    cols.push(Obr2Col {
+                        shard_idx: slot,
+                        disk_slot: slot,
+                        chunk: ch,
+                        crc,
+                    });
+                }
+                if matches!(i, 0 | 1 | 7_000 | 13_999) {
+                    expected_samples.push((sid, buf.clone()));
+                }
+                next_stripes.insert(
+                    sid,
+                    Obr2Stripe {
+                        mode: Obr2StripeMode::Mirror,
+                        k: 1,
+                        t: 4,
+                        cols,
+                    },
+                );
+            }
+            pool.commit_generation(
+                pool.generation + 1,
+                next_stripes,
+                pool.redundancy,
+                pool.disk_table.clone(),
+                None,
+            )
+            .unwrap();
+            assert!(
+                pool.manifest_chunk_count() > 1,
+                "expected multi-chunk OBR2MDIR manifest, got {} chunk(s) ({} meta pages)",
+                pool.manifest_chunk_count(),
+                pool.page_replicas.len()
+            );
+            assert!(!pool.manifest_tree_replicas.is_empty());
+            pool.generation
+        };
+
+        // 3. Reopen with only 2 of 6 disks (4 simultaneous failures = full t=4 QDR survival).
+        {
+            let pool = Obr2Pool::open(&disks[0..2], Obr2OpenOptions::read_only()).unwrap();
+            assert!(pool.manifest_chunk_count() > 1);
+            for (sid, want) in &expected_samples {
+                assert_eq!(&pool.read_stripe(*sid).unwrap().0[0], want);
+            }
+        }
+
+        // 4. Mid-manifest-tree power cut leaves previous committed generation 100% intact.
+        {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            use std::sync::Arc;
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::non_durable()).unwrap();
+            let pages = pool.page_replicas.len();
+            let seen = Arc::new(AtomicUsize::new(0));
+            let seen_c = Arc::clone(&seen);
+            let target = pages * 5 + 2; // inside child manifest chunk staging
+            pool.set_write_hook(Some(Arc::new(move |kind, _du, _ch| {
+                if kind == WriteKind::MetaPage && seen_c.fetch_add(1, Ordering::SeqCst) == target {
+                    return Err(ObrError::SimulatedPowerCut("mid-manifest-tree".into()));
+                }
+                Ok(None)
+            })));
+            let err = pool
+                .commit_generation(
+                    pool.generation + 1,
+                    pool.stripes.clone(),
+                    pool.redundancy,
+                    pool.disk_table.clone(),
+                    None,
+                )
+                .unwrap_err();
+            assert!(matches!(err, ObrError::SimulatedPowerCut(_)));
+            drop(pool);
+
+            let reopened = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
+            assert_eq!(reopened.generation(), prev_gen);
+            assert!(reopened.manifest_chunk_count() > 1);
+            for (sid, want) in &expected_samples {
+                assert_eq!(&reopened.read_stripe(*sid).unwrap().0[0], want);
+            }
+        }
+
+        // 5. Flip a byte inside a child manifest tree chunk (non-root OBR2MDIR leaf) on a disk
+        //    that carries one, then verify scrub detects and heals it across the live pool.
+        let (target_disk, child_chunk) = {
+            let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
+            disks
+                .iter()
+                .find_map(|p| pool.manifest_tree_chunk_on_disk(p).map(|ch| (p.clone(), ch)))
+                .expect("expected child manifest chunk on at least one disk")
+        };
+        {
+            let f = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&target_disk)
+                .unwrap();
+            let off = OBR2_DATA_ARENA_OFFSET + child_chunk * 4096 + 5;
+            let mut b = [0u8; 1];
+            read_exact_file_at(&f, off, &mut b).unwrap();
+            b[0] ^= 0xFF;
+            write_all_file_at(&f, off, &b, false).unwrap();
+        }
+        {
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::non_durable()).unwrap();
+            let s1 = pool.scrub(false).unwrap();
+            assert!(
+                s1.bitrot_detected > 0,
+                "scrub must catch bit-rot in child OBR2MDIR manifest chunk"
+            );
+            let s2 = pool.scrub(true).unwrap();
+            assert!(s2.healed > 0, "scrub(repair=true) must heal child manifest bit-rot");
+            let s3 = pool.scrub(false).unwrap();
+            assert_eq!(s3.bitrot_detected, 0);
+        }
+
+        // 6. Drop disk 5 (degraded 5/6): verify missing_cols>0 on metadata/manifest, rebuild_degraded()
+        //    restores full t=4 QDR redundancy across the 5 survivors, and reopening with 1 survivor works.
+        {
+            let mut pool = Obr2Pool::open(&disks[0..5], Obr2OpenOptions::non_durable()).unwrap();
+            assert!(pool.summary().redundancy < 4);
+            assert!(pool.scrub(false).unwrap().missing_cols > 0);
+            let rep = pool.rebuild_degraded().unwrap();
+            assert!(rep.rebuilt >= 1);
+            assert_eq!(pool.summary().redundancy, 4);
+        }
+        {
+            let pool = Obr2Pool::open(&disks[3..4], Obr2OpenOptions::read_only()).unwrap();
+            assert!(pool.manifest_chunk_count() > 1);
+            for (sid, want) in &expected_samples {
+                assert_eq!(&pool.read_stripe(*sid).unwrap().0[0], want);
+            }
         }
     }
 }
