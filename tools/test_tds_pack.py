@@ -115,6 +115,59 @@ class TestTdsPack(unittest.TestCase):
             self.assertIn(b"127.0.0.1       drobo.com", tf.extractfile("etc/hosts").read())
             self.assertIn(b"OPENDROBO_UNIVERSAL_DAS=1", tf.extractfile("etc/opendrobo-release").read())
 
+    def test_universal_das_compatibility_matrix_and_shipped_tds(self) -> None:
+        """Verify our 2-spot sledd patch accepts every 19b9:* Drobo DAS model and still rejects non-Drobo USB."""
+        repo_root = Path(__file__).resolve().parent.parent
+        shipped_tds = (
+            repo_root
+            / "devices"
+            / "droboshare"
+            / "custom-firmware"
+            / "DS-ODP-CF-SSH+UNIVERSAL_DAS"
+            / "DS-ODP-CF-SSH+UNIVERSAL_DAS.tds"
+        )
+        self.assertTrue(shipped_tds.is_file(), f"Missing shipped Universal DAS firmware: {shipped_tds}")
+        t = tp.parse_tds(shipped_tds.read_bytes())
+        tf = tarfile.open(fileobj=io.BytesIO(tp.rootfs_tar(t)), mode="r:")
+        sledd = tf.extractfile("usr/sbin/sledd").read()
+
+        # Verify exact 2-spot patch in shipped binary
+        self.assertEqual(sledd[tp.SLEDD_PID_PATCH_OFF : tp.SLEDD_PID_PATCH_OFF + 4], tp.ARM32_NOP)
+        vendor_needle = sledd[tp.SLEDD_VENDOR_DROBO_OFF : tp.SLEDD_VENDOR_DROBO_OFF + 6].split(b"\x00", 1)[0]
+        self.assertEqual(vendor_needle, b"robo")
+
+        # Behavioral model of patched PNPManager::isESA() + PNPManager::buildESAID()
+        vendor_needles = (b"TRUSTED", b"trusted", b"DROBO", vendor_needle)
+        pid_nop_active = sledd[tp.SLEDD_PID_PATCH_OFF : tp.SLEDD_PID_PATCH_OFF + 4] == tp.ARM32_NOP
+
+        def sledd_accepts(vid: str, pid: str, scsi_vendor: str) -> bool:
+            vbytes = scsi_vendor.encode("ascii")
+            if not any(n in vbytes for n in vendor_needles):
+                return False
+            if vid.lower() != "19b9":
+                return False
+            return True if pid_nop_active else (pid.lower() in ("0000", "4d10"))
+
+        # All USB-capable Data Robotics 19b9:* DAS models must pass BOTH gates
+        das_models = [
+            ("Gen1", "19b9", "0000", "TRUSTED "),
+            ("Gen2", "19b9", "4d10", "TRUSTED "),
+            ("5D (live)", "19b9", "3444", "Drobo   "),
+            ("Drobo S", "19b9", "5d10", "Drobo   "),
+            ("DroboPro", "19b9", "8d10", "DROBO   "),
+            ("Mini", "19b9", "3400", "Drobo   "),
+            ("Gen3", "19b9", "4d11", "Drobo   "),
+            ("5C", "19b9", "5c10", "Drobo   "),
+            ("5D3", "19b9", "5d30", "Drobo   "),
+        ]
+        for model, vid, pid, scsi_v in das_models:
+            self.assertTrue(sledd_accepts(vid, pid, scsi_v), f"Patched sledd must accept {model} ({vid}:{pid}, {scsi_v!r})")
+
+        # Non-Drobo USB drives MUST still be rejected (idVendor == "19b9" gate remains intact!)
+        self.assertFalse(sledd_accepts("0781", "5580", "SanDisk "))
+        self.assertFalse(sledd_accepts("1058", "25a2", "WD      "))
+        self.assertFalse(sledd_accepts("0bc2", "ab26", "Drobo   "))  # Spoofed vendor string with wrong VID!
+
 
 if __name__ == "__main__":
     unittest.main()

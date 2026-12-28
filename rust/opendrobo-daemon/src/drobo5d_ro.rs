@@ -431,6 +431,11 @@ pub struct DasSlotInfo {
     pub drive_fw: String,
     pub drive_serial: String,
     pub drive_temp_c: Option<u8>,
+    pub error_count: u16,
+    pub disk_state: u32,
+    pub drive_type: u8,
+    pub ssd_life_pct: Option<u8>,
+    pub rpm_code: u8,
 }
 
 fn format_vendor_model(vendor_raw: &[u8], model_raw: &[u8]) -> String {
@@ -512,14 +517,37 @@ pub fn parse_slots_03(page: &[u8]) -> Vec<DasSlotInfo> {
             drive_fw: String::new(),
             drive_serial: String::new(),
             drive_temp_c: None,
+            error_count: 0,
+            disk_state: 0,
+            drive_type: 0,
+            ssd_life_pct: None,
+            rpm_code: 0,
         });
         off = rec_end;
     }
     out
 }
 
-/// Parse Subpage `0x35` (`ESASlotInfo2` — verified on real Drobo 5D FW 4.2.3: 12-byte header +
-/// 108-byte per-slot records containing per-drive temperature, vendor, model, firmware & serial).
+/// Parse Subpage `0x35` (`ESASlotInfo2` — byte-verified 108/108 bytes from ARM32 disassembly of
+/// `HAManager::GetSlotInfo2` in Drobo 5D FW `4.2.3` @ `0x13bed0` & Drobo 5N FW `4.2.1` @ `0x11bac8`).
+///
+/// Header (12 B): `+0x00=0x7A`, `+0x01=0x35`, `+0x02..0x03=payload_len (u16 BE)`,
+/// `+0x04..0x05=total_len (u16 LE)`, `+0x06=ver (1)`, `+0x08=slot_count`, `+0x09=stride (0x6C=108)`.
+/// Per-slot record (108 B):
+/// - `+0x00` `u8`: slot number (`0..4` SATA bays, `5` mSATA cache)
+/// - `+0x01` `u8`: LED/status byte (`bit 7 = 0x80` set when empty or unallocated)
+/// - `+0x02..0x03` `u16 BE`: `ErrorPolicy::GetErrorCount`
+/// - `+0x04..0x07` `u32 BE`: `diskState` (`0x01`=block err, `0x02`=timeout/start err, `0x03`=failed,
+///   `0x10`=data bay, `0x20`=cache/fast tier, `0x80000000`=expunged)
+/// - `+0x08` `u8`: `driveType` (`0`=SATA HDD, `1`=SAS HDD, `2`=SATA SSD, `3`=SAS SSD, `4`=mSATA Cache)
+/// - `+0x09` `u8`: true SMART `0xC2` temperature in °C (`DiskManager::GetCachedTemperature`)
+/// - `+0x0A` `u8`: SSD life remaining `0..100`% (`DiskManager::GetDrivesLifeRemaining`; `100` for HDDs)
+/// - `+0x0B` `u8`: spindle speed code (`0`=unknown, `1`=SSD, `>=2` => `code * 200` RPM)
+/// - `+0x0C..0x37` `char[44]`: `DiskIdentifier::GetModelString` (40 B ATA IDENTIFY model + NUL pad)
+/// - `+0x38..0x43` `char[12]`: `DiskIdentifier::GetRevisionString` (8 B ATA IDENTIFY firmware rev)
+/// - `+0x44..0x5B` `char[24]`: `DiskIdentifier::GetSerialNumString` (20 B ATA IDENTIFY serial)
+/// - `+0x5C..0x63` `u64 BE`: physical drive capacity in bytes (`GetDriveCapacity << 9`)
+/// - `+0x64..0x6B` `u64 BE`: reserved (always zeroed in firmware)
 pub fn parse_slots_35(page: &[u8]) -> Vec<DasSlotInfo> {
     if page.len() < 12 {
         return Vec::new();
@@ -539,14 +567,33 @@ pub fn parse_slots_35(page: &[u8]) -> Vec<DasSlotInfo> {
         let rec = &page[start..end];
         let slot_num = rec[0] as usize;
         let status_b = rec[1];
-        let temp_raw = rec[11];
+        let error_count = be_u16(rec, 2);
+        let disk_state = be_u32(rec, 4);
+        let drive_type = rec[8];
+        let temp_raw = rec[9];
+        let ssd_life_raw = rec[10];
+        let rpm_code = rec[11];
         let phys_cap = be_u64(rec, 92);
-        let status = decode_slot_status(status_b, phys_cap);
-        let make = format_vendor_model(&rec[12..20], &rec[20..36]);
-        let drive_fw = clean_ascii(&rec[56..64]);
-        let drive_serial = clean_ascii(&rec[68..88]);
-        let drive_temp_c = (status != BayStatus::Empty && (1..100).contains(&temp_raw))
+        let mut status = decode_slot_status(status_b, phys_cap);
+        if status != BayStatus::Empty && (disk_state & 0x8000_0000) != 0 {
+            status = BayStatus::Warning;
+        }
+        // Handle both 8B-vendor + 16B-model (SAS/legacy) and 40B single-string ATA IDENTIFY models.
+        let make = {
+            let full = clean_ascii(&rec[12..56]);
+            if full.len() > 24 && !full.contains("SAS") && !full.contains("SATA") {
+                full
+            } else {
+                let vm = format_vendor_model(&rec[12..20], &rec[20..36]);
+                if vm.is_empty() { full } else { vm }
+            }
+        };
+        let drive_fw = clean_ascii(&rec[56..68]);
+        let drive_serial = clean_ascii(&rec[68..92]);
+        let drive_temp_c = (status != BayStatus::Empty && (1..110).contains(&temp_raw))
             .then_some(temp_raw);
+        let ssd_life_pct = (status != BayStatus::Empty && ssd_life_raw <= 100)
+            .then_some(ssd_life_raw);
         out.push(DasSlotInfo {
             slot_num,
             capacity_bytes: phys_cap,
@@ -555,6 +602,11 @@ pub fn parse_slots_35(page: &[u8]) -> Vec<DasSlotInfo> {
             drive_fw,
             drive_serial,
             drive_temp_c,
+            error_count,
+            disk_state,
+            drive_type,
+            ssd_life_pct,
+            rpm_code,
         });
     }
     out
@@ -1218,14 +1270,23 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                         b
                     }
                     0x35 => {
+                        let total_len = (12 + self.slots.len() * 108) as u16;
                         let mut b = vec![0u8; 8 + self.slots.len() * 108];
+                        b[0..2].copy_from_slice(&total_len.to_le_bytes());
+                        b[2] = 1; // struct format version 1
                         b[4] = self.slots.len() as u8;
                         b[5] = 108;
                         for (idx, &(slot, cap, st, make, fw)) in self.slots.iter().enumerate() {
                             let rec = &mut b[8 + idx * 108..8 + (idx + 1) * 108];
                             rec[0] = slot;
                             rec[1] = st;
-                            rec[11] = if cap > 0 { 29 } else { 0 };
+                            if cap > 0 {
+                                rec[4..8].copy_from_slice(&0x0000_0010u32.to_be_bytes()); // data bay
+                                rec[8] = 0; // SATA HDD
+                                rec[9] = 29; // SMART 0xC2 temp_c
+                                rec[10] = 100; // HDD default life_remaining_pct
+                                rec[11] = 27; // 5400 RPM (5400 / 200)
+                            }
                             let (vendor, model) = make
                                 .split_once(' ')
                                 .map(|(v, m)| (v, m))
@@ -1235,7 +1296,7 @@ impl ScsiReadOnlyTransport for MockDrobo5dTransport {
                             let mb = model.as_bytes();
                             rec[20..20 + mb.len().min(16)].copy_from_slice(&mb[..mb.len().min(16)]);
                             let fb = fw.as_bytes();
-                            rec[56..56 + fb.len().min(8)].copy_from_slice(&fb[..fb.len().min(8)]);
+                            rec[56..56 + fb.len().min(12)].copy_from_slice(&fb[..fb.len().min(12)]);
                             if cap > 0 {
                                 let sn = format!("SIM5D000{slot}");
                                 rec[68..68 + sn.len()].copy_from_slice(sn.as_bytes());
@@ -1341,6 +1402,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn parse_slots_35_decodes_all_108_byte_fields_accurately() {
+        let stride = 108usize;
+        let total_len = (12 + 2 * stride) as u16;
+        let mut page = vec![0u8; total_len as usize];
+        page[0] = DROBO_MODE_PAGE_SPF;
+        page[1] = 0x35;
+        page[2..4].copy_from_slice(&(total_len - 4).to_be_bytes());
+        page[4..6].copy_from_slice(&total_len.to_le_bytes());
+        page[6] = 1;
+        page[8] = 2;
+        page[9] = stride as u8;
+
+        // Slot 0: 7200 RPM SATA HDD with 3 errors, block-err + data-bay flags, 33°C SMART temp
+        let r0 = &mut page[12..12 + stride];
+        r0[0] = 0;
+        r0[1] = 0x03;
+        r0[2..4].copy_from_slice(&3u16.to_be_bytes());
+        r0[4..8].copy_from_slice(&0x0000_0011u32.to_be_bytes());
+        r0[8] = 0; // SATA HDD
+        r0[9] = 33; // true SMART temp °C
+        r0[10] = 100; // HDD default life remaining
+        r0[11] = 36; // 7200 / 200
+        r0[12..32].copy_from_slice(b"WDC     WD80EFZX-68U");
+        r0[56..64].copy_from_slice(b"83.H0A83");
+        r0[68..80].copy_from_slice(b"VK1234567890");
+        r0[92..100].copy_from_slice(&8_000_000_000_000u64.to_be_bytes());
+
+        // Slot 5: mSATA Accelerator SSD (type 4, cache flag 0x20, 38°C, 94% life, rpm_code=1)
+        let r1 = &mut page[12 + stride..12 + 2 * stride];
+        r1[0] = 5;
+        r1[1] = 0x03;
+        r1[4..8].copy_from_slice(&0x0000_0020u32.to_be_bytes());
+        r1[8] = 4; // mSATA Cache
+        r1[9] = 38;
+        r1[10] = 94;
+        r1[11] = 1; // SSD
+        r1[12..35].copy_from_slice(b"Samsung SSD 860 EVO mSA");
+        r1[56..64].copy_from_slice(b"RVT41B6Q");
+        r1[68..83].copy_from_slice(b"S41MNB0K123456A");
+        r1[92..100].copy_from_slice(&250_059_350_016u64.to_be_bytes());
+
+        let parsed = parse_slots_35(&page);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].slot_num, 0);
+        assert_eq!(parsed[0].error_count, 3);
+        assert_eq!(parsed[0].disk_state, 0x0000_0011);
+        assert_eq!(parsed[0].drive_type, 0);
+        assert_eq!(parsed[0].drive_temp_c, Some(33));
+        assert_eq!(parsed[0].ssd_life_pct, Some(100));
+        assert_eq!(parsed[0].rpm_code, 36);
+        assert_eq!(parsed[0].drive_fw, "83.H0A83");
+        assert_eq!(parsed[0].drive_serial, "VK1234567890");
+        assert_eq!(parsed[0].capacity_bytes, 8_000_000_000_000);
+
+        assert_eq!(parsed[1].slot_num, 5);
+        assert_eq!(parsed[1].disk_state, 0x0000_0020);
+        assert_eq!(parsed[1].drive_type, 4);
+        assert_eq!(parsed[1].drive_temp_c, Some(38));
+        assert_eq!(parsed[1].ssd_life_pct, Some(94));
+        assert_eq!(parsed[1].rpm_code, 1);
     }
 
     #[test]

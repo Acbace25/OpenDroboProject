@@ -13,11 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-15-intel ]
+        os: [ ubuntu-latest, windows-latest, macos-15 ]
         python-version: [ "3.11", "3.13" ]
         exclude:
-          # Keep 1 macOS runner per push to stay fast and reliable
-          - os: macos-15-intel
+          # Keep 1 macOS runner per push to stay fast and avoid macos-15-intel queue contention
+          - os: macos-15
             python-version: "3.11"
 
     steps:
@@ -32,7 +32,7 @@ jobs:
       - name: Run BeyondRAID Recovery, HFS+/exFAT, OpenBeyondRAID Chaos & NBD tests
         run: python -W error -m unittest discover -s beyondraid/tests -p "test_*.py" -v
 
-      - name: Run Tools, Firmware Preflight Ship-Gate (All 12 Custom .tdf/.tds), Emulation & Healer tests
+      - name: Run Tools, Firmware Preflight Ship-Gate (All 14 Custom .tdf/.tds), Emulation & Healer tests
         run: python -W error -m unittest discover -s tools -p "test_*.py" -v
 
       - name: Run OpenDrobo Web Dashboard v2.0 API unit tests
@@ -83,7 +83,7 @@ jobs:
         working-directory: rust
         env:
           RUSTUP_TOOLCHAIN: stable
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       - name: Verify Linux daemon build and systemd/udev files
         if: runner.os == 'Linux'

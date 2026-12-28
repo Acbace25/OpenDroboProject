@@ -260,6 +260,14 @@ class TestOpenDroboWebV2(unittest.TestCase):
         self.assertEqual(page[1], 0x35)
         self.assertEqual(page[9], 0x6C)
 
+        hdr = drobo_das.parse_slots_35_header(page)
+        self.assertEqual(hdr["page_code"], 0x7A)
+        self.assertEqual(hdr["subpage_code"], 0x35)
+        self.assertEqual(hdr["format_version"], 1)
+        self.assertEqual(hdr["slot_count"], 6)
+        self.assertEqual(hdr["record_stride"], 0x6C)
+        self.assertEqual(hdr["total_len"], 12 + 6 * 108)
+
         slots, bay_leds = drobo_das.parse_slots_35(page)
         self.assertEqual(len(slots), 6)  # Slots 0..4 + mSATA slot 5
         self.assertEqual(len(bay_leds), 5)  # 5 front-panel HDD bay LEDs (excludes mSATA)
@@ -268,23 +276,33 @@ class TestOpenDroboWebV2(unittest.TestCase):
 
         s0 = next(s for s in slots if s["slot"] == "0")
         self.assertEqual(s0["health"], "Good")
+        self.assertEqual(s0["status_byte"], 0x03)
+        self.assertFalse(s0["unallocated"])
         self.assertEqual(s0["make"], "WDC WD20EFRX-68EUZN0")
         self.assertEqual(s0["fw"], "82.00A82")
         self.assertEqual(s0["serial"], "WD-WCC4M1234567")
         self.assertEqual(s0["capacity"], 2_000_398_934_016)
         self.assertEqual(s0["temp_c"], "37")
         self.assertEqual(s0["errors"], "2")
+        self.assertEqual(s0["rpm_code"], 36)
         self.assertEqual(s0["rpm"], "7200 RPM")
+        self.assertEqual(s0["drive_type_code"], 0)
         self.assertEqual(s0["drive_type"], "SATA HDD")
         self.assertEqual(s0["ssd_life_pct"], 100)
+        self.assertTrue(s0["disk_state_flags"]["data_bay"])
+        self.assertFalse(s0["disk_state_flags"]["expunged"])
+        self.assertEqual(s0["reserved_u64"], 0)
         self.assertFalse(s0["is_cache"])
 
         s5 = next(s for s in slots if s["slot"] == "5")
         self.assertEqual(s5["drive_type"], "mSATA Cache")
         self.assertEqual(s5["temp_c"], "41")
         self.assertEqual(s5["ssd_life_pct"], 94)
+        self.assertEqual(s5["rpm_code"], 1)
         self.assertEqual(s5["rpm"], "SSD")
         self.assertTrue(s5["is_cache"])
+        self.assertTrue(drobo_das.decode_disk_state_35(0x80000003)["expunged"])
+        self.assertTrue(drobo_das.decode_disk_state_35(0x00000012)["timeout_or_start_error"])
 
     def test_macos_iokit_ioreg_discovery_and_target_detection(self) -> None:
         import drobo_das

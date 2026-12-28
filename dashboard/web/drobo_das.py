@@ -241,17 +241,53 @@ def parse_slots_03(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
     return slots, bay_leds[:5]
 
 
-def parse_slots_35(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
-    """Parse Subpage 0x35 (`ESASlotInfo2` — Ghidra-verified `HAManager::GetSlotInfo2 @ 0x13bed0`).
+def decode_disk_state_35(flags: int) -> dict[str, bool]:
+    """Decode all 32-bit `diskState` bits from `HAManager::GetSlotInfo2` (`+0x04..+0x07`)."""
+    low_nibble = flags & 0x0F
+    return {
+        "block_error": bool(low_nibble == 0x01 or (low_nibble == 0x03 and not (flags & 0x80000000))),
+        "timeout_or_start_error": bool(low_nibble == 0x02),
+        "failed_unallocated": bool(low_nibble == 0x03),
+        "data_bay": bool(flags & 0x00000010),
+        "cache_tier": bool(flags & 0x00000020),
+        "expunged": bool(flags & 0x80000000),
+    }
 
+
+def parse_slots_35_header(page: bytes) -> dict[str, int]:
+    """Decode the 12-byte `ESASlotInfo2` (Subpage `0x35`) header (`HAManager::GetSlotInfo2`)."""
+    if len(page) < 12:
+        return {}
+    payload_len = struct.unpack_from(">H", page, 2)[0]
+    total_len = struct.unpack_from("<H", page, 4)[0]
+    return {
+        "page_code": page[0],
+        "subpage_code": page[1],
+        "payload_len": payload_len,
+        "total_len": total_len,
+        "format_version": page[6],
+        "reserved_07": page[7],
+        "slot_count": page[8],
+        "record_stride": page[9],
+        "reserved_0a": struct.unpack_from(">H", page, 10)[0],
+    }
+
+
+def parse_slots_35(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse Subpage 0x35 (`ESASlotInfo2` — 108/108 bytes verified in `HAManager::GetSlotInfo2`).
+
+    Verified across BOTH Drobo 5D FW 4.2.3 (`0x0013bed0`) and Drobo 5N FW 4.2.1 (`0x0011bac8`).
     Header (12 bytes):
       +0x00=0x7A, +0x01=0x35, +0x02..0x03=payload_len (u16 BE), +0x04..0x05=total_len (u16 LE),
-      +0x06=ver (1), +0x08=slot_count (e.g. 6 on 5D = 5 bays + mSATA), +0x09=stride (0x6C = 108 B).
-    Per-slot record (108 bytes, big-endian swapped multi-byte ints):
-      +0x00 u8 slot_num, +0x01 u8 led_status, +0x02 u16BE error_count, +0x04 u32BE flags,
-      +0x08 u8 drive_type (0..4), +0x09 u8 temp_c (SMART 0xC2), +0x0A u8 ssd_life_pct (0..100),
-      +0x0B u8 rpm_div_200 (1=SSD, 27=5400, 36=7200), +0x0C char[44] model, +0x38 char[12] fw,
-      +0x44 char[24] serial, +0x5C u64BE capacity_bytes, +0x64 u64BE reserved.
+      +0x06=ver (1), +0x07=0, +0x08=slot_count (6 on 5D/5N = 5 bays + mSATA), +0x09=stride (0x6C = 108 B),
+      +0x0A..0x0B=0 (reserved).
+    Per-slot record (108 bytes, multi-byte integers big-endian on wire):
+      +0x00 u8 slot_num, +0x01 u8 led_status (bit 7 = 0x80 empty/unallocated), +0x02 u16BE error_count,
+      +0x04 u32BE disk_state (0x01=block err, 0x02=timeout/start err, 0x03=failed, 0x10=data bay,
+      0x20=cache/fast tier, 0x80000000=expunged), +0x08 u8 drive_type (0..4), +0x09 u8 temp_c (SMART 0xC2),
+      +0x0A u8 ssd_life_pct (0..100 remaining), +0x0B u8 rpm_div_200 (1=SSD, 27=5400, 29=5900, 36=7200),
+      +0x0C char[44] model (40B ATA IDENTIFY + pad), +0x38 char[12] fw (8B ATA IDENTIFY + pad),
+      +0x44 char[24] serial (20B ATA IDENTIFY + pad), +0x5C u64BE capacity_bytes, +0x64 u64BE reserved (0).
     """
     if len(page) < 12:
         return [], ["off"] * 5
@@ -280,6 +316,7 @@ def parse_slots_35(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
         drive_fw = _clean_ascii(rec[56:68])
         drive_serial = _clean_ascii(rec[68:92])
         phys_cap = struct.unpack_from(">Q", rec, 92)[0]
+        reserved_u64 = struct.unpack_from(">Q", rec, 100)[0] if len(rec) >= 108 else 0
 
         health, led = _das_slot_health_and_led(status_b, phys_cap)
         if health != "empty" and (flags & 0x80000000):
@@ -295,6 +332,8 @@ def parse_slots_35(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
             {
                 "slot": str(slot_num),
                 "health": health,
+                "status_byte": status_b,
+                "unallocated": bool(status_b & 0x80),
                 "make": make,
                 "serial": drive_serial,
                 "fw": drive_fw,
@@ -302,10 +341,14 @@ def parse_slots_35(page: bytes) -> tuple[list[dict[str, Any]], list[str]]:
                 "temp_c": temp_str,
                 "errors": str(err_cnt),
                 "flags": flags,
+                "disk_state_flags": decode_disk_state_35(flags),
+                "drive_type_code": drive_type_code,
                 "drive_type": drive_type,
                 "ssd_life_pct": int(ssd_life) if (health != "empty" and ssd_life <= 100) else None,
+                "rpm_code": rpm_code,
                 "rpm": rpm_str,
                 "is_cache": bool((flags & 0x20) or drive_type_code == 4),
+                "reserved_u64": reserved_u64,
             }
         )
         # Front-panel bay LEDs are physical HDD bays (exclude mSATA accelerator slot)

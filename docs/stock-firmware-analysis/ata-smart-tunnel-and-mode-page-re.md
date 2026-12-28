@@ -156,44 +156,65 @@ Extracted directly from the ARM32 switch table at `0x13d678` in `runesa_5d_423.v
 
 ---
 
-## 5. Exact Byte Specification of Subpage `0x35` (`ESASlotInfo2`)
+## 5. Complete 108/108-Byte Specification of Subpage `0x35` (`ESASlotInfo2`)
 
-Byte-verified line-by-line from `HAManager::GetSlotInfo2 @ 0x13bed0` (`runesa_5d_423.vxe`):
+Byte-verified line-by-line from **full ARM32 disassembly of `HAManager::GetSlotInfo2`** in **BOTH** unstripped `runesa.vxe` binaries — **Drobo 5D FW `4.2.3`** (`0x0013bed0`, `5,848 B`) **AND Drobo 5N FW `4.2.1`** (`0x0011bac8`, `9,136 B`). Every single byte of the 12-byte header and 108-byte per-slot record (`12 + 6 × 108 = 660 = 0x294` bytes) is 100% accounted for with **zero unknown or unmapped offsets**.
 
-### 5.1 12-Byte Subpage Header
+### 5.1 12-Byte Subpage Header (`0x00..0x0B`)
 
-| Offset | Type | Value on 5D `4.2.3` | Meaning |
-|---|---|---|---|
-| `+0x00` | `u8` | `0x7A` | Mode Page `0x3A` with SPF bit (`0x40`) set |
-| `+0x01` | `u8` | `0x35` | Subpage code `0x35` (`ESASlotInfo2`) |
-| `+0x02..0x03` | `u16 BE` | `0x0290` (`656`) | SCSI page payload length (`8 + slot_count * 108`) |
-| `+0x04..0x05` | `u16 LE` | `0x0294` (`660`) | Internal struct total size (`4 + payload_len`) |
-| `+0x06` | `u8` | `0x01` | Struct format version (`1`) |
-| `+0x07` | `u8` | `0x00` | Reserved |
-| `+0x08` | `u8` | `0x06` | `slot_count` (`6` on 5D: Bays 0–4 + Slot 5 mSATA!) |
-| `+0x09` | `u8` | `0x6C` (`108`) | Per-slot record stride in bytes (`0x6C`) |
-| `+0x0A..0x0B` | `u16` | `0x0000` | Reserved |
-
-### 5.2 108-Byte (`0x6C`) Per-Slot Record (`offset = 12 + slot * 108`)
-
-Notice that `GetSlotInfo2` builds multi-byte integers in host little-endian and then explicitly byte-swaps `+0x02..0x03`, `+0x04..0x07`, `+0x5C..0x63`, and `+0x64..0x6B` to **big-endian** right before returning (`0x13ca50`–`0x13cb40`):
-
-| Record Offset | Size | Type | Firmware Source | Meaning |
+| Offset | Size | Type | Value (`5D 4.2.3` / `5N 4.2.1`) | Meaning |
 |---|---|---|---|---|
-| `+0x00` (`0`) | 1 B | `u8` | Loop index `0..slot_count-1` | Physical slot number (`0..4` = HDD bays, `5` = mSATA) |
-| `+0x01` (`1`) | 1 B | `u8` | `SystemPolicy::GetSlotLEDColors` | LED/status code (`bit 7 = 0x80` set when empty/expunged) |
-| `+0x02` (`2`) | 2 B | `u16 BE` | `ErrorPolicy::GetErrorCount` | Total recorded drive error count |
-| `+0x04` (`4`) | 4 B | `u32 BE` | `ErrorPolicy` + `rtpGetSlotType` | Flags: `0x01`=block err, `0x02`=timeout/start err, `0x03`=failed, `0x10`=data bay, `0x20`=cache/fast tier (`0x30` combined; `0x10` cleared for dedicated mSATA), `0x80000000`=expunged |
-| `+0x08` (`8`) | 1 B | `u8` | `rtpGetSlotType` + model check | Drive type: `0`=SATA HDD, `1`=SAS HDD, `2`=SATA SSD, `3`=SAS SSD, `4`=mSATA Cache |
-| **`+0x09` (`9`)** | **1 B** | **`u8`** | **`DiskManager::GetCachedTemperature`** | **True SMART Attribute `0xC2` drive temperature in °C** |
-| **`+0x0A` (`10`)** | **1 B** | **`u8`** | **`DiskManager::GetDrivesLifeRemaining`** | **SSD life remaining (`0..100`%; `100` for HDDs / unsupported)** |
-| **`+0x0B` (`11`)** | **1 B** | **`u8`** | **`(rpm * 0x51EB851F) >> 38`** | **Spindle RPM divided by 200 (`0`=unknown, `1`=SSD, `27`=5400 RPM, `29`=5900 RPM, `36`=7200 RPM, `50`=10k, `75`=15k)** |
-| `+0x0C` (`12`) | 44 B | `char[44]` | `DiskIdentifier::GetModelString` | NUL-terminated drive model string |
-| `+0x38` (`56`) | 12 B | `char[12]` | `DiskIdentifier::GetRevisionString` | NUL-terminated drive firmware revision |
-| `+0x44` (`68`) | 24 B | `char[24]` | `DiskIdentifier::GetSerialNumString` | NUL-terminated drive serial number |
-| `+0x5C` (`92`) | 8 B | `u64 BE` | `DiskManager::GetDriveCapacity << 9` | Physical drive capacity in bytes |
-| `+0x64` (`100`) | 8 B | `u64 BE` | Zeroed | Reserved |
+| `+0x00` | 1 B | `u8` | `0x7A` | Mode Page `0x3A` with SPF bit (`0x40`) set |
+| `+0x01` | 1 B | `u8` | `0x35` | Subpage code `0x35` (`ESASlotInfo2`) |
+| `+0x02..+0x03` | 2 B | `u16 BE` | `0x0290` (`656`) | SCSI page payload length (`8 + slot_count * 108`) |
+| `+0x04..+0x05` | 2 B | `u16 LE` | `0x0294` (`660`) | Internal `sizeof(ESA_SLOT_INFO2)` (`12 + slot_count * 108`) |
+| `+0x06` | 1 B | `u8` | `0x01` | Struct format version (`1`) |
+| `+0x07` | 1 B | `u8` | `0x00` | Reserved (`0`) |
+| `+0x08` | 1 B | `u8` | `0x06` | `slot_count` (`6` on 5D/5N/5N2 = Bays 0–4 + Slot 5 mSATA) |
+| `+0x09` | 1 B | `u8` | `0x6C` (`108`) | Per-slot record stride in bytes (`0x6C`) |
+| `+0x0A..+0x0B` | 2 B | `u16` | `0x0000` | Reserved (`0`) |
+
+### 5.2 Complete 108-Byte (`0x6C`) Per-Slot Record (`offset = 12 + slot * 108`)
+
+`GetSlotInfo2` builds multi-byte integers in host little-endian and then explicitly byte-swaps **`+0x02..+0x03`**, **`+0x04..+0x07`**, **`+0x5C..+0x63`**, and **`+0x64..+0x6B`** to **big-endian** right before returning (`0x0011c3a0..0x0011c628` in 5N `4.2.1`; `0x0013c6b0..0x0013c8e4` in 5D `4.2.3`):
+
+| Record Offset | Size | Type | Exact Firmware Source | Complete Field Semantics |
+|---|---|---|---|---|
+| **`+0x00`** (`0`) | 1 B | `u8` | Loop counter `0..slot_count-1` | Physical slot number (`0..4` = 3.5" SATA bays, `5` = underside mSATA accelerator bay) |
+| **`+0x01`** (`1`) | 1 B | `u8` | `SystemPolicy::GetSlotLEDColors()` | 8-bit LED/slot status byte. **Bit 7 (`0x80`)** is explicitly OR'd on (`mvn lsl #25; mvn lsr #25`) whenever a bay is empty/unseated **OR** `DiskPackManager::getLdNum()` returns status `5` (`NOT_FOUND` / unallocated to pack). Lower 7 bits = LED color/state (`0x00`/`0x03`=Green/OK, `0x01`/`0x02`=Yellow/Warning, `0x04`=Blinking Red/Yellow, `0x06`=Unknown/Incompatible/Expunged) |
+| **`+0x02..+0x03`** (`2`) | 2 B | `u16 BE` | `ErrorPolicy::GetErrorCount(slot)` | Cumulative 16-bit I/O error counter for the drive |
+| **`+0x04..+0x07`** (`4`) | 4 B | `u32 BE` | `ErrorPolicy` + `DiskPackManager` + `rtpGetSlotType` | 32-bit **`diskState`** bitfield (full bit table in §5.3 below) |
+| **`+0x08`** (`8`) | 1 B | `u8` | `rtpGetSlotType` + `rec[0x25..0x27]=="SAS"` + `rotationalSpeed` | **Drive / media type enum** (full decision tree in §5.4 below: `0`=SATA HDD, `1`=SAS HDD, `2`=SATA SSD, `3`=SAS SSD, `4`=mSATA Cache) |
+| **`+0x09`** (`9`) | 1 B | `u8` | `DiskManager::GetCachedTemperature(slot)` | **True SMART Attribute `0xC2` drive temperature in °C** (cached at `DiskObject + 0x216`; `0` if empty/unreadable) |
+| **`+0x0A`** (`10`) | 1 B | `u8` | `DiskManager::GetDrivesLifeRemaining(buf, true)` | **SSD life remaining % (`0..100`)**. Initialized to `0x64` (`100`%); if `GetDrivesLifeRemaining()` returns `-1` (`0xFFFFFFFF`, e.g., spinning HDD or SSD without wear attribute) → `100`; values `> 100` are clamped to `100` |
+| **`+0x0B`** (`11`) | 1 B | `u8` | `DiskManager::GetRotationalSpeed(slot)` | **Spindle speed code:** if `rpm <= 1` (`0`=unknown, `1`=non-rotating SSD per ATA ACS-2 word 217), stored verbatim (`0` or `1`); if `rpm > 1`, encoded via `(rpm * 0x51EB851F) >> 38` = **`rpm / 200`** (`27`=5400 RPM, `29`=5900 RPM, `36`=7200 RPM, `50`=10,000 RPM, `75`=15,000 RPM) |
+| **`+0x0C..+0x37`** (`12`) | 44 B | `char[44]` | `DiskIdentifier::GetModelString()` (`strncpy` `0x2C`) | NUL-padded drive model string (`DiskIdentifier` copies exact **40-byte** `0x28` ATA IDENTIFY Words 27–46 + NUL; SAS drives place `"SAS"` at record offset `+0x25..+0x27`) |
+| **`+0x38..+0x43`** (`56`) | 12 B | `char[12]` | `DiskIdentifier::GetRevisionString()` (`strncpy` `0x0C`) | NUL-padded firmware revision (`DiskIdentifier` copies exact **8-byte** `0x08` ATA IDENTIFY Words 23–26 + NUL) |
+| **`+0x44..+0x5B`** (`68`) | 24 B | `char[24]` | `DiskIdentifier::GetSerialNumString()` (`strncpy` `0x18`) | NUL-padded drive serial number (`DiskIdentifier` copies exact **20-byte** `0x14` ATA IDENTIFY Words 10–19 + NUL) |
+| **`+0x5C..+0x63`** (`92`) | 8 B | `u64 BE` | `DiskManager::GetDriveCapacity(slot) << 9` | Physical drive capacity in bytes (`sectors × 512`, big-endian 64-bit) |
+| **`+0x64..+0x6B`** (`100`) | 8 B | `u64 BE` | Explicitly zeroed (`strb 0` + 64-bit bswap) | Reserved 64-bit field — **unconditionally `0x0000000000000000`** on both 5D `4.2.3` and 5N `4.2.1` |
+
+### 5.3 Exact `diskState` (`+0x04..+0x07`, `u32 BE`) Bitmask Map
+
+| Mask / Value | Firmware Origin (`GetSlotInfo2`) | Meaning |
+|---|---|---|
+| `0x00000000` (low nibble `0`) | `ErrorPolicy::GetErrorCount(slot) == 0` | Healthy — no recorded drive errors |
+| `0x00000001` (low nibble `1`) | `ErrorPolicy::GetBlockErrorCount(slot) > 0` | Media/block read or write errors recorded |
+| `0x00000002` (low nibble `2`) | `ErrorPolicy::GetFullTimeOutAndDiskStartErrorCount(slot) > 0` | Full command timeout or disk spin-up/start error recorded (overwrites `0x01`) |
+| `0x00000003` (low nibble `3`) | `getLdNum() == 5` AND `(status & 0x7F) == 6` | Unallocated / failed / incompatible drive |
+| `0x00000010` (bit 4) | Set for all seated drives, then **cleared (`bic #0x10`)** when `rtpGetSlotType(slot) in {2, 3}` | **Active data bay** (`1` = regular BeyondRAID storage bay, `0` = dedicated cache/mSATA bay) |
+| `0x00000020` (bit 5) | Set when slot is in `getAvailableCacheDiskList()` OR `rtpGetSlotType(slot) in {2, 3}` | **Cache / Hot Data Cache / Fast-Tier disk** (`0x30` = SSD in standard bay used as fast tier; `0x20` = dedicated mSATA accelerator bay) |
+| `0x80000003` (bit 31 + `0x3`) | `getLdNum() == 5` AND `ErrorPolicy::isDiskExpunged(slot) == true` | **Expunged drive** (permanently kicked from the BeyondRAID pack due to fatal errors) |
+
+### 5.4 Exact `driveType` (`+0x08`, `u8`) Firmware Decision Tree
+
+Directly from `0x0011cabc..0x0011cafc`, `0x0011cf10`, `0x0011cf9c`, and `0x0011d29c`:
+1. If `rec[0x25..0x27] == "SAS"` (`0x53, 0x41, 0x53`): return **`0x03`** (`SAS SSD`) if in fast/cache list or `rpm == 1`, else **`0x01`** (`SAS HDD`).
+2. Else query `slotType = rtpGetSlotType(slot)` (via `/HW/GetDiskSlotType` syscall):
+   - `slotType == 3` → **`0x04`** (**mSATA Accelerator SSD**; also forces cache flag `0x20` and clears `0x10`).
+   - `slotType == 2` → **`0x02`** (`SATA SSD`) if `rotationalSpeed == 1`, else **`0x00`** (`SATA HDD`) (also clears `0x10`).
+   - Otherwise (standard 3.5"/2.5" bay) → **`0x02`** (`SATA SSD / Fast-Tier`) if in fast/cache list or `rotationalSpeed == 1`, else **`0x00`** (`SATA HDD`).
 
 > [!TIP]
 > **Subtle Real-World Discovery (`+0x09` vs `+0x0B`):**
-> Because `7200 / 200 = 36` (`0x24`) and `5400 / 200 = 27` (`0x1B`), byte `+0x0B` (`rpm_code`) looks uncannily like a realistic drive temperature in °C (`27°C` or `36°C`) when inspecting raw hex dumps! Decompiling `GetSlotInfo2` proves that the compiler emitted fixed-point division by `200` (`0x51EB851F >> 38`) into `rec[0x0B]`, while `DiskManager::GetCachedTemperature(slot)` is written directly into `rec[0x09]`. Both `dashboard/web/drobo_das.py` (`parse_slots_35`) and `emulation/drobo_scsi_iscsi.py` now implement the exact firmware layout.
+> Because `7200 / 200 = 36` (`0x24`) and `5400 / 200 = 27` (`0x1B`), byte `+0x0B` (`rpm_code`) looks uncannily like a realistic drive temperature in °C (`27°C` or `36°C`) when inspecting raw hex dumps! Decompiling `GetSlotInfo2` proves that the compiler emitted fixed-point division by `200` (`0x51EB851F >> 38`) into `rec[0x0B]`, while `DiskManager::GetCachedTemperature(slot)` is written directly into `rec[0x09]`. All three parsers — [`dashboard/web/drobo_das.py`](../../dashboard/web/drobo_das.py) (`parse_slots_35`), [`emulation/drobo_scsi_iscsi.py`](../../emulation/drobo_scsi_iscsi.py), and [`rust/opendrobo-daemon/src/drobo5d_ro.rs`](../../rust/opendrobo-daemon/src/drobo5d_ro.rs) — now implement the complete 108/108-byte firmware specification.

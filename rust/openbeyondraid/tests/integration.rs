@@ -22,13 +22,22 @@ use openbeyondraid::{
     Obr2OpenOptions, Obr2Pool, Obr2Profile, ObrError, PoolFormat, PoolHealthState, WriteKind,
 };
 
-fn python_bin() -> &'static str {
-    if cfg!(windows) {
-        if Command::new("python").arg("--version").output().is_ok() {
-            return "python";
+fn python_command() -> &'static str {
+    let candidates = if cfg!(windows) {
+        ["python", "python3"]
+    } else {
+        ["python3", "python"]
+    };
+    for candidate in candidates {
+        if Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return candidate;
         }
     }
-    "python3"
+    if cfg!(windows) { "python" } else { "python3" }
 }
 
 fn make_disks(root: &Path, sizes_kb: &[usize]) -> Vec<PathBuf> {
@@ -81,7 +90,8 @@ with OpenBeyondRaidPool.create(disks, redundancy=2, block_size=4096, fsync=False
             f.seek(DATA_ARENA_OFFSET + col["chunk"] * 4096 + 77)
             f.write(bytes([b0 ^ 0xFF]))
 "#;
-    let out = Command::new(python_bin())
+    let py = python_command();
+    let out = Command::new(py)
         .env("PYTHONPATH", repo_root)
         .arg("-c")
         .arg(py_create)
@@ -148,7 +158,7 @@ with OpenBeyondRaidPool.open(disks, fsync=False) as pool:
     rep = pool.scrub(repair=False)
     assert rep["bitrot_detected"] == 0 and rep["missing_cols"] == 0, rep
 "#;
-    let out2 = Command::new(python_bin())
+    let out2 = Command::new(py)
         .env("PYTHONPATH", repo_root)
         .arg("-c")
         .arg(py_verify)
@@ -1960,13 +1970,16 @@ fn obr2_scenario_planner_and_obr1_migration_and_block_size_migration() {
     }
     let b0 = pattern(71, 4096);
     let b1 = pattern(72, 4096);
-    {
+    let (path0, off0) = {
         let mut p1 = Obr1Pool::create(&obr1_disks, 1, 4096, Some(256 * 1024), false).unwrap();
         p1.write_stripe(0, &[&b0]).unwrap();
         p1.write_stripe(1, &[&b1]).unwrap();
-        // Flip 1 byte in an allocated chunk on disk
         let (du0, _ch0, off0) = p1.first_stripe_chunk_location(None).unwrap();
         let path0 = p1.disk_path(&du0).unwrap().to_path_buf();
+        (path0, off0)
+    };
+    // Flip 1 byte in an allocated chunk on disk after closing p1 cleanly (Windows-safe)
+    {
         let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&path0).unwrap();
         let off = off0 + 9;
         f.seek(SeekFrom::Start(off)).unwrap();

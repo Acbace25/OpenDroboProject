@@ -349,8 +349,9 @@ fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_
 
 #[test]
 fn daemon_obr2_plan_status_and_optimize_endpoints() {
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
+    use std::time::Duration;
 
     let td = tempfile::tempdir().unwrap();
     let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
@@ -364,6 +365,8 @@ fn daemon_obr2_plan_status_and_optimize_endpoints() {
 
     let http_json = |method: &str, path: &str, body: Option<&str>| -> (u16, serde_json::Value) {
         let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
         let req = match body {
             Some(b) => format!(
                 "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer obr2-tok\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
@@ -374,19 +377,40 @@ fn daemon_obr2_plan_status_and_optimize_endpoints() {
             ),
         };
         s.write_all(req.as_bytes()).unwrap();
-        let mut raw = String::new();
-        s.read_to_string(&mut raw).unwrap();
-        let status: u16 = raw
-            .lines()
-            .next()
-            .unwrap()
+        s.flush().unwrap();
+        // Parse headers + exact Content-Length so Windows loopback never races against WSAECONNRESET on peer close.
+        let mut reader = BufReader::new(s);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).unwrap();
+        let status: u16 = status_line
             .split_whitespace()
             .nth(1)
             .unwrap()
             .parse()
             .unwrap();
-        let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("{}");
-        (status, serde_json::from_str(body_str).unwrap())
+        let mut content_length: Option<usize> = None;
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).unwrap();
+            if n == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    content_length = v.trim().parse().ok();
+                }
+            }
+        }
+        let body_bytes = if let Some(len) = content_length {
+            let mut buf = vec![0u8; len];
+            reader.read_exact(&mut buf).unwrap();
+            buf
+        } else {
+            let mut buf = Vec::new();
+            let _ = reader.read_to_end(&mut buf);
+            buf
+        };
+        (status, serde_json::from_slice(&body_bytes).unwrap())
     };
 
     // 1. GET /api/v1/obr2/status

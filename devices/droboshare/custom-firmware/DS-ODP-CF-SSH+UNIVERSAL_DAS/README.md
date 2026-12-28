@@ -36,6 +36,40 @@ Plus all hardening & SSH improvements from `DS-ODP-CF-SSH+HARDENED`:
 
 ---
 
+## Cross-Model DroboShare Universal DAS Compatibility Matrix (All 11 Drobo DAS Models)
+
+Every row below is verified directly against stock Drobo firmware binaries (`DroboApps_Full`), our disassembled `usr/sbin/sledd` (`v1.1.2`), and the live **Drobo 5D (`19b9:3444`, `64 TiB` GPT NTFS)** hardware bench run on `2026-12-28`.
+
+> **Key Distinction:** Only **Gen1/Gen2** (stock) and **Drobo 5D** (`DS-ODP-CF-SSH+UNIVERSAL_DAS`) are **live hardware-verified** today. All other USB-equipped `19b9:*` models below are **statically proven** against both `sledd` gates and kernel drivers, and marked honestly as **Community Bench Needed** until an owner submits a 60-second `dmesg` + `sledd.log` confirmation!
+
+| Drobo DAS Model | USB Port & Speed | USB `VID:PID` | SCSI Vendor String | `sledd` Gate 1 (`0x4E410` PID) | `sledd` Gate 2 (`0x92BD4` Vendor) | `2.6.12` GPT / `64 TiB` LBD | Bench Status |
+|---|---|---|---|---|---|---|---|
+| **Drobo Gen1** | USB 2.0 Type-B | `19b9:0000` | `TRUSTED` / `DROBO` | ✅ Stock + Universal | ✅ Stock + Universal | ✅ MBR / GPT | ✅ **Stock-Supported** |
+| **Drobo Gen2** (`Drobbie`) | USB 2.0 Type-B | `19b9:4d10` | `TRUSTED` / `DROBO` | ✅ Stock + Universal | ✅ Stock + Universal | ✅ MBR / GPT | ✅ **Stock-Supported** |
+| **Drobo 5D / 5Dt** (`Bumblebee`) | USB 3.0 Type-B *(falls back to USB 2.0)* | **`19b9:3444`** *(live!)* | **`"Drobo   "`** *(mixed-case!)* | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ **Live-Proven `64 TiB` GPT NTFS!** | ✅ **LIVE-VERIFIED (`2026-12-28`)** |
+| **Drobo S / S2** (`Drobo3`) | USB 2.0/3.0 Type-B | **`19b9:5d10`** *(FW `2.1.5`)* | `"Drobo"` | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ `CONFIG_LBD=y` + GPT | 🧪 **Statically Verified** *(Community Bench Needed)* |
+| **DroboPro** *(USB port)* | USB 2.0 Type-B | **`19b9:8d10`** *(FW `1.2.3`)* | `"Drobo"` / `"DROBO"` | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ `CONFIG_LBD=y` + GPT | 🧪 **Statically Verified** *(Community Bench Needed; USB port only, not iSCSI)* |
+| **Drobo Mini** (`Wheems`) | USB 3.0 Type-B *(PLX USB3380 → USB 2.0)* | `19b9:*` *(FW `3.5.5`)* | `"Drobo"` | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ Same `5D/Mini` FW stack! | 🧪 **Statically Verified** *(Community Bench Needed)* |
+| **Drobo Gen3** (`Bender`) | USB 3.0 Type-B *(PLX USB3380 → USB 2.0)* | `19b9:*` *(FW `4.2.3`)* | `"Drobo"` | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ Same Armada XP `4.2.3` stack! | 🧪 **Statically Verified** *(Community Bench Needed)* |
+| **Drobo 5C** (`Bev`) | USB-C *(USB-A→C cable, PLX USB3380 → USB 2.0)* | `19b9:*` *(identical FW to Gen3!)* | `"Drobo"` | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ Same Armada XP `4.2.3` stack! | 🧪 **Statically Verified** *(Community Bench Needed)* |
+| **Drobo 5D3** (`Marvin`) | USB-C *(USB-A→C cable, PLX USB3380 → USB 2.0)* | `19b9:*` *(FW `4.2.3`)* | `"Drobo"` | ✅ Unlocked (`NOP`) | ✅ Unlocked (`"robo"`) | ✅ Same Armada XP `4.2.3` stack! | 🧪 **Statically Verified** *(Community Bench Needed)* |
+| **Drobo B800i / Elite** | USB 2.0 *(config/setup port)* | `19b9:*` | `"Drobo"` / `"DROBO"` | ⚠️ iSCSI-primary LUNs | ✅ Unlocked (`"robo"`) | ⚠️ LUNs exposed over iSCSI, not USB MSC | ⚠️ **Not Applicable** *(USB is management-only; use iSCSI)* |
+| **Drobo 8D** (`Gerty`) | **Thunderbolt 3 ONLY** *(no USB controller in `vxWorks`!)* | None (`no USB3380`) | — | ⛔ No USB port | ⛔ No USB port | — | ⛔ **Hardware-Incompatible** *(TB3-only, no USB host fallback)* |
+
+### Filesystem Compatibility on DroboShare (`Linux-2.6.12.6-arm1`)
+
+| Host Volume Filesystem | DroboShare Driver | Supported? | Notes |
+|---|---|---|---|
+| **NTFS (GPT or MBR, up to `64 TiB` thin LUN)** | Paragon `ufsd.ko` `6.14` | ✅ **LIVE-VERIFIED (`64 TiB` 5D)** | `sledd` skips 128 MiB GPT MSR (`sda1`) and mounts `sda2` at `/mnt/DroboShares/Drobo1`; allow ~60–90s for initial `64 TiB` NTFS mount |
+| **HFS+ (non-journaled / journaled)** | In-kernel `hfsplus` + `ufsd.ko` | ✅ **Built-In** | Native macOS Drobo volumes mount R/W (disable HFS+ journaling if mounted read-only) |
+| **ext3** | In-kernel `ext3` | ✅ **Built-In** | Native Linux Drobo volumes (`mke2fs`/`e2fsck` included) |
+| **FAT32 (`vfat`)** | In-kernel `vfat` | ✅ **Built-In** | Legacy volumes (`<= 2 TiB` partition limit) |
+| **APFS / exFAT / ext4** | None in `Linux 2.6.12` | ❌ **Not Supported** | Kernel predates APFS/exFAT/ext4; reformat volume to NTFS/HFS+/ext3 or use [**OpenDrobo Universal Linux NAS Appliance**](../../../../emulation/linux-nas-appliance/README.md) on a modern SBC/PC |
+
+> **Have a Drobo S, Pro, Mini, Gen3, 5C, or 5D3 + DroboShare?** Run the 4 SSH commands below and open a GitHub issue with the output so we can upgrade your model from 🧪 *Statically Verified* to ✅ *Live-Verified*!
+
+---
+
 ## Live Drobo 5D Bench Test Checklist
 
 > **Live-Verified Result on Drobo 5D `64 TiB` NTFS (`2026-12-28`):** The DroboShare kernel (`Linux-2.6.12.6-arm1`) + 2008 Paragon `ufsd.ko` 6.14 **DOES natively mount a `64 TiB` thin-provisioned Drobo 5D GPT NTFS LUN (`/dev/sda2`, `137,438,920,664` sectors) at `/mnt/DroboShares/Drobo1`** and shares it over Gigabit Ethernet (`SambaInterface::addShare`)! Initial mount of a `64 TiB` NTFS volume takes ~60–90 seconds while `ufsd.ko` parses the metadata; allow it to finish mounting before browsing.

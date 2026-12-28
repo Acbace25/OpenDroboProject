@@ -167,9 +167,9 @@ jobs:
             dist/opendrobo-legacy-service-gui-linux-x64
 
   build-macos:
-    name: Build macOS Standalone App & Dashboard (macOS x64 / Rosetta 2)
+    name: Build macOS Standalone App & Dashboard (macOS arm64)
     needs: [ preflight-gate ]
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
