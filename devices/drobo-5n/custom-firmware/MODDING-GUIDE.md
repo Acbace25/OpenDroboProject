@@ -99,6 +99,21 @@ Stock `/sbin/networking/update_hosts.sh` automatically appends `/var/hosts` onto
 echo "192.168.0.10   unraid.lan" >> /var/hosts
 ```
 
+### Custom Boot LED Show Presets (`/var/opendrobo/boot_show.conf`)
+Install or edit `/var/opendrobo/boot_show.conf` (consumed by [`opendrobo-boot-show.sh`](./opendrobo-boot-show.sh) on boot — exits cleanly after `DURATION_SEC` and restores stock BeyondRAID LEDs with zero resident RAM usage):
+
+```sh
+mkdir -p /var/opendrobo
+cat <<'EOF' > /var/opendrobo/boot_show.conf
+# Supported presets: cylon | knight | pulse | solid | off
+PRESET=cylon
+DURATION_SEC=60
+BRIGHTNESS=50
+EOF
+```
+
+You can also change presets live (alongside Samba `smb.conf` & Linux `3.2.96` Issue #9 `vm.dirty_ratio` / `nr_requests` stability tuning) directly from OpenDrobo Web Dashboard (`POST /api/nas/tune`)!
+
 ### Custom Samba Tuning (Without Reflashing)
 Stock Samba reads `/mnt/DroboFS/System/samba/etc/smb.conf` (and supports custom options). Always back up `smb.conf` before editing and restart Samba via `/etc/init.d/samba restart`!
 

@@ -5,7 +5,7 @@
 | **Target Device** | **Drobo 5N2 ONLY** (NEVER flash onto a 5N or 5D!) |
 | **Base Firmware** | Stock `4.2.2-13.45.114559` |
 | **Firmware File** | [`5N2-ODP-CF-IMMORTAL_PMU.tdf`](5N2-ODP-CF-IMMORTAL_PMU.tdf) (`85,046,701 B`) |
-| **SHA-256** | `958016bec1f13ea0850c0ea32c20ccfdbc7f17e60ba312bba0977312a661fd2b` |
+| **SHA-256** | `a424c0a5e8d53aaf32982f15bf00c9349ea07082c4f788e233601fdca6ea0e8a` |
 | **TDIH Integrity** | Verified OK (`tools/tdf_pack.py verify`) · JFFS2 **EB `239`** (`< 30 MiB`) CRCs verified |
 
 ## Included Features

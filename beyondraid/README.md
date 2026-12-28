@@ -1,6 +1,11 @@
-# BeyondRAID (`beyondraid/`)
+# BeyondRAID & OpenBeyondRAID (`beyondraid/`)
 
-Source code for **Priority 1 (BeyondRAID Data Recovery)** and **Priority 2 (Clean-Room Open-Source BeyondRAID Engine)**.
+Source code cleanly organized across all **three storage specifications**:
+1. **Original Legacy BeyondRAID ([`recovery/`](recovery/README.md))** — Strictly read-only, hardware-free data recovery for real Drobo disk packs (**Start here if your Drobo died:** [**Hardware-Free Data Recovery Handbook**](../docs/guides/data-recovery.md) ⭐)
+2. **`OpenBeyondRAID v1` / `OBR1` ([`open_beyondraid/`](open_beyondraid/README.md))** — Zero-dependency clean-room Python 3 reference engine (our open-source answer to classic BeyondRAID)
+3. **`OpenBeyondRAID v2` / `OBR2` ([`open_beyondraid/OBR2/`](open_beyondraid/OBR2/README.md) → [`rust/`](../rust/README.md))** — Next-generation native Rust multi-gigabit storage engine (`t = 1..=4` QDR, `OBR2MFS2` multi-chunk manifests, strictly-RO 5D daemon & GPUI bench, created by `@ricotrevisan`)
+
+> **Want to understand how Drobo's original hardware, dual-OS CPUs, and BeyondRAID actually work in principle vs. practice — and how `OBR1` & `OBR2` evolve it?** Read [**How Drobo Hardware & BeyondRAID Actually Work**](../docs/beyondraid/how-drobo-and-beyondraid-work.md)!
 
 ## Layout
 

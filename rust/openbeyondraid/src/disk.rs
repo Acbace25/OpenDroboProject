@@ -260,6 +260,7 @@ pub struct LockedMember {
     pub identity: FileIdentity,
     file: File,
     read_only: bool,
+    locked: bool,
 }
 
 impl LockedMember {
@@ -313,6 +314,28 @@ impl LockedMember {
         Ok((file, id, len, canonical))
     }
 
+    /// Open strictly read-only WITHOUT acquiring an advisory lock (for forensic recovery /
+    /// live-inspection when another process holds an exclusive lock).
+    pub fn open_read_only_unlocked(path: &Path) -> Result<(File, FileIdentity, u64, PathBuf)> {
+        let canonical = std::fs::canonicalize(path)?;
+        let file = OpenOptions::new().read(true).open(&canonical)?;
+        #[cfg(unix)]
+        let id = {
+            let meta = file.metadata()?;
+            FileIdentity {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            }
+        };
+        #[cfg(windows)]
+        let id = {
+            let (dev, ino) = win_fs::file_identity(&file)?;
+            FileIdentity { dev, ino }
+        };
+        let len = file.metadata()?.len();
+        Ok((file, id, len, canonical))
+    }
+
     pub fn from_open(
         path: PathBuf,
         disk_uuid: String,
@@ -323,6 +346,31 @@ impl LockedMember {
         file: File,
         read_only: bool,
     ) -> Self {
+        Self::from_open_with_lock(
+            path,
+            disk_uuid,
+            total_chunks,
+            block_size,
+            data_arena_offset,
+            identity,
+            file,
+            read_only,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_open_with_lock(
+        path: PathBuf,
+        disk_uuid: String,
+        total_chunks: u64,
+        block_size: u32,
+        data_arena_offset: u64,
+        identity: FileIdentity,
+        file: File,
+        read_only: bool,
+        locked: bool,
+    ) -> Self {
         Self {
             path,
             disk_uuid,
@@ -332,6 +380,7 @@ impl LockedMember {
             identity,
             file,
             read_only,
+            locked,
         }
     }
 
@@ -402,6 +451,9 @@ impl LockedMember {
 
 impl Drop for LockedMember {
     fn drop(&mut self) {
+        if !self.locked {
+            return;
+        }
         // Explicitly release the lock on drop (on Unix so concurrent `fork()`
         // in another thread cannot briefly extend `flock` before `exec()`).
         #[cfg(unix)]

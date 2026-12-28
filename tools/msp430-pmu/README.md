@@ -9,7 +9,7 @@ Zero-dependency Python 3 toolkit for dumping, flashing (hands-free!), building b
 
 ## 1. `msp430_sbw_dump.py` — Strictly Read-Only Flash Dumper & Forensic Analyzer
 
-Dumps Info Flash (`0x1000`–`0x10FF`, preserving Info A factory DCO calibration!) and Main Flash (`0xC000`–`0xFFFF`) via TI UniFlash's `MSP430.dll` (`ctypes`), and prints an instant forensic health report (App/Failsafe CRCs, Info C brownout abort, Info A DCO cal, `0xF32C`).
+Dumps Info Flash (`0x1000`–`0x10FF`, preserving Info A factory DCO calibration!) and Main Flash via TI UniFlash's `MSP430.dll` (`ctypes`) — supports **`--mcu f2252`** (default, `5N`/`5N2`/`5D`/`5D3`, `16 KiB` @ `0xC000..0xFFFF`), **`--mcu f2132`** (`B800fs`/`DroboPro`, `8 KiB` @ `0xE000..0xFFFF`), and **`--mcu f2272`** (`5C`/`Gen3`/`8D`/`B810*`, `32 KiB` @ `0x8000..0xFFFF`) — and prints an instant forensic health report (App/Failsafe CRCs, Info C brownout abort, Info A DCO cal, `0xF32C`).
 
 ```powershell
 # Live strictly read-only dump (Blue Isolation Jumper REMOVED, 12 V brick plugged in):

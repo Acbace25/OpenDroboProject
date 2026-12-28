@@ -103,28 +103,34 @@ LEGACY_DROBO_MODELS: dict[str, LegacyDroboHardwareProfile] = {
     # --- Marvell Discovery Innovation (MV78100/MV78200) & Orion (88F5182) ---
     "fs": LegacyDroboHardwareProfile(
         "fs", "Drobo FS", "Bishop", 5, "NAS", "Marvell Discovery Innovation MV78100",
-        "None", 1, "007",
-        notes="5-bay Gigabit NAS (Linux 2.6.22.18 + VxWorks).",
+        "MSP430F2132", 1, "007",
+        notes="5-bay Gigabit NAS (Linux 2.6.22.18 + VxWorks 6.3).",
     ),
     "profs": LegacyDroboHardwareProfile(
-        "profs", "Drobo ProFS", "Fugitoid", 8, "NAS", "Marvell Discovery Innovation MV78100/200",
-        "None", 1, "009",
-        notes="8-bay Gigabit NAS (predecessor to B800fs).",
+        "profs", "Drobo ProFS", "Fugitoid", 8, "NAS", "Marvell Discovery Innovation MV78200 (1.2 GHz Dual ARM926EJ-S)",
+        "MSP430F2132", 1, "009",
+        notes="8-bay Gigabit NAS (predecessor to B800fs; DroboPro MB / MSP430F2132 + 2x LM95234).",
     ),
     "b800fs": LegacyDroboHardwareProfile(
-        "b800fs", "Drobo B800fs", "Fugitoid", 8, "NAS", "Marvell Discovery Innovation MV78100/200",
-        "None", 1, "00C",
-        notes="8-bay Dual-GbE NAS; HStripe + DRStripe RDP only (zero PQStripe).",
+        "b800fs", "Drobo B800fs", "Fugitoid", 8, "NAS", "Marvell Discovery Innovation MV78200 (1.2 GHz Dual ARM926EJ-S, 512 MiB DDR2)",
+        "MSP430F2132", 1, "00C",
+        pmu_uart_dev="/dev/ttyS1",
+        notes=(
+            "Live-verified 2026-12-26 (DroboPro MB V3.1, FW 2.1.8-7.38.78171): Dual-CPU AMP "
+            "(CPU0 VxWorks 6.3 WIND 2.9 + CPU1 Linux 2.6.22.18), 64 MiB Spansion S29GL512P CFI NOR, "
+            "2x 88SX7042 SATA, 88E1121R Dual-GbE, MSP430F2132 PMU v1.009.00192 [2] + 2x LM95234 "
+            "(I2C 0x18/0x4E, 10 sensors), HStripe + DRStripe RDP only (zero PQStripe)."
+        ),
     ),
     "b800i": LegacyDroboHardwareProfile(
-        "b800i", "Drobo B800i", "Voltron", 8, "iSCSI", "Marvell Discovery Innovation MV78100/200",
-        "None", 1, "00B",
-        notes="8-bay iSCSI SAN.",
+        "b800i", "Drobo B800i", "Voltron", 8, "iSCSI", "Marvell Discovery Innovation MV78200 (1.2 GHz Dual ARM926EJ-S)",
+        "MSP430F2132", 1, "00B",
+        notes="8-bay iSCSI SAN (MV78200 + MSP430F2132 PMU).",
     ),
     "pro": LegacyDroboHardwareProfile(
-        "pro", "DroboPro", "DroboPro", 8, "iSCSI", "Marvell Discovery Innovation MV78100",
-        "None", 1, "008",
-        notes="8-bay iSCSI / FireWire 800 / USB 2.0.",
+        "pro", "DroboPro", "DroboPro", 8, "iSCSI", "Marvell Discovery Innovation MV78200 (1.2 GHz Dual ARM926EJ-S)",
+        "MSP430F2132", 1, "008",
+        notes="8-bay iSCSI / FireWire 800 / USB 2.0 (DroboPro MB V3.1 PCB + MSP430F2132 PMU).",
     ),
     "s": LegacyDroboHardwareProfile(
         "s", "Drobo S", "Kitt / Irona (Drobo3/4)", 5, "DAS", "Marvell Discovery MV78100 + Xilinx XC5VLX20T FPGA",

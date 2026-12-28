@@ -2,7 +2,7 @@
 
 Can you run a "Drobo / BeyondRAID app" on a modern NAS (TrueNAS SCALE, Unraid, OpenMediaVault, Proxmox, Debian/Ubuntu) or as a standalone `.exe` / `.app` on Windows, macOS, or Linux?
 
-**Short answer: Yes — through `OpenBeyondRAID v1` (`OBR1`) and our All-21-Model Virtual Drobo Appliance (`emulation/virtual_drobo.py`)**, as long as you keep the four layers of OpenDroboProject clearly separated!
+**Short answer: Yes — through `OpenBeyondRAID v1` (`OBR1`), our Turnkey Universal Linux NAS Appliance ([`emulation/linux-nas-appliance/`](../../emulation/linux-nas-appliance/README.md) — ready for Netgear ReadyNAS OS 6 ARMv7/x86_64, Synology, QNAP, OMV, Debian & Raspberry Pi!), and our All-21-Model Virtual Drobo Appliance (`emulation/virtual_drobo.py`)**, as long as you keep the four layers of OpenDroboProject clearly separated!
 
 ---
 

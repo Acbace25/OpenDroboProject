@@ -1,10 +1,12 @@
-"""Strictly read-only TI MSP430F2252 Spy-Bi-Wire (SBW) flash dumper & forensic checker.
+"""Strictly read-only TI MSP430 Spy-Bi-Wire (SBW) flash dumper & forensic checker.
+
+Supports Drobo MSP430F2252 (5N/5N2/5D/5D3, 16 KiB @ 0xC000..0xFFFF),
+MSP430F2132 (B800fs/DroboPro, 8 KiB @ 0xE000..0xFFFF), and
+MSP430F2272 (5C/Gen3/8D/B810n/B810i, 32 KiB @ 0x8000..0xFFFF).
 
 Calls TI's installed MSP430.dll (bundled with TI UniFlash) directly via Python ctypes
 to bypass MSP430Flasher silent-exit quirks on Windows, dump Info Flash (0x1000..0x10FF)
-and Main Flash (0xC000..0xFFFF) strictly read-only, and run an instant forensic health
-check (App CRC-16, Failsafe CRC-16, Info C magic 0xD36C, Info A factory DCO calibration,
-and 0xF32C validateAppCRC corruption check).
+and Main Flash strictly read-only, and run an instant forensic health check.
 
 License: GNU GPL-3.0 (OpenDroboProject)
 """
@@ -17,7 +19,14 @@ import glob
 import os
 import struct
 import sys
+import time
 from pathlib import Path
+
+MCU_PROFILES = {
+    "f2252": (0xC000, 0x4000, "MSP430F2252 (5N/5N2/5D/5D3)"),
+    "f2132": (0xE000, 0x2000, "MSP430F2132 (B800fs/DroboPro)"),
+    "f2272": (0x8000, 0x8000, "MSP430F2272 (5C/Gen3/8D/B810*)"),
+}
 
 DEFAULT_DLL_GLOBS = [
     r"C:\ti\uniflash_*\deskdb\content\TICloudAgent\win\ccs_base\DebugServer\drivers\MSP430.dll",
@@ -38,8 +47,25 @@ def crc16_pmu(buf: bytes) -> int:
     return crc
 
 
-def analyze_dump(info: bytes, main: bytes) -> None:
-    """Print an instant forensic health report for a 256 B Info + 16 KiB Main dump."""
+def analyze_dump(info: bytes, main: bytes, mcu: str = "f2252") -> None:
+    """Print an instant forensic health report for a 256 B Info + Main dump."""
+    if mcu == "f2132" or len(main) == 0x2000:
+        if len(info) != 0x100 or len(main) != 0x2000:
+            print(f"[WARN] Unexpected F2132 sizes: info={len(info)} B, main={len(main)} B")
+            return
+        info_d, info_c, info_b, info_a = info[0x00:0x40], info[0x40:0x80], info[0x80:0xC0], info[0xC0:0x100]
+        dco_cal = info_a[0x38:0x40]
+        rst_vec = struct.unpack_from("<H", main, 0x1FFE)[0]
+        main_non_ff = sum(1 for b in main if b != 0xFF)
+        print("\n=== Drobo B800fs/Pro MSP430F2132 Forensic Summary ===")
+        print(f"Main Flash (0xE000..0xFFFF): {main_non_ff}/8192 non-0xFF bytes, Reset Vector @ 0xFFFE = 0x{rst_vec:04X}")
+        print(f"Info D (0x1000..0x103F)    : {sum(b != 0xFF for b in info_d)}/64 non-0xFF, first16={info_d[:16].hex(' ').upper()}")
+        print(f"Info C (0x1040..0x107F)    : {sum(b != 0xFF for b in info_c)}/64 non-0xFF, first16={info_c[:16].hex(' ').upper()}")
+        print(f"Info B (0x1080..0x10BF)    : {sum(b != 0xFF for b in info_b)}/64 non-0xFF, first16={info_b[:16].hex(' ').upper()}")
+        dco_ok = "INTACT" if any(b != 0xFF for b in dco_cal) else "ERASED (0xFF!)"
+        print(f"Info A DCO Cal (0x10F8)    : {dco_cal.hex(' ').upper()} -> {dco_ok}")
+        return
+
     if len(info) != 0x100 or len(main) != 0x4000:
         print(f"[WARN] Unexpected sizes: info={len(info)} B, main={len(main)} B")
         return
@@ -158,23 +184,33 @@ def load_dll(dll_path: Path):
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Strictly read-only Drobo MSP430F2252 Spy-Bi-Wire flash dumper & forensic analyzer."
+        description="Strictly read-only Drobo MSP430 Spy-Bi-Wire flash dumper & forensic analyzer."
     )
     ap.add_argument("--prefix", default="drobo_pmu", help="Output filename prefix (default: drobo_pmu)")
     ap.add_argument("--out-dir", default=".", help="Directory to save *_info.bin and *_main.bin")
+    ap.add_argument(
+        "--mcu",
+        choices=sorted(MCU_PROFILES),
+        default="f2252",
+        help="Target MSP430 family: f2252 (5N/5N2/5D, 16 KiB), f2132 (B800fs/Pro, 8 KiB), f2272 (5C/8D/B810*, 32 KiB)",
+    )
     ap.add_argument("--dll", default=None, help="Explicit path to TI MSP430.dll")
     ap.add_argument(
         "--analyze-only",
         nargs=2,
         metavar=("INFO_BIN", "MAIN_BIN"),
-        help="Offline mode: analyze existing 256 B info + 16 KiB main dump without hardware.",
+        help="Offline mode: analyze existing 256 B info + main dump without hardware.",
     )
     args = ap.parse_args(argv)
 
+    main_base, main_size, mcu_label = MCU_PROFILES[args.mcu]
+
     if args.analyze_only:
         info_p, main_p = Path(args.analyze_only[0]), Path(args.analyze_only[1])
-        analyze_dump(info_p.read_bytes(), main_p.read_bytes())
+        analyze_dump(info_p.read_bytes(), main_p.read_bytes(), mcu=args.mcu)
         return 0
+
+    print(f"Target MCU profile: {mcu_label} (MAIN 0x{main_base:04X}..0x{main_base + main_size - 1:04X}, {main_size} B)")
 
     dll_path = find_msp430_dll(args.dll)
     print(f"Loading TI MSP430.dll: {dll_path}")
@@ -222,7 +258,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Configure({iface_name}, {spd_name}): rc_s={rc_s}, rc_c={rc_c}")
 
                 v_arg = mv.value if 1800 <= mv.value <= 3600 else 3000
-                dll.MSP430_VCC(v_arg)
+                rc_vcc = dll.MSP430_VCC(v_arg)
+                print(f"  MSP430_VCC({v_arg} mV): rc={rc_vcc} ({err_str() if rc_vcc else 'OK'})")
+                if mv.value < 1800:
+                    time.sleep(0.5)  # allow target decoupling caps to charge from VCC_TOOL
 
                 rc_od = dll.MSP430_OpenDevice(b"DEVICE_UNKNOWN", b"", 0, 0, 0)
                 print(f"  OpenDevice({iface_name}, {spd_name}): rc={rc_od} ({err_str() if rc_od else 'OK'})")
@@ -237,9 +276,12 @@ def main(argv: list[str] | None = None) -> int:
                     rc_i = dll.MSP430_Memory(0x1000, info_buf, 0x100, 1)
                     print(f"Read INFO 0x1000..0x10FF: rc={rc_i} ({err_str() if rc_i else 'OK'})")
 
-                    main_buf = ctypes.create_string_buffer(0x4000)
-                    rc_m = dll.MSP430_Memory(0xC000, main_buf, 0x4000, 1)
-                    print(f"Read MAIN 0xC000..0xFFFF: rc={rc_m} ({err_str() if rc_m else 'OK'})")
+                    main_buf = ctypes.create_string_buffer(main_size)
+                    rc_m = dll.MSP430_Memory(main_base, main_buf, main_size, 1)
+                    print(
+                        f"Read MAIN 0x{main_base:04X}..0x{main_base + main_size - 1:04X}: "
+                        f"rc={rc_m} ({err_str() if rc_m else 'OK'})"
+                    )
 
                     if rc_i == 0:
                         p_info = out_dir / f"{args.prefix}_info.bin"
@@ -251,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"Saved {p_main} ({len(main_buf.raw)} B)")
 
                     if rc_i == 0 and rc_m == 0:
-                        analyze_dump(info_buf.raw, main_buf.raw)
+                        analyze_dump(info_buf.raw, main_buf.raw, mcu=args.mcu)
 
                     dll.MSP430_Reset(7, 1, 1)
                     return 0

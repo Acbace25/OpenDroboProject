@@ -1,5 +1,8 @@
 # Drobo 5N2 ("Baymax")
 
+> - 🧠 **[How the Drobo 5N2 Actually Works (`how-it-works.md`)](how-it-works.md)** 🆕 — Dual-OS AMP (`1.6 GHz` Armada XP, Dual GbE, `60 MiB` JFFS2, `DroboDR`), `MSP430F2252` PMU & BeyondRAID `2/19`!
+> - 🚨 **Dead Drobo 5N2?** Follow our [**Hardware-Free Data Recovery Handbook**](../../docs/guides/data-recovery.md)!
+
 5-Bay Dual-Gigabit Ethernet NAS based on the **Marvell Armada XP** (`1.6 GHz`, Dual-OS VxWorks 6.8 + Linux 3.2.96, `60 MiB` JFFS2 rootfs — 2× Drobo 5N) with an underside mSATA Accelerator Cache slot, removable internal Apacer eUSB DOM, and **Texas Instruments `MSP430F2252`** Power Management Unit (PMU, `U30`).
 
 ---

@@ -39,9 +39,14 @@ from beyondraid.open_beyondraid.pool import OpenBeyondRaidPool  # noqa: E402
 from beyondraid.recovery.live_disks import format_live_scan_report, scan_live_beyondraid_disks  # noqa: E402
 from beyondraid.recovery.pack import BeyondRaidPack  # noqa: E402
 from emulation.virtual_drobo import (  # noqa: E402
+    FIRMWARE_TIERS,
     MODEL_PROFILES,
+    SCENARIO_PRESETS,
     VirtualDroboServer,
+    load_emulator_config,
+    parse_bay_sizes_spec,
     prepare_virtual_pool,
+    save_emulator_config,
 )
 
 
@@ -59,9 +64,9 @@ def launch_gui() -> int:
     from tkinter import filedialog, messagebox, scrolledtext, ttk
 
     root = tk.Tk()
-    root.title("OpenDrobo Virtual Drobo Emulator — All 18 Drobo Models + VxWorks 6.8 + Tier 4")
-    root.geometry("1040x720")
-    root.minsize(920, 640)
+    root.title("OpenDrobo Virtual Drobo Emulator — All 21 Drobo Models + 14 Presets + VxWorks + Tier 4")
+    root.geometry("1100x790")
+    root.minsize(960, 700)
     root.configure(bg="#0b1120")
 
     style = ttk.Style(root)
@@ -215,9 +220,43 @@ def launch_gui() -> int:
     cfg_card.pack(fill="both", expand=True)
     ttk.Label(cfg_card, text="Emulator Configuration", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 6))
 
+    preset_var = tk.StringVar(value="5n-home-sdr")
     model_var = tk.StringVar(value="5n")
+    bays_var = tk.StringVar(value="2,3,4,6")
+    red_var = tk.StringVar(value="SDR (1)")
+    fw_tier_var = tk.StringVar(value="virtual")
+    iscsi_var = tk.BooleanVar(value=False)
+
+    def _apply_preset(_evt: Any = None) -> None:
+        key = preset_var.get()
+        pre = SCENARIO_PRESETS.get(key)
+        if not pre:
+            return
+        model_var.set(str(pre["model"]))
+        bays_var.set(",".join(str(x) for x in pre["bay_sizes"]))
+        red_var.set("DDR (2)" if int(pre["redundancy"]) == 2 else "SDR (1)")
+        fw_tier_var.set(str(pre["firmware_tier"]))
+        nbd_var.set(pre.get("nbd_port") is not None)
+        iscsi_var.set(pre.get("iscsi_port") is not None)
+        pmu_var.set(bool(pre.get("pmu_sim", True)))
+        _rebuild_bay_leds(int(MODEL_PROFILES[model_var.get()].get("slot_count", 5)))
+        enqueue_log(f"[PRESET] Loaded '{key}': {pre['title']}")
+
+    row_p = ttk.Frame(cfg_card, style="Card.TFrame")
+    row_p.pack(fill="x", pady=2)
+    ttk.Label(row_p, text="Quick Preset:", style="Card.TLabel", width=14).pack(side="left")
+    preset_cb = ttk.Combobox(
+        row_p,
+        textvariable=preset_var,
+        values=list(SCENARIO_PRESETS.keys()),
+        state="readonly",
+        width=18,
+    )
+    preset_cb.pack(side="left", fill="x", expand=True)
+    preset_cb.bind("<<ComboboxSelected>>", _apply_preset)
+
     row_m = ttk.Frame(cfg_card, style="Card.TFrame")
-    row_m.pack(fill="x", pady=3)
+    row_m.pack(fill="x", pady=2)
     ttk.Label(row_m, text="Model Profile:", style="Card.TLabel", width=14).pack(side="left")
     model_cb = ttk.Combobox(
         row_m,
@@ -231,6 +270,17 @@ def launch_gui() -> int:
         "<<ComboboxSelected>>",
         lambda _e: _rebuild_bay_leds(int(MODEL_PROFILES[model_var.get()].get("slot_count", 5))),
     )
+
+    row_b = ttk.Frame(cfg_card, style="Card.TFrame")
+    row_b.pack(fill="x", pady=2)
+    ttk.Label(row_b, text="Bay Sizes (MiB):", style="Card.TLabel", width=14).pack(side="left")
+    ttk.Entry(row_b, textvariable=bays_var, width=18).pack(side="left", fill="x", expand=True)
+
+    row_rf = ttk.Frame(cfg_card, style="Card.TFrame")
+    row_rf.pack(fill="x", pady=2)
+    ttk.Label(row_rf, text="RAID / FW Tier:", style="Card.TLabel", width=14).pack(side="left")
+    ttk.Combobox(row_rf, textvariable=red_var, values=("SDR (1)", "DDR (2)"), state="readonly", width=8).pack(side="left", padx=(0, 4))
+    ttk.Combobox(row_rf, textvariable=fw_tier_var, values=FIRMWARE_TIERS, state="readonly", width=12).pack(side="left", fill="x", expand=True)
 
     mode_var = tk.StringVar(value="obr1")
     ttk.Label(cfg_card, text="Storage Backend:", style="Card.TLabel").pack(anchor="w", pady=(6, 2))
@@ -272,9 +322,62 @@ def launch_gui() -> int:
     nbd_var = tk.BooleanVar(value=False)
     pmu_var = tk.BooleanVar(value=True)
     web_var = tk.BooleanVar(value=True)
-    ttk.Checkbutton(cfg_card, text="Enable NBD Block Export (10810 R/W or 10809 RO)", variable=nbd_var).pack(anchor="w", pady=(6, 1))
-    ttk.Checkbutton(cfg_card, text="Boot Real Tier 1 MSP430F2252 Immortal PMU CPU", variable=pmu_var).pack(anchor="w", pady=1)
+    ttk.Checkbutton(cfg_card, text="Enable NBD Block Export (10810 R/W or 10809 RO)", variable=nbd_var).pack(anchor="w", pady=(5, 1))
+    ttk.Checkbutton(cfg_card, text="Enable RFC 3720 iSCSI Target (TCP 3260 + SCSI 0x3A/0x35)", variable=iscsi_var).pack(anchor="w", pady=1)
+    ttk.Checkbutton(cfg_card, text="Boot Real Tier 1 MSP430 Immortal PMU CPU", variable=pmu_var).pack(anchor="w", pady=1)
     ttk.Checkbutton(cfg_card, text="Auto-Host OpenDrobo Web Dashboard (127.0.0.1:8085)", variable=web_var).pack(anchor="w", pady=1)
+
+    def _save_cfg_dialog() -> None:
+        dest = filedialog.asksaveasfilename(title="Save Emulator Config JSON", defaultextension=".json", filetypes=[("JSON", "*.json")])
+        if not dest:
+            return
+        try:
+            bs = list(parse_bay_sizes_spec(bays_var.get()))
+            cfg_out = {
+                "model": model_var.get(),
+                "bay_sizes": bs,
+                "redundancy": 2 if "2" in red_var.get() else 1,
+                "firmware_tier": fw_tier_var.get(),
+                "dir": pool_dir_var.get(),
+                "nbd_port": 10810 if nbd_var.get() else None,
+                "iscsi_port": 3260 if iscsi_var.get() else None,
+                "webdav_port": 8089,
+                "pmu_sim": bool(pmu_var.get()),
+            }
+            save_emulator_config(Path(dest), cfg_out)
+            enqueue_log(f"[CONFIG] Saved emulator config -> {dest}")
+        except Exception as exc:
+            messagebox.showerror("Save Config Error", str(exc))
+
+    def _load_cfg_dialog() -> None:
+        src = filedialog.askopenfilename(title="Load Emulator Config JSON", filetypes=[("JSON", "*.json"), ("All Files", "*.*")])
+        if not src:
+            return
+        try:
+            data = load_emulator_config(Path(src))
+            if "model" in data:
+                model_var.set(str(data["model"]))
+                _rebuild_bay_leds(int(MODEL_PROFILES[model_var.get()].get("slot_count", 5)))
+            if "bay_sizes" in data:
+                bays_var.set(",".join(str(x) for x in data["bay_sizes"]))
+            if "redundancy" in data:
+                red_var.set("DDR (2)" if int(data["redundancy"]) == 2 else "SDR (1)")
+            if "firmware_tier" in data:
+                fw_tier_var.set(str(data["firmware_tier"]))
+            if "dir" in data:
+                pool_dir_var.set(str(data["dir"]))
+            nbd_var.set(data.get("nbd_port") is not None)
+            iscsi_var.set(data.get("iscsi_port") is not None)
+            if "pmu_sim" in data:
+                pmu_var.set(bool(data["pmu_sim"]))
+            enqueue_log(f"[CONFIG] Loaded emulator config <- {src}")
+        except Exception as exc:
+            messagebox.showerror("Load Config Error", str(exc))
+
+    cfg_btn_row = ttk.Frame(cfg_card, style="Card.TFrame")
+    cfg_btn_row.pack(fill="x", pady=(4, 2))
+    ttk.Button(cfg_btn_row, text="Load JSON Config...", command=_load_cfg_dialog).pack(side="left", fill="x", expand=True, padx=(0, 4))
+    ttk.Button(cfg_btn_row, text="Save JSON Config...", command=_save_cfg_dialog).pack(side="left", fill="x", expand=True)
 
     # Start / Stop Buttons
     btn_row = ttk.Frame(cfg_card, style="Card.TFrame")
@@ -467,8 +570,12 @@ def launch_gui() -> int:
         status_pill.config(text="STARTING...", bg="#d97706")
         sel_model = model_var.get()
         sel_mode = mode_var.get()
+        sel_bays_raw = bays_var.get()
+        sel_red = 2 if "2" in red_var.get() else 1
+        sel_fw_tier = fw_tier_var.get()
         pdir = Path(pool_dir_var.get())
         use_nbd = nbd_var.get()
+        use_iscsi = iscsi_var.get()
         use_pmu = pmu_var.get()
         legacy_files = list(state["legacy_files"])
 
@@ -492,13 +599,15 @@ def launch_gui() -> int:
                     enqueue_log(f"Opening {len(legacy_files)} Legacy BeyondRAID disk image(s) strictly READ-ONLY...")
                     legacy = BeyondRaidPack(legacy_files)
                 else:
-                    enqueue_log(f"Preparing OpenBeyondRAID v1 (OBR1) pool in {pdir} ...")
-                    pool, paths = prepare_virtual_pool(pdir, bay_sizes_mib=(2, 3, 4, 6), redundancy=1)
-                    enqueue_log(f"OBR1 pool ready ({len(paths)} mixed-size bays).")
+                    bay_sizes = parse_bay_sizes_spec(sel_bays_raw)
+                    enqueue_log(f"Preparing OpenBeyondRAID v1 (OBR1) pool in {pdir} (bays={bay_sizes}, red={sel_red}) ...")
+                    pool, paths = prepare_virtual_pool(pdir, bay_sizes_mib=bay_sizes, redundancy=sel_red)
+                    enqueue_log(f"OBR1 pool ready ({len(paths)} bays, {'DDR' if sel_red == 2 else 'SDR'}).")
 
                 nbd_port = (10809 if legacy is not None else 10810) if use_nbd else None
+                iscsi_port = 3260 if use_iscsi else None
                 if use_pmu:
-                    enqueue_log("Booting Tier 1 TI MSP430F2252 Immortal PMU v124 firmware from 0xFFFE...")
+                    enqueue_log("Booting Tier 1 TI MSP430 Immortal PMU firmware from 0xFFFE...")
 
                 srv = VirtualDroboServer(
                     pool=pool,
@@ -511,6 +620,8 @@ def launch_gui() -> int:
                     discovery_port=5002,
                     nbd_port=nbd_port,
                     webdav_port=8089,
+                    iscsi_port=iscsi_port,
+                    firmware_tier=sel_fw_tier,
                     enable_pmu_sim=use_pmu,
                     log_cb=enqueue_log,
                 )

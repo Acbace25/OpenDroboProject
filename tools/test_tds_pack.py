@@ -81,8 +81,9 @@ class TestTdsPack(unittest.TestCase):
         # Canonical glibc/FreeBSD $1$ MD5-crypt test vectors
         self.assertEqual(tp.md5_crypt("password", "12345678"), "$1$12345678$o2n/JiO/h5VviOInWJ4OQ/")
         self.assertEqual(tp.md5_crypt("123", "12345678"), "$1$12345678$tRy4cXc3kmcfRZVj4iFXr/")
-        fake_sledd = bytearray(b"\x00" * (tp.SLEDD_PID_PATCH_OFF + 32))
+        fake_sledd = bytearray(b"\x00" * (tp.SLEDD_VENDOR_DROBO_OFF + 32))
         fake_sledd[tp.SLEDD_PID_SIG_OFF : tp.SLEDD_PID_SIG_OFF + 16] = tp.SLEDD_PID_EXPECTED
+        fake_sledd[tp.SLEDD_VENDOR_DROBO_OFF : tp.SLEDD_VENDOR_DROBO_OFF + 6] = tp.SLEDD_VENDOR_DROBO_ORIG
         tar = _tar(
             {
                 "etc/init.sh": b"#!/bin/sh\n#dropbear\nexec /bin/sh\n",
@@ -103,6 +104,10 @@ class TestTdsPack(unittest.TestCase):
             self.assertEqual(
                 patched_sledd[tp.SLEDD_PID_PATCH_OFF : tp.SLEDD_PID_PATCH_OFF + 4],
                 tp.ARM32_NOP,
+            )
+            self.assertEqual(
+                patched_sledd[tp.SLEDD_VENDOR_DROBO_OFF : tp.SLEDD_VENDOR_DROBO_OFF + 6],
+                tp.SLEDD_VENDOR_DROBO_PATCH,
             )
             pw = tf.extractfile("etc/passwd").read().decode("latin-1")
             self.assertIn("user:!:500:500:", pw)

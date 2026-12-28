@@ -1473,3 +1473,62 @@ fn pattern_block(seed: u8, len: usize) -> Vec<u8> {
         .map(|i| seed.wrapping_mul(37).wrapping_add(((i * 17) ^ (i >> 3)) as u8))
         .collect()
 }
+impl LiveBenchManager {
+    /// Return live `OBR2` operational health & structural layout snapshots for every mounted OBR2 pool.
+    pub fn obr2_status_reports(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "mode": pool.mode,
+                        "health": obr2.health_status(),
+                        "layout": obr2.layout_info(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Run `OBR2` profile dry-run plan or live optimization over the daemon API (strictly fenced against RO/5D targets).
+    pub fn obr2_optimize_pool(
+        &mut self,
+        pool_index: usize,
+        profile: openbeyondraid::Obr2Profile,
+        dry_run: bool,
+        force: bool,
+    ) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked OBR2 optimize: physical Drobo 5D provider is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() && !dry_run {
+                    return Err(ObrError::ReadOnly(
+                        "Cannot optimize a read-only pool".into(),
+                    ));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument(
+                        "Target pool is not an OBR2 pool".into(),
+                    ));
+                };
+                if dry_run {
+                    let plan = obr2.optimize_plan(profile)?;
+                    Ok(serde_json::to_value(&plan)?)
+                } else {
+                    let rep = obr2.optimize_for_profile_opts(profile, force, None, None)?;
+                    pool.summary = obr2.summary();
+                    self.revision = self.revision.saturating_add(1);
+                    Ok(serde_json::to_value(&rep)?)
+                }
+            }
+        }
+    }
+}

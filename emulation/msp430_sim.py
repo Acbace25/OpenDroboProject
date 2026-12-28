@@ -73,6 +73,12 @@ REG_UCA0CTL1 = 0x0061
 REG_UCA0STAT = 0x0065
 REG_UCA0RXBUF = 0x0066
 REG_UCA0TXBUF = 0x0067
+REG_UCB0CTL0 = 0x0068
+REG_UCB0CTL1 = 0x0069
+REG_UCB0STAT = 0x006D
+REG_UCB0RXBUF = 0x006E
+REG_UCB0TXBUF = 0x006F
+REG_UCB0I2CSA = 0x011A
 REG_WDTCTL = 0x0120
 REG_FCTL1 = 0x0128
 REG_FCTL2 = 0x012A
@@ -95,7 +101,7 @@ class FlashEvent:
     value: int
 
 
-# Supported TI MSP430 PMU chip families across ALL 10 modern Drobo models
+# Supported TI MSP430 PMU chip families across ALL 14 TI MSP430-based Drobo models
 CHIP_PROFILES: dict[str, dict[str, object]] = {
     "msp430f2252": {
         "name": "MSP430F2252",
@@ -111,11 +117,30 @@ CHIP_PROFILES: dict[str, dict[str, object]] = {
         "flash_start": 0x8000,
         "models": ("5C", "Gen3", "8D", "B810n", "B810i"),
     },
+    "msp430f2132": {
+        "name": "MSP430F2132",
+        "family": "Legacy 8-Bay / Pro (8 KiB Flash 0xE000..0xFFFF, 512 B SRAM)",
+        "sram_end": 0x0400,
+        "flash_start": 0xE000,
+        "models": ("B800fs", "ProFS", "DroboPro", "B800i"),
+    },
 }
+
+DEFAULT_B800FS_SREC = (
+    Path(__file__).resolve().parent.parent
+    / "devices"
+    / "drobo-b800fs"
+    / "pmu"
+    / "B800fs_PMU_v1.009.00192.srec"
+)
+B800FS_MVT_ENTRY_ADDR = 0xE74C
+B800FS_MVT_WRITE_INFO_B_ADDR = 0xE876
+SIG_F2132_WRITE_INFO_B = bytes.fromhex("4E4C3C4080100012")
+PATCH_F2132_WRITE_INFO_B_NOP = bytes.fromhex("4C43A15200003041")  # MOV.B #0, R12; ADD #4, 0(SP); RET
 
 
 def parse_srec_bytes(raw: bytes | str) -> dict[int, int]:
-    """Parse Motorola S-Record (`S1`/`S2`/`S3`) PMU firmware into `{addr: byte}` map."""
+    """Parse Motorola S-Record (`S1`/`S2`/`S3` + Drobo Info D `S9`) into `{addr: byte}` map."""
     text = raw.decode("ascii", errors="ignore") if isinstance(raw, (bytes, bytearray)) else raw
     mem: dict[int, int] = {}
     for line in text.splitlines():
@@ -123,15 +148,125 @@ def parse_srec_bytes(raw: bytes | str) -> dict[int, int]:
         if len(line) < 10 or line[0] != "S":
             continue
         rec = line[1]
-        if rec not in ("1", "2", "3"):
-            continue
-        addr_bytes = {"1": 2, "2": 3, "3": 4}[rec]
-        byte_count = int(line[2:4], 16)
-        addr = int(line[4 : 4 + addr_bytes * 2], 16)
-        data_hex = line[4 + addr_bytes * 2 : 4 + (byte_count - 1) * 2]
-        for i in range(0, len(data_hex), 2):
-            mem[(addr + i // 2) & 0xFFFF] = int(data_hex[i : i + 2], 16)
+        if rec in ("1", "2", "3"):
+            addr_bytes = {"1": 2, "2": 3, "3": 4}[rec]
+            byte_count = int(line[2:4], 16)
+            addr = int(line[4 : 4 + addr_bytes * 2], 16)
+            data_hex = line[4 + addr_bytes * 2 : 4 + (byte_count - 1) * 2]
+            for i in range(0, len(data_hex), 2):
+                mem[(addr + i // 2) & 0xFFFF] = int(data_hex[i : i + 2], 16)
+        elif rec == "9":
+            # Drobo MSP430F2132 encodes Info D header (0x1000..) inside the S9 record!
+            byte_count = int(line[2:4], 16)
+            if byte_count > 3:
+                addr = int(line[4:8], 16)
+                data_hex = line[8 : 4 + (byte_count - 1) * 2]
+                for i in range(0, len(data_hex), 2):
+                    mem[(addr + i // 2) & 0xFFFF] = int(data_hex[i : i + 2], 16)
     return mem
+
+
+def install_f2132_failsafe_shim(mem: dict[int, int], *, failsafe_ver: int = 2) -> dict[int, int]:
+    """Install a minimal Failsafe_v2 trampoline shim (`0xF7D2..0xFFFF`) for executing
+    extracted Drobo B800fs / DroboPro `MSP430F2132` App S-Records in Tier 1 simulation.
+
+    The B800fs MVT App (`0xE000..0xF4F7`) expects:
+      - `0xF7D2`: Drobo PIC helper returning `(failsafe_ver << 13)` in `R12`
+      - `0xFFFE`: Reset vector launching App entry (`Info D[6:8]`, `0xE74C`)
+      - `0xFFEC` / `0xFFEE`: USCI_A0 TX (`&0x0204`) and RX (`&0x0206`) RAM-trampoline ISRs
+    """
+    out = dict(mem)
+    entry = (out.get(0x1006, 0x4C) | (out.get(0x1007, 0xE7) << 8)) & 0xFFFE
+
+    def put_words(base: int, words: list[int]) -> None:
+        for idx, w in enumerate(words):
+            out[base + idx * 2] = w & 0xFF
+            out[base + idx * 2 + 1] = (w >> 8) & 0xFF
+
+    # 0xF61A..0xF62A: Exact IAR/Drobo shared epilogue ladder + PIC switch jump
+    #   0xF61A: POP R6 (5-reg epilogue for hex formatter 0xEEA6)
+    #   0xF61C: POP R9; POP R8; POP R11; POP R10; ADD #4,0(SP); RET (4-reg epilogue for 0xE000)
+    #   0xF62A: MOV R14, PC (switch-table indirect branch for state machine 0xE32E)
+    put_words(0xF61A, [0x4136, 0x4139, 0x4138, 0x413B, 0x413A, 0x52A1, 0x0000, 0x4130, 0x4E00])
+
+    # 0xF7D2: Failsafe version getter -> MOV #(failsafe_ver << 13), R12; ADD #4, 0(SP); RET
+    put_words(0xF7D2, [0x403C, (failsafe_ver & 0x7) << 13, 0x52A1, 0x0000, 0x4130])
+
+    # 0xF800: Reset stub -> MOV #0x0400, SP; CALL #entry; JMP $
+    put_words(0xF800, [0x4031, 0x0400, 0x12B0, entry, 0x3FFF])
+
+    # 0xF820: USCI_A0 TX ISR -> save R12..R15, PIC-call *0x0204, restore, RETI
+    #   PUSH #0xF830 (return target after ADD #4,0(SP) = 0xF834); MOV &0x0204, PC
+    put_words(
+        0xF820,
+        [
+            0x120C, 0x120D, 0x120E, 0x120F,  # 0xF820..0xF826: PUSH R12..R15
+            0x1230, 0xF830,                  # 0xF828..0xF82A: PUSH #0xF830 (+4 -> 0xF834)
+            0x4210, 0x0204,                  # 0xF82C..0xF82E: MOV &0x0204, PC
+            0x4303, 0x4303,                  # 0xF830..0xF832: NOP; NOP
+            0x413F, 0x413E, 0x413D, 0x413C,  # 0xF834..0xF83A: POP R15..R12
+            0x1300,                          # 0xF83C: RETI
+        ],
+    )
+
+    # 0xF840: USCI_A0 RX ISR -> save R12..R15, PIC-call *0x0206, wake LPM0 if R12!=0, restore, RETI
+    put_words(
+        0xF840,
+        [
+            0x120C, 0x120D, 0x120E, 0x120F,  # 0xF840..0xF846: PUSH R12..R15
+            0x1230, 0xF850,                  # 0xF848..0xF84A: PUSH #0xF850 (+4 -> 0xF854)
+            0x4210, 0x0206,                  # 0xF84C..0xF84E: MOV &0x0206, PC
+            0x4303, 0x4303,                  # 0xF850..0xF852: NOP; NOP
+            0x413F, 0x413E, 0x413D, 0x413C,  # 0xF854..0xF85A: POP R15..R12
+            0xC0B1, 0x0010, 0x0000,          # 0xF85C..0xF860: BIC #CPUOFF, 0(SP) (wake main loop!)
+            0x1300,                          # 0xF862: RETI
+        ],
+    )
+
+    # Interrupt vectors
+    put_words(0xFFEC, [0xF820])  # USCI_A0 TX
+    put_words(0xFFEE, [0xF840])  # USCI_A0 RX
+    put_words(0xFFFE, [0xF800])  # RESET
+    return out
+
+
+def build_b800fs_immortal_f2132(
+    image_mem: dict[int, int],
+    *,
+    version_build: int = 193,
+) -> tuple[dict[int, int], dict[str, object]]:
+    """Apply OpenDrobo Layer 1 Immortal PMU patch (`writeInfoB` neutralization) to a
+    Drobo B800fs `MSP430F2132` (`1.009.00192` MVT) image in-memory.
+
+    Replaces `writeInfoB` entry at `0xE876` with `MOV.B #0, R12; ADD #4, 0(SP); RET`
+    so the PMU NEVER unlocks `FCTL3` or erases/rewrites Flash `Info B` (`0x1080..0x10BF`),
+    eliminating the brownout-induced `Info B` corruption (`65535 Failed cycles` /
+    `7158278h`) observed live on real B800fs hardware.
+    """
+    out = dict(image_mem)
+    cur = bytes(out.get(B800FS_MVT_WRITE_INFO_B_ADDR + i, 0xFF) for i in range(8))
+    if cur not in (SIG_F2132_WRITE_INFO_B, PATCH_F2132_WRITE_INFO_B_NOP):
+        raise ValueError(
+            f"Unexpected bytes at B800fs writeInfoB 0x{B800FS_MVT_WRITE_INFO_B_ADDR:04X}: {cur.hex()}"
+        )
+    for i, b in enumerate(PATCH_F2132_WRITE_INFO_B_NOP):
+        out[B800FS_MVT_WRITE_INFO_B_ADDR + i] = b
+
+    # Bump build number in Info D (`0x1002` + redundant copy at `0x100C`)
+    out[0x1002] = version_build & 0xFF
+    out[0x1003] = (version_build >> 8) & 0xFF
+    if 0x100C in out and 0x100D in out:
+        out[0x100C] = version_build & 0xFF
+        out[0x100D] = (version_build >> 8) & 0xFF
+
+    meta = {
+        "chip": "MSP430F2132",
+        "write_info_b_addr": f"0x{B800FS_MVT_WRITE_INFO_B_ADDR:04X}",
+        "patch_bytes": PATCH_F2132_WRITE_INFO_B_NOP.hex().upper(),
+        "version": f"1.009.{version_build:05d}",
+        "build": version_build,
+    }
+    return out, meta
 
 
 class Msp430F2252Sim:
@@ -169,6 +304,8 @@ class Msp430F2252Sim:
         # Peripheral state
         self.uart_rx: deque[int] = deque()
         self.uart_tx = bytearray()
+        self.ucb0_ifg = 0  # bit 2 = UCB0RXIFG, bit 3 = UCB0TXIFG (virtual LM95234 I2C)
+        self.ucb0_stop_pending = False
         self.fctl1 = 0x9600
         self.fctl2 = 0x9642
         self.fctl3 = 0x9610  # LOCK=1 (bit 4)
@@ -192,16 +329,22 @@ class Msp430F2252Sim:
         self.r[2] = 0x0000
         self.halted = False
 
+    def load_info_b(self, data: bytes) -> None:
+        """Pre-populate Info Segment B (`0x1080..0x10BF`) for MSP430F2132 B800fs/DroboPro tests."""
+        for i, b in enumerate(data[:0x40]):
+            self.mem[0x1080 + i] = b
+
     def load_info_c(self, data: bytes) -> None:
         """Pre-populate Info Segment C (`0x1040..0x107F`) to test frozen pre-update flash."""
         for i, b in enumerate(data[:0x40]):
             self.mem[0x1040 + i] = b
 
     def feed_uart(self, data: bytes | str) -> None:
-        """Enqueue bytes into virtual USCI_A0 RX FIFO (as if sent by Armada XP UART2)."""
+        """Enqueue bytes into virtual USCI_A0 RX FIFO (as if sent by Armada XP/MV78200 UART)."""
         raw = data.encode("ascii") if isinstance(data, str) else data
         for b in raw:
             self.uart_rx.append(b & 0xFF)
+        self.halted = False
 
     def drain_uart_tx(self) -> bytes:
         out = bytes(self.uart_tx)
@@ -216,11 +359,19 @@ class Msp430F2252Sim:
             ifg = 0x02  # UCA0TXIFG always ready
             if self.uart_rx:
                 ifg |= 0x01  # UCA0RXIFG
+            ifg |= self.ucb0_ifg & 0x0C
             return ifg
         if addr == REG_UCA0STAT:
             return 0x00
         if addr == REG_UCA0RXBUF:
             return self.uart_rx.popleft() if self.uart_rx else 0x00
+        if addr == REG_UCB0STAT:
+            return 0x00
+        if addr == REG_UCB0RXBUF:
+            if self.ucb0_stop_pending:
+                self.ucb0_ifg &= ~0x04
+                self.ucb0_stop_pending = False
+            return 27  # 27 C realistic virtual LM95234 thermal sensor byte
         if addr == REG_P1IN:
             return self.p1_in & 0xFF
         if addr == REG_P2IN:
@@ -266,8 +417,31 @@ class Msp430F2252Sim:
             self.uart_tx.append(val)
             self.mem[addr] = val
             return
+        if addr == REG_UCB0CTL1:
+            # Hardware USCI_B0 I2C Master START/STOP transitions (LM95234 bus)
+            if val & 0x01:  # UCSWRST
+                self.ucb0_ifg = 0
+                self.ucb0_stop_pending = False
+            else:
+                if val & 0x02:  # UCTXSTT (START / Repeated-START)
+                    self.ucb0_stop_pending = False
+                    self.ucb0_ifg = 0x08 if (val & 0x10) else 0x04
+                if val & 0x04:  # UCTXSTP (STOP)
+                    if val & 0x10:  # TX mode stop completes immediately
+                        self.ucb0_ifg = 0
+                    else:  # RX mode: one final byte read completes the transfer
+                        self.ucb0_stop_pending = True
+            self.mem[addr] = val & ~0x06
+            return
+        if addr == REG_UCB0TXBUF:
+            self.mem[addr] = val
+            if self.mem[REG_UCB0CTL1] & 0x10:
+                self.ucb0_ifg = 0x08
+            return
         if addr == REG_IFG2:
             self.mem[addr] = val
+            if val == 0:
+                self.ucb0_ifg &= ~0x0C
             return
         # Flash region write (Info Flash 0x1000..0x10FF or Main Flash flash_start..0xFFFF)
         if (0x1000 <= addr <= 0x10FF) or (self.flash_start <= addr <= 0xFFFF):
@@ -428,13 +602,13 @@ class Msp430F2252Sim:
     # --- Single instruction execution ---
 
     def _maybe_take_interrupt(self) -> bool:
-        """Deliver pending USCI_A0 RX (0xFFEE) or TX (0xFFEC) interrupt when GIE is set."""
+        """Deliver pending USCI_A0 RX (0xFFEE) or USCI_A0/B0 TX/RX (0xFFEC) interrupt when GIE is set."""
         if not (self.r[2] & SR_GIE):
             return False
         vec_addr = 0
         if (self.mem[REG_IE2] & 0x01) and self.uart_rx:
             vec_addr = 0xFFEE
-        elif self.mem[REG_IE2] & 0x02:
+        elif (self.mem[REG_IE2] & 0x02) or (self.mem[REG_IE2] & self.ucb0_ifg & 0x0C):
             vec_addr = 0xFFEC
         if vec_addr:
             vec = self.read_word(vec_addr)
@@ -658,15 +832,15 @@ class Msp430F2252Sim:
                 break
         return executed
 
-    def query_uart(self, cmd: str, *, max_steps: int = 30_000) -> bytes:
+    def query_uart(self, cmd: str, *, max_steps: int = 30_000, eol: str = "\r") -> bytes:
         """Send an ASCII command (e.g. 'V\\r', 'S\\r') over virtual USCI_A0 and return raw TX bytes."""
         self.drain_uart_tx()
-        if not cmd.endswith("\r"):
-            cmd = cmd + "\r"
+        if eol and not cmd.endswith(eol):
+            cmd = cmd + eol
         self.feed_uart(cmd)
         self.run_until(
             max_steps=max_steps,
-            stop_fn=lambda m: (b"\x00" in m.uart_tx and not (m.mem[REG_IE2] & 0x02)),
+            stop_fn=lambda m: ((b"\x00" in m.uart_tx or b"\n" in m.uart_tx) and not (m.mem[REG_IE2] & 0x02)),
         )
         return self.drain_uart_tx()
 
@@ -681,6 +855,7 @@ class Msp430F2252Sim:
         self.r[1] = (self.r[1] - 2) & 0xFFFF
         self.write_word(self.r[1], sentinel)
         self.r[0] = func_addr & 0xFFFE
+        self.r[2] &= ~(SR_CPUOFF | SR_GIE)
         self.halted = False
         self.run_until(max_steps=max_steps, stop_pcs={sentinel, (sentinel + 4) & 0xFFFF})
         return self.r[12]
@@ -748,21 +923,124 @@ def run_regression_suite(image_mem: dict[int, int], *, expect_version: int, expe
     }
 
 
+def run_f2132_regression_suite(
+    image_mem: dict[int, int],
+    *,
+    expect_build: int,
+    expect_zero_flash_unlocks: bool,
+    failsafe_ver: int = 2,
+) -> dict[str, object]:
+    """Run automated boot, live UART `'V'/'Y'/'D'/'C'/'S'`, and `writeInfoB` (`0xE876`)
+    regression verification on Drobo B800fs / DroboPro `MSP430F2132` firmware!"""
+    shimmed = install_f2132_failsafe_shim(image_mem, failsafe_ver=failsafe_ver)
+    sim = Msp430F2252Sim(shimmed, chip="msp430f2132")
+
+    # Seed realistic Info B with valid 0xD36C magic (plus simulated 0xFFFF failed-cycle corruption!)
+    info_b = bytearray(b"\x00" * 64)
+    info_b[0x1C] = 0xFF  # simulate corrupted failed-cycles counter (0xFFFF)
+    info_b[0x1D] = 0xFF
+    info_b[0x3C] = 0x6C  # 0xD36C LE @ 0x10BC
+    info_b[0x3D] = 0xD3
+    sim.load_info_b(bytes(info_b))
+
+    # 1. Boot from reset vector 0xFFFE -> 0xE74C until GIE enabled and main loop idles in LPM0
+    boot_steps = sim.run_until(max_steps=400_000, stop_fn=lambda m: bool(m.r[2] & SR_GIE) and m.halted)
+    reached_idle = bool(sim.r[2] & SR_GIE)
+
+    def _q(cmd: str, max_s: int = 120_000) -> str:
+        raw = sim.query_uart(cmd, max_steps=max_s, eol="\r")
+        sim.run_until(max_steps=5_000, stop_fn=lambda m: m.halted)
+        return raw.strip().decode("ascii", errors="replace")
+
+    # 2. Query live UART 'V' (version), 'Y' (state/counters), 'D' (10-sensor thermal + fan)
+    uart_v = _q("V")
+    uart_y = _q("Y")
+    uart_d = _q("D")
+
+    # 3. Send live UART 'C' (Clear Info B counters -> calls writeInfoB @ 0xE876!) and record FCTL3 unlocks
+    sim.flash_events.clear()
+    uart_c = _q("C")
+    c_cmd_unlocks = [e for e in sim.flash_events if e.kind == "fctl3_unlock"]
+    c_cmd_erases = [e for e in sim.flash_events if e.kind == "flash_erase"]
+    c_cmd_writes = [e for e in sim.flash_events if e.kind == "flash_write"]
+
+    # 4. Send live UART 'S' (Shutdown ack)
+    uart_s = _q("S")
+
+    # 5. Direct PIC call to writeInfoB (0xE876)
+    sim.flash_events.clear()
+    write_rc = sim.call_drobo_pic(B800FS_MVT_WRITE_INFO_B_ADDR, r12=0x01, r13=0x02, max_steps=20_000)
+    direct_unlocks = [e for e in sim.flash_events if e.kind == "fctl3_unlock"]
+
+    expected_v_word = ((failsafe_ver & 0x7) << 13) | (expect_build & 0x1FFF)
+    expected_v_str = f"1,9,{expected_v_word:X}"
+    unlock_ok = (
+        (len(c_cmd_unlocks) == 0 and len(direct_unlocks) == 0)
+        if expect_zero_flash_unlocks
+        else (len(c_cmd_unlocks) > 0 and len(direct_unlocks) > 0)
+    )
+
+    passed = (
+        reached_idle
+        and uart_v == expected_v_str
+        and len(uart_y.split(",")) == 13
+        and len(uart_d.split(",")) == 14
+        and uart_c == "c"
+        and uart_s == "s"
+        and write_rc == 0
+        and unlock_ok
+    )
+    return {
+        "chip": "MSP430F2132",
+        "passed": passed,
+        "reached_idle": reached_idle,
+        "boot_steps": boot_steps,
+        "uart_v_live": uart_v,
+        "uart_v_expected": expected_v_str,
+        "uart_y_live": uart_y,
+        "uart_d_live": uart_d,
+        "uart_c_live": uart_c,
+        "uart_s_live": uart_s,
+        "c_cmd_fctl3_unlocks": len(c_cmd_unlocks),
+        "c_cmd_flash_erases": len(c_cmd_erases),
+        "c_cmd_flash_writes": len(c_cmd_writes),
+        "direct_write_info_b_rc": write_rc,
+        "direct_fctl3_unlocks": len(direct_unlocks),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="OpenDrobo Tier 1 MSP430F2252 PMU Emulator & Regression Runner")
-    ap.add_argument("--image", type=Path, default=DEFAULT_STOCK_TXT, help="Path to TI-TXT PMU image")
-    ap.add_argument("--immortal", action="store_true", help="Patch stock image in-memory to Immortal PMU v124 before booting")
+    ap = argparse.ArgumentParser(description="OpenDrobo Tier 1 MSP430 PMU Emulator & Regression Runner")
+    ap.add_argument("--chip", choices=("f2252", "f2132"), default="f2252", help="Target MSP430 PMU family")
+    ap.add_argument("--image", type=Path, default=None, help="Path to TI-TXT (f2252) or Motorola S-Record (f2132) image")
+    ap.add_argument("--immortal", action="store_true", help="Patch stock image in-memory to Immortal PMU before booting")
     ap.add_argument("--layer", choices=("app-only", "full-lockdown"), default="app-only")
     ap.add_argument("--power-on", choices=("stay-off", "auto"), default="stay-off")
-    ap.add_argument("--version", type=int, default=124)
+    ap.add_argument("--version", type=int, default=None)
     args = ap.parse_args(argv)
 
-    mem = parse_ti_txt(args.image)
+    if args.chip == "f2132":
+        img_path = args.image or DEFAULT_B800FS_SREC
+        mem = parse_srec_bytes(img_path.read_text(encoding="ascii"))
+        if args.immortal:
+            ver = args.version if args.version is not None else 193
+            mem, _ = build_b800fs_immortal_f2132(mem, version_build=ver)
+            res = run_f2132_regression_suite(mem, expect_build=ver, expect_zero_flash_unlocks=True)
+        else:
+            res = run_f2132_regression_suite(mem, expect_build=192, expect_zero_flash_unlocks=False)
+        print("=== OpenDrobo Tier 1 MSP430F2132 (B800fs/DroboPro) PMU Emulator ===")
+        for k, v in res.items():
+            print(f"  {k:24s}: {v}")
+        return 0 if res["passed"] else 1
+
+    img_path = args.image or DEFAULT_STOCK_TXT
+    mem = parse_ti_txt(img_path)
     if args.immortal:
-        mem, _ = build_immortal_memory(mem, layer=args.layer, power_on=args.power_on, version=args.version)
+        ver = args.version if args.version is not None else 124
+        mem, _ = build_immortal_memory(mem, layer=args.layer, power_on=args.power_on, version=ver)
         res = run_regression_suite(
             mem,
-            expect_version=args.version,
+            expect_version=ver,
             expect_stay_off=(args.power_on == "stay-off"),
             expect_zero_flash_unlocks=True,
         )

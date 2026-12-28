@@ -14,7 +14,7 @@ Companion files in [`firmware/`](firmware/README.md): [`rootfs-manifest.tsv`](fi
 | Kernel `uImage` | `Linux-2.6.12.6-arm1`, ARM/Linux, uncompressed-type gzip payload, `load = entry = 0x00008000`. **Both uImage header CRC and data CRC validate** in all 4 releases (VERIFIED), so an edited kernel only needs [`fix_uimage_crcs`](../../tools/tds_pack.py). |
 | Toolchain | CodeSourcery ARM `2005q3-2`, gcc 3.4.4, glibc 2.3.5 (EABI), built under scratchbox (`/scratchbox/users/slava/...` in the symbols). |
 | SoC | **Marvell Orion-2 `88F5182-A2` (`C500`, `500 MHz` ARM926EJ-S)** (`88F5-BEG1`), `egiga` GbE, USB 2.0 EHCI, XOR engine (**VERIFIED** directly from Unit #1 PCB photo [`04_pcb_silicon_and_labels.jpg`](photos/04_pcb_silicon_and_labels.jpg) & `vmlinux` `88F5182 A2` strings!). |
-| RAM & Flash | **Hynix `HY5DU121622DTP` (`64 MiB` DDR-400 SDRAM)** at `U11` + **Spansion `S29GL128P11TFI01` (`16 MiB` Parallel CFI NOR Flash)** at `U14` + TI `ALVCH162260` latch at `U13` (**VERIFIED** from PCB photos; `mem=32M` in `vmlinux` is only the Marvell dev-board fallback cmdline overridden by U-Boot!). |
+| RAM, PHY & Flash | **2× Hynix `HY5DU121622DTP-D43` (`128 MiB` total = `2 × 64 MiB` DDR-400 SDRAM)** at `U11` (top) & `U12` (bottom), **Marvell Alaska `88E1118-NNC1` GbE PHY** at `U17`, **`CSI 24C02WI` I²C EEPROM** at `U16`, **NXP `PCF8563T` RTC** at `U15` (`CR2032`), and **Spansion `S29GL128P11TFI01` (`16 MiB` Parallel CFI NOR Flash)** at `U14` + TI `ALVCH162260` latch at `U13` (**VERIFIED** from both-sides PCB teardown [`hardware-teardown.md`](hardware-teardown.md); `mem=32M` in `vmlinux` is only the Marvell dev-board fallback cmdline overridden by U-Boot!). |
 | Kernel features | `CONFIG_LBD=y` (64-bit `sector_t` >2 TiB), `CONFIG_EFI_PARTITION=y` (`EFI PART` GPT), ext3, HFS+, vfat, NFS, JFFS2, usbfs; NTFS comes from Paragon `ufsd.ko` (**VERIFIED** in `vmlinux`). |
 | Rootfs | `18,483,200 B` POSIX tar (341 entries, 151 symlinks to `busybox`, no device nodes: `udevstart`/`mdev -s` create them). |
 
@@ -116,11 +116,11 @@ Inspecting official `DDService.exe` (`3,202,584 B`, SHA-256 `4021205d...67eab68`
 
 ## 5. Custom firmware & Universal Drobo DAS Patch (VERIFIED!)
 
-### Universal Drobo DAS 4-Byte Patch (`PNPManager::buildESAID` @ `0x00056410`, VERIFIED by ARM32 Disassembly)
-- `PNPManager::isESA()` (`0x000557d8`) checks `/sys/block/sdX/device/vendor` for `"TRUSTED"` / `"DROBO"` — **already passes for every Drobo DAS model**.
-- `PNPManager::buildESAID()` (`0x000563c0..0x00056414`, file offset `0x4E3C0..0x4E414`) verifies `idVendor == "19b9"` and then rejects any `idProduct` other than `"0000"` (Gen1) or `"4d10"` (Gen2) at **`0x00056410` (file offset `0x0004E410`): `1A000059` (`bne 0x0005657c`)**.
+### Universal Drobo DAS 2-Spot Patch (`PNPManager::buildESAID` @ `0x00056410` + `PNPManager::isESA` @ `0x0009ABD4`, VERIFIED on Live 5D Hardware!)
+- `PNPManager::isESA()` (`0x000557d8`) checks `/sys/block/sdX/device/vendor` using **case-sensitive** `strstr()` against `"TRUSTED"`, `"trusted"`, `"DROBO"`, and `"drobo"` (`0x0009ABD4`, file offset `0x00092BD4`, referenced ONLY by `isESA()` at `0x00055A0C`). Live Drobo 5D hardware (`2026-12-28`) reports mixed-case **`"Drobo   "`**, which failed BOTH `"DROBO"` and `"drobo"`! Patching **`0x00092BD4`: `"drobo\0"` → `"robo\0\0"`** matches `"Drobo"`, `"drobo"`, AND `"DROBO"`.
+- `PNPManager::buildESAID()` (`0x000563c0..0x00056414`, file offset `0x4E3C0..0x4E414`) verifies `idVendor == "19b9"` and then rejects any `idProduct` other than `"0000"` (Gen1) or `"4d10"` (Gen2) at **`0x00056410` (file offset `0x0004E410`): `1A000059` (`bne 0x0005657c`)** (live 5D reports **`19b9:3444`**, serial `D0B163401701003`).
 - **No `ESA_FEATURE_SUPPORTS_DROBOSHARE` (`0x200`) check blocks enumeration** (audited all `getFeatureTable` callers — only bit `0x400` `SUPPORTS_NEW_LUNINFO2` is tested).
-- Patching **`0x0004E410` → `E1A00000` (`NOP`)** accepts **all Data Robotics `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) while keeping the `19b9` VID gate intact!
+- Patching **`0x0004E410` → `E1A00000` (`NOP`)** + **`0x00092BD4` → `"robo\0\0"`** accepts **all Data Robotics `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) while keeping the `19b9` VID gate intact!
 
 [`tools/tds_pack.py`](../../tools/tds_pack.py) (`info`, `unpack`, `pack`, `patch --enable-ssh --harden --universal-das`; `5/5` unit tests in [`test_tds_pack.py`](../../tools/test_tds_pack.py)):
 
@@ -140,7 +140,7 @@ Ready-to-flash `.tds` images are pre-built in [**`custom-firmware/README.md`**](
 2. Full `/dev/mtd*` dump + `cat /proc/mtd`, `/proc/cpuinfo`, `dmesg`, `/proc/fs/ufsd/*`.
 3. Packet capture of Drobo Dashboard talking to the sled: confirm TCP 5000/5001/UDP 5002 framing equals `DRINETTM` and verify `checkUserAuthentication` hash algorithm (`0x00030914`).
 4. ~~Does `sledd` enforce the `DSIH` header beyond the magic (`verifySledUpgradeHeader`)?~~ **SOLVED (VERIFIED by ARM32 disassembly):** only `version==1`, `header_size==0x118`, `magic=="DSIH"`, and total file size are checked — zero signature, zero CRC!
-5. ~~Does the sled block modern USB Drobos (5D / Mini / Gen3) in software?~~ **SOLVED (VERIFIED by ARM32 disassembly):** blocked ONLY by one `idProduct` branch (`0x00056410` in `sledd`); patched in `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` — **next live bench test: verify whether 2008 `ufsd.ko` mounts a `64 TiB` Drobo 5D NTFS volume or needs HFS+/ext3!**
+5. ~~Does the sled block modern USB Drobos (5D / Mini / Gen3) in software?~~ **SOLVED & LIVE-VERIFIED ON HARDWARE (`2026-12-28`)!** Blocked by TWO checks in `sledd` (`0x00056410` PID check + `0x0009ABD4` case-sensitive `"drobo"` vs 5D's mixed-case `"Drobo"`). Both patched in `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` — **live-verified mounting Acbace25's Drobo 5D (`19b9:3444`, `64 TiB` GPT NTFS `/dev/sda2`) at `/mnt/DroboShares/Drobo1` via Paragon `ufsd.ko` 6.14 and exporting SMB share `Drobo1` over Gigabit Ethernet!**
 6. Can the second unit run a newer kernel (Marvell `88F5182` mainline Linux / Orion LSP source is public) for modern ext4/exFAT/NTFS3?
 
 ## Related

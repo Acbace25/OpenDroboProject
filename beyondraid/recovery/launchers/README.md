@@ -1,5 +1,7 @@
 # Plug-and-Play External Caddy Recovery Launchers (Windows, macOS & Linux — Stage 4A)
 
+> ⭐ **Full Step-by-Step Guide, Flowchart & Troubleshooting FAQ:** See the [**Hardware-Free Data Recovery Handbook (`docs/guides/data-recovery.md`)**](../../../docs/guides/data-recovery.md)!
+
 If your Drobo chassis died (dead power supply, dead MSP430 PMU, dead board), you can pull your drives out, plug them into any **multi-bay USB/eSATA hard drive caddy or PC SATA ports** (in **any bay order**!), and read your files **strictly read-only** on **Windows**, **macOS (Apple Silicon & Intel)**, or **Linux** — **no working Drobo required!**
 
 > [!WARNING]

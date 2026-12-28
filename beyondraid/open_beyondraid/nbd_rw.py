@@ -209,9 +209,24 @@ class ReadWriteNbdServer:
             self._workers[worker] = conn
 
     def _handle_socket(self, conn: socket.socket) -> None:
+        stop_ev = self._stop_event
+
+        class _StoppableReader:
+            def __init__(self, inner: BinaryIO) -> None:
+                self._inner = inner
+
+            def read(self, n: int = -1) -> bytes:
+                while True:
+                    try:
+                        return self._inner.read(n)
+                    except socket.timeout:
+                        if stop_ev.is_set():
+                            return b""
+
         try:
+            conn.settimeout(0.25)
             with conn, conn.makefile("rb") as rfile, conn.makefile("wb") as wfile:
-                self.handle_stream(rfile, wfile)
+                self.handle_stream(_StoppableReader(rfile), wfile)  # type: ignore[arg-type]
         except (EOFError, OSError):
             pass
 

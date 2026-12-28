@@ -4,7 +4,7 @@
 > **Which OpenDrobo App Should I Use?**
 > - **Dashboard (THIS APP — `dashboard/web/` + [`dashboard/android/`](../android/README.md)):** Full unified control center for **ALL Drobos — real hardware (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `5C`, `B800fs`, `B810n`, `DroboShare`) AND both emulators** — including 17-LED Studio, VxWorks console, Power/Standby/Reboot, DroboDR Sync, Lifetime Stats, Custom `.tdf` Builder/Verifier, Android APK, and Virtual Drobo / `OBR1` Playground.
 > - **Emulators ([`emulation/`](../../emulation/README.md)):** Two clear emulators — **Emulator #1 ([`emulation/drobo-service/`](../../emulation/drobo-service/README.md))** for pure classic Drobo hardware & Legacy BeyondRAID (`george-debian-drobo-5n` + Win/macOS/Linux), and **Emulator #2 ([`emulation/virtual_drobo_gui.py`](../../emulation/README.md) + [`emulation/qemu/`](../../emulation/qemu/README.md))** for the new `OpenBeyondRAID` (`OBR1`) Virtual Drobo & real-firmware QEMU `9.2.0`.
-> - **Native Rust Bench ([`rust/opendrobo-app`](../../rust/opendrobo-app/README.md)):** Native macOS/Linux GPUI workbench by `@ricotrevisan` for high-speed Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`) and strictly-RO remote 5D monitoring over Tailscale.
+> - **Native Rust `OBR2` Bench ([`rust/opendrobo-app`](../../rust/opendrobo-app/README.md)):** Native macOS/Linux GPUI workbench by `@ricotrevisan` for high-speed Rust `OpenBeyondRAID` (`OBR1`/`OBR2`, 1–4 drive `SDR`/`DDR`/`TDR`/`QDR`) and strictly-RO remote 5D monitoring over Tailscale.
 
 A **full-featured, zero-dependency, self-hosted web control center** for **BOTH Drobo 5N/5N2/B800fs/DroboShare (LAN)** and **Drobo 5D / 5D3 / Mini / 5C / Gen3 (Local USB 3.0 / Thunderbolt DAS)** using Python 3's standard library — **no `pip install`, no Docker, no Drobo cloud servers, and no external CDN scripts!**
 
@@ -21,10 +21,11 @@ A **full-featured, zero-dependency, self-hosted web control center** for **BOTH 
 
 ## Drobo 5D / DAS Direct USB 3.0 & Thunderbolt Support (`drobo_das.py`)
 
-When running on the same Windows or Linux PC your Drobo 5D (or other DAS Drobo) is plugged into:
-- **Click `Scan USB/TB (5D/DAS)`** in the top bar (or enter `das://\\.\PhysicalDriveN` on Windows / `das:///dev/sgX` on Linux).
-- **Windows Note:** Detecting plugged-in Drobo DAS drives works as a standard user (`IOCTL_STORAGE_QUERY_PROPERTY`), while live SCSI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`, Mode Page `0x3A` + `0xEA` SysOps) requires **Administrator privileges** — simply **right-click [`launch_windows.bat`](./launch_windows.bat) → Run as administrator** (or launch PowerShell as Administrator)!
-- **Supported Live 5D / DAS Features:** Protected BeyondRAID Capacity bar, Drive Bays (`1–5` health, model, capacity, FW), Uptime & Backplane Temp (`Subpage 0x33`), Blink Identify (`SysOp 0x06`), Night Mode (`SysOp 0x08`), LED Dimming (`SysOp 0x18`), Clock Sync (`MODE SELECT Subpage 0x05`), Standby (`0x0D`), Safe Reboot (`0x03`), Safe Shutdown (`0x17`), User Event Log (`0x22`), **Raw SCSI Mode Page `0x3A` Explorer**, and JSON Export!
+When running on the same **Windows, Linux, or macOS** machine your Drobo 5D (or other DAS Drobo) is plugged into:
+- **Click `Scan USB/TB (5D/DAS)`** in the top bar (or enter `das://\\.\PhysicalDriveN` on Windows, `das:///dev/sgX` on Linux, or `iokit:///dev/diskN` on macOS).
+- **Windows Note:** Detecting plugged-in Drobo DAS drives works as a standard user (`IOCTL_STORAGE_QUERY_PROPERTY`), while live SCSI pass-through (`IOCTL_SCSI_PASS_THROUGH_DIRECT`, Mode Page `0x3A`/`0x35` + `0xEA` SysOps) requires **Administrator privileges** — simply **right-click [`launch_windows.bat`](./launch_windows.bat) → Run as administrator** (or launch PowerShell as Administrator)!
+- **macOS Note:** Native zero-dependency **`IOKit` `SCSITaskDeviceInterface` ctypes bridge** (`_MacOsIOKitScsiSession` + `ioreg -r -c IOSCSIPeripheralDeviceNub -l` discovery) is built directly into [`drobo_das.py`](./drobo_das.py) for Apple Silicon & Intel Macs (pending final physical-Mac live hardware verification!).
+- **Supported Live 5D / DAS Features:** Protected BeyondRAID Capacity bar, Drive Bays (`1–5` health, model, capacity, FW + **Subpage `0x35` SMART temp, SSD wear % & RPM**), Uptime & Backplane Temp (`Subpage 0x33`), Blink Identify (`SysOp 0x06`), Night Mode (`SysOp 0x08`), LED Dimming (`SysOp 0x18`), Clock Sync (`MODE SELECT Subpage 0x05`), Standby (`0x0D`), Safe Reboot (`0x03`), Safe Shutdown (`0x17`), User Event Log (`0x22`), **Raw SCSI Mode Page `0x3A` Explorer**, and JSON Export!
 - Try **`Demo: Drobo 5D (USB 3.0 / TB DAS)`** in the Demo dropdown to preview DAS mode offline!
 
 ---
@@ -101,6 +102,8 @@ When you connect to your Drobo 5N / 5N2, the dashboard automatically probes whet
 | `POST /api/tmcmd` | `{"host": "...", "cmd_id": 61, "params_xml": ""}` | Sends any raw TCP 5001 `<TMCmd>` (`CmdID 0–103`; blocks `51` on Stock FW) |
 | `POST /api/export` | `{"host": "..."}` | Returns full JSON diagnostics bundle (`status` + `vxworks_diags`) |
 | `POST /api/firmware/verify` | `{"rel_path": "devices/drobo-5n/...tdf"}` | Runs `tdf_pack.verify_tdf_bytes()` on a local repository `.tdf` |
+| `POST /api/firmware/audit` | `{"rel_path": "devices/drobo-5n/...tdf"}` | Deep preflight audit: TDIH CRCs, `4.3.x` blocklist, & Tier 2 LE/BE JFFS2 hardening check |
+| `POST /api/nas/tune` | `{"host": "...", "boot_preset": "cylon", "boot_duration": 60, "smb_max_protocol": "SMB2", "macos_fruit": true, "issue9_mitigation": true}` | Generates copyable `/var/opendrobo/boot_show.conf`, Samba `smb.conf` tuning (`SMB2`/`SMB3`/`vfs_fruit`), & Issue #9 `dri_dnas` `rc.local` + SSH command |
 | `POST /api/firmware/build` | `{"device_id": "5n", "base_version": "4.2.1", "variant": "v3", "root_password": "opendrobo", "boot_cylon": true, "boot_cylon_secs": 60}` | Offline builds & verifies custom `v1`/`v2`/`v3` `.tdf` on known-good `4.2.1` ONLY (refuses non-5N and pulled/bad `4.3.0`/`4.3.1`!) into `dashboard/web/builds/` |
 
 > **Security & Liability Notice:** Only use `--lan` on a private trusted home/lab network — never port-forward the dashboard or Drobo ports `5000–5002` to the public internet. The firmware builder only writes local `.tdf` files and never auto-flashes your device. Provided AS-IS under GNU GPL-3.0 with NO WARRANTY.

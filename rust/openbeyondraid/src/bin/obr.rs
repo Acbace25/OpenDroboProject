@@ -8,20 +8,75 @@ use std::time::Instant;
 use openbeyondraid::block_pool::BlockPool;
 use openbeyondraid::nbd::NbdServer;
 use openbeyondraid::parity::{cauchy_encode, cauchy_recover, crc32c, rs_encode_pq};
-use openbeyondraid::{detect_disk_format, Obr1OpenOptions, Obr1Pool, Obr2OpenOptions, Obr2Pool, PoolFormat};
+use openbeyondraid::{
+    compare_obr2_profiles, detect_disk_format, migrate_obr1_to_obr2, plan_obr2_scenario,
+    verify_membership_map, LunIntent, MembershipMap, Obr1OpenOptions, Obr1Pool, Obr2LunHint,
+    Obr2OpenOptions, Obr2Pool, Obr2Profile, PoolFormat,
+};
 
 fn usage() -> ! {
     eprintln!(
         "OpenBeyondRAID Rust CLI (OBR1 + OBR2)\n\n\
          Usage:\n\
-         \tobr create [--format obr1|obr2] [--redundancy 1..4] [--block-size 4096] <disk1> <disk2> ...\n\
-         \tobr inspect <disk1> [disk2 ...]\n\
-         \tobr scrub [--repair] <disk1> [disk2 ...]\n\
+         \tobr plan [--sizes 2TB,4TB,8TB,12TB] [--desired-usable <size>] [--max-failures 1..4] [--block-size <bytes>] [<disk1> <disk2> ...]\n\
+         \tobr create [--format obr1|obr2] [--profile max-speed|balanced|max-protection] [--redundancy 1..4] [--block-size 4096] [--virtual-size <size>] <disk1> <disk2> ...\n\
+         \tobr status [--read-only-force] [--verify-reads] <disk1> [disk2 ...]\n\
+         \tobr inspect [--verbose] [--read-only-force] <disk1> [disk2 ...]\n\
+         \tobr optimize --profile max-speed|balanced|max-protection [--dry-run] [--force] [--max-bandwidth-mbps <N>] <disk1> [disk2 ...]\n\
+         \tobr pin-profile (--profile max-speed|balanced|max-protection | --clear) <disk1> [disk2 ...]\n\
+         \tobr expand-plan --disk <new_disk>... [--rebalance] <existing_disk1> [existing_disk2 ...]\n\
+         \tobr expand --disk <new_disk>... [--rebalance] <existing_disk1> [existing_disk2 ...]\n\
+         \tobr expand-virtual --virtual-size <size> <disk1> [disk2 ...]\n\
+         \tobr add-disk --new-disk <path> <existing_disk1> [existing_disk2 ...]\n\
+         \tobr shrink-plan (--disk <path> | --uuid <uuid>)... <disk1> [disk2 ...]\n\
+         \tobr shrink (--disk <path> | --uuid <uuid>)... [--allow-degraded-write] <disk1> [disk2 ...]\n\
+         \tobr shrink-virtual --virtual-size <size> <disk1> [disk2 ...]\n\
+         \tobr replace --old-uuid <uuid> --new-disk <path> [--max-bandwidth-mbps <N>] [--allow-degraded-write] <disk1> [disk2 ...]\n\
+         \tobr evacuate (--disk <path> | --uuid <uuid>) [--allow-degraded-write] <disk1> [disk2 ...]\n\
+         \tobr scrub [--repair] [--start-stripe <N>] [--max-stripes <N>] [--max-bandwidth-mbps <N>] [--allow-degraded-write] <disk1> [disk2 ...]\n\
+         \tobr spare (set --uuid <u> | clear --uuid <u> | policy --auto-replace true|false --reserved-chunks <N> | activate --failed-uuid <u>) <disk1> [disk2 ...]\n\
+         \tobr snapshot (create --name <n> | list | delete --name <n> | clone --name <n> --out-disk <p>...) <disk1> [disk2 ...]\n\
+         \tobr lun (add --name <n> --offset <sz> --length <sz> --intent general|media|db|backup [--block-size N] [--read-only] | list | remove --name <n>) <disk1> [disk2 ...]\n\
+         \tobr freeze <disk1> [disk2 ...]\n\
+         \tobr thaw <disk1> [disk2 ...]\n\
+         \tobr verify-reads (--enable | --disable) <disk1> [disk2 ...]\n\
+         \tobr membership (export <disk1> [disk2 ...] | verify --map <file.json> <disk1> [disk2 ...])\n\
+         \tobr migrate-obr1 --target-disk <p>... [--profile max-speed|balanced|max-protection | --redundancy 1..4] [--no-verify] <obr1_disk1> [obr1_disk2 ...]\n\
+         \tobr migrate-block-size --block-size <bytes> --target-disk <p>... [--redundancy 1..4] <disk1> [disk2 ...]\n\
+         \tobr rebuild [--allow-degraded-write] <disk1> [disk2 ...]\n\
+         \tobr rebalance <disk1> [disk2 ...]\n\
          \tobr relayout --redundancy <1..4> <disk1> [disk2 ...]\n\
-         \tobr serve-nbd [--addr 127.0.0.1:10810] [--export obr] [--read-only] <disk1> [disk2 ...]\n\
+         \tobr serve-nbd [--addr 127.0.0.1:10810] [--export obr] [--read-only] [--allow-remote] <disk1> [disk2 ...]\n\
          \tobr bench"
     );
     std::process::exit(2);
+}
+
+fn parse_human_bytes(raw: &str) -> openbeyondraid::Result<u64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(openbeyondraid::ObrError::InvalidArgument("Empty size string".into()));
+    }
+    let split = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let num: u64 = s[..split].parse().map_err(|_| {
+        openbeyondraid::ObrError::InvalidArgument(format!("Invalid byte size '{raw}'"))
+    })?;
+    let unit = s[split..].trim().to_ascii_lowercase();
+    let mult: u64 = match unit.as_str() {
+        "" | "b" => 1,
+        "k" | "kb" | "kib" => 1024,
+        "m" | "mb" | "mib" => 1024 * 1024,
+        "g" | "gb" | "gib" => 1024 * 1024 * 1024,
+        "t" | "tb" | "tib" => 1024u64 * 1024 * 1024 * 1024,
+        _ => {
+            return Err(openbeyondraid::ObrError::InvalidArgument(format!(
+                "Unknown size unit in '{raw}' (use B, KB, MB, GB, TB)"
+            )));
+        }
+    };
+    num.checked_mul(mult).ok_or_else(|| {
+        openbeyondraid::ObrError::InvalidArgument(format!("Size overflow for '{raw}'"))
+    })
 }
 
 fn run_bench() {
@@ -181,10 +236,101 @@ fn run() -> openbeyondraid::Result<()> {
             run_bench();
             Ok(())
         }
+        "plan" => {
+            let mut sizes: Vec<u64> = Vec::new();
+            let mut desired_usable: Option<u64> = None;
+            let mut max_failures: Option<usize> = None;
+            let mut block_size: Option<u32> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--sizes" => {
+                        i += 1;
+                        let spec = args.get(i).unwrap_or_else(|| usage());
+                        for part in spec.split(',') {
+                            if !part.trim().is_empty() {
+                                sizes.push(parse_human_bytes(part)?);
+                            }
+                        }
+                    }
+                    "--desired-usable" => {
+                        i += 1;
+                        desired_usable = Some(parse_human_bytes(
+                            args.get(i).unwrap_or_else(|| usage()),
+                        )?);
+                    }
+                    "--max-failures" => {
+                        i += 1;
+                        max_failures = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--block-size" => {
+                        i += 1;
+                        block_size = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    p => {
+                        let meta = std::fs::metadata(p)?;
+                        sizes.push(meta.len());
+                    }
+                }
+                i += 1;
+            }
+            if sizes.len() < 2 {
+                usage();
+            }
+            if desired_usable.is_some() || max_failures.is_some() {
+                let scenario =
+                    plan_obr2_scenario(&sizes, desired_usable, max_failures, block_size)?;
+                println!("{}", serde_json::to_string_pretty(&scenario)?);
+            } else {
+                let plans = compare_obr2_profiles(&sizes, block_size)?;
+                println!("{}", serde_json::to_string_pretty(&plans)?);
+            }
+            Ok(())
+        }
+        "status" => {
+            let mut ro_force = false;
+            let mut verify_reads = false;
+            let mut disks = Vec::new();
+            for a in &args[1..] {
+                if a == "--read-only-force" {
+                    ro_force = true;
+                } else if a == "--verify-reads" {
+                    verify_reads = true;
+                } else {
+                    disks.push(PathBuf::from(a));
+                }
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    let sum = Obr1Pool::open(&disks, Obr1OpenOptions::read_only())?.summary();
+                    println!("{}", serde_json::to_string_pretty(&sum)?);
+                }
+                PoolFormat::Obr2 => {
+                    let mut opts = if ro_force {
+                        Obr2OpenOptions::read_only_unlocked()
+                    } else {
+                        Obr2OpenOptions::read_only()
+                    };
+                    opts.verify_reads = verify_reads;
+                    let pool = Obr2Pool::open(&disks, opts)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+                }
+            }
+            Ok(())
+        }
         "create" => {
             let mut format = PoolFormat::Obr2;
-            let mut redundancy = 1usize;
-            let mut block_size = 4096u32;
+            let mut profile: Option<Obr2Profile> = None;
+            let mut redundancy: Option<usize> = None;
+            let mut block_size: Option<u32> = None;
+            let mut virtual_size: Option<u64> = None;
             let mut disks = Vec::new();
             let mut i = 1;
             while i < args.len() {
@@ -197,46 +343,820 @@ fn run() -> openbeyondraid::Result<()> {
                             _ => usage(),
                         };
                     }
+                    "--profile" => {
+                        i += 1;
+                        profile = Some(
+                            args.get(i)
+                                .and_then(|s| Obr2Profile::parse(s))
+                                .unwrap_or_else(|| usage()),
+                        );
+                    }
                     "--redundancy" => {
                         i += 1;
-                        redundancy = args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage());
+                        redundancy = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
                     }
                     "--block-size" => {
                         i += 1;
-                        block_size = args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage());
+                        block_size = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--virtual-size" => {
+                        i += 1;
+                        virtual_size = Some(parse_human_bytes(
+                            args.get(i).unwrap_or_else(|| usage()),
+                        )?);
                     }
                     p => disks.push(PathBuf::from(p)),
                 }
                 i += 1;
             }
-            if disks.len() < redundancy + 1 {
+            if let Some(prof) = profile {
+                if format != PoolFormat::Obr2 {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "--profile is supported on OBR2 pools only".into(),
+                    ));
+                }
+                if disks.len() < 2 {
+                    usage();
+                }
+                let (pool, rec) =
+                    Obr2Pool::create_with_profile(&disks, prof, block_size, virtual_size, true)?;
+                let out = serde_json::json!({
+                    "recommendation": rec,
+                    "summary": pool.summary(),
+                });
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
+            }
+            let red = redundancy.unwrap_or(1);
+            let bs = block_size.unwrap_or(4096);
+            if disks.len() < red + 1 {
                 usage();
             }
             let summary = match format {
-                PoolFormat::Obr1 => Obr1Pool::create(&disks, redundancy, block_size, None, true)?.summary(),
-                PoolFormat::Obr2 => Obr2Pool::create(&disks, redundancy, block_size, None, true)?.summary(),
+                PoolFormat::Obr1 => Obr1Pool::create(&disks, red, bs, virtual_size, true)?.summary(),
+                PoolFormat::Obr2 => Obr2Pool::create(&disks, red, bs, virtual_size, true)?.summary(),
             };
             println!("{}", serde_json::to_string_pretty(&summary)?);
             Ok(())
         }
-        "inspect" => {
+        "optimize" => {
+            let mut profile: Option<Obr2Profile> = None;
+            let mut dry_run = false;
+            let mut force = false;
+            let mut max_bw: Option<u64> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--profile" => {
+                        i += 1;
+                        profile = args.get(i).and_then(|s| Obr2Profile::parse(s));
+                    }
+                    "--dry-run" => dry_run = true,
+                    "--force" => force = true,
+                    "--max-bandwidth-mbps" => {
+                        i += 1;
+                        max_bw = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            let prof = profile.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "Profile optimization (`optimize`) is supported on OBR2 pools only".into(),
+                    ));
+                }
+                PoolFormat::Obr2 => {
+                    if dry_run {
+                        let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                        let plan = pool.optimize_plan(prof)?;
+                        println!("{}", serde_json::to_string_pretty(&plan)?);
+                    } else {
+                        let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                        let report = pool.optimize_for_profile_opts(prof, force, max_bw, None)?;
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    }
+                }
+            }
+            Ok(())
+        }
+        "pin-profile" => {
+            let mut profile: Option<Obr2Profile> = None;
+            let mut clear = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--profile" => {
+                        i += 1;
+                        profile = args.get(i).and_then(|s| Obr2Profile::parse(s));
+                    }
+                    "--clear" => clear = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if (!clear && profile.is_none()) || disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            pool.pin_profile(if clear { None } else { profile })?;
+            println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+            Ok(())
+        }
+        "expand-plan" => {
+            let mut new_disks: Vec<PathBuf> = Vec::new();
+            let mut rebalance = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--disk" => {
+                        i += 1;
+                        new_disks.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--rebalance" => rebalance = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if new_disks.is_empty() || disks.is_empty() {
+                usage();
+            }
+            let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+            let plan = pool.expand_plan(&new_disks, rebalance)?;
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+            Ok(())
+        }
+        "expand" => {
+            let mut new_disks: Vec<PathBuf> = Vec::new();
+            let mut rebalance = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--disk" => {
+                        i += 1;
+                        new_disks.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--rebalance" => rebalance = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if new_disks.is_empty() || disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            let rep = pool.expand_disks(&new_disks, rebalance)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        "expand-virtual" => {
+            let mut new_vsize: Option<u64> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--virtual-size" {
+                    i += 1;
+                    new_vsize = Some(parse_human_bytes(args.get(i).unwrap_or_else(|| usage()))?);
+                } else {
+                    disks.push(PathBuf::from(&args[i]));
+                }
+                i += 1;
+            }
+            let target_sz = new_vsize.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            let rep = pool.expand_virtual_size(target_sz)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        "replace" => {
+            let mut old_uuid: Option<String> = None;
+            let mut new_disk: Option<PathBuf> = None;
+            let mut max_bw: Option<u64> = None;
+            let mut allow_degraded_write = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--old-uuid" => {
+                        i += 1;
+                        old_uuid = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--new-disk" => {
+                        i += 1;
+                        new_disk = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--max-bandwidth-mbps" => {
+                        i += 1;
+                        max_bw = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--allow-degraded-write" => allow_degraded_write = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            let old_u = old_uuid.unwrap_or_else(|| usage());
+            let new_d = new_disk.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            let mut opts = Obr2OpenOptions::durable();
+            opts.allow_degraded_write = allow_degraded_write;
+            let mut pool = Obr2Pool::open(&disks, opts)?;
+            let rep = pool.replace_disk(&old_u, &new_d, max_bw, None)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        "spare" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut uuid: Option<String> = None;
+            let mut auto_replace = false;
+            let mut reserved_chunks = 0u64;
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--uuid" | "--failed-uuid" => {
+                        i += 1;
+                        uuid = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--auto-replace" => {
+                        i += 1;
+                        auto_replace = args
+                            .get(i)
+                            .and_then(|s| s.parse::<bool>().ok())
+                            .unwrap_or_else(|| usage());
+                    }
+                    "--reserved-chunks" => {
+                        i += 1;
+                        reserved_chunks = args
+                            .get(i)
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or_else(|| usage());
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            match sub {
+                "set" => {
+                    pool.set_hot_spare(uuid.as_deref().unwrap_or_else(|| usage()), true)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+                }
+                "clear" => {
+                    pool.set_hot_spare(uuid.as_deref().unwrap_or_else(|| usage()), false)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+                }
+                "policy" => {
+                    pool.set_spare_policy(auto_replace, reserved_chunks)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+                }
+                "activate" => {
+                    let rep = pool.activate_hot_spare(uuid.as_deref().unwrap_or_else(|| usage()))?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "snapshot" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut name: Option<String> = None;
+            let mut out_disks: Vec<PathBuf> = Vec::new();
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--name" => {
+                        i += 1;
+                        name = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--out-disk" => {
+                        i += 1;
+                        out_disks.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "list" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.list_snapshots())?);
+                }
+                "create" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let snap = pool.create_snapshot(name.as_deref().unwrap_or_else(|| usage()))?;
+                    println!("{}", serde_json::to_string_pretty(&snap)?);
+                }
+                "delete" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let deleted = pool.delete_snapshot(name.as_deref().unwrap_or_else(|| usage()))?;
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "deleted": deleted }))?);
+                }
+                "clone" => {
+                    if out_disks.is_empty() {
+                        usage();
+                    }
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    let rep = pool.clone_snapshot_to_pool(
+                        name.as_deref().unwrap_or_else(|| usage()),
+                        &out_disks,
+                        None,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "lun" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut name: Option<String> = None;
+            let mut offset = 0u64;
+            let mut length = 0u64;
+            let mut intent = LunIntent::General;
+            let mut bs: Option<u32> = None;
+            let mut read_only = false;
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--name" => {
+                        i += 1;
+                        name = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--offset" => {
+                        i += 1;
+                        offset = parse_human_bytes(args.get(i).unwrap_or_else(|| usage()))?;
+                    }
+                    "--length" => {
+                        i += 1;
+                        length = parse_human_bytes(args.get(i).unwrap_or_else(|| usage()))?;
+                    }
+                    "--intent" => {
+                        i += 1;
+                        intent = args
+                            .get(i)
+                            .and_then(|s| LunIntent::parse(s))
+                            .unwrap_or_else(|| usage());
+                    }
+                    "--block-size" => {
+                        i += 1;
+                        bs = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--read-only" => read_only = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "list" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.list_luns())?);
+                }
+                "add" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let hint = Obr2LunHint {
+                        name: name.unwrap_or_else(|| usage()),
+                        offset_bytes: offset,
+                        length_bytes: length,
+                        intent,
+                        preferred_block_size: bs.unwrap_or_else(|| intent.default_preferred_block_size()),
+                        read_only,
+                    };
+                    pool.define_lun(hint)?;
+                    println!("{}", serde_json::to_string_pretty(&pool.list_luns())?);
+                }
+                "remove" => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let removed = pool.remove_lun(name.as_deref().unwrap_or_else(|| usage()))?;
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "removed": removed }))?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "freeze" => {
             let disks: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
             if disks.is_empty() {
                 usage();
             }
-            let summary = match detect_disk_format(&disks[0])? {
-                PoolFormat::Obr1 => Obr1Pool::open(&disks, Obr1OpenOptions::read_only())?.summary(),
-                PoolFormat::Obr2 => Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?.summary(),
-            };
-            println!("{}", serde_json::to_string_pretty(&summary)?);
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            pool.freeze()?;
+            println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
             Ok(())
         }
-        "scrub" => {
-            let mut repair = false;
+        "thaw" => {
+            let disks: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
+            if disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            pool.thaw()?;
+            println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+            Ok(())
+        }
+        "verify-reads" => {
+            let mut enabled: Option<bool> = None;
             let mut disks = Vec::new();
             for a in &args[1..] {
-                if a == "--repair" {
-                    repair = true;
+                match a.as_str() {
+                    "--enable" => enabled = Some(true),
+                    "--disable" => enabled = Some(false),
+                    p => disks.push(PathBuf::from(p)),
+                }
+            }
+            let flag = enabled.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+            pool.set_verify_reads(flag)?;
+            println!("{}", serde_json::to_string_pretty(&pool.health_status())?);
+            Ok(())
+        }
+        "membership" => {
+            if args.len() < 3 {
+                usage();
+            }
+            let sub = args[1].as_str();
+            let mut map_file: Option<PathBuf> = None;
+            let mut disks = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                if args[i] == "--map" {
+                    i += 1;
+                    map_file = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                } else {
+                    disks.push(PathBuf::from(&args[i]));
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match sub {
+                "export" => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    println!("{}", serde_json::to_string_pretty(&pool.export_membership_map())?);
+                }
+                "verify" => {
+                    let mf = map_file.unwrap_or_else(|| usage());
+                    let raw = std::fs::read_to_string(&mf)?;
+                    let map: MembershipMap = serde_json::from_str(&raw)?;
+                    let rep = verify_membership_map(&disks, &map)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+                _ => usage(),
+            }
+            Ok(())
+        }
+        "migrate-obr1" => {
+            let mut targets: Vec<PathBuf> = Vec::new();
+            let mut profile: Option<Obr2Profile> = None;
+            let mut redundancy: Option<usize> = None;
+            let mut verify = true;
+            let mut sources = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--target-disk" => {
+                        i += 1;
+                        targets.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--profile" => {
+                        i += 1;
+                        profile = args.get(i).and_then(|s| Obr2Profile::parse(s));
+                    }
+                    "--redundancy" => {
+                        i += 1;
+                        redundancy = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--no-verify" => verify = false,
+                    p => sources.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if targets.len() < 2 || sources.is_empty() {
+                usage();
+            }
+            let rep = migrate_obr1_to_obr2(&sources, &targets, redundancy, profile, verify, true)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        "migrate-block-size" => {
+            let mut new_bs: Option<u32> = None;
+            let mut targets: Vec<PathBuf> = Vec::new();
+            let mut redundancy: Option<usize> = None;
+            let mut sources = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--block-size" => {
+                        i += 1;
+                        new_bs = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--target-disk" => {
+                        i += 1;
+                        targets.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--redundancy" => {
+                        i += 1;
+                        redundancy = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    p => sources.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            let bs = new_bs.unwrap_or_else(|| usage());
+            if targets.len() < 2 || sources.is_empty() {
+                usage();
+            }
+            let pool = Obr2Pool::open(&sources, Obr2OpenOptions::read_only())?;
+            let rep = pool.migrate_block_size(&targets, bs, redundancy)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+            Ok(())
+        }
+        "shrink-plan" => {
+            let mut target_disks: Vec<PathBuf> = Vec::new();
+            let mut target_uuids: Vec<String> = Vec::new();
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--disk" => {
+                        i += 1;
+                        target_disks.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--uuid" => {
+                        i += 1;
+                        target_uuids.push(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if target_disks.is_empty() == target_uuids.is_empty() {
+                usage();
+            }
+            for td in &target_disks {
+                let td_canon = std::fs::canonicalize(td).ok();
+                let already = disks.iter().any(|d| {
+                    td_canon
+                        .as_ref()
+                        .and_then(|tc| std::fs::canonicalize(d).ok().map(|dc| &dc == tc))
+                        .unwrap_or(false)
+                });
+                if !already {
+                    disks.push(td.clone());
+                }
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "Array shrink planning (`shrink-plan`) is supported on OBR2 pools only".into(),
+                    ));
+                }
+                PoolFormat::Obr2 => {
+                    let pool = Obr2Pool::open(&disks, Obr2OpenOptions::read_only())?;
+                    let plan = if !target_disks.is_empty() {
+                        pool.shrink_plan(&target_disks)?
+                    } else {
+                        let refs: Vec<&str> = target_uuids.iter().map(String::as_str).collect();
+                        pool.shrink_plan_by_uuids(&refs)?
+                    };
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                }
+            }
+            Ok(())
+        }
+        "shrink" => {
+            let mut target_disks: Vec<PathBuf> = Vec::new();
+            let mut target_uuids: Vec<String> = Vec::new();
+            let mut allow_degraded_write = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--disk" => {
+                        i += 1;
+                        target_disks.push(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--uuid" => {
+                        i += 1;
+                        target_uuids.push(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--allow-degraded-write" => allow_degraded_write = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if target_disks.is_empty() == target_uuids.is_empty() {
+                usage();
+            }
+            for td in &target_disks {
+                let td_canon = std::fs::canonicalize(td).ok();
+                let already = disks.iter().any(|d| {
+                    td_canon
+                        .as_ref()
+                        .and_then(|tc| std::fs::canonicalize(d).ok().map(|dc| &dc == tc))
+                        .unwrap_or(false)
+                });
+                if !already {
+                    disks.push(td.clone());
+                }
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "Live array shrink (`shrink`) is supported on OBR2 pools only".into(),
+                    ));
+                }
+                PoolFormat::Obr2 => {
+                    let mut opts = Obr2OpenOptions::durable();
+                    opts.allow_degraded_write = allow_degraded_write;
+                    let mut pool = Obr2Pool::open(&disks, opts)?;
+                    let report = if !target_disks.is_empty() {
+                        pool.shrink_disks(&target_disks)?
+                    } else {
+                        let refs: Vec<&str> = target_uuids.iter().map(String::as_str).collect();
+                        pool.shrink_disks_by_uuid(&refs)?
+                    };
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+            }
+            Ok(())
+        }
+        "shrink-virtual" => {
+            let mut new_vsize: Option<u64> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--virtual-size" {
+                    i += 1;
+                    new_vsize = Some(parse_human_bytes(
+                        args.get(i).unwrap_or_else(|| usage()),
+                    )?);
+                } else {
+                    disks.push(PathBuf::from(&args[i]));
+                }
+                i += 1;
+            }
+            let target_sz = new_vsize.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "Virtual LUN shrink (`shrink-virtual`) is supported on OBR2 pools only".into(),
+                    ));
+                }
+                PoolFormat::Obr2 => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let report = pool.shrink_virtual_size(target_sz)?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+            }
+            Ok(())
+        }
+        "inspect" => {
+            let mut verbose = false;
+            let mut ro_force = false;
+            let mut disks = Vec::new();
+            for a in &args[1..] {
+                if a == "--verbose" || a == "-v" {
+                    verbose = true;
+                } else if a == "--read-only-force" {
+                    ro_force = true;
+                } else {
+                    disks.push(PathBuf::from(a));
+                }
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    let summary = Obr1Pool::open(&disks, Obr1OpenOptions::read_only())?.summary();
+                    println!("{}", serde_json::to_string_pretty(&summary)?);
+                }
+                PoolFormat::Obr2 => {
+                    let opts = if ro_force {
+                        Obr2OpenOptions::read_only_unlocked()
+                    } else {
+                        Obr2OpenOptions::read_only()
+                    };
+                    let pool = Obr2Pool::open(&disks, opts)?;
+                    if verbose {
+                        let out = serde_json::json!({
+                            "summary": pool.summary(),
+                            "layout": pool.layout_info(),
+                            "health": pool.health_status(),
+                        });
+                        println!("{}", serde_json::to_string_pretty(&out)?);
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&pool.summary())?);
+                    }
+                }
+            }
+            Ok(())
+        }
+        "add-disk" => {
+            let mut new_disk: Option<PathBuf> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--new-disk" {
+                    i += 1;
+                    new_disk = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                } else {
+                    disks.push(PathBuf::from(&args[i]));
+                }
+                i += 1;
+            }
+            let new_disk = new_disk.unwrap_or_else(|| usage());
+            if disks.is_empty() {
+                usage();
+            }
+            let (disk_uuid, summary) = match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    let mut pool = Obr1Pool::open(&disks, Obr1OpenOptions::durable())?;
+                    let uuid = pool.add_disk(&new_disk)?;
+                    (uuid, pool.summary())
+                }
+                PoolFormat::Obr2 => {
+                    let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::durable())?;
+                    let uuid = pool.add_disk(&new_disk)?;
+                    (uuid, pool.summary())
+                }
+            };
+            let out = serde_json::json!({
+                "added_disk_uuid": disk_uuid,
+                "summary": summary,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        "rebuild" => {
+            let mut allow_degraded_write = false;
+            let mut disks = Vec::new();
+            for a in &args[1..] {
+                if a == "--allow-degraded-write" {
+                    allow_degraded_write = true;
                 } else {
                     disks.push(PathBuf::from(a));
                 }
@@ -246,15 +1166,155 @@ fn run() -> openbeyondraid::Result<()> {
             }
             let report = match detect_disk_format(&disks[0])? {
                 PoolFormat::Obr1 => {
-                    let opts = if repair { Obr1OpenOptions::durable() } else { Obr1OpenOptions::read_only() };
-                    Obr1Pool::open(&disks, opts)?.scrub(repair)?
+                    let mut opts = Obr1OpenOptions::durable();
+                    opts.allow_degraded_write = allow_degraded_write;
+                    Obr1Pool::open(&disks, opts)?.rebuild_degraded()?
                 }
                 PoolFormat::Obr2 => {
-                    let opts = if repair { Obr2OpenOptions::durable() } else { Obr2OpenOptions::read_only() };
-                    Obr2Pool::open(&disks, opts)?.scrub(repair)?
+                    let mut opts = Obr2OpenOptions::durable();
+                    opts.allow_degraded_write = allow_degraded_write;
+                    Obr2Pool::open(&disks, opts)?.rebuild_degraded()?
                 }
             };
             println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        "rebalance" => {
+            let disks: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
+            if disks.is_empty() {
+                usage();
+            }
+            let report = match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => Obr1Pool::open(&disks, Obr1OpenOptions::durable())?.rebalance()?,
+                PoolFormat::Obr2 => Obr2Pool::open(&disks, Obr2OpenOptions::durable())?.rebalance()?,
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        "evacuate" => {
+            let mut target_disk: Option<PathBuf> = None;
+            let mut target_uuid: Option<String> = None;
+            let mut allow_degraded_write = false;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--disk" => {
+                        i += 1;
+                        target_disk = Some(PathBuf::from(args.get(i).unwrap_or_else(|| usage())));
+                    }
+                    "--uuid" => {
+                        i += 1;
+                        target_uuid = Some(args.get(i).cloned().unwrap_or_else(|| usage()));
+                    }
+                    "--allow-degraded-write" => allow_degraded_write = true,
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if target_disk.is_none() == target_uuid.is_none() {
+                usage();
+            }
+            if let Some(ref td) = target_disk {
+                let td_canon = std::fs::canonicalize(td).ok();
+                let already = disks.iter().any(|d| {
+                    td_canon
+                        .as_ref()
+                        .and_then(|tc| std::fs::canonicalize(d).ok().map(|dc| &dc == tc))
+                        .unwrap_or(false)
+                });
+                if !already {
+                    disks.push(td.clone());
+                }
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    return Err(openbeyondraid::ObrError::InvalidArgument(
+                        "Graceful CoW disk evacuation (`evacuate`) is supported on OBR2 pools only".into(),
+                    ));
+                }
+                PoolFormat::Obr2 => {
+                    let mut opts = Obr2OpenOptions::durable();
+                    opts.allow_degraded_write = allow_degraded_write;
+                    let mut pool = Obr2Pool::open(&disks, opts)?;
+                    let report = if let Some(ref td) = target_disk {
+                        pool.evacuate_disk(td)?
+                    } else {
+                        pool.evacuate_disk_by_uuid(target_uuid.as_deref().unwrap())?
+                    };
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+            }
+            Ok(())
+        }
+        "scrub" => {
+            let mut repair = false;
+            let mut allow_degraded_write = false;
+            let mut start_stripe: Option<u64> = None;
+            let mut max_stripes: Option<usize> = None;
+            let mut max_bw: Option<u64> = None;
+            let mut disks = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--repair" => repair = true,
+                    "--allow-degraded-write" => allow_degraded_write = true,
+                    "--start-stripe" => {
+                        i += 1;
+                        start_stripe = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--max-stripes" => {
+                        i += 1;
+                        max_stripes = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    "--max-bandwidth-mbps" => {
+                        i += 1;
+                        max_bw = Some(
+                            args.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+                        );
+                    }
+                    p => disks.push(PathBuf::from(p)),
+                }
+                i += 1;
+            }
+            if disks.is_empty() {
+                usage();
+            }
+            match detect_disk_format(&disks[0])? {
+                PoolFormat::Obr1 => {
+                    let mut opts = if repair {
+                        Obr1OpenOptions::durable()
+                    } else {
+                        Obr1OpenOptions::read_only()
+                    };
+                    opts.allow_degraded_write = allow_degraded_write;
+                    let report = Obr1Pool::open(&disks, opts)?.scrub(repair)?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+                PoolFormat::Obr2 => {
+                    let mut opts = if repair {
+                        Obr2OpenOptions::durable()
+                    } else {
+                        Obr2OpenOptions::read_only()
+                    };
+                    opts.allow_degraded_write = allow_degraded_write;
+                    let report = Obr2Pool::open(&disks, opts)?.scrub_detailed(
+                        repair,
+                        start_stripe,
+                        max_stripes,
+                        max_bw,
+                        None,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+            }
             Ok(())
         }
         "relayout" => {

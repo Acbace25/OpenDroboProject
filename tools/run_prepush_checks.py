@@ -44,8 +44,11 @@ BASH_SCRIPTS = [
     "emulation/drobo-service/launchers/launch_linux.sh",
     "emulation/drobo-service/launchers/launch_macos.command",
     "emulation/drobo-service/systemd/install_debian_drobo5n.sh",
+    "emulation/linux-nas-appliance/install_linux_nas.sh",
     "devices/drobo-5n/custom-linux/opendrobo-debian-kit/drobo-brightness.sh",
+    "devices/drobo-5n/custom-linux/opendrobo-debian-kit/drobo-debian-health.sh",
     "devices/drobo-5n/custom-linux/opendrobo-debian-kit/initramfs-pmu-awake",
+    "devices/drobo-5n/custom-firmware/opendrobo-boot-show.sh",
     "rust/opendrobo-app/macos/package.sh",
 ]
 
@@ -87,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         steps.append(("Tools, Emulation Tiers 1-4 & Firmware Preflight Ship-Gate", [py, "-W", "error", "-m", "unittest", "discover", "-s", "tools", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("OpenDrobo Web Dashboard v2.1 API Unit Tests", [py, "-W", "error", "-m", "unittest", "discover", "-s", "dashboard/web", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("OpenDrobo Classic / Legacy Drobo Service Tests (emulation/drobo-service/)", [py, "-W", "error", "-m", "unittest", "discover", "-s", "emulation/drobo-service", "-p", "test_*.py", "-v"], REPO_ROOT))
+        steps.append(("Universal Linux NAS Appliance Tests (emulation/linux-nas-appliance/)", [py, "-W", "error", "-m", "unittest", "discover", "-s", "emulation/linux-nas-appliance", "-p", "test_*.py", "-v"], REPO_ROOT))
         steps.append(("Repository Hygiene & Markdown Link Audit", [py, "tools/ci_audit.py"], REPO_ROOT))
 
     t_start = time.perf_counter()
@@ -98,8 +102,9 @@ def main(argv: list[str] | None = None) -> int:
 
     # Rust workspace gate (runs automatically whenever cargo is installed; CI enforces on Linux + macOS)
     cargo = shutil.which("cargo")
-    if cargo and (REPO_ROOT / "rust" / "Cargo.toml").is_file():
-        if not _run_step("Rust Workspace Tests (openbeyondraid + daemon + app core)", [cargo, "test", "--workspace"], REPO_ROOT / "rust"):
+    rust_dir = REPO_ROOT / "beyondraid" / "open_beyondraid" / "OBR2" / "rust"
+    if cargo and (rust_dir / "Cargo.toml").is_file():
+        if not _run_step("Rust Workspace Tests (OBR1/OBR2 + daemon + app core)", [cargo, "test", "--workspace"], rust_dir):
             failures.append("Rust Workspace Tests")
     elif args.require_rust:
         print("\n[FAIL] --require-rust set, but `cargo` was not found in PATH.")

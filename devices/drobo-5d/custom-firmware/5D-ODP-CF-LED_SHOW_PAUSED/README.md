@@ -47,9 +47,32 @@ Combined with our physical teardown & continuity confirmation that Drobo 5D `U30
 
 ---
 
-## 3. Planned 5D Custom FW `v3` Features (Resuming Over Live UART0)
+## 3. COMPLETED: 100% PC-Relative Rewrite (`tools/build_5d_custom_tdf.py`)
 
-Now that our Drobo 5D motherboard is revived and Immortal-PMU protected, when we wire UART0 for live boot monitoring we will finish and verify:
-1. **1-Byte USB 3.0 / Thunderbolt `SYSOP 0x0A` (`RunEsaCommand`) Unlock** (`runesa.vxe` `+0x139A93`, `0x1A → 0xEA`) — unlocks live VxWorks Console, MSP430/18650 telemetry, and Hardware Read-Only mode (`readonly on/off`) in OpenDrobo Web Dashboard (`drobo_das.py` support is already built & unit-tested!).
-2. **All 17 Front-Panel LEDs** (`ledtest bays <hex14>` + `esaRegisterDeviceIoctl` `GPIO 26` Activity LED hook) — unlocks full 17-LED Studio over USB 3.0 / Thunderbolt!
-3. **PC-Relative Native ARM32 60s Boot Speed-5 Cylon (`tODShow`)** — rewritten with 100% position-independent PC-relative addressing so it works cleanly at `0xCF101000` (or any VxWorks RTP load base)!
+> [!TIP]
+> **RELOCATION BUG FIXED & EMULATION-VERIFIED (`tools/build_5d_custom_tdf.py` + `tools/test_5d_custom_tdf.py`)!**
+> Both root causes of the original `v3` RTP crash have now been permanently eliminated and verified across arbitrary VxWorks RTP load bases (`0x00000000`, `0xCF101000`, `0xA0400000`):
+> 1. **1-Byte USB 3.0 / Thunderbolt `SYSOP 0x0A` (`RunEsaCommand`) Unlock** (`runesa.vxe + 0x139A90`, `0x1A00000E -> 0xEA00000E`) — 100% position-independent; unlocks live VxWorks Console, MSP430/18650 telemetry, Hardware Read-Only mode (`readonly on/off`), and `ledtest bays` in OpenDrobo Web Dashboard (`dashboard/web/drobo_das.py`).
+> 2. **ZERO-`.rela.text` 256-Byte Cave (`0x003BF8C0..0x003BF9BF`):** Audited against all `261,803` relocation entries in `runesa.vxe`'s `.rela.text` section — **0 relocation entries** touch `0x003BF8C0..0x003BF9BF` (inside dead unit-test function `BFCPack<BFCUnitTestParams>::CreateAndLoadBFCs`) or either hook site (`0x004F1F94`, `0x00139A90`).
+> 3. **100% PC-Relative Native ARM32 `tODShow` Boot Cylon:** Uses zero literal-pool words and zero absolute addresses — `ADR` (`ADD rX, pc, #imm`) for `"tODShow"` and `tODShow_worker`, PC-relative `BL` to `taskSpawn` (`0x005F0C7C`), `LEDMan::SetSlotLed` (`0x004F1D08`), and `taskDelay` (`0x005F45D4`), passing `LEDMan*` (`r0` at `LEDMan::Initialize()` epilogue) directly as `arg1` to `taskSpawn` with a `NULL` safety guard.
+> 4. **Stacks Cleanly on Immortal PMU + SuperCompatible:** Never touches `MSP430F2252` S-Records or `SuperCompatible` offsets (`0x399150`/`0x3A2674`).
+>
+> ```bash
+> # Build on top of your live-proven Immortal PMU + SuperCompatible 5D 4.2.3 .tdf:
+> python tools/build_5d_custom_tdf.py \
+>   --base devices/drobo-5d/custom-firmware/5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE.tdf \
+>   --out 5D-ODP-CF-IMMORTAL+SUPERCOMPATIBLE+SYSOP+LEDSHOW.tdf
+> python tools/build_5d_custom_tdf.py --verify 5D-ODP-CF-IMMORTAL+SUPERCOMPATIBLE+SYSOP+LEDSHOW.tdf
+> ```
+>
+> **Bench Status (Updated `2026-12-27` — Custom 5D Lighting Parked Offline for R&D):**
+> The 100% PC-relative `tODShow` prototype (`tools/build_5d_custom_tdf.py --experimental-led-show`) **booted cleanly on real Drobo 5D hardware (`DRB163401701003`) with ZERO crashes** and verified the `r4` (`LEDMan* this`) ABI fix! However, live hardware testing exposed **four lighting polish gaps** that led us to **park 5D custom lighting & boot animation offline** while keeping `5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf` rock-solid (`Immortal PMU v124 + SuperCompatible + SYSOP 0x0A` console/PMU/readonly ONLY, stock LEDs untouched):
+>
+> | Live 5D Hardware Finding (`2026-12-27`) | Root Cause Proven on Real 5D Silicon | Offline Fix Needed Before Shipping 5D Lighting |
+> |---|---|---|
+> | **1. Boot animation only swept 5 vertical drive bays red** (did not look like the 5N's 10-blue-LED + bays Cylon) | `tODShow` only called `LEDMan::SetSlotLed(this, slot, color=1 [RED], blink=0)` — it did not drive the 10-LED horizontal blue capacity bar (`ledseq capacity` / `LEDMan::SetCapacityLeds`). | Drive both the 10 blue capacity LEDs and the 5 drive bays inside `tODShow` (or an expanded zero-`.rela.text` cave) so it mirrors the 5N Speed-5 Cylon! |
+> | **2. Drive bay LEDs stayed yellow after `tODShow` finished** instead of showing normal BeyondRAID bay status | `tODShow` only cleared the last lit slot to `OFF (0)` on exit without invoking `SystemPolicy::SetLEDState()` / forcing a BeyondRAID LED state refresh, leaving bays frozen in startup yellow until a state change occurs. | Call `SystemPolicy::SetLEDState()` (or trigger `toggleNightMode` twice / `LEDMan` refresh) at `tODShow` exit so normal BeyondRAID drive-bay status returns immediately! |
+> | **3. Live 17-LED Studio over USB 3.0 `SysOp 0x0A` didn't animate drive bays** | Stock 5D `ledtest` only accepts `power`, `sysfault`, and `bladefault` — unlike 5N `ODP-CF`, stock 5D has no `ledtest bays <hex14>` patch yet. | Port our 5N `ledtest bays <hex14>` ARM32 patch cleanly to 5D `4.2.3` `ledTestCommandHandler` (`0` `.rela.text` conflicts). |
+> | **4. Live USB 3.0 `SysOp 0x0A` multi-frame LED shows hit `WinError 121` / slow effect switching** | Live 5D `DebugProxy::passData` requires **`2048 B` (`0x800`) chunks** and can take up to `~5.4s` on busy USB frames; firing rapid per-frame SCSI `0xEA` `SysOp 0x0A` calls can stall `m_debugProxy` behind Windows USB host timeouts (individual CLI commands `help`, `ledman`, `showBattState`, `showPMUTemps`, `ledLevel`, `ledtest power`, `ledseq capacity` work cleanly in `~0.15s` each!). | Keep rapid animations **firmware-native** inside `runesa.vxe` (triggered by a single `SysOp 0x0A` command!) rather than streaming 10+ SCSI `0xEA` commands per second over USB 3.0! |
+>
+> *(Bonus finding from `2026-12-27` live bench:* **Starting the boot light show immediately while the disk pack is loading** looked awesome — so we removed the ~60s startup wait loop across **all 6 shipped Drobo 5N & 5N2 custom `.tdf` firmwares**, where the 17-LED Cylon + clean `restore_leds()` already works 100%!)

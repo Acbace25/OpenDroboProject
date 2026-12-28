@@ -115,9 +115,10 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
     "b800fs": {
         "model": "Drobo B800fs", "default_name": "OpenDrobo-Virtual-B800fs",
         "default_serial": "DRB260100C00001", "hex_id": "00C", "official_lan": True,
-        "fw_base": "2.1.8-7.14.92218", "release_date": "Oct 10 2015,12:00:00",
-        "mj_ver": "2", "mn_ver": "1", "bld_no": "92218", "device_type": "12", "connection_type": "7",
-        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "NAS (8-Bay Dual-GbE — Official Dashboard LAN)",
+        "fw_base": "2.1.8-7.38.78171", "release_date": "Nov 19 2015,15:01:32",
+        "mj_ver": "2", "mn_ver": "1", "bld_no": "78171", "device_type": "12", "connection_type": "7",
+        "arch": "ArmMarvell", "pmu_chip": "MSP430F2132 (v1.009.00192 [2])",
+        "role": "NAS (8-Bay Dual-GbE MV78200 VxWorks 6.3 + Linux 2.6.22.18 — Official Dashboard LAN)",
         "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
     },
     "fs": {
@@ -133,7 +134,7 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRB260100900001", "hex_id": "009", "official_lan": True,
         "fw_base": "1.2.7-4.53.60092", "release_date": "May  5 2014,12:00:00",
         "mj_ver": "1", "mn_ver": "2", "bld_no": "60092", "device_type": "13", "connection_type": "7",
-        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "Legacy NAS (8-Bay Dual-GbE — Official Dashboard LAN)",
+        "arch": "ArmMarvell", "pmu_chip": "MSP430F2132", "role": "Legacy NAS (8-Bay Dual-GbE MV78200 — Official Dashboard LAN)",
         "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
     },
     "8n": {
@@ -213,7 +214,7 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRB260100B00001", "hex_id": "00B", "official_lan": False,
         "fw_base": "2.1.5-7.12.74292", "release_date": "Mar 12 2015,12:00:00",
         "mj_ver": "2", "mn_ver": "1", "bld_no": "74292", "device_type": "8", "connection_type": "7",
-        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "SAN (8-Bay iSCSI — OpenDrobo Web Dashboard)",
+        "arch": "ArmMarvell", "pmu_chip": "MSP430F2132", "role": "SAN (8-Bay iSCSI MV78200 — OpenDrobo Web Dashboard)",
         "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
     },
     "b1200i": {
@@ -229,7 +230,7 @@ MODEL_PROFILES: dict[str, dict[str, Any]] = {
         "default_serial": "DRB260100400001", "hex_id": "004", "official_lan": False,
         "fw_base": "1.2.2-11.27.36792", "release_date": "Nov  1 2011,12:00:00",
         "mj_ver": "1", "mn_ver": "2", "bld_no": "36792", "device_type": "7", "connection_type": "7",
-        "arch": "ArmMarvell", "pmu_chip": "legacy-msp430", "role": "Legacy 8-Bay USB/FW800/iSCSI — OpenDrobo Web Dashboard",
+        "arch": "ArmMarvell", "pmu_chip": "MSP430F2132", "role": "Legacy 8-Bay USB/FW800/iSCSI MV78200 — OpenDrobo Web Dashboard",
         "features": "2456813055", "ext_ftr": "2479", "slot_count": 8,
     },
     "s": {
@@ -416,6 +417,134 @@ def prepare_virtual_pool(
     return pool, paths
 
 
+# Ready-to-run Scenario Presets covering every Drobo family, bay count, redundancy mode,
+# firmware tier, and protocol (`--preset <name>` / `--list-presets` / GUI Preset dropdown).
+FIRMWARE_TIERS: tuple[str, ...] = ("virtual", "extras", "supercompatible", "immortal", "stock")
+
+SCENARIO_PRESETS: dict[str, dict[str, Any]] = {
+    "5n-home-sdr": {
+        "title": "Drobo 5N Home NAS (4 Mixed Bays, SDR, Official Dashboard LAN)",
+        "model": "5n", "bay_sizes": (2, 3, 4, 6), "redundancy": 1, "firmware_tier": "virtual",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "5n-full-ddr": {
+        "title": "Drobo 5N Full 5-Bay DDR (2-Drive Failure + NBD R/W + ODP-CF EXTRAS)",
+        "model": "5n", "bay_sizes": (4, 4, 6, 8, 8), "redundancy": 2, "firmware_tier": "extras",
+        "webdav_port": 8089, "nbd_port": 10810, "iscsi_port": None, "pmu_sim": True,
+    },
+    "5n-stock-fw": {
+        "title": "Drobo 5N Stock Official 4.2.1 (CmdID 51 Locked — Test Stock Gating)",
+        "model": "5n", "bay_sizes": (2, 3, 4, 6), "redundancy": 1, "firmware_tier": "stock",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "5n2-drobodr": {
+        "title": "Drobo 5N2 Dual-GbE + DroboDR (5 Mixed Bays, DDR, Official Dashboard LAN)",
+        "model": "5n2", "bay_sizes": (3, 4, 4, 6, 8), "redundancy": 2, "firmware_tier": "extras",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "5d-usb-msata": {
+        "title": "Drobo 5D USB 3.0 / TB DAS (5 Mixed Bays, DDR, Mode Page 0x3A/0x35 + iSCSI)",
+        "model": "5d", "bay_sizes": (2, 4, 4, 6, 8), "redundancy": 2, "firmware_tier": "supercompatible",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": 3260, "pmu_sim": True,
+    },
+    "5d3-tb3-ddr": {
+        "title": "Drobo 5D3 TB3 DAS (5 Bays, DDR, Immortal + SuperCompatible)",
+        "model": "5d3", "bay_sizes": (4, 4, 6, 6, 8), "redundancy": 2, "firmware_tier": "supercompatible",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "mini-4bay-ssd": {
+        "title": "Drobo Mini 4-Bay 2.5-inch + mSATA (4 Bays, SDR)",
+        "model": "mini", "bay_sizes": (2, 2, 4, 4), "redundancy": 1, "firmware_tier": "virtual",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "5c-usbc-sdr": {
+        "title": "Drobo 5C Family B (MSP430F2272, 4 Bays, SDR)",
+        "model": "5c", "bay_sizes": (2, 3, 4, 4), "redundancy": 1, "firmware_tier": "immortal",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "b800fs-8bay-ddr": {
+        "title": "Drobo B800fs 8-Bay MV78200 (8 Mixed Bays, DDR, Official Dashboard LAN)",
+        "model": "b800fs", "bay_sizes": (2, 2, 3, 3, 4, 4, 6, 6), "redundancy": 2, "firmware_tier": "extras",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "b810n-8bay-nas": {
+        "title": "Drobo B810n 8-Bay Dual-GbE (8 Mixed Bays, DDR, Official Dashboard LAN)",
+        "model": "b810n", "bay_sizes": (2, 3, 4, 4, 6, 6, 8, 8), "redundancy": 2, "firmware_tier": "extras",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": True,
+    },
+    "b810i-8bay-iscsi": {
+        "title": "Drobo B810i 8-Bay iSCSI SAN (6 Bays, DDR, RFC 3720 iSCSI TCP 3260)",
+        "model": "b810i", "bay_sizes": (2, 3, 4, 4, 6, 6), "redundancy": 2, "firmware_tier": "virtual",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": 3260, "pmu_sim": True,
+    },
+    "b1200i-12bay-san": {
+        "title": "Drobo B1200i 12-Bay MIPS64 SAN (12 Bays, DDR, RFC 3720 iSCSI TCP 3260)",
+        "model": "b1200i", "bay_sizes": (2, 2, 2, 3, 3, 3, 4, 4, 4, 6, 6, 6), "redundancy": 2, "firmware_tier": "virtual",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": 3260, "pmu_sim": True,
+    },
+    "droboshare-sled": {
+        "title": "DroboShare 'Sled' Native Binary sledd v1.1.2 (Zero PMU, Universal DAS)",
+        "model": "droboshare", "bay_sizes": (2, 3), "redundancy": 1, "firmware_tier": "extras",
+        "webdav_port": None, "nbd_port": None, "iscsi_port": None, "pmu_sim": False,
+    },
+    "gen2-legacy-4bay": {
+        "title": "Drobo Gen2 4-Bay Legacy DAS (4 Bays, SDR)",
+        "model": "gen2", "bay_sizes": (2, 2, 4, 4), "redundancy": 1, "firmware_tier": "stock",
+        "webdav_port": 8089, "nbd_port": None, "iscsi_port": None, "pmu_sim": False,
+    },
+}
+
+
+def parse_bay_sizes_spec(raw: str) -> tuple[int, ...]:
+    """Parse flexible bay-size specs: `2,3,4,6`, `8x4`, `4x6,2x8`, `2M,4M,8M` -> tuple of MiB ints."""
+    vals: list[int] = []
+    for tok in raw.split(","):
+        t = tok.strip().lower()
+        if not t:
+            continue
+        m_mul = re.fullmatch(r"(\d+)\s*[x\*]\s*(\d+)\s*(?:m|mb|mib)?", t)
+        if m_mul:
+            cnt, sz = int(m_mul.group(1)), int(m_mul.group(2))
+            if cnt < 1 or cnt > 16 or sz < 1:
+                raise ValueError(f"Invalid bay-count multiplier token: {tok!r}")
+            vals.extend([sz] * cnt)
+            continue
+        t_num = re.sub(r"(?:mib|mb|m)$", "", t)
+        if not t_num.isdigit() or int(t_num) < 1:
+            raise ValueError(f"Invalid bay size token: {tok!r} (use MiB integers like 2,3,4,6 or 8x4)")
+        vals.append(int(t_num))
+    if len(vals) < 2:
+        raise ValueError("Provide at least 2 bays (e.g. `2,3,4,6`, `5x4`, or `4x2,4x4`)")
+    if len(vals) > 16:
+        raise ValueError(f"Too many bays ({len(vals)} > 16)")
+    return tuple(vals)
+
+
+def save_emulator_config(path: Path, cfg: dict[str, Any]) -> Path:
+    """Save a Virtual Drobo configuration dictionary cleanly as formatted JSON."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
+def load_emulator_config(path: Path) -> dict[str, Any]:
+    """Load and validate a Virtual Drobo JSON configuration file."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Emulator config JSON must be a JSON object")
+    if "model" in data and str(data["model"]).lower() not in MODEL_PROFILES:
+        raise ValueError(f"Unknown model in config: {data['model']!r}")
+    if "firmware_tier" in data and str(data["firmware_tier"]).lower() not in FIRMWARE_TIERS:
+        raise ValueError(f"Unknown firmware_tier in config: {data['firmware_tier']!r}")
+    if "bay_sizes" in data:
+        bs = data["bay_sizes"]
+        if isinstance(bs, str):
+            data["bay_sizes"] = list(parse_bay_sizes_spec(bs))
+        elif isinstance(bs, list):
+            data["bay_sizes"] = [int(x) for x in bs]
+    return data
+
+
 class VirtualDroboServer:
     """Official-Dashboard-compatible Virtual Drobo 5N/5N2/5D (OBR1 R/W OR Legacy BeyondRAID RO)."""
 
@@ -435,6 +564,7 @@ class VirtualDroboServer:
         iscsi_port: int | None = None,
         name: str | None = None,
         serial: str | None = None,
+        firmware_tier: str = "virtual",
         enable_pmu_sim: bool = True,
         official_dashboard_compat: bool = True,
         log_cb: Callable[[str], None] | None = None,
@@ -447,6 +577,8 @@ class VirtualDroboServer:
         self.is_legacy_ro = legacy_pack is not None
         self.model_key = model_key.lower() if model_key.lower() in MODEL_PROFILES else "5n"
         self.profile = MODEL_PROFILES[self.model_key]
+        ft = firmware_tier.lower().strip()
+        self.firmware_tier = ft if ft in FIRMWARE_TIERS else "virtual"
         self.pool_dir = Path(pool_dir) if pool_dir else (
             next(iter(pool.disks.values())).path.parent if (pool and pool.disks) else None
         )
@@ -1287,9 +1419,20 @@ class VirtualDroboServer:
             )
 
         if verb == "ledtest":
-            tag = "[ODP-CF-VIRTUAL-LEGACY-RO]" if self.is_legacy_ro else "[ODP-CF-VIRTUAL]"
+            if self.is_legacy_ro:
+                tag = "[ODP-CF-VIRTUAL-LEGACY-RO]"
+            elif self.firmware_tier == "extras":
+                tag = "[ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS]"
+            elif self.firmware_tier == "supercompatible":
+                tag = "[ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE]"
+            elif self.firmware_tier == "immortal":
+                tag = "[ODP-CF-IMMORTAL_PMU]"
+            elif self.firmware_tier == "stock":
+                return "ledtest: command unavailable on Stock Official Firmware"
+            else:
+                tag = "[ODP-CF-VIRTUAL]"
             return (
-                f"{tag} OpenDrobo Virtual 5N 17-LED Studio Active\n"
+                f"{tag} OpenDrobo Virtual {self.profile['model']} 17-LED Studio Active\n"
                 "Usage: ledtest bays <hex14> | ledseq capacity <0..3ff> | ledseq power <0..3>"
             )
 
@@ -2020,6 +2163,8 @@ class VirtualDroboServer:
             return self._wrap_tm_reply(cmd_id, "OK")
 
         if cmd_id == 51:  # RunESACommand
+            if self.firmware_tier == "stock":
+                return self._wrap_tm_reply(cmd_id, "ERROR: CmdID 51 RunESACommand disabled on Stock Official Firmware")
             m_cmd = re.search(r"<ESACommand>(.*?)</ESACommand>", text, re.DOTALL)
             esa_cmd = html.unescape(m_cmd.group(1)).strip() if m_cmd else ""
             out = self.execute_console_command(esa_cmd)
@@ -2196,16 +2341,30 @@ class VirtualDroboServer:
 
 
 def _parse_bay_sizes(raw: str) -> tuple[int, ...]:
-    vals = [int(x.strip()) for x in raw.split(",") if x.strip()]
-    if len(vals) < 2:
-        raise argparse.ArgumentTypeError("Provide at least 2 comma-separated bay sizes in MiB (e.g. 2,3,4,6)")
-    return tuple(vals)
+    try:
+        return parse_bay_sizes_spec(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _parse_redundancy(raw: str) -> int:
+    s = str(raw).strip().lower()
+    if s in ("1", "sdr", "single"):
+        return 1
+    if s in ("2", "ddr", "dual"):
+        return 2
+    raise argparse.ArgumentTypeError(f"Redundancy must be 1/sdr or 2/ddr (got {raw!r})")
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="OpenDrobo Virtual Drobo 5N/5N2/5D Emulator (Official Dashboard 3.5.0 + OpenDrobo Compatible)"
+        description="OpenDrobo Virtual Drobo Emulator — All 21 Models, 14 Scenario Presets, JSON Configs, Official Dashboard 3.5.0 & OpenDrobo Compatible"
     )
+    ap.add_argument("--list-models", action="store_true", help="List all 21 supported Drobo hardware profiles and exit")
+    ap.add_argument("--list-presets", action="store_true", help="List all 14 turnkey scenario presets and exit")
+    ap.add_argument("--preset", choices=tuple(SCENARIO_PRESETS.keys()), default=None, help="Apply a turnkey scenario preset (overridable by individual flags)")
+    ap.add_argument("--config", type=Path, default=None, help="Load emulator settings from a JSON config file")
+    ap.add_argument("--save-config", type=Path, default=None, help="Write the resolved emulator settings to a JSON config file")
     mode_grp = ap.add_mutually_exclusive_group()
     mode_grp.add_argument(
         "--legacy-auto",
@@ -2221,24 +2380,107 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--model",
         choices=tuple(MODEL_PROFILES.keys()),
-        default="5n",
+        default=None,
         help=f"Emulated Drobo model profile (ALL {len(MODEL_PROFILES)} Drobo models supported; default: 5n)",
+    )
+    ap.add_argument(
+        "--firmware-tier",
+        choices=FIRMWARE_TIERS,
+        default=None,
+        help="Simulated firmware tier: virtual (default), extras, supercompatible, immortal, or stock (locks CmdID 51!)",
     )
     ap.add_argument("--webdav-port", type=int, default=None, help="Optional Virtual File Share HTTP/WebDAV port (e.g. 8089)")
     ap.add_argument("--iscsi-port", type=int, default=None, help="Optional RFC 3720 iSCSI Target TCP port (e.g. 3260 for B810i/B800i/B1200i/Pro)")
-    ap.add_argument("--dir", type=Path, default=Path("virtual_drobo_pool"), help="OBR1 pool directory (default mode)")
-    ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=(2, 3, 4, 6), help="Initial OBR1 bay sizes in MiB (default: 2,3,4,6)")
-    ap.add_argument("--redundancy", type=int, choices=(1, 2), default=1, help="Initial OBR1 redundancy: 1=SDR, 2=DDR")
-    ap.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0 for Official Drobo Dashboard LAN discovery)")
-    ap.add_argument("--notify-port", type=int, default=5000, help="Drobo notify TCP port (default: 5000)")
-    ap.add_argument("--cmd-port", type=int, default=5001, help="Drobo TMCmd TCP port (default: 5001)")
-    ap.add_argument("--discovery-port", type=int, default=5002, help="UDP discovery port (-1 to disable, default: 5002)")
+    ap.add_argument("--with-web-dashboard", action="store_true", help="Also auto-host OpenDrobo Web Dashboard on http://127.0.0.1:8085")
+    ap.add_argument("--dir", type=Path, default=None, help="OBR1 pool directory (default: virtual_drobo_pool)")
+    ap.add_argument("--bay-sizes", type=_parse_bay_sizes, default=None, help="Initial OBR1 bay sizes in MiB (e.g. 2,3,4,6 or 8x4 or 4x2,4x4)")
+    ap.add_argument("--redundancy", type=_parse_redundancy, default=None, help="Initial OBR1 redundancy: 1/sdr or 2/ddr")
+    ap.add_argument("--host", default=None, help="Bind address (default: 0.0.0.0 for Official Drobo Dashboard LAN discovery)")
+    ap.add_argument("--notify-port", type=int, default=None, help="Drobo notify TCP port (default: 5000)")
+    ap.add_argument("--cmd-port", type=int, default=None, help="Drobo TMCmd TCP port (default: 5001)")
+    ap.add_argument("--discovery-port", type=int, default=None, help="UDP discovery port (-1 to disable, default: 5002)")
     ap.add_argument("--nbd-port", type=int, default=None, help="Optional NBD port (R/W for OBR1; STRICTLY RO for Legacy)")
     ap.add_argument("--name", default=None, help="Virtual Drobo display name")
     ap.add_argument("--serial", default=None, help="Virtual Drobo serial / ESAID")
-    ap.add_argument("--no-pmu-sim", action="store_true", help="Skip booting the Tier 1 MSP430F2252 PMU emulator")
+    ap.add_argument("--no-pmu-sim", action="store_true", help="Skip booting the Tier 1 MSP430 PMU emulator")
     args = ap.parse_args(argv)
 
+    if args.list_models:
+        print(f"Supported OpenDrobo Virtual Models ({len(MODEL_PROFILES)} total):")
+        for key, prof in MODEL_PROFILES.items():
+            lan = "Official LAN" if prof.get("official_lan") else "WebDash/SCSI/iSCSI"
+            print(f"  {key:11s} | {prof['model']:14s} | hex={prof['hex_id']} | bays={prof['slot_count']:2d} | {lan:18s} | PMU={prof['pmu_chip']}")
+        return 0
+
+    if args.list_presets:
+        print(f"Turnkey OpenDrobo Emulator Presets ({len(SCENARIO_PRESETS)} total):")
+        for key, pre in SCENARIO_PRESETS.items():
+            bs = ",".join(str(x) for x in pre["bay_sizes"])
+            red = "DDR" if pre["redundancy"] == 2 else "SDR"
+            print(f"  {key:18s} | model={pre['model']:10s} | bays=[{bs}] {red} | fw={pre['firmware_tier']:15s} | {pre['title']}")
+        return 0
+
+    # Resolve merged configuration: defaults < preset < --config JSON < explicit CLI flags
+    cfg: dict[str, Any] = {
+        "model": "5n",
+        "bay_sizes": [2, 3, 4, 6],
+        "redundancy": 1,
+        "firmware_tier": "virtual",
+        "dir": "virtual_drobo_pool",
+        "host": "0.0.0.0",
+        "notify_port": 5000,
+        "cmd_port": 5001,
+        "discovery_port": 5002,
+        "nbd_port": None,
+        "webdav_port": None,
+        "iscsi_port": None,
+        "name": None,
+        "serial": None,
+        "pmu_sim": True,
+    }
+    if args.preset:
+        pre = SCENARIO_PRESETS[args.preset]
+        cfg.update({k: list(v) if isinstance(v, tuple) else v for k, v in pre.items() if k != "title"})
+        cfg["dir"] = f"virtual_drobo_{args.preset}"
+    if args.config:
+        cfg.update(load_emulator_config(args.config))
+
+    if args.model is not None:
+        cfg["model"] = args.model
+    if args.firmware_tier is not None:
+        cfg["firmware_tier"] = args.firmware_tier
+    if args.bay_sizes is not None:
+        cfg["bay_sizes"] = list(args.bay_sizes)
+    if args.redundancy is not None:
+        cfg["redundancy"] = args.redundancy
+    if args.dir is not None:
+        cfg["dir"] = str(args.dir)
+    if args.host is not None:
+        cfg["host"] = args.host
+    if args.notify_port is not None:
+        cfg["notify_port"] = args.notify_port
+    if args.cmd_port is not None:
+        cfg["cmd_port"] = args.cmd_port
+    if args.discovery_port is not None:
+        cfg["discovery_port"] = args.discovery_port
+    if args.nbd_port is not None:
+        cfg["nbd_port"] = args.nbd_port
+    if args.webdav_port is not None:
+        cfg["webdav_port"] = args.webdav_port
+    if args.iscsi_port is not None:
+        cfg["iscsi_port"] = args.iscsi_port
+    if args.name is not None:
+        cfg["name"] = args.name
+    if args.serial is not None:
+        cfg["serial"] = args.serial
+    if args.no_pmu_sim:
+        cfg["pmu_sim"] = False
+
+    if args.save_config is not None:
+        save_emulator_config(args.save_config, cfg)
+        print(f"Saved emulator configuration -> {args.save_config}")
+
+    pool_dir_path = Path(str(cfg["dir"]))
     pool: OpenBeyondRaidPool | None = None
     legacy_pack: BeyondRaidPack | None = None
 
@@ -2256,27 +2498,41 @@ def main(argv: list[str] | None = None) -> int:
         legacy_pack = BeyondRaidPack(disk_paths)
     else:
         pool, _paths = prepare_virtual_pool(
-            args.dir,
-            bay_sizes_mib=args.bay_sizes,
-            redundancy=args.redundancy,
+            pool_dir_path,
+            bay_sizes_mib=tuple(int(x) for x in cfg["bay_sizes"]),
+            redundancy=int(cfg["redundancy"]),
         )
+
+    web_srv = None
+    if args.with_web_dashboard:
+        for p in (_REPO_ROOT / "dashboard" / "web", _REPO_ROOT / "tools", _REPO_ROOT / "tools" / "drobo5n-leds", _REPO_ROOT / "dashboard" / "reference" / "tsak"):
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
+        try:
+            import opendrobo_web as _web  # noqa: E402
+            web_srv = _web.create_server(bind="127.0.0.1", port=8085)
+            threading.Thread(target=web_srv.serve_forever, daemon=True).start()
+            print(f"  Web Dashboard     : http://127.0.0.1:{web_srv.server_address[1]} (enter 127.0.0.1 -> Connect)")
+        except OSError:
+            print("  Web Dashboard     : http://127.0.0.1:8085 (already running)")
 
     try:
         with VirtualDroboServer(
             pool=pool,
             legacy_pack=legacy_pack,
-            pool_dir=args.dir if pool is not None else None,
-            model_key=args.model,
-            host=args.host,
-            notify_port=args.notify_port,
-            cmd_port=args.cmd_port,
-            discovery_port=args.discovery_port,
-            nbd_port=args.nbd_port,
-            webdav_port=args.webdav_port,
-            iscsi_port=args.iscsi_port,
-            name=args.name,
-            serial=args.serial,
-            enable_pmu_sim=not args.no_pmu_sim,
+            pool_dir=pool_dir_path if pool is not None else None,
+            model_key=str(cfg["model"]),
+            host=str(cfg["host"]),
+            notify_port=int(cfg["notify_port"]),
+            cmd_port=int(cfg["cmd_port"]),
+            discovery_port=int(cfg["discovery_port"]),
+            nbd_port=cfg["nbd_port"],
+            webdav_port=cfg["webdav_port"],
+            iscsi_port=cfg["iscsi_port"],
+            name=cfg["name"],
+            serial=cfg["serial"],
+            firmware_tier=str(cfg["firmware_tier"]),
+            enable_pmu_sim=bool(cfg["pmu_sim"]),
             log_cb=print,
         ) as srv:
             print("==================================================================")
@@ -2284,7 +2540,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  OpenDrobo Emulator — LEGACY BEYONDRAID DEAD-CHASSIS MODE ({srv.profile['model']})")
                 print("  SAFETY: STRICTLY READ-ONLY (zero writes to your Drobo disks!)")
             else:
-                print(f"  OpenDrobo Emulator — {srv.profile['model']} (OBR1 + Tier 1 MSP430 PMU Sim)")
+                red_name = "DDR (2-drive)" if int(cfg["redundancy"]) == 2 else "SDR (1-drive)"
+                print(f"  OpenDrobo Emulator — {srv.profile['model']} ({red_name}, fw={srv.firmware_tier})")
             print("==================================================================")
             print(f"  Name / Serial     : {srv.name} ({srv.serial})")
             print(f"  Emulated PMU      : {srv.pmu_version} (UART S='{srv.pmu_state}', FCTL3 unlocks={srv.pmu_fctl3_unlocks})")
@@ -2292,6 +2549,10 @@ def main(argv: list[str] | None = None) -> int:
             if srv.nbd_port:
                 exp = "drobo (READ-ONLY)" if srv.is_legacy_ro else "obr1 (READ/WRITE)"
                 print(f"  NBD Export        : tcp://127.0.0.1:{srv.nbd_port}/{exp}")
+            if srv.iscsi_port:
+                print(f"  iSCSI Target      : tcp://127.0.0.1:{srv.iscsi_port} (RFC 3720 + Mode Page 0x3A/0x35)")
+            if srv.webdav_port:
+                print(f"  Virtual Share     : http://127.0.0.1:{srv.webdav_port}/")
             print("  Open Official Drobo Dashboard OR OpenDrobo Web Dashboard (127.0.0.1)!")
             print("  Press Ctrl+C to cleanly shut down.")
             print("==================================================================")
@@ -2301,6 +2562,12 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 print("\nShutting down OpenDrobo Emulator cleanly...")
     finally:
+        if web_srv is not None:
+            try:
+                web_srv.shutdown()
+                web_srv.server_close()
+            except Exception:
+                pass
         if pool is not None:
             pool.close()
         if legacy_pack is not None:

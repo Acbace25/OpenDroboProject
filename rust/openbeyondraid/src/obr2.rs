@@ -12,10 +12,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::block_pool::{
-    BlockPool, PoolFormat, PoolSummary, RebalanceReport, RebuildReport, RelayoutReport, ScrubReport,
+    BlockPool, EvacuateReport, Obr2LunHint, Obr2OpAudit, Obr2Profile, OptimizeProfileReport,
+    PoolFormat, PoolSummary, ProfileRecommendation, RebalanceReport, RebuildReport, RelayoutReport,
+    ScrubReport, ShrinkPlan, ShrinkReport, VirtualShrinkReport,
 };
 use crate::disk::{
     calc_usable_chunks, read_exact_file_at, short_id, validate_backing_geometry, write_all_file_at,
@@ -27,9 +30,21 @@ use crate::parity::{cauchy_encode, cauchy_recover_data, crc32c};
 pub const OBR2_DISK_MAGIC: &[u8; 8] = b"OBR2DISK";
 pub const OBR2_SB_MAGIC: &[u8; 8] = b"OBR2SB01";
 pub const OBR2_META_MAGIC: &[u8; 8] = b"OBR2META";
+/// Backward-compatible extended metadata magic (stripe map + length-prefixed JSON `Obr2ExtMeta`:
+/// CoW snapshots, hot-spares, LUN hints, and persistent operational audit trail).
+pub const OBR2_META_EXT_MAGIC: &[u8; 8] = b"OBR2MET2";
 pub const OBR2_MANIFEST_MAGIC: &[u8; 8] = b"OBR2MFST";
+/// Chained multi-chunk manifest segment magic (`>100 TB` / large extent-map scale,
+/// 100% backward-compatible with single-chunk `OBR2MFST`).
 pub const OBR2_MANIFEST_DIR_MAGIC: &[u8; 8] = b"OBR2MDIR";
 pub const OBR2_VERSION: u32 = 2;
+
+/// Superblock bitflag (`OBR2SB01` body byte 1): pool frozen for maintenance (`obr freeze` / `obr thaw`).
+pub const OBR2_FLAG_FROZEN: u8 = 0x01;
+/// Superblock bitflag (`OBR2SB01` body byte 1): admin pinned profile stored in body byte 2.
+pub const OBR2_FLAG_PROFILE_PINNED: u8 = 0x02;
+/// Superblock bitflag (`OBR2SB01` body byte 1): paranoid read policy — verify ALL `k+t` shards on read.
+pub const OBR2_FLAG_VERIFY_READS: u8 = 0x04;
 
 pub const OBR2_DISK_HEADER_SIZE: usize = 4096;
 pub const OBR2_SB_SLOT_SIZE: usize = 4096;
@@ -58,7 +73,7 @@ pub struct ChunkReplica {
 }
 
 /// Column placement for an `OBR2` stripe.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Obr2Col {
     /// `0..k` = data block `i`, `k..k+t` = parity shard `r` (or mirror copy when `mode == Mirror`).
     pub shard_idx: u16,
@@ -67,7 +82,7 @@ pub struct Obr2Col {
     pub crc: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Obr2StripeMode {
     Mirror = 1,
@@ -75,12 +90,51 @@ pub enum Obr2StripeMode {
 }
 
 /// Committed `OBR2` stripe metadata (compact binary on disk).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Obr2Stripe {
     pub mode: Obr2StripeMode,
     pub k: u16,
     pub t: u8,
     pub cols: Vec<Obr2Col>,
+}
+
+/// Named zero-copy CoW generation snapshot stored inside `OBR2MET2`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obr2Snapshot {
+    pub name: String,
+    pub generation: u64,
+    pub created_unix: u64,
+    pub virtual_size: u64,
+    pub stripe_count: u64,
+    pub stripes: BTreeMap<u64, Obr2Stripe>,
+}
+
+/// Extended optional `OBR2MET2` pool metadata (zstd-compressed alongside the stripe map).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obr2ExtMeta {
+    #[serde(default)]
+    pub snapshots: BTreeMap<String, Obr2Snapshot>,
+    #[serde(default)]
+    pub spare_slots: BTreeSet<u16>,
+    #[serde(default)]
+    pub auto_replace_spare: bool,
+    #[serde(default)]
+    pub reserved_free_chunks: u64,
+    #[serde(default)]
+    pub luns: BTreeMap<String, Obr2LunHint>,
+    #[serde(default)]
+    pub audit: Obr2OpAudit,
+}
+
+impl Obr2ExtMeta {
+    pub fn is_empty(&self) -> bool {
+        self.snapshots.is_empty()
+            && self.spare_slots.is_empty()
+            && !self.auto_replace_spare
+            && self.reserved_free_chunks == 0
+            && self.luns.is_empty()
+            && self.audit == Obr2OpAudit::default()
+    }
 }
 
 /// Registered member disk inside the `OBR2` root superblock.
@@ -96,6 +150,8 @@ pub struct Obr2DiskEntry {
 pub struct Obr2RootSuperblock {
     pub generation: u64,
     pub redundancy: u8,
+    pub flags: u8,
+    pub pinned_profile: Option<Obr2Profile>,
     pub virtual_size: u64,
     pub stripe_count: u64,
     pub meta_raw_bytes: u32,
@@ -118,6 +174,11 @@ pub struct Obr2OpenOptions {
     /// (`present_disks * 2 <= known_disks`). Keep `false` by default to prevent split-brain
     /// across disjoint subsets; set `true` only when deliberately recovering a lost-quorum pool.
     pub allow_degraded_write: bool,
+    /// When `read_only` is `true`, allow opening even if another process/host holds an
+    /// exclusive OS advisory lock (for emergency recovery inspection only!).
+    pub allow_unlocked_read_only: bool,
+    /// Force paranoid full-shard (`k + t`) CRC32C verification on every read regardless of superblock flag.
+    pub verify_reads: bool,
     pub write_hook: Option<WriteHook>,
 }
 
@@ -133,6 +194,8 @@ impl Obr2OpenOptions {
             fsync: true,
             read_only: false,
             allow_degraded_write: false,
+            allow_unlocked_read_only: false,
+            verify_reads: false,
             write_hook: None,
         }
     }
@@ -142,6 +205,8 @@ impl Obr2OpenOptions {
             fsync: false,
             read_only: false,
             allow_degraded_write: false,
+            allow_unlocked_read_only: false,
+            verify_reads: false,
             write_hook: None,
         }
     }
@@ -151,6 +216,20 @@ impl Obr2OpenOptions {
             fsync: false,
             read_only: true,
             allow_degraded_write: false,
+            allow_unlocked_read_only: false,
+            verify_reads: false,
+            write_hook: None,
+        }
+    }
+
+    /// Emergency read-only open that bypasses OS advisory locks when another process holds the pool.
+    pub fn read_only_unlocked() -> Self {
+        Self {
+            fsync: false,
+            read_only: true,
+            allow_degraded_write: false,
+            allow_unlocked_read_only: true,
+            verify_reads: false,
             write_hook: None,
         }
     }
@@ -163,6 +242,36 @@ pub struct Obr2DiskHeader {
     pub block_size: u32,
     pub total_chunks: u64,
     pub redundancy: u8,
+}
+
+/// Per-member disk telemetry & free-space breakdown returned by [`Obr2Pool::layout_info`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obr2DiskStatus {
+    pub disk_slot: u16,
+    pub disk_uuid: String,
+    pub path: Option<String>,
+    pub present: bool,
+    pub total_chunks: u64,
+    pub used_chunks: u64,
+    pub free_chunks: u64,
+}
+
+/// Detailed structural inspection snapshot of an `OBR2` pool (metadata tree, manifest mode, disks).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obr2LayoutInfo {
+    pub pool_uuid: String,
+    pub generation: u64,
+    pub block_size: u32,
+    pub redundancy: usize,
+    pub manifest_format: String,
+    pub manifest_segments: usize,
+    pub metadata_pages: usize,
+    pub metadata_raw_bytes: usize,
+    pub metadata_compressed_bytes: usize,
+    pub mirror_stripes: usize,
+    pub cauchy_rs_stripes: usize,
+    pub has_stale_members: bool,
+    pub disks: Vec<Obr2DiskStatus>,
 }
 
 // -------------------------------------------------------------------------
@@ -270,16 +379,42 @@ pub fn parse_obr2_disk_header(raw: &[u8]) -> Result<Obr2DiskHeader> {
     })
 }
 
-fn uuid_from_hex(hex: &str) -> Result<[u8; 16]> {
+pub(crate) fn uuid_from_hex(hex: &str) -> Result<[u8; 16]> {
     let u = Uuid::parse_str(hex)
         .map_err(|e| ObrError::InvalidFormat(format!("invalid UUID '{hex}': {e}")))?;
     Ok(*u.as_bytes())
 }
 
+fn encode_profile_code(p: Option<Obr2Profile>) -> u8 {
+    match p {
+        None => 0,
+        Some(Obr2Profile::MaxSpeed) => 1,
+        Some(Obr2Profile::Balanced) => 2,
+        Some(Obr2Profile::MaxProtection) => 3,
+    }
+}
+
+fn decode_profile_code(code: u8) -> Option<Obr2Profile> {
+    match code {
+        1 => Some(Obr2Profile::MaxSpeed),
+        2 => Some(Obr2Profile::Balanced),
+        3 => Some(Obr2Profile::MaxProtection),
+        _ => None,
+    }
+}
+
 pub fn pack_obr2_superblock(sb: &Obr2RootSuperblock) -> Result<Vec<u8>> {
     let mut body = Vec::with_capacity(512);
     body.push(sb.redundancy);
-    body.extend_from_slice(&[0u8; 3]); // reserved
+    let mut flags = sb.flags;
+    if sb.pinned_profile.is_some() {
+        flags |= OBR2_FLAG_PROFILE_PINNED;
+    } else {
+        flags &= !OBR2_FLAG_PROFILE_PINNED;
+    }
+    body.push(flags);
+    body.push(encode_profile_code(sb.pinned_profile));
+    body.push(0u8); // reserved
     body.extend_from_slice(&sb.virtual_size.to_le_bytes());
     body.extend_from_slice(&sb.stripe_count.to_le_bytes());
     body.extend_from_slice(&sb.meta_raw_bytes.to_le_bytes());
@@ -335,7 +470,14 @@ pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Result<Option<Obr2Roo
 
     let mut r = BinReader::new(&raw[20..20 + plen]);
     let redundancy = r.u8()?;
-    let _reserved = r.take(3)?;
+    let flags = r.u8()?;
+    let pinned_code = r.u8()?;
+    let _reserved = r.u8()?;
+    let pinned_profile = if (flags & OBR2_FLAG_PROFILE_PINNED) != 0 {
+        decode_profile_code(pinned_code)
+    } else {
+        None
+    };
     let virtual_size = r.u64()?;
     let stripe_count = r.u64()?;
     let meta_raw_bytes = r.u32()?;
@@ -375,6 +517,8 @@ pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Result<Option<Obr2Roo
     Ok(Some(Obr2RootSuperblock {
         generation,
         redundancy,
+        flags,
+        pinned_profile,
         virtual_size,
         stripe_count,
         meta_raw_bytes,
@@ -385,11 +529,19 @@ pub fn parse_obr2_superblock(raw: &[u8], slot_idx: u64) -> Result<Option<Obr2Roo
     }))
 }
 
-/// Encode the full stripe extent map into a compact binary stream (before zstd compression).
-fn encode_stripe_map(stripes: &BTreeMap<u64, Obr2Stripe>) -> Vec<u8> {
-    // Estimated ~40 bytes per stripe
+/// Encode the full stripe extent map (plus optional `OBR2MET2` extended metadata trailer) into a
+/// compact binary stream before zstd compression.
+fn encode_stripe_map_with_ext(
+    stripes: &BTreeMap<u64, Obr2Stripe>,
+    ext_meta: &Obr2ExtMeta,
+) -> Result<Vec<u8>> {
+    let has_ext = !ext_meta.is_empty();
     let mut out = Vec::with_capacity(16 + stripes.len() * 44);
-    out.extend_from_slice(OBR2_META_MAGIC);
+    out.extend_from_slice(if has_ext {
+        OBR2_META_EXT_MAGIC
+    } else {
+        OBR2_META_MAGIC
+    });
     out.extend_from_slice(&(stripes.len() as u64).to_le_bytes());
     for (&stripe_id, st) in stripes {
         out.extend_from_slice(&stripe_id.to_le_bytes());
@@ -404,15 +556,26 @@ fn encode_stripe_map(stripes: &BTreeMap<u64, Obr2Stripe>) -> Vec<u8> {
             out.extend_from_slice(&col.crc.to_le_bytes());
         }
     }
-    out
+    if has_ext {
+        let ext_bytes = serde_json::to_vec(ext_meta)?;
+        let ext_len = u32::try_from(ext_bytes.len())
+            .map_err(|_| ObrError::NoSpace("OBR2MET2 extended metadata exceeds u32".into()))?;
+        out.extend_from_slice(&ext_len.to_le_bytes());
+        out.extend_from_slice(&ext_bytes);
+    }
+    Ok(out)
 }
 
-fn decode_stripe_map(raw: &[u8]) -> Result<BTreeMap<u64, Obr2Stripe>> {
+fn decode_stripe_map_with_ext(raw: &[u8]) -> Result<(BTreeMap<u64, Obr2Stripe>, Obr2ExtMeta)> {
     let mut r = BinReader::new(raw);
     let magic = r.take(8)?;
-    if magic != OBR2_META_MAGIC {
+    let has_ext = if magic == OBR2_META_MAGIC {
+        false
+    } else if magic == OBR2_META_EXT_MAGIC {
+        true
+    } else {
         return Err(ObrError::InvalidFormat("Bad OBR2 metadata map magic".into()));
-    }
+    };
     let count_u64 = r.u64()?;
     // Minimum encoded size per stripe header is 14 bytes (8 + 1 + 1 + 2 + 2).
     let max_stripes = (r.remaining() / 14) as u64;
@@ -463,13 +626,21 @@ fn decode_stripe_map(raw: &[u8]) -> Result<BTreeMap<u64, Obr2Stripe>> {
             )));
         }
     }
+    let ext_meta = if has_ext {
+        let ext_len = r.u32()? as usize;
+        let ext_slice = r.take(ext_len)?;
+        serde_json::from_slice::<Obr2ExtMeta>(ext_slice)
+            .map_err(|e| ObrError::InvalidFormat(format!("Bad OBR2MET2 ext JSON: {e}")))?
+    } else {
+        Obr2ExtMeta::default()
+    };
     if r.remaining() != 0 {
         return Err(ObrError::InvalidFormat(format!(
             "Trailing {} bytes in OBR2 stripe metadata map",
             r.remaining()
         )));
     }
-    Ok(stripes)
+    Ok((stripes, ext_meta))
 }
 
 /// Encode a manifest chunk listing the ordered replicated metadata page pointers.
@@ -806,33 +977,67 @@ fn validate_obr2_state(
 
 /// Free-space-weighted CoW chunk allocator for batch operations & relayout
 /// (`O(D log D)` per stripe allocation over `D` disks, with per-slot monotonic cursor scan).
-struct SlotAllocator {
+pub(crate) struct SlotAllocator {
     /// Per-slot `(total_chunks, next_scan_cursor, used_set)`.
     slots: BTreeMap<u16, (u64, u64, BTreeSet<u64>)>,
 }
 
 impl SlotAllocator {
-    fn from_pool(pool: &Obr2Pool, joining: Option<(u16, &LockedMember)>) -> Self {
+    pub(crate) fn from_pool(pool: &Obr2Pool, joining: Option<(u16, &LockedMember)>) -> Self {
+        let j_slice: Vec<(u16, &LockedMember)> = joining.into_iter().collect();
+        Self::from_pool_with_opts(pool, &j_slice, &BTreeSet::new(), true)
+    }
+
+    pub(crate) fn from_pool_excluding_set(
+        pool: &Obr2Pool,
+        joining: Option<(u16, &LockedMember)>,
+        excluded_slots: &BTreeSet<u16>,
+    ) -> Self {
+        let j_slice: Vec<(u16, &LockedMember)> = joining.into_iter().collect();
+        Self::from_pool_with_opts(pool, &j_slice, excluded_slots, true)
+    }
+
+    pub(crate) fn from_pool_with_opts(
+        pool: &Obr2Pool,
+        joining: &[(u16, &LockedMember)],
+        excluded_slots: &BTreeSet<u16>,
+        exclude_spares: bool,
+    ) -> Self {
         let mut used_map = pool.used_chunks_per_slot();
         let mut slots = BTreeMap::new();
         for (&slot, disk) in &pool.disks {
+            if excluded_slots.contains(&slot) {
+                continue;
+            }
+            if exclude_spares && pool.ext_meta.spare_slots.contains(&slot) {
+                continue;
+            }
             let u = used_map.remove(&slot).unwrap_or_default();
             slots.insert(slot, (disk.total_chunks, 0u64, u));
         }
-        if let Some((slot, disk)) = joining {
-            let u = used_map.remove(&slot).unwrap_or_default();
-            slots.insert(slot, (disk.total_chunks, 0u64, u));
+        for &(slot, disk) in joining {
+            if !excluded_slots.contains(&slot) {
+                let u = used_map.remove(&slot).unwrap_or_default();
+                slots.insert(slot, (disk.total_chunks, 0u64, u));
+            }
         }
         Self { slots }
     }
 
-    fn reserve(&mut self, slot: u16, chunk: u64) {
+    pub(crate) fn total_free_chunks(&self) -> u64 {
+        self.slots
+            .values()
+            .map(|(total, _, used)| total.saturating_sub(used.len() as u64))
+            .sum()
+    }
+
+    pub(crate) fn reserve(&mut self, slot: u16, chunk: u64) {
         if let Some((_, _, used)) = self.slots.get_mut(&slot) {
             used.insert(chunk);
         }
     }
 
-    fn allocate(&mut self, count: usize) -> Result<Vec<(u16, u64)>> {
+    pub(crate) fn allocate(&mut self, count: usize) -> Result<Vec<(u16, u64)>> {
         let mut candidates: Vec<(u64, u16)> = self
             .slots
             .iter()
@@ -872,37 +1077,178 @@ impl SlotAllocator {
     }
 }
 
+/// Compute recommended redundancy, block size, and exact mixed-size capacity for an `Obr2Profile`.
+pub fn plan_obr2_profile(
+    disk_sizes_bytes: &[u64],
+    profile: Obr2Profile,
+    block_size_override: Option<u32>,
+) -> Result<ProfileRecommendation> {
+    let n = disk_sizes_bytes.len();
+    if n < 2 {
+        return Err(ObrError::InvalidArgument(
+            "OBR2 requires at least 2 disks to plan a redundant pool".into(),
+        ));
+    }
+    let recommended_block_size = match block_size_override {
+        Some(bs) => {
+            if bs < 4096 || bs > MAX_OBR2_BLOCK_SIZE || !bs.is_power_of_two() {
+                return Err(ObrError::InvalidArgument(format!(
+                    "OBR2 block_size must be a power of two in 4096..={MAX_OBR2_BLOCK_SIZE}"
+                )));
+            }
+            bs
+        }
+        None => match profile {
+            Obr2Profile::MaxSpeed => 65_536,
+            Obr2Profile::Balanced => 16_384,
+            Obr2Profile::MaxProtection => 4_096,
+        },
+    };
+    let redundancy = match profile {
+        Obr2Profile::MaxSpeed => 1,
+        Obr2Profile::Balanced => {
+            if n >= 4 {
+                2
+            } else {
+                1
+            }
+        }
+        Obr2Profile::MaxProtection => match n {
+            0 | 1 | 2 => 1,
+            3 | 4 => 2,
+            5 => 3,
+            _ => MAX_REDUNDANCY,
+        },
+    };
+    let preferred_data_width_k = match profile {
+        Obr2Profile::MaxSpeed => n.saturating_sub(redundancy).clamp(1, 8),
+        Obr2Profile::Balanced | Obr2Profile::MaxProtection => {
+            n.saturating_sub(redundancy).clamp(1, 4)
+        }
+    };
+
+    let bs = u64::from(recommended_block_size);
+    let chunk_counts: Vec<u64> = disk_sizes_bytes
+        .iter()
+        .map(|&sz| sz.saturating_sub(OBR2_DATA_ARENA_OFFSET) / bs)
+        .collect();
+    let raw_capacity_bytes: u64 = chunk_counts
+        .iter()
+        .fold(0u64, |acc, &c| acc.saturating_add(c.saturating_mul(bs)));
+    let usable_capacity_bytes =
+        calc_usable_chunks(&chunk_counts, redundancy).saturating_mul(bs);
+    let parity_overhead_bytes = raw_capacity_bytes.saturating_sub(usable_capacity_bytes);
+    let efficiency_percent_x10 = if raw_capacity_bytes == 0 {
+        0
+    } else {
+        ((u128::from(usable_capacity_bytes) * 1000) / u128::from(raw_capacity_bytes)) as u32
+    };
+    let red_tag = match redundancy {
+        1 => "SDR (1-disk parity)",
+        2 => "DDR (2-disk parity)",
+        3 => "TDR (3-disk Cauchy RS)",
+        4 => "QDR (4-disk Cauchy RS)",
+        _ => "Custom parity",
+    };
+    let summary = format!(
+        "{red_tag}, {preferred_data_width_k}+{} stripe width, {} KiB blocks, {:.1}% efficiency",
+        redundancy,
+        recommended_block_size / 1024,
+        f64::from(efficiency_percent_x10) / 10.0
+    );
+
+    Ok(ProfileRecommendation {
+        profile,
+        profile_name: profile.display_name().to_string(),
+        disk_count: n,
+        redundancy,
+        max_simultaneous_drive_failures: redundancy,
+        recommended_block_size,
+        preferred_data_width_k,
+        raw_capacity_bytes,
+        usable_capacity_bytes,
+        parity_overhead_bytes,
+        efficiency_percent_x10,
+        summary,
+    })
+}
+
+/// Compare all 3 `OBR2` optimization presets (`MaxSpeed`, `Balanced`, `MaxProtection`) side-by-side.
+pub fn compare_obr2_profiles(
+    disk_sizes_bytes: &[u64],
+    block_size_override: Option<u32>,
+) -> Result<Vec<ProfileRecommendation>> {
+    Ok(vec![
+        plan_obr2_profile(disk_sizes_bytes, Obr2Profile::MaxSpeed, block_size_override)?,
+        plan_obr2_profile(disk_sizes_bytes, Obr2Profile::Balanced, block_size_override)?,
+        plan_obr2_profile(
+            disk_sizes_bytes,
+            Obr2Profile::MaxProtection,
+            block_size_override,
+        )?,
+    ])
+}
+
 /// OpenBeyondRAID v2 (`OBR2`) scalable mixed-drive storage pool.
 pub struct Obr2Pool {
-    pool_uuid: String,
-    block_size: u32,
-    redundancy: usize,
-    generation: u64,
-    virtual_size: u64,
-    disk_table: BTreeMap<u16, Obr2DiskEntry>,
-    uuid_to_slot: BTreeMap<String, u16>,
-    disks: BTreeMap<u16, LockedMember>,
-    stripes: BTreeMap<u64, Obr2Stripe>,
+    pub(crate) pool_uuid: String,
+    pub(crate) block_size: u32,
+    pub(crate) redundancy: usize,
+    pub(crate) generation: u64,
+    pub(crate) virtual_size: u64,
+    pub(crate) disk_table: BTreeMap<u16, Obr2DiskEntry>,
+    pub(crate) uuid_to_slot: BTreeMap<String, u16>,
+    pub(crate) disks: BTreeMap<u16, LockedMember>,
+    pub(crate) stripes: BTreeMap<u64, Obr2Stripe>,
     /// Multi-block (`k > 1`) stripes indexed by `stripe_id -> k`, making overlap checks O(1)
     /// when a pool only holds single-block (`k == 1`) stripes.
-    wide_stripes: BTreeMap<u64, u16>,
-    /// Currently committed CoW metadata chunks (root manifest + child manifest tree + pages)
-    /// so new allocations never overwrite them!
-    committed_meta_chunks: BTreeSet<(u16, u64)>,
-    manifest_replicas: Vec<ChunkReplica>,
-    manifest_tree_replicas: Vec<Vec<ChunkReplica>>,
-    page_replicas: Vec<Vec<ChunkReplica>>,
-    has_stale_members: bool,
-    fresh_member_count: usize,
-    last_meta_compressed_bytes: usize,
-    identities: HashSet<FileIdentity>,
-    fsync: bool,
-    read_only: bool,
-    fenced: bool,
-    write_hook: Option<WriteHook>,
+    pub(crate) wide_stripes: BTreeMap<u64, u16>,
+    /// Currently committed CoW metadata chunks (manifest segments + pages) so new allocations never overwrite them!
+    pub(crate) committed_meta_chunks: BTreeSet<(u16, u64)>,
+    pub(crate) manifest_replicas: Vec<ChunkReplica>,
+    /// Child replicated manifest chunks when promoted to multi-level `OBR2MDIR` tree.
+    pub(crate) manifest_tree_replicas: Vec<Vec<ChunkReplica>>,
+    pub(crate) page_replicas: Vec<Vec<ChunkReplica>>,
+    pub(crate) has_stale_members: bool,
+    pub(crate) fresh_member_count: usize,
+    pub(crate) last_meta_raw_bytes: usize,
+    pub(crate) last_meta_compressed_bytes: usize,
+    pub(crate) identities: HashSet<FileIdentity>,
+    pub(crate) fsync: bool,
+    pub(crate) read_only: bool,
+    pub(crate) fenced: bool,
+    pub(crate) frozen: bool,
+    pub(crate) pinned_profile: Option<Obr2Profile>,
+    pub(crate) verify_reads: bool,
+    pub(crate) ext_meta: Obr2ExtMeta,
+    pub(crate) write_hook: Option<WriteHook>,
 }
 
 impl Obr2Pool {
+    /// Create a brand-new `OBR2` pool automatically tuned for `MaxSpeed`, `Balanced`, or `MaxProtection`.
+    pub fn create_with_profile<P: AsRef<Path>>(
+        disk_paths: &[P],
+        profile: Obr2Profile,
+        block_size_override: Option<u32>,
+        virtual_size: Option<u64>,
+        fsync: bool,
+    ) -> Result<(Self, ProfileRecommendation)> {
+        let mut sizes = Vec::with_capacity(disk_paths.len());
+        for p in disk_paths {
+            let meta = std::fs::metadata(p.as_ref())?;
+            sizes.push(meta.len());
+        }
+        let rec = plan_obr2_profile(&sizes, profile, block_size_override)?;
+        let pool = Self::create(
+            disk_paths,
+            rec.redundancy,
+            rec.recommended_block_size,
+            virtual_size,
+            fsync,
+        )?;
+        Ok((pool, rec))
+    }
+
     /// Create a brand-new `OBR2` pool with redundancy `t` in `1..=4` (`SDR`, `DDR`, `TDR`, `QDR`).
     pub fn create<P: AsRef<Path>>(
         disk_paths: &[P],
@@ -1022,11 +1368,16 @@ impl Obr2Pool {
             page_replicas: Vec::new(),
             has_stale_members: false,
             fresh_member_count,
+            last_meta_raw_bytes: 0,
             last_meta_compressed_bytes: 0,
             identities,
             fsync,
             read_only: false,
             fenced: false,
+            frozen: false,
+            pinned_profile: None,
+            verify_reads: false,
+            ext_meta: Obr2ExtMeta::default(),
             write_hook: None,
         };
         pool.commit_generation(0, pool.stripes.clone(), pool.redundancy, pool.disk_table.clone(), None)?;
@@ -1038,6 +1389,11 @@ impl Obr2Pool {
         if disk_paths.is_empty() {
             return Err(ObrError::InvalidArgument("No disk paths provided".into()));
         }
+        if opts.allow_unlocked_read_only && !opts.read_only {
+            return Err(ObrError::InvalidArgument(
+                "allow_unlocked_read_only requires read_only=true".into(),
+            ));
+        }
 
         let mut identities = HashSet::new();
         let mut raw_members: BTreeMap<String, (Obr2DiskHeader, LockedMember, Option<u64>)> =
@@ -1048,8 +1404,13 @@ impl Obr2Pool {
         let mut conflict = false;
 
         for p in disk_paths {
-            let (file, id, file_len, canonical) =
-                LockedMember::open_locked(p.as_ref(), opts.read_only)?;
+            let (file, id, file_len, canonical, holds_lock) = if opts.allow_unlocked_read_only {
+                let (f, id, len, c) = LockedMember::open_read_only_unlocked(p.as_ref())?;
+                (f, id, len, c, false)
+            } else {
+                let (f, id, len, c) = LockedMember::open_locked(p.as_ref(), opts.read_only)?;
+                (f, id, len, c, true)
+            };
             if !identities.insert(id) {
                 return Err(ObrError::InvalidArgument(format!(
                     "Duplicate member file: {}",
@@ -1110,7 +1471,7 @@ impl Obr2Pool {
                 }
             }
 
-            let member = LockedMember::from_open(
+            let member = LockedMember::from_open_with_lock(
                 canonical,
                 info.disk_uuid.clone(),
                 info.total_chunks,
@@ -1119,6 +1480,7 @@ impl Obr2Pool {
                 id,
                 file,
                 opts.read_only,
+                holds_lock,
             );
             raw_members.insert(info.disk_uuid.clone(), (info, member, member_max_gen));
         }
@@ -1269,8 +1631,6 @@ impl Obr2Pool {
                 ObrError::InvalidFormat("OBR2 manifest directory depth exceeds limit".into())
             })?
         };
-
-        // Track every committed metadata page chunk to protect them during CoW!
         let target_compressed = sb.meta_compressed_bytes as usize;
         let mut compressed = Vec::with_capacity(target_compressed);
         for (page_idx, page_reps) in manifest_pages.iter().enumerate() {
@@ -1296,7 +1656,7 @@ impl Obr2Pool {
         }
         let decompressed = zstd::bulk::decompress(&compressed, sb.meta_raw_bytes as usize)
             .map_err(|e| ObrError::Integrity(format!("OBR2 zstd metadata decode failed: {e}")))?;
-        let stripes = decode_stripe_map(&decompressed)?;
+        let (stripes, ext_meta) = decode_stripe_map_with_ext(&decompressed)?;
         if stripes.len() as u64 != sb.stripe_count {
             return Err(ObrError::Integrity(format!(
                 "OBR2 stripe count mismatch (header {}, decoded {})",
@@ -1304,14 +1664,33 @@ impl Obr2Pool {
                 stripes.len()
             )));
         }
-        validate_obr2_state(
-            &sb,
-            &disk_table,
-            &disks,
-            &manifest_tree_replicas,
-            &manifest_pages,
-            &stripes,
-        )?;
+        validate_obr2_state(&sb, &disk_table, &disks, &manifest_tree_replicas, &manifest_pages, &stripes)?;
+        // Validate extended metadata references (snapshot chunk bounds + spare slot membership).
+        for &sp_slot in &ext_meta.spare_slots {
+            if !disk_table.contains_key(&sp_slot) {
+                return Err(ObrError::InvalidFormat(format!(
+                    "OBR2 hot-spare references unknown disk slot {sp_slot}"
+                )));
+            }
+        }
+        for (snap_name, snap) in &ext_meta.snapshots {
+            for (&sid, st) in &snap.stripes {
+                for col in &st.cols {
+                    let Some(entry) = disk_table.get(&col.disk_slot) else {
+                        return Err(ObrError::InvalidFormat(format!(
+                            "OBR2 snapshot '{snap_name}' stripe {sid} references unknown disk slot {}",
+                            col.disk_slot
+                        )));
+                    };
+                    if col.chunk >= entry.total_chunks {
+                        return Err(ObrError::InvalidFormat(format!(
+                            "OBR2 snapshot '{snap_name}' stripe {sid} chunk {} out of range for slot {}",
+                            col.chunk, col.disk_slot
+                        )));
+                    }
+                }
+            }
+        }
 
         // Roll forward any stale present members BEFORE returning a writable handle so
         // subsequent CoW chunk allocations cannot overwrite chunks still referenced by
@@ -1334,6 +1713,8 @@ impl Obr2Pool {
             .iter()
             .filter_map(|(&id, st)| (st.k > 1).then_some((id, st.k)))
             .collect();
+        let frozen = (sb.flags & OBR2_FLAG_FROZEN) != 0;
+        let verify_reads = opts.verify_reads || (sb.flags & OBR2_FLAG_VERIFY_READS) != 0;
 
         Ok(Self {
             pool_uuid,
@@ -1352,11 +1733,16 @@ impl Obr2Pool {
             page_replicas: manifest_pages,
             has_stale_members,
             fresh_member_count,
+            last_meta_raw_bytes: sb.meta_raw_bytes as usize,
             last_meta_compressed_bytes: sb.meta_compressed_bytes as usize,
             identities: kept_identities,
             fsync: opts.fsync,
             read_only: opts.read_only,
             fenced: false,
+            frozen,
+            pinned_profile: sb.pinned_profile,
+            verify_reads,
+            ext_meta,
             write_hook: opts.write_hook,
         })
     }
@@ -1385,8 +1771,7 @@ impl Obr2Pool {
         self.stripes.len()
     }
 
-    #[cfg(test)]
-    fn manifest_chunk_count(&self) -> usize {
+    pub(crate) fn manifest_chunk_count(&self) -> usize {
         usize::from(!self.manifest_replicas.is_empty()) + self.manifest_tree_replicas.len()
     }
 
@@ -1401,7 +1786,7 @@ impl Obr2Pool {
             .map(|r| r.chunk)
     }
 
-    fn all_meta_replica_sets(&self) -> impl Iterator<Item = &[ChunkReplica]> {
+    pub(crate) fn all_meta_replica_sets(&self) -> impl Iterator<Item = &[ChunkReplica]> {
         std::iter::once(self.manifest_replicas.as_slice())
             .chain(self.manifest_tree_replicas.iter().map(Vec::as_slice))
             .chain(self.page_replicas.iter().map(Vec::as_slice))
@@ -1475,11 +1860,73 @@ impl Obr2Pool {
         self.write_hook = hook;
     }
 
+    /// Detailed structural inspection snapshot (metadata tree, manifest format, per-disk slots).
+    pub fn layout_info(&self) -> Obr2LayoutInfo {
+        let used = self.used_chunks_per_slot();
+        let mut mirror_stripes = 0usize;
+        let mut cauchy_rs_stripes = 0usize;
+        for st in self.stripes.values() {
+            match st.mode {
+                Obr2StripeMode::Mirror => mirror_stripes += 1,
+                Obr2StripeMode::CauchyRs => cauchy_rs_stripes += 1,
+            }
+        }
+        let manifest_format = if !self.manifest_tree_replicas.is_empty() {
+            "OBR2MDIR".to_string()
+        } else {
+            "OBR2MFST".to_string()
+        };
+        let disks = self
+            .disk_table
+            .iter()
+            .map(|(&slot, entry)| {
+                let member = self.disks.get(&slot);
+                let used_chunks = used.get(&slot).map_or(0, BTreeSet::len) as u64;
+                Obr2DiskStatus {
+                    disk_slot: slot,
+                    disk_uuid: entry.disk_uuid.clone(),
+                    path: member.map(|m| m.path.display().to_string()),
+                    present: member.is_some(),
+                    total_chunks: entry.total_chunks,
+                    used_chunks,
+                    free_chunks: entry.total_chunks.saturating_sub(used_chunks),
+                }
+            })
+            .collect();
+        Obr2LayoutInfo {
+            pool_uuid: self.pool_uuid.clone(),
+            generation: self.generation,
+            block_size: self.block_size,
+            redundancy: self.redundancy,
+            manifest_format,
+            manifest_segments: self.manifest_chunk_count(),
+            metadata_pages: self.page_replicas.len(),
+            metadata_raw_bytes: self.last_meta_raw_bytes,
+            metadata_compressed_bytes: self.last_meta_compressed_bytes,
+            mirror_stripes,
+            cauchy_rs_stripes,
+            has_stale_members: self.has_stale_members,
+            disks,
+        }
+    }
+
     pub fn is_fenced(&self) -> bool {
         self.fenced
     }
 
-    fn require_writable(&self) -> Result<()> {
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
+    pub fn pinned_profile(&self) -> Option<Obr2Profile> {
+        self.pinned_profile
+    }
+
+    pub fn verify_reads_enabled(&self) -> bool {
+        self.verify_reads
+    }
+
+    pub(crate) fn require_writable_allow_frozen(&self) -> Result<()> {
         if self.read_only {
             return Err(ObrError::ReadOnly("OBR2 pool opened read-only".into()));
         }
@@ -1491,12 +1938,28 @@ impl Obr2Pool {
         Ok(())
     }
 
+    pub(crate) fn require_writable(&self) -> Result<()> {
+        self.require_writable_allow_frozen()?;
+        if self.frozen {
+            return Err(ObrError::PolicyBlocked(
+                "OBR2 pool is frozen for maintenance (no gen bumps allowed); run `obr thaw` first"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn usable_capacity_bytes(&self) -> u64 {
-        let counts: Vec<u64> = self.disks.values().map(|d| d.total_chunks).collect();
+        let counts: Vec<u64> = self
+            .disks
+            .iter()
+            .filter(|(slot, _)| !self.ext_meta.spare_slots.contains(slot))
+            .map(|(_, d)| d.total_chunks)
+            .collect();
         calc_usable_chunks(&counts, self.redundancy) * u64::from(self.block_size)
     }
 
-    fn used_chunks_per_slot(&self) -> BTreeMap<u16, BTreeSet<u64>> {
+    pub(crate) fn used_chunks_per_slot(&self) -> BTreeMap<u16, BTreeSet<u64>> {
         let mut used: BTreeMap<u16, BTreeSet<u64>> = self
             .disk_table
             .keys()
@@ -1507,28 +1970,32 @@ impl Obr2Pool {
                 used.entry(col.disk_slot).or_default().insert(col.chunk);
             }
         }
+        // Pin every chunk referenced by ANY active CoW snapshot so live writes never overwrite it!
+        for snap in self.ext_meta.snapshots.values() {
+            for st in snap.stripes.values() {
+                for col in &st.cols {
+                    used.entry(col.disk_slot).or_default().insert(col.chunk);
+                }
+            }
+        }
         for &(slot, chunk) in &self.committed_meta_chunks {
             used.entry(slot).or_default().insert(chunk);
         }
         used
     }
 
-    fn write_chunk_checked(
+    pub(crate) fn write_chunk_checked_many(
         &self,
         kind: WriteKind,
         slot: u16,
         chunk: u64,
         data: &[u8],
-        joining: Option<(u16, &LockedMember)>,
+        joining: &[(u16, &LockedMember)],
     ) -> Result<()> {
         let disk = if let Some(d) = self.disks.get(&slot) {
             d
-        } else if let Some((jslot, jdisk)) = joining {
-            if jslot == slot {
-                jdisk
-            } else {
-                return Err(ObrError::InvalidFormat(format!("Unknown disk slot {slot}")));
-            }
+        } else if let Some((_, jdisk)) = joining.iter().find(|(jslot, _)| *jslot == slot) {
+            *jdisk
         } else {
             return Err(ObrError::InvalidFormat(format!("Unknown disk slot {slot}")));
         };
@@ -1538,8 +2005,20 @@ impl Obr2Pool {
         disk.write_chunk(chunk, data, self.fsync)
     }
 
+    pub(crate) fn write_chunk_checked(
+        &self,
+        kind: WriteKind,
+        slot: u16,
+        chunk: u64,
+        data: &[u8],
+        joining: Option<(u16, &LockedMember)>,
+    ) -> Result<()> {
+        let j_slice: Vec<(u16, &LockedMember)> = joining.into_iter().collect();
+        self.write_chunk_checked_many(kind, slot, chunk, data, &j_slice)
+    }
+
     /// Stage replicated CoW zstd metadata pages + manifest, then atomically flip the 4 KiB root superblock.
-    fn commit_generation(
+    pub(crate) fn commit_generation(
         &mut self,
         new_gen: u64,
         new_stripes: BTreeMap<u64, Obr2Stripe>,
@@ -1547,21 +2026,71 @@ impl Obr2Pool {
         new_disk_table: BTreeMap<u16, Obr2DiskEntry>,
         joining: Option<(u16, &LockedMember)>,
     ) -> Result<()> {
-        self.require_writable()?;
-        let bs = self.block_size as usize;
+        let j_slice: Vec<(u16, &LockedMember)> = joining.into_iter().collect();
+        self.commit_generation_full(
+            new_gen,
+            new_stripes,
+            new_redundancy,
+            new_disk_table,
+            &j_slice,
+            &BTreeSet::new(),
+            None,
+            None,
+            None,
+            false,
+        )
+    }
 
-        // Protect ALL chunks referenced by BOTH old committed state AND new staged stripes!
-        let mut alloc = SlotAllocator::from_pool(self, joining);
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn commit_generation_full(
+        &mut self,
+        new_gen: u64,
+        new_stripes: BTreeMap<u64, Obr2Stripe>,
+        new_redundancy: usize,
+        new_disk_table: BTreeMap<u16, Obr2DiskEntry>,
+        joining: &[(u16, &LockedMember)],
+        excluded_slots: &BTreeSet<u16>,
+        virtual_size_override: Option<u64>,
+        ext_meta_override: Option<Obr2ExtMeta>,
+        flags_override: Option<(bool, Option<Obr2Profile>, bool)>,
+        allow_when_frozen: bool,
+    ) -> Result<()> {
+        if allow_when_frozen {
+            self.require_writable_allow_frozen()?;
+        } else {
+            self.require_writable()?;
+        }
+        let bs = self.block_size as usize;
+        let next_virtual_size = virtual_size_override.unwrap_or(self.virtual_size);
+        let next_ext = ext_meta_override.unwrap_or_else(|| self.ext_meta.clone());
+        let (next_frozen, next_pinned, next_verify) =
+            flags_override.unwrap_or((self.frozen, self.pinned_profile, self.verify_reads));
+
+        // Protect ALL chunks referenced by old state, new stripes, AND active snapshots!
+        // Also exclude hot-spare slots from receiving metadata replicas.
+        let mut combined_excl = excluded_slots.clone();
+        for &sp in &next_ext.spare_slots {
+            combined_excl.insert(sp);
+        }
+        let mut alloc = SlotAllocator::from_pool_with_opts(self, joining, &combined_excl, false);
         for st in new_stripes.values() {
             for col in &st.cols {
                 alloc.reserve(col.disk_slot, col.chunk);
             }
         }
+        for snap in next_ext.snapshots.values() {
+            for st in snap.stripes.values() {
+                for col in &st.cols {
+                    alloc.reserve(col.disk_slot, col.chunk);
+                }
+            }
+        }
 
-        // 1. Encode and zstd-compress the binary extent map, enforcing the EXACT same limits
-        //    checked by `open()` BEFORE allocating or staging any chunks.
-        let raw_map = encode_stripe_map(&new_stripes);
-        let meta_raw_bytes = u32::try_from(raw_map.len()).ok().filter(|&n| n <= MAX_OBR2_META_RAW_BYTES)
+        // 1. Encode and zstd-compress the binary extent map (+ optional OBR2MET2 ext metadata).
+        let raw_map = encode_stripe_map_with_ext(&new_stripes, &next_ext)?;
+        let meta_raw_bytes = u32::try_from(raw_map.len())
+            .ok()
+            .filter(|&n| n <= MAX_OBR2_META_RAW_BYTES)
             .ok_or_else(|| {
                 ObrError::NoSpace(format!(
                     "OBR2 uncompressed metadata ({} B) exceeds maximum ({MAX_OBR2_META_RAW_BYTES} B)",
@@ -1581,9 +2110,20 @@ impl Obr2Pool {
             })?;
         let meta_crc = crc32c(&compressed);
 
-        // 2. Stage metadata stream chunks (replicated across `min(present, new_redundancy + 1)` drives).
-        let present_total = self.disks.len() + usize::from(joining.is_some());
-        let replica_factor = present_total.min(new_redundancy + 1).max(1);
+        // 2. Stage metadata stream chunks across active primary (non-spare, non-excluded) drives.
+        let active_primary_total = self
+            .disks
+            .keys()
+            .filter(|s| !combined_excl.contains(s))
+            .count()
+            + joining.iter().filter(|(s, _)| !combined_excl.contains(s)).count();
+        let present_total = self
+            .disks
+            .keys()
+            .filter(|s| !excluded_slots.contains(s))
+            .count()
+            + joining.len();
+        let replica_factor = active_primary_total.min(new_redundancy + 1).max(1);
 
         let mut new_meta_chunks = BTreeSet::new();
         let mut page_pointers: Vec<Vec<ChunkReplica>> = Vec::new();
@@ -1600,7 +2140,7 @@ impl Obr2Pool {
             let chosen = alloc.allocate(replica_factor)?;
             let mut reps = Vec::with_capacity(replica_factor);
             for (slot, ch) in chosen {
-                self.write_chunk_checked(WriteKind::MetaPage, slot, ch, &padded, joining)?;
+                self.write_chunk_checked_many(WriteKind::MetaPage, slot, ch, &padded, joining)?;
                 new_meta_chunks.insert((slot, ch));
                 reps.push(ChunkReplica {
                     disk_slot: slot,
@@ -1646,7 +2186,7 @@ impl Obr2Pool {
                 let chosen = alloc.allocate(replica_factor)?;
                 let mut reps = Vec::with_capacity(replica_factor);
                 for (slot, ch) in chosen {
-                    self.write_chunk_checked(WriteKind::MetaPage, slot, ch, &padded, joining)?;
+                    self.write_chunk_checked_many(WriteKind::MetaPage, slot, ch, &padded, joining)?;
                     new_meta_chunks.insert((slot, ch));
                     reps.push(ChunkReplica {
                         disk_slot: slot,
@@ -1673,7 +2213,7 @@ impl Obr2Pool {
         let manifest_alloc = alloc.allocate(replica_factor)?;
         let mut manifest_replicas = Vec::with_capacity(replica_factor);
         for (slot, ch) in manifest_alloc {
-            self.write_chunk_checked(WriteKind::MetaPage, slot, ch, &manifest_chunk, joining)?;
+            self.write_chunk_checked_many(WriteKind::MetaPage, slot, ch, &manifest_chunk, joining)?;
             new_meta_chunks.insert((slot, ch));
             manifest_replicas.push(ChunkReplica {
                 disk_slot: slot,
@@ -1682,11 +2222,24 @@ impl Obr2Pool {
             });
         }
 
-        // 4. Flip alternating A/B 4 KiB root superblock across all present members (joining disk LAST).
+        // 4. Flip alternating A/B 4 KiB root superblock across all present members (joining LAST,
+        //    and NEVER onto an excluded/evacuated slot!).
+        let mut sb_flags = 0u8;
+        if next_frozen {
+            sb_flags |= OBR2_FLAG_FROZEN;
+        }
+        if next_pinned.is_some() {
+            sb_flags |= OBR2_FLAG_PROFILE_PINNED;
+        }
+        if next_verify {
+            sb_flags |= OBR2_FLAG_VERIFY_READS;
+        }
         let sb = Obr2RootSuperblock {
             generation: new_gen,
             redundancy: new_redundancy as u8,
-            virtual_size: self.virtual_size,
+            flags: sb_flags,
+            pinned_profile: next_pinned,
+            virtual_size: next_virtual_size,
             stripe_count: new_stripes.len() as u64,
             meta_raw_bytes,
             meta_compressed_bytes,
@@ -1703,7 +2256,10 @@ impl Obr2Pool {
 
         let mut attempted = false;
         let res: Result<()> = (|| {
-            for disk in self.disks.values() {
+            for (&slot, disk) in &self.disks {
+                if excluded_slots.contains(&slot) {
+                    continue;
+                }
                 let trunc = match &self.write_hook {
                     Some(hook) => hook(WriteKind::Superblock, &disk.disk_uuid, new_gen)?,
                     None => None,
@@ -1721,7 +2277,7 @@ impl Obr2Pool {
                     )));
                 }
             }
-            if let Some((_, jdisk)) = joining {
+            for &(_, jdisk) in joining {
                 let trunc = match &self.write_hook {
                     Some(hook) => hook(WriteKind::Superblock, &jdisk.disk_uuid, new_gen)?,
                     None => None,
@@ -1750,6 +2306,7 @@ impl Obr2Pool {
                     .collect();
                 self.generation = new_gen;
                 self.redundancy = new_redundancy;
+                self.virtual_size = next_virtual_size;
                 self.stripes = new_stripes;
                 self.disk_table = new_disk_table;
                 self.committed_meta_chunks = new_meta_chunks;
@@ -1757,8 +2314,13 @@ impl Obr2Pool {
                 self.manifest_tree_replicas = manifest_tree_replicas;
                 self.page_replicas = page_pointers;
                 self.has_stale_members = false;
-                self.fresh_member_count = self.disks.len() + usize::from(joining.is_some());
+                self.fresh_member_count = present_total;
+                self.last_meta_raw_bytes = meta_raw_bytes as usize;
                 self.last_meta_compressed_bytes = compressed.len();
+                self.frozen = next_frozen;
+                self.pinned_profile = next_pinned;
+                self.verify_reads = next_verify;
+                self.ext_meta = next_ext;
                 Ok(())
             }
             Err(err) => {
@@ -1774,11 +2336,12 @@ impl Obr2Pool {
         }
     }
 
-    fn stage_stripe_with_alloc(
+    pub(crate) fn stage_stripe_with_alloc_many(
         &self,
         data_blocks: &[&[u8]],
         redundancy: usize,
         allocator: &mut SlotAllocator,
+        joining: &[(u16, &LockedMember)],
     ) -> Result<Obr2Stripe> {
         let k = data_blocks.len();
         if k == 0 || data_blocks.iter().any(|b| b.len() != self.block_size as usize) {
@@ -1795,7 +2358,7 @@ impl Obr2Pool {
         let mode = if k == 1 {
             let c = crc32c(data_blocks[0]);
             for (idx, &(slot, ch)) in alloc.iter().enumerate() {
-                self.write_chunk_checked(WriteKind::Chunk, slot, ch, data_blocks[0], None)?;
+                self.write_chunk_checked_many(WriteKind::Chunk, slot, ch, data_blocks[0], joining)?;
                 cols.push(Obr2Col {
                     shard_idx: idx as u16,
                     disk_slot: slot,
@@ -1808,7 +2371,7 @@ impl Obr2Pool {
             let parity = cauchy_encode(data_blocks, redundancy)?;
             for (idx, &blk) in data_blocks.iter().enumerate() {
                 let (slot, ch) = alloc[idx];
-                self.write_chunk_checked(WriteKind::Chunk, slot, ch, blk, None)?;
+                self.write_chunk_checked_many(WriteKind::Chunk, slot, ch, blk, joining)?;
                 cols.push(Obr2Col {
                     shard_idx: idx as u16,
                     disk_slot: slot,
@@ -1818,7 +2381,7 @@ impl Obr2Pool {
             }
             for (r, p_blk) in parity.iter().enumerate() {
                 let (slot, ch) = alloc[k + r];
-                self.write_chunk_checked(WriteKind::Chunk, slot, ch, p_blk, None)?;
+                self.write_chunk_checked_many(WriteKind::Chunk, slot, ch, p_blk, joining)?;
                 cols.push(Obr2Col {
                     shard_idx: (k + r) as u16,
                     disk_slot: slot,
@@ -1835,6 +2398,15 @@ impl Obr2Pool {
             t: redundancy as u8,
             cols,
         })
+    }
+
+    pub(crate) fn stage_stripe_with_alloc(
+        &self,
+        data_blocks: &[&[u8]],
+        redundancy: usize,
+        allocator: &mut SlotAllocator,
+    ) -> Result<Obr2Stripe> {
+        self.stage_stripe_with_alloc_many(data_blocks, redundancy, allocator, &[])
     }
 
     pub fn write_stripe(&mut self, stripe_id: u64, data_blocks: &[&[u8]]) -> Result<Obr2Stripe> {
@@ -1858,6 +2430,15 @@ impl Obr2Pool {
         }
         let mut alloc = SlotAllocator::from_pool(self, None);
         let entry = self.stage_stripe_with_alloc(data_blocks, self.redundancy, &mut alloc)?;
+        if self.ext_meta.reserved_free_chunks > 0
+            && alloc.total_free_chunks() < self.ext_meta.reserved_free_chunks
+        {
+            return Err(ObrError::NoSpace(format!(
+                "Write would breach reserved spare headroom ({} free chunks remaining < {} reserved)",
+                alloc.total_free_chunks(),
+                self.ext_meta.reserved_free_chunks
+            )));
+        }
         let mut next_stripes = self.stripes.clone();
         next_stripes.insert(stripe_id, entry.clone());
         self.commit_generation(
@@ -1908,6 +2489,15 @@ impl Obr2Pool {
             let entry = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
             next_stripes.insert(*stripe_id, entry);
         }
+        if self.ext_meta.reserved_free_chunks > 0
+            && alloc.total_free_chunks() < self.ext_meta.reserved_free_chunks
+        {
+            return Err(ObrError::NoSpace(format!(
+                "Batch write would breach reserved spare headroom ({} free chunks remaining < {} reserved)",
+                alloc.total_free_chunks(),
+                self.ext_meta.reserved_free_chunks
+            )));
+        }
         self.commit_generation(
             self.generation + 1,
             next_stripes,
@@ -1922,11 +2512,20 @@ impl Obr2Pool {
             .stripes
             .get(&stripe_id)
             .ok_or(ObrError::Unallocated(stripe_id))?;
+        self.read_stripe_entry(stripe_id, entry)
+    }
+
+    pub(crate) fn read_stripe_entry(
+        &self,
+        stripe_id: u64,
+        entry: &Obr2Stripe,
+    ) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
         let k = entry.k as usize;
         let t = entry.t as usize;
         let mut notes = Vec::new();
 
         if entry.mode == Obr2StripeMode::Mirror {
+            let mut first_good: Option<Vec<u8>> = None;
             for col in &entry.cols {
                 let Some(disk) = self.disks.get(&col.disk_slot) else {
                     notes.push(format!("missing mirror slot {}", col.disk_slot));
@@ -1943,7 +2542,15 @@ impl Obr2Pool {
                     ));
                     continue;
                 }
-                return Ok((vec![raw], notes));
+                if first_good.is_none() {
+                    first_good = Some(raw);
+                    if !self.verify_reads {
+                        return Ok((vec![first_good.unwrap()], notes));
+                    }
+                }
+            }
+            if let Some(good) = first_good {
+                return Ok((vec![good], notes));
             }
             return Err(ObrError::Integrity(format!(
                 "OBR2 stripe {stripe_id}: no intact mirror copy survived"
@@ -1951,7 +2558,8 @@ impl Obr2Pool {
         }
 
         // Cauchy RS(k, t): fast path reads ONLY the `k` systematic data shards first.
-        // Parity shards are only read when at least one data shard is missing or fails CRC32C.
+        // If `verify_reads` is enabled (`--verify-reads`), parity shards are ALWAYS read and
+        // CRC32C-verified too so silent parity bit-rot surfaces immediately!
         let mut shards: Vec<Option<Vec<u8>>> = vec![None; k + t];
         let mut healthy_data = 0usize;
         for col in entry.cols.iter().filter(|c| usize::from(c.shard_idx) < k) {
@@ -1978,7 +2586,7 @@ impl Obr2Pool {
             healthy_data += 1;
         }
 
-        if healthy_data == k {
+        if healthy_data == k && !self.verify_reads {
             let data_blocks = shards
                 .into_iter()
                 .take(k)
@@ -1987,7 +2595,7 @@ impl Obr2Pool {
             return Ok((data_blocks, notes));
         }
 
-        // Degraded path: read parity shards and recover ONLY the missing data blocks.
+        // Degraded OR `verify_reads` path: read parity shards too.
         for col in entry.cols.iter().filter(|c| usize::from(c.shard_idx) >= k) {
             let s_idx = usize::from(col.shard_idx);
             let Some(disk) = self.disks.get(&col.disk_slot) else {
@@ -2011,6 +2619,15 @@ impl Obr2Pool {
             if s_idx < shards.len() {
                 shards[s_idx] = Some(raw);
             }
+        }
+
+        if healthy_data == k {
+            let data_blocks = shards
+                .into_iter()
+                .take(k)
+                .map(|opt| opt.expect("all k data shards verified"))
+                .collect();
+            return Ok((data_blocks, notes));
         }
 
         let shard_refs: Vec<Option<&[u8]>> = shards.iter().map(|s| s.as_deref()).collect();
@@ -2381,6 +2998,391 @@ impl Obr2Pool {
             )?;
         }
         Ok(RebalanceReport { moved })
+    }
+
+    /// Optimize a live `OBR2` pool for `MaxSpeed`, `Balanced`, or `MaxProtection`.
+    ///
+    /// Delegates to [`Obr2Pool::optimize_for_profile_opts`] (respecting pinned profiles & pre-flight constraints).
+    pub fn optimize_for_profile(&mut self, profile: Obr2Profile) -> Result<OptimizeProfileReport> {
+        self.optimize_for_profile_opts(profile, false, None, None)
+    }
+
+    /// Resolve a slice of disk paths to unique `(slot, uuid)` pairs belonging to this pool.
+    pub(crate) fn resolve_slots_by_paths<P: AsRef<Path>>(&self, paths: &[P]) -> Result<Vec<(u16, String)>> {
+        if paths.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "At least one target disk must be specified".into(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::with_capacity(paths.len());
+        for p in paths {
+            let canonical = std::fs::canonicalize(p.as_ref()).map_err(|e| {
+                ObrError::InvalidArgument(format!(
+                    "Cannot resolve disk path '{}': {e}",
+                    p.as_ref().display()
+                ))
+            })?;
+            let Some((&slot, member)) = self.disks.iter().find(|(_, d)| d.path == canonical) else {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Disk '{}' is not a present member of this OBR2 pool",
+                    canonical.display()
+                )));
+            };
+            if !seen.insert(slot) {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Duplicate target disk '{}'",
+                    canonical.display()
+                )));
+            }
+            out.push((slot, member.disk_uuid.clone()));
+        }
+        Ok(out)
+    }
+
+    /// Resolve a slice of disk UUIDs (present OR permanently missing/dead) to `(slot, uuid)` pairs.
+    pub(crate) fn resolve_slots_by_uuids(&self, uuids: &[&str]) -> Result<Vec<(u16, String)>> {
+        if uuids.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "At least one target disk UUID must be specified".into(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::with_capacity(uuids.len());
+        for &u in uuids {
+            let Some(&slot) = self.uuid_to_slot.get(u) else {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Disk UUID '{u}' is not a member of this OBR2 pool"
+                )));
+            };
+            if !seen.insert(slot) {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Duplicate target disk UUID '{u}'"
+                )));
+            }
+            out.push((slot, u.to_string()));
+        }
+        Ok(out)
+    }
+
+    /// Non-destructive dry-run feasibility plan for physically shrinking the pool by removing 1+ disks.
+    pub fn shrink_plan<P: AsRef<Path>>(&self, remove_paths: &[P]) -> Result<ShrinkPlan> {
+        let targets = self.resolve_slots_by_paths(remove_paths)?;
+        Ok(self.compute_shrink_plan(&targets))
+    }
+
+    /// Non-destructive dry-run feasibility plan by UUID (supports present AND dead/missing drives!).
+    pub fn shrink_plan_by_uuids(&self, uuids: &[&str]) -> Result<ShrinkPlan> {
+        let targets = self.resolve_slots_by_uuids(uuids)?;
+        Ok(self.compute_shrink_plan(&targets))
+    }
+
+    fn compute_shrink_plan(&self, targets: &[(u16, String)]) -> ShrinkPlan {
+        let excluded: BTreeSet<u16> = targets.iter().map(|(s, _)| *s).collect();
+        let retiring_disk_uuids: Vec<String> = targets.iter().map(|(_, u)| u.clone()).collect();
+        let present_retired = excluded
+            .iter()
+            .filter(|s| self.disks.contains_key(s))
+            .count();
+        let remaining_disks = self.disks.len().saturating_sub(present_retired);
+        let current_usable_bytes = self.usable_capacity_bytes();
+        let remaining_counts: Vec<u64> = self
+            .disks
+            .iter()
+            .filter(|(s, _)| !excluded.contains(s))
+            .map(|(_, d)| d.total_chunks)
+            .collect();
+        let projected_usable_bytes =
+            calc_usable_chunks(&remaining_counts, self.redundancy) * u64::from(self.block_size);
+
+        let mut stripes_to_migrate = 0usize;
+        let mut stripes_untouched = 0usize;
+        let mut chunks_to_relocate = 0u64;
+        let mut width_blocker: Option<String> = None;
+
+        for (&id, entry) in &self.stripes {
+            if entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                stripes_to_migrate += 1;
+                let cols_needed = if entry.k == 1 {
+                    self.redundancy + 1
+                } else {
+                    usize::from(entry.k) + self.redundancy
+                };
+                chunks_to_relocate = chunks_to_relocate.saturating_add(cols_needed as u64);
+                if width_blocker.is_none() && remaining_disks < cols_needed {
+                    width_blocker = Some(format!(
+                        "Stripe {id} requires {cols_needed} distinct disks, but only {remaining_disks} would remain"
+                    ));
+                }
+            } else {
+                stripes_untouched += 1;
+            }
+        }
+
+        let mut blocking_reason = None;
+        if remaining_disks < self.redundancy + 1 {
+            blocking_reason = Some(format!(
+                "Redundancy={} requires at least {} remaining healthy disks (would leave {remaining_disks})",
+                self.redundancy,
+                self.redundancy + 1
+            ));
+        } else if let Some(msg) = width_blocker {
+            blocking_reason = Some(msg);
+        }
+
+        // Simulate exact CoW placement on the surviving disks (data + worst-case metadata pages + manifest)!
+        let mut dry_alloc = SlotAllocator::from_pool_excluding_set(self, None, &excluded);
+        if blocking_reason.is_none() {
+            for (&id, entry) in &self.stripes {
+                if !entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                    continue;
+                }
+                let cols_needed = if entry.k == 1 {
+                    self.redundancy + 1
+                } else {
+                    usize::from(entry.k) + self.redundancy
+                };
+                if let Err(e) = dry_alloc.allocate(cols_needed) {
+                    blocking_reason = Some(format!(
+                        "Insufficient free space on surviving disks to relocate stripe {id}: {e}"
+                    ));
+                    break;
+                }
+            }
+        }
+        if blocking_reason.is_none() {
+            let replica_factor = remaining_disks.min(self.redundancy + 1).max(1);
+            let meta_chunks = self.page_replicas.len().max(1) + self.manifest_chunk_count().max(1);
+            for _ in 0..meta_chunks {
+                if let Err(e) = dry_alloc.allocate(replica_factor) {
+                    blocking_reason = Some(format!(
+                        "Insufficient free space on surviving disks for CoW metadata commit: {e}"
+                    ));
+                    break;
+                }
+            }
+        }
+
+        ShrinkPlan {
+            feasible: blocking_reason.is_none(),
+            blocking_reason,
+            retiring_disk_uuids,
+            remaining_disks,
+            stripes_to_migrate,
+            stripes_untouched,
+            chunks_to_relocate,
+            current_usable_bytes,
+            projected_usable_bytes,
+            remaining_free_chunks_after: dry_alloc.total_free_chunks(),
+        }
+    }
+
+    /// Atomically shrink the physical array by evacuating & retiring 1 OR MORE drives in a single CoW generation!
+    ///
+    /// Runs `shrink_plan()` pre-flight first — if surviving drives lack space or redundancy width,
+    /// fails cleanly BEFORE staging any chunks or mutating committed metadata.
+    pub fn shrink_disks<P: AsRef<Path>>(&mut self, remove_paths: &[P]) -> Result<ShrinkReport> {
+        self.require_writable()?;
+        let targets = self.resolve_slots_by_paths(remove_paths)?;
+        self.shrink_slots(&targets)
+    }
+
+    /// Atomically shrink the array by UUIDs (supports retiring healthy drives AND cleaning up dead/missing drives!).
+    pub fn shrink_disks_by_uuid(&mut self, uuids: &[&str]) -> Result<ShrinkReport> {
+        self.require_writable()?;
+        let targets = self.resolve_slots_by_uuids(uuids)?;
+        self.shrink_slots(&targets)
+    }
+
+    fn shrink_slots(&mut self, targets: &[(u16, String)]) -> Result<ShrinkReport> {
+        self.require_writable()?;
+        let plan = self.compute_shrink_plan(targets);
+        if !plan.feasible {
+            return Err(ObrError::NoSpace(
+                plan.blocking_reason
+                    .unwrap_or_else(|| "Pool shrink is not feasible".into()),
+            ));
+        }
+
+        let excluded: BTreeSet<u16> = targets.iter().map(|(s, _)| *s).collect();
+        let previous_usable_bytes = self.usable_capacity_bytes();
+        let mut alloc = SlotAllocator::from_pool_excluding_set(self, None, &excluded);
+        let mut next_stripes = self.stripes.clone();
+        let mut stripes_migrated = 0usize;
+        let mut stripes_untouched = 0usize;
+
+        let ids: Vec<u64> = self.stripes.keys().copied().collect();
+        for id in ids {
+            let touches_target = self.stripes[&id]
+                .cols
+                .iter()
+                .any(|c| excluded.contains(&c.disk_slot));
+            if !touches_target {
+                stripes_untouched += 1;
+                continue;
+            }
+            let (blocks, _) = self.read_stripe(id)?;
+            let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+            let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+            next_stripes.insert(id, staged);
+            stripes_migrated += 1;
+        }
+
+        let mut next_table = self.disk_table.clone();
+        for &slot in &excluded {
+            next_table.remove(&slot);
+        }
+        // Also migrate any CoW snapshot stripes touching retiring slots so snapshots survive shrink!
+        let mut next_ext = self.ext_meta.clone();
+        for &slot in &excluded {
+            next_ext.spare_slots.remove(&slot);
+        }
+        for snap in next_ext.snapshots.values_mut() {
+            let snap_ids: Vec<u64> = snap.stripes.keys().copied().collect();
+            for sid in snap_ids {
+                let touches = snap.stripes[&sid]
+                    .cols
+                    .iter()
+                    .any(|c| excluded.contains(&c.disk_slot));
+                if !touches {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_entry(sid, &snap.stripes[&sid])?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+                snap.stripes.insert(sid, staged);
+            }
+        }
+        next_ext.audit.last_shrink_gen = Some(self.generation + 1);
+        next_ext.audit.recent_events.push(format!(
+            "gen {}: shrunk pool by {} disk(s) -> {} remaining ({} stripes migrated)",
+            self.generation + 1,
+            targets.len(),
+            self.disks.len().saturating_sub(
+                targets.iter().filter(|(s, _)| self.disks.contains_key(s)).count()
+            ),
+            stripes_migrated
+        ));
+        if next_ext.audit.recent_events.len() > 32 {
+            let drain = next_ext.audit.recent_events.len() - 32;
+            next_ext.audit.recent_events.drain(..drain);
+        }
+
+        self.commit_generation_full(
+            self.generation + 1,
+            next_stripes,
+            self.redundancy,
+            next_table,
+            &[],
+            &excluded,
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+
+        for (slot, uuid) in targets {
+            if let Some(removed) = self.disks.remove(slot) {
+                self.identities.remove(&removed.identity);
+            }
+            self.uuid_to_slot.remove(uuid);
+        }
+
+        Ok(ShrinkReport {
+            retired_disk_uuids: targets.iter().map(|(_, u)| u.clone()).collect(),
+            stripes_migrated,
+            stripes_untouched,
+            remaining_disks: self.disks.len(),
+            previous_usable_bytes,
+            new_usable_bytes: self.usable_capacity_bytes(),
+            generation: self.generation,
+        })
+    }
+
+    /// Atomically shrink the thin-provisioned virtual LUN size after filesystem shrink + TRIM.
+    ///
+    /// Verifies that ZERO allocated stripes lie beyond `new_virtual_size` (never truncating user data!).
+    pub fn shrink_virtual_size(&mut self, new_virtual_size: u64) -> Result<VirtualShrinkReport> {
+        self.require_writable()?;
+        let bs = u64::from(self.block_size);
+        if new_virtual_size < bs || (new_virtual_size % bs) != 0 {
+            return Err(ObrError::InvalidArgument(format!(
+                "new_virtual_size ({new_virtual_size}) must be a non-zero multiple of block_size ({bs})"
+            )));
+        }
+        if new_virtual_size > self.virtual_size {
+            return Err(ObrError::InvalidArgument(format!(
+                "new_virtual_size ({new_virtual_size}) exceeds current virtual_size ({})",
+                self.virtual_size
+            )));
+        }
+        let highest_allocated_byte = self
+            .stripes
+            .iter()
+            .map(|(&id, st)| id.saturating_add(u64::from(st.k)).saturating_mul(bs))
+            .max()
+            .unwrap_or(0);
+        if new_virtual_size < highest_allocated_byte {
+            return Err(ObrError::InvalidArgument(format!(
+                "Cannot shrink virtual_size to {new_virtual_size} B: allocated data still exists up to {highest_allocated_byte} B (shrink filesystem & TRIM tail blocks first)"
+            )));
+        }
+        let previous_virtual_size = self.virtual_size;
+        if new_virtual_size != previous_virtual_size {
+            self.commit_generation_full(
+                self.generation + 1,
+                self.stripes.clone(),
+                self.redundancy,
+                self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
+                Some(new_virtual_size),
+                None,
+                None,
+                false,
+            )?;
+        }
+        Ok(VirtualShrinkReport {
+            previous_virtual_size,
+            new_virtual_size: self.virtual_size,
+            highest_allocated_byte,
+            generation: self.generation,
+        })
+    }
+
+    /// Gracefully evacuate and retire a present member disk by path (CoW zero-degradation shrink).
+    pub fn evacuate_disk<P: AsRef<Path>>(&mut self, disk_path: P) -> Result<EvacuateReport> {
+        self.require_writable()?;
+        let targets = self.resolve_slots_by_paths(&[disk_path])?;
+        let (slot, uuid) = targets[0].clone();
+        let was_present = self.disks.contains_key(&slot);
+        let rep = self.shrink_slots(&[(slot, uuid.clone())])?;
+        Ok(EvacuateReport {
+            evacuated_disk_uuid: uuid,
+            was_present,
+            stripes_migrated: rep.stripes_migrated,
+            stripes_untouched: rep.stripes_untouched,
+            remaining_disks: rep.remaining_disks,
+            generation: rep.generation,
+        })
+    }
+
+    /// Gracefully evacuate and retire a member disk by UUID (works for BOTH present aging drives
+    /// and permanently failed/missing drives whose stripes can still be reconstructed from parity!).
+    pub fn evacuate_disk_by_uuid(&mut self, disk_uuid: &str) -> Result<EvacuateReport> {
+        self.require_writable()?;
+        let targets = self.resolve_slots_by_uuids(&[disk_uuid])?;
+        let (slot, uuid) = targets[0].clone();
+        let was_present = self.disks.contains_key(&slot);
+        let rep = self.shrink_slots(&[(slot, uuid.clone())])?;
+        Ok(EvacuateReport {
+            evacuated_disk_uuid: uuid,
+            was_present,
+            stripes_migrated: rep.stripes_migrated,
+            stripes_untouched: rep.stripes_untouched,
+            remaining_disks: rep.remaining_disks,
+            generation: rep.generation,
+        })
     }
 
     fn check_no_multiblock_overlap(&self, offset: u64, end: u64) -> Result<()> {

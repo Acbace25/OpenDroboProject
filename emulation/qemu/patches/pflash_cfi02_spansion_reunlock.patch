@@ -1,0 +1,15 @@
+--- a/hw/block/pflash_cfi02.c
++++ b/hw/block/pflash_cfi02.c
+@@ -583,6 +583,12 @@ static void pflash_write(void *opaque, hwaddr offset, uint64_t value,
+                 pfl->cmd = 0x98;
+                 return;
+             }
++            if (boff == pfl->unlock_addr0 && cmd == 0xAA) {
++                /* Spansion S29GL512P allows re-unlock directly from Autoselect (Marvell mvFlashInit) */
++                pfl->wcycle = 1;
++                pfl->cmd = 0;
++                return;
++            }
+             /* fall through */
+         default:
+             trace_pflash_write_invalid(pfl->name, pfl->cmd);

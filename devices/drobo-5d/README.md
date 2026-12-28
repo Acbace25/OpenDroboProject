@@ -1,5 +1,8 @@
 # Drobo 5D ("Bumblebee") — Active & Live Recovery Verified!
 
+> - 🧠 **[How the Drobo 5D Actually Works (`how-it-works.md`)](how-it-works.md)** 🆕 — Single-OS bare-metal `VxWorks 6.8` (zero Linux!), `PLX USB3380` + `Intel DSL3510L`, `MSP430F2252`, `TI0Z-MA` & BeyondRAID `0/34`!
+> - 🚨 **Dead Drobo 5D?** Follow our [**Hardware-Free Data Recovery Handbook**](../../docs/guides/data-recovery.md) (`40/40` live 5D runs verified 100% SHA-256!).
+
 5-Bay **Direct-Attached Storage (DAS)** unit (**USB 3.0 + dual Thunderbolt + underside mSATA Accelerator Cache slot**), owned by **Acbace25**.
 
 ---

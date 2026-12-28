@@ -1,8 +1,13 @@
-# OpenBeyondRAID v1 (`beyondraid/open_beyondraid/`)
+# OpenBeyondRAID (`beyondraid/open_beyondraid/`) — `OBR1` (Python) & `OBR2` (Native Rust)
 
-**Phase 4, Stage 4C/4D Clean-Room Engine** — a zero-dependency, patent-clean, Copy-on-Write mixed-drive-size storage engine inspired by BeyondRAID's ease of use while fixing legacy Drobo reliability flaws.
+Clean-room, patent-free, Copy-on-Write mixed-drive-size storage engines inspired by Drobo's BeyondRAID ease of use — cleanly organized into two distinct specs:
 
-- **Full Specification:** [`docs/beyondraid/open-beyondraid-v1-spec.md`](../../docs/beyondraid/open-beyondraid-v1-spec.md)
+- **Original Legacy BeyondRAID (Real Drobo Disks, Strictly Read-Only):** [`beyondraid/recovery/`](../recovery/README.md) · [**Hardware-Free Data Recovery Handbook**](../../docs/guides/data-recovery.md)
+- **`OBR1` — Clean-Room Open-Source BeyondRAID v1 (THIS FOLDER, Pure Python 3):** Zero-dependency reference engine matching classic SDR/DDR mixed-size pooling while adding A/B CoW superblocks (`OBR1SB01`), per-block `CRC32C` self-healing, `GF(2^8)` Reed-Solomon `P+Q`, `TRIM`, live `SDR ↔ DDR` relayout, and R/W NBD!
+- **`OBR2` — Next-Gen OpenBeyondRAID v2 ([`OBR2/README.md`](OBR2/README.md) → [`rust/`](../../rust/README.md)):** Our next-generation native Rust engine (originally created by **Rico Trevisan [`@ricotrevisan`](https://github.com/ricotrevisan)** in PR #8) breaking every legacy ceiling — `13.8 GB/s` CRC32C, `6.4 GB/s` `SSSE3` SIMD `GF(2^8)`, **configurable `t = 1..=4` Cauchy RS (`SDR`/`DDR`/`TDR`/`QDR`)**, `zstd`-compressed CoW metadata with multi-chunk **`OBR2MFS2`** manifests (`>100 TB` scale), Linux/macOS/Windows I/O, R/W NBD & `ublk`, strictly read-only Linux 5D daemon, and 11-theme GPUI desktop app!
+
+- **How Drobo Hardware & BeyondRAID Actually Work (`Legacy → OBR1 → OBR2`):** [`docs/beyondraid/how-drobo-and-beyondraid-work.md`](../../docs/beyondraid/how-drobo-and-beyondraid-work.md) 🆕
+- **Full `OBR1` Specification:** [`docs/beyondraid/open-beyondraid-v1-spec.md`](../../docs/beyondraid/open-beyondraid-v1-spec.md)
 - **Modern NAS Deployment & Virtual Drobo Guide:** [`docs/guides/openbeyondraid-nas-and-appliance.md`](../../docs/guides/openbeyondraid-nas-and-appliance.md) *(TrueNAS SCALE, Unraid, OpenMediaVault, Proxmox, Debian/Ubuntu, plus [`emulation/virtual_drobo.py`](../../emulation/virtual_drobo.py)!)*
 - **Automated Unit, Durability & Chaos Tests:**
   - [`beyondraid/tests/test_open_beyondraid.py`](../tests/test_open_beyondraid.py)

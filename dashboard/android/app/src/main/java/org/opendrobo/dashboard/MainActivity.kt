@@ -83,6 +83,13 @@ private fun LedColor.toComposeColor(): Color = when (this) {
     LedColor.OFF -> Color(0xFF232833)
 }
 
+private data class FleetUnit(
+    val name: String,
+    val host: String,
+    val modelHint: String,
+    val lastStatus: String = "Tap to connect",
+)
+
 @Composable
 fun OpenDroboApp() {
     val scope = rememberCoroutineScope()
@@ -90,12 +97,25 @@ fun OpenDroboApp() {
     var host by remember { mutableStateOf("192.168.0.112") }
     var status by remember { mutableStateOf(DroboSession.demoStatus()) }
     var panel by remember { mutableStateOf(status.panel) }
-    var bannerMsg by remember { mutableStateOf("Demo Mode loaded — enter your Drobo 5N IP and tap Connect!") }
+    var bannerMsg by remember { mutableStateOf("Demo Mode loaded — enter your Drobo IP or open the Fleet tab!") }
     var speed by remember { mutableFloatStateOf(1.0f) }
     var brightness by remember { mutableFloatStateOf(26f) }
     var showJob by remember { mutableStateOf<Job?>(null) }
     var consoleInput by remember { mutableStateOf("showBattState") }
     var consoleOut by remember { mutableStateOf("OpenDrobo VxWorks LAN Console (CmdID 51) ready.") }
+    var fleet by remember {
+        mutableStateOf(
+            listOf(
+                FleetUnit("Drobo 5N (LAN)", "192.168.0.112", "Drobo 5N"),
+                FleetUnit("Drobo 5N2 (LAN)", "192.168.0.113", "Drobo 5N2"),
+                FleetUnit("Drobo B800fs (8-Bay)", "192.168.0.4", "Drobo B800fs"),
+                FleetUnit("DroboShare", "192.168.0.3", "DroboShare"),
+                FleetUnit("PC / 5D DAS Relay", "http://192.168.0.10:8085", "Drobo 5D via PC"),
+            )
+        )
+    }
+    var newFleetName by remember { mutableStateOf("") }
+    var newFleetHost by remember { mutableStateOf("") }
 
     fun stopShow(restore: Boolean = true) {
         showJob?.cancel()
@@ -119,11 +139,11 @@ fun OpenDroboApp() {
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF141923)) {
-                listOf("Status", "17-LED Studio", "VxWorks").forEachIndexed { idx, label ->
+                listOf("Status", "17-LED Studio", "VxWorks", "Fleet").forEachIndexed { idx, label ->
                     NavigationBarItem(
                         selected = tab == idx,
                         onClick = { tab = idx },
-                        icon = { Text(listOf("●", "✦", ">_")[idx], fontSize = 16.sp) },
+                        icon = { Text(listOf("●", "✦", ">_", "☰")[idx], fontSize = 16.sp) },
                         label = { Text(label) },
                     )
                 }
@@ -460,6 +480,66 @@ fun OpenDroboApp() {
                         }
                     },
                 )
+                3 -> FleetSection(
+                    fleet = fleet,
+                    activeHost = status.host,
+                    newName = newFleetName,
+                    newHost = newFleetHost,
+                    onNewNameChange = { newFleetName = it },
+                    onNewHostChange = { newFleetHost = it },
+                    onAddUnit = {
+                        val h = newFleetHost.trim()
+                        if (h.isNotEmpty()) {
+                            val n = newFleetName.trim().ifEmpty { h }
+                            fleet = fleet + FleetUnit(n, h, "Custom Unit")
+                            newFleetName = ""
+                            newFleetHost = ""
+                            bannerMsg = "Added $n ($h) to Fleet!"
+                        }
+                    },
+                    onRemoveUnit = { targetHost ->
+                        fleet = fleet.filterNot { it.host == targetHost }
+                    },
+                    onSelectUnit = { unit ->
+                        stopShow(restore = false)
+                        host = unit.host
+                        tab = 0
+                        bannerMsg = "Switching to ${unit.name} (${unit.host})..."
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) { runCatching { DroboSession.fetchStatus(unit.host) } }
+                            res.onSuccess { st ->
+                                status = st
+                                panel = st.panel
+                                bannerMsg = "Connected to ${st.model} (${unit.host}) — ${st.firmwareTier.label}"
+                                fleet = fleet.map {
+                                    if (it.host == unit.host) it.copy(lastStatus = "Online: ${st.model} (${st.firmware})") else it
+                                }
+                            }.onFailure { err ->
+                                bannerMsg = "Fleet connect error (${unit.host}): ${err.message}"
+                                fleet = fleet.map {
+                                    if (it.host == unit.host) it.copy(lastStatus = "Offline: ${err.message?.take(36)}") else it
+                                }
+                            }
+                        }
+                    },
+                    onProbeAll = {
+                        bannerMsg = "Probing all ${fleet.size} saved Fleet units..."
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                fleet.map { u ->
+                                    val r = runCatching { DroboSession.fetchStatus(u.host) }
+                                    r.fold(
+                                        onSuccess = { st -> u.copy(lastStatus = "Online: ${st.model} (${st.firmware})") },
+                                        onFailure = { err -> u.copy(lastStatus = "Offline (${err.message?.take(28) ?: "unreachable"})") },
+                                    )
+                                }
+                            }
+                            fleet = updated
+                            val online = updated.count { it.lastStatus.startsWith("Online") }
+                            bannerMsg = "Fleet probe complete: $online / ${updated.size} units online."
+                        }
+                    },
+                )
             }
 
             Text(
@@ -735,6 +815,89 @@ private fun ConsoleSection(
                     .padding(10.dp),
             ) {
                 Text(output, color = Color(0xFFA7F3D0), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FleetSection(
+    fleet: List<FleetUnit>,
+    activeHost: String,
+    newName: String,
+    newHost: String,
+    onNewNameChange: (String) -> Unit,
+    onNewHostChange: (String) -> Unit,
+    onAddUnit: () -> Unit,
+    onRemoveUnit: (String) -> Unit,
+    onSelectUnit: (FleetUnit) -> Unit,
+    onProbeAll: () -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141923)), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Drobo Fleet Switcher (v2.4)", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                OutlinedButton(onClick = onProbeAll) { Text("Probe All") }
+            }
+            Text(
+                "Tap any saved Drobo NAS, B800fs, DroboShare, Virtual Drobo, or PC/5D Relay to switch instantly.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            fleet.forEach { unit ->
+                val isActive = unit.host == activeHost
+                val isOnline = unit.lastStatus.startsWith("Online")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isActive) Color(0xFF1E293B) else Color(0xFF0F141E))
+                        .border(
+                            1.dp,
+                            if (isActive) Color(0xFF3B82F6) else Color(0xFF273144),
+                            RoundedCornerShape(10.dp),
+                        )
+                        .clickable { onSelectUnit(unit) }
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(unit.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("${unit.host}  •  ${unit.modelHint}", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text(
+                            unit.lastStatus,
+                            color = if (isOnline) Color(0xFF22C55E) else Color(0xFFF59E0B),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = { onSelectUnit(unit) }) { Text("Open") }
+                        OutlinedButton(onClick = { onRemoveUnit(unit.host) }) { Text("×") }
+                    }
+                }
+            }
+            Text("Add Unit to Fleet", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+            OutlinedTextField(
+                value = newName,
+                onValueChange = onNewNameChange,
+                label = { Text("Label (e.g. Lab B800fs)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newHost,
+                    onValueChange = onNewHostChange,
+                    label = { Text("IP or http://PC:8085") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = onAddUnit) { Text("Add") }
             }
         }
     }

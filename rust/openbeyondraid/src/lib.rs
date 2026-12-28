@@ -13,6 +13,7 @@ pub mod error;
 pub mod nbd;
 pub mod obr1;
 pub mod obr2;
+pub mod obr2_ops;
 pub mod parity;
 pub mod ublk;
 
@@ -20,12 +21,22 @@ use std::fs::File;
 use std::path::Path;
 
 pub use block_pool::{
-    BlockPool, PoolFormat, PoolSummary, RebalanceReport, RebuildReport, RelayoutReport, ScrubReport,
+    BlockPool, BlockSizeMigrationReport, DetailedScrubReport, EvacuateReport, ExpandPlan,
+    ExpandReport, FailureSurvivalPoint, LunIntent, MembershipDiskEntry, MembershipMap,
+    MembershipVerifyReport, MigrationReport, Obr2HealthReport, Obr2LunHint, Obr2OpAudit,
+    Obr2Profile, Obr2ReadPolicy, Obr2WritePolicy, OptimizePlan, OptimizeProfileReport, PoolFormat,
+    PoolHealthState, PoolSummary, ProfileRecommendation, RebalanceReport, RebuildReport,
+    RelayoutReport, ReplaceReport, ScenarioPlan, ScrubReport, ShrinkPlan, ShrinkReport,
+    SnapshotSummary, VirtualExpandReport, VirtualShrinkReport, WhatIfRemoval,
 };
 pub use disk::{WriteHook, WriteKind};
 pub use error::{ObrError, Result};
 pub use obr1::{Obr1OpenOptions, Obr1Pool};
-pub use obr2::{Obr2OpenOptions, Obr2Pool};
+pub use obr2::{
+    compare_obr2_profiles, plan_obr2_profile, Obr2DiskStatus, Obr2ExtMeta, Obr2LayoutInfo,
+    Obr2OpenOptions, Obr2Pool, Obr2Snapshot,
+};
+pub use obr2_ops::{migrate_obr1_to_obr2, plan_obr2_scenario, verify_membership_map};
 
 /// Detect whether a member disk image is formatted as `OBR1` or `OBR2`.
 pub fn detect_disk_format(path: &Path) -> Result<PoolFormat> {

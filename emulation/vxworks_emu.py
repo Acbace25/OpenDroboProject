@@ -81,6 +81,21 @@ BUILTIN_VXWORKS_SYMBOLS: list[tuple[str, int, str]] = [
     ("setWatermarksCommandHandler", 0x000D5B1C, "RTPI-5D"),
     ("InLabMode", 0x002EA82C, "RTPI-5D"),
     ("scrubZoneCommandHandler", 0x00582478, "RTPI-5D"),
+    # Live-verified Drobo B800fs (`FW 2.1.8`, MV78200, VxWorks 6.3 WIND 2.9, 7,108 symbols, J2 tShell0 2026-12-26)
+    ("getPmuVersion", 0x00055510, "VXIM-B800fs"),
+    ("getPmuState", 0x00055784, "VXIM-B800fs"),
+    ("getPmuTemps", 0x00055ABC, "VXIM-B800fs"),
+    ("clearPmuCounts", 0x00055EBC, "VXIM-B800fs"),
+    ("sendPmuShutdown", 0x00056210, "VXIM-B800fs"),
+    ("clearPmuFlags", 0x00056AE0, "VXIM-B800fs"),
+    ("sendPmuVerCmd", 0x00056F18, "VXIM-B800fs"),
+    ("sysPmuInit", 0x00057400, "VXIM-B800fs"),
+    ("sendPmuStateCmd", 0x000574DC, "VXIM-B800fs"),
+    ("sendPmuTempCmd", 0x0005788C, "VXIM-B800fs"),
+    ("bspRedGrnLedI2CInit", 0x00060D38, "VXIM-B800fs"),
+    ("bspBlueLedI2CInit", 0x00061BA8, "VXIM-B800fs"),
+    ("PMUCommsSc", 0x00065AB8, "VXIM-B800fs"),
+    ("viLedLibInit", 0x001A5CE0, "VXIM-B800fs"),
 ]
 
 

@@ -2,10 +2,12 @@
 
 Network-attached **USB-to-Gigabit-Ethernet "sled"** accessory for USB Drobo DAS units, owned by **Acbace25 (2 physical units acquired for £13 — Unit #1 physically torn down, photographed & silicon-identified!)**.
 
-Everything documented here combines **full static reverse-engineering of official DroboShare firmware packages (`v1.0.1.tds` – `v1.1.2.tds`)** with **physical PCB inspection of Unit #1 (`Assy 100-000200-001`, `S/N TDA091660649`, `MAC 00:1A:62:00:46:86`)**!
+Everything documented here combines **full static reverse-engineering of official DroboShare firmware packages (`v1.0.1.tds` – `v1.1.2.tds`)** with **complete front-and-back physical teardowns of both units (`Assy 100-000200-001` / `P/N EPB0004450`, Unit #1 `S/N TDA091660649` & Unit #2 `S/N TDA085161630`)**!
 
 > **Quick Links:**
-> - [**Physical PCB Teardown, Brick-Risk Analysis & Universal 5D DAS Guide (`hardware-teardown.md`)**](hardware-teardown.md) *(6 high-res PCB photos + full silicon BOM!)*
+> - 🧠 **[How the DroboShare Actually Works (`how-it-works.md`)](how-it-works.md)** 🆕 — Single-OS Linux `2.6.12.6-arm1` USB-to-GbE bridge (zero VxWorks, zero PMU battery!) + 2-item optional physical bench checklist!
+> - 🚨 **Need to recover files from the attached USB Drobo?** Follow our [**Hardware-Free Data Recovery Handbook**](../../docs/guides/data-recovery.md)!
+> - [**Complete Step-by-Step Hardware Teardown, Screw Map, Both-Sides Silicon BOM & Universal 5D DAS Guide (`hardware-teardown.md`)**](hardware-teardown.md) *(24 step-by-step 50 MP teardown photos + 6 Unit #1 macro close-ups!)*
 > - [**Ready-to-Flash Custom Firmwares (`custom-firmware/README.md`)**](custom-firmware/README.md) — [`DS-ODP-CF-SSH+HARDENED`](custom-firmware/DS-ODP-CF-SSH+HARDENED/README.md) & [`DS-ODP-CF-SSH+UNIVERSAL_DAS`](custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md)!
 > - [**Static Reverse-Engineering Dossier (`reverse-engineering.md`)**](reverse-engineering.md)
 
@@ -17,9 +19,10 @@ Everything documented here combines **full static reverse-engineering of officia
 |---|---|---|
 | **Internal Codename** | **"Sled"** (`SledFS`, `/usr/sbin/sledd`, `/etc/sled/sled.conf`, `v51SledUpgrade.tds`) | `v1.1.2.tds` rootfs & `ReleaseNotes51.txt` |
 | **SoC / CPU Core** | **Marvell Orion-2 `88F5182-A2` (`C500`, `500 MHz` ARM926EJ-S, ARMv5TE)** | Physical PCB photo (`04_pcb_silicon_and_labels.jpg`) & `vmlinux` |
-| **RAM (`U11`)** | **Hynix `HY5DU121622DTP` (`64 MiB` / `512 Mbit` DDR-400 SDRAM)** | Physical PCB photo (`04_pcb_silicon_and_labels.jpg`) |
+| **RAM (`U11` + `U12`)** | **2× Hynix `HY5DU121622DTP-D43` (`128 MiB` total = `2 × 64 MiB`, 32-bit DDR-400 SDRAM!)** | Full PCB removal ([`08b_pcb_underside_ram_phy_eeprom.jpg`](photos/teardown/08b_pcb_underside_ram_phy_eeprom.jpg)) revealed `U12` mirrored directly under `U11`! |
+| **Gigabit PHY (`U17`) & EEPROM (`U16`)** | **Marvell Alaska `88E1118-NNC1`** RGMII GbE PHY (`U17`, underside) + **Catalyst `CSI 24C02WI`** `2 Kbit` I²C EEPROM (`U16`, underside) | Physical underside macro photo ([`08b_pcb_underside_ram_phy_eeprom.jpg`](photos/teardown/08b_pcb_underside_ram_phy_eeprom.jpg)) + `vmlinux` (`E1116PhyB`) |
 | **Flash (`U14`)** | **Spansion `S29GL128P11TFI01` (`16 MiB` Parallel CFI NOR Flash)** + TI `ALVCH162260` (`U13`) | Physical PCB photo + `usr/sbin/sledd` (`/dev/mtdblock0`) |
-| **PMU / Battery** | **NONE!** Zero TI MSP430 PMU & zero 18650 pack (only removable `BT1` 3V RTC coin cell + `U15` RTC + `Y1` `32.768 kHz`) → **100% immune to 5N/5D PMU brownout bricking!** | Physical PCB teardown ([`hardware-teardown.md`](hardware-teardown.md)) |
+| **PMU / Battery** | **NONE!** Zero TI MSP430 PMU & zero 18650 pack (only removable `BT1` **`CR2032`** 3 V RTC coin cell + **NXP `PCF8563T`** `U15` RTC + `Y1` `32.768 kHz`) → **100% immune to 5N/5D PMU brownout bricking!** | Physical PCB teardown ([`hardware-teardown.md`](hardware-teardown.md)) |
 | **Debug Headers** | **`CON5` (populated 2×5 3.3 V UART0 male header!)** + **`CON6` (unpopulated 2×10 20-pin ARM JTAG)** + TI `LVC244A` (`U2`) | Physical PCB photo (`05_pcb_headers_bt1_flash.jpg`) |
 | **Bootloader** | **Marvell U-Boot `1.1.1`** (Marvell `1.10.8` patch + DRI diag changes) / **U-Boot JPC `1.1.4`** (`JPC 1.12.1.00`) | `ReleaseNotes51.txt` |
 | **Operating System** | **Embedded Linux `2.6.12.6-arm1`** (`gcc 3.4.4`, CodeSourcery ARM `2005q3`) with **`CONFIG_LBD=y` (64-bit LBA)** & **`CONFIG_EFI_PARTITION=y` (GPT)**! | `uImage` (`load/entry = 0x00008000`) |
@@ -76,7 +79,7 @@ Inspecting `v1.1.2.tds`'s `/etc/init.sh`, `/etc/passwd`, and `/usr/bin/startDrob
 
 ## 4. Hardware Bench Status & Next Tests (Acbace25's Two £13 DroboShare Units)
 
-- [x] **Physical PCB teardown & silicon identification ([`hardware-teardown.md`](hardware-teardown.md), 6 EXIF-stripped photos in [`photos/`](photos/)):** Confirmed **Marvell `88F5182-A2` (`500 MHz`)**, **Hynix `64 MiB` DDR (`HY5DU121622DTP`)**, **Spansion `16 MiB` NOR (`S29GL128P11TFI01`)**, **`CON5` populated 2×5 UART0**, **`CON6` 2×10 JTAG**, and **ZERO MSP430 PMU / ZERO 18650 battery** (immune to brownout bricking!).
+- [x] **Complete step-by-step teardown & both-sides silicon BOM ([`hardware-teardown.md`](hardware-teardown.md), 24 step photos in [`photos/teardown/`](photos/teardown/) + 6 Unit #1 close-ups in [`photos/`](photos/)):** Confirmed **Marvell `88F5182-A2` (`500 MHz`)**, **2× Hynix `HY5DU121622DTP-D43` (`128 MiB` total DDR-400!)**, **Marvell `88E1118-NNC1` GbE PHY (`U17`)**, **`CSI 24C02WI` EEPROM (`U16`)**, **NXP `PCF8563T` RTC (`U15`) + `CR2032` (`BT1`)**, **Spansion `16 MiB` NOR (`S29GL128P11TFI01`)**, **`CON5` populated 2×5 UART0**, **`CON6` 2×10 JTAG**, and **ZERO MSP430 PMU / ZERO 18650 battery** (immune to brownout bricking!).
 - [x] **Reverse-engineered Universal Drobo DAS USB lock (`usr/sbin/sledd` @ `0x0004E410`):** Found the single `bne` instruction rejecting all `19b9:*` USB PIDs beyond `0000`/`4d10` and proved kernel `CONFIG_LBD=y` + `CONFIG_EFI_PARTITION=y` are already built in!
 - [x] **Built zero-dependency [`tools/tds_pack.py`](../../tools/tds_pack.py) + 2 Ready-to-Flash Custom Firmwares ([`custom-firmware/README.md`](custom-firmware/README.md)):** [`DS-ODP-CF-SSH+HARDENED.tds`](custom-firmware/DS-ODP-CF-SSH+HARDENED/README.md) & [`DS-ODP-CF-SSH+UNIVERSAL_DAS.tds`](custom-firmware/DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) (100% stock `uImage`, hardened `etc/passwd` & `/etc/hosts`, reliable post-`mdev` Dropbear SSH, `5/5` unit tests in [`tools/test_tds_pack.py`](../../tools/test_tds_pack.py)).
 - [ ] **Live bench test #1 (Unit #1, keep Unit #2 stock):** Multimeter-verify `CON5` UART0 pinout → capture U-Boot `printenv` + full `dmesg` + `/dev/mtd*` raw 16 MiB NOR dump.
@@ -85,7 +88,7 @@ Inspecting `v1.1.2.tds`'s `/etc/init.sh`, `/etc/passwd`, and `/usr/bin/startDrob
 ---
 
 ## Folder Contents & Related Links
-- [**Physical PCB Teardown, Brick-Risk Analysis & Universal 5D DAS Guide (`hardware-teardown.md`)**](hardware-teardown.md) — 6 EXIF-stripped PCB photos, complete silicon BOM, brick-risk analysis, and Drobo 5D test steps.
+- [**Complete Step-by-Step Hardware Teardown, Silicon BOM & Universal 5D DAS Guide (`hardware-teardown.md`)**](hardware-teardown.md) — 24 step-by-step teardown photos + 6 Unit #1 macro close-ups, both-sides silicon BOM (`128 MiB` RAM, `88E1118` PHY, `24C02` EEPROM, `PCF8563T`), brick-risk analysis, and Drobo 5D test steps.
 - [**DroboShare Custom Firmwares (`custom-firmware/README.md`)**](custom-firmware/README.md) — Ready-to-flash `DS-ODP-CF-SSH+HARDENED.tds` & `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` with SHA-256s and SSH instructions.
 - [**DroboShare Static Reverse-Engineering Dossier (`reverse-engineering.md`)**](reverse-engineering.md) — Full ARM32 disassembly of `sledd` (`verifySledUpgradeHeader`, `buildESAID`, `flashKernelFile`, `flashFSFile`, `AuthenticateHost`), `damd`, boot sequence, security audit, and release-to-release SHA diffs!
 - [**DroboShare Firmware Archive & `.tds` Inventory (`firmware/README.md`)**](firmware/README.md) — Exact specs, SHA-256s, [`rootfs-manifest.tsv`](firmware/rootfs-manifest.tsv), [`sledd-1.1.2-functions.txt`](firmware/sledd-1.1.2-functions.txt), and [`v1.1.2-unpacked/`](firmware/v1.1.2-unpacked/) configs/scripts.

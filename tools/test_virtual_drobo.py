@@ -349,6 +349,75 @@ class VirtualDroboTests(unittest.TestCase):
             finally:
                 pool_ds.close()
 
+    def test_scenario_presets_bay_spec_json_config_and_stock_fw_gating(self) -> None:
+        """Verify all 14 scenario presets, flexible bay-size specs, JSON save/load & stock firmware tier."""
+        from emulation.virtual_drobo import (
+            FIRMWARE_TIERS,
+            MODEL_PROFILES,
+            SCENARIO_PRESETS,
+            load_emulator_config,
+            parse_bay_sizes_spec,
+            save_emulator_config,
+        )
+
+        self.assertGreaterEqual(len(SCENARIO_PRESETS), 14)
+        for key, pre in SCENARIO_PRESETS.items():
+            self.assertIn(pre["model"], MODEL_PROFILES, f"Preset {key} unknown model")
+            self.assertIn(pre["firmware_tier"], FIRMWARE_TIERS, f"Preset {key} unknown tier")
+            self.assertIn(pre["redundancy"], (1, 2))
+            self.assertGreaterEqual(len(pre["bay_sizes"]), 2)
+
+        self.assertEqual(parse_bay_sizes_spec("2,3,4,6"), (2, 3, 4, 6))
+        self.assertEqual(parse_bay_sizes_spec("8x4"), (4, 4, 4, 4, 4, 4, 4, 4))
+        self.assertEqual(parse_bay_sizes_spec("2x2,2x6M"), (2, 2, 6, 6))
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "b800fs_lab.json"
+            save_emulator_config(
+                cfg_path,
+                {"model": "b800fs", "bay_sizes": "4x2,4x4", "redundancy": 2, "firmware_tier": "stock"},
+            )
+            loaded = load_emulator_config(cfg_path)
+            self.assertEqual(loaded["model"], "b800fs")
+            self.assertEqual(loaded["bay_sizes"], [2, 2, 2, 2, 4, 4, 4, 4])
+
+            pdir = Path(td) / "stock_pool"
+            pool, _ = prepare_virtual_pool(pdir, bay_sizes_mib=(2, 3, 4), redundancy=1, fsync=False)
+            try:
+                with VirtualDroboServer(
+                    pool=pool,
+                    pool_dir=pdir,
+                    model_key="5n",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=-1,
+                    firmware_tier="stock",
+                    enable_pmu_sim=False,
+                ) as srv_stock:
+                    rep = srv_stock._handle_tmcmd(
+                        b"<TMCmd><CmdID>51</CmdID><Params><ESACommand>ledtest</ESACommand></Params></TMCmd>\x00"
+                    ).decode("utf-8")
+                    self.assertIn("disabled on Stock Official Firmware", rep)
+
+                with VirtualDroboServer(
+                    pool=pool,
+                    pool_dir=pdir,
+                    model_key="5n",
+                    host="127.0.0.1",
+                    notify_port=0,
+                    cmd_port=0,
+                    discovery_port=-1,
+                    firmware_tier="extras",
+                    enable_pmu_sim=False,
+                ) as srv_ext:
+                    rep_ext = srv_ext._handle_tmcmd(
+                        b"<TMCmd><CmdID>51</CmdID><Params><ESACommand>ledtest</ESACommand></Params></TMCmd>\x00"
+                    ).decode("utf-8")
+                    self.assertIn("[ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS]", rep_ext)
+            finally:
+                pool.close()
+
 
 if __name__ == "__main__":
     unittest.main()

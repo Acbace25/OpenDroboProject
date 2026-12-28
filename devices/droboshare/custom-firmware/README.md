@@ -42,10 +42,10 @@ py tools\droboshare_client.py flash 192.168.0.3 --tds devices\droboshare\custom-
 
 ## Connecting via SSH (Modern Windows 11 / macOS / Linux)
 
-Because DroboShare ships **`SSH-2.0-dropbear_0.48`** (2006), modern OpenSSH clients require legacy KEX & RSA host-key compatibility flags:
+Because DroboShare ships **`SSH-2.0-dropbear_0.48`** (2006), modern OpenSSH clients require legacy KEX, RSA host-key, CBC cipher, and SHA-1 MAC compatibility flags:
 
 ```bash
-ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa root@<DROBOSHARE_IP>
+ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o Ciphers=+aes128-cbc -o MACs=+hmac-sha1 root@<DROBOSHARE_IP>
 # Default password: opendrobo  (change immediately with `passwd` or rebuild with `--root-password`)
 ```
 

@@ -1,6 +1,6 @@
-# OpenDroboProject Tier 4 Builder: Compiles upstream QEMU 9.2.0 with our 4 custom
+# OpenDroboProject Tier 4 Builder: Compiles upstream QEMU 9.2.0 with our 5 custom
 # Marvell Drobo machines (`drobo-armada-xp`, `drobo-armada-xp-amp`, `drobo-armada-385`,
-# `drobo-kirkwood`) and all 10 reverse-engineered peripheral C drivers!
+# `drobo-mv78200`, `drobo-kirkwood`) and all 11 reverse-engineered peripheral C drivers!
 #
 # Build from repository root:
 #   docker build -f emulation/qemu/Dockerfile -t opendrobo-qemu-armada-xp .
@@ -20,16 +20,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /build
 RUN git clone --depth 1 --branch v9.2.0 https://gitlab.com/qemu-project/qemu.git /build/qemu
 
-# Drop all 11 OpenDrobo Marvell Armada XP / 385 / Kirkwood C/H drivers into upstream QEMU hw/arm/
+# Drop all 11 OpenDrobo Marvell Armada XP / 385 / MV78200 / Kirkwood C/H drivers + 2 patches into upstream QEMU
 COPY emulation/qemu/hw/arm/ /build/qemu/hw/arm/
+COPY emulation/qemu/patches/ /build/qemu/patches/
 
-# Register all 10 Drobo Marvell C files in hw/arm/meson.build AND allow byte-width EHCI opreg/port
-# accesses (GCC compiles Drobo U-Boot 2009.08 packed struct ehci_hcor reads as LDRB!)
-RUN python3 -c '\
+# Register all 11 Drobo Marvell C files in hw/arm/meson.build, apply Spansion S29GL512P &
+# MV78200 ATAG_MV_UBOOT patches, AND allow byte-width EHCI opreg/port accesses!
+RUN cd /build/qemu && \
+    patch -p1 < /build/qemu/patches/pflash_cfi02_spansion_reunlock.patch && \
+    patch -p1 < /build/qemu/patches/boot_mv78200_atag.patch && \
+    python3 -c '\
 from pathlib import Path; \
 p = Path("/build/qemu/hw/arm/meson.build"); \
 txt = p.read_text(); \
-snippet = """\narm_ss.add(files(\n  \x27drobo_armada_xp.c\x27,\n  \x27armada_xp_mbus.c\x27,\n  \x27armada_xp_mpic.c\x27,\n  \x27armada_xp_timers.c\x27,\n  \x27armada_xp_twsi.c\x27,\n  \x27armada_xp_gpio_soc.c\x27,\n  \x27armada_xp_mvxor.c\x27,\n  \x27armada_xp_mvsata.c\x27,\n  \x27armada_xp_spi.c\x27,\n  \x27armada_xp_pcie_usb3380.c\x27,\n))\n"""; \
+snippet = """\narm_ss.add(files(\n  \x27drobo_armada_xp.c\x27,\n  \x27armada_xp_mbus.c\x27,\n  \x27armada_xp_mpic.c\x27,\n  \x27mv78200_pic.c\x27,\n  \x27armada_xp_timers.c\x27,\n  \x27armada_xp_twsi.c\x27,\n  \x27armada_xp_gpio_soc.c\x27,\n  \x27armada_xp_mvxor.c\x27,\n  \x27armada_xp_mvsata.c\x27,\n  \x27armada_xp_spi.c\x27,\n  \x27armada_xp_pcie_usb3380.c\x27,\n))\n"""; \
 assert "drobo_armada_xp.c" not in txt; \
 p.write_text(txt + snippet); \
 ehci = Path("/build/qemu/hw/usb/hcd-ehci.c"); \

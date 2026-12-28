@@ -293,7 +293,7 @@
     <div class="conn-bar">
       <input id="host-input" class="inp inp-ip" type="text" placeholder="5N IP or das://\\.\PhysicalDriveN" value="192.168.0.112" aria-label="Drobo IP or DAS Device">
       <button id="btn-connect" class="btn btn-primary" onclick="connectHost()">Connect</button>
-      <button id="btn-scan" class="btn" onclick="scanLan()" title="Scan local /24 subnet for Drobo NAS devices on TCP 5000">Scan LAN (5N)</button>
+      <button id="btn-scan" class="btn" onclick="scanLan()" title="Scan local /24 subnet(s) for Drobo NAS &amp; DroboShare devices on TCP 5000">Scan LAN (NAS)</button>
       <button id="btn-scan-das" class="btn" onclick="scanDas()" title="Scan locally attached USB 3.0 / Thunderbolt Drobo DAS drives (5D, 5D3, Mini, 5C)">Scan USB/TB (5D/DAS)</button>
       <select id="demo-select" class="inp" onchange="loadDemo(this.value)" title="Preview NAS Stock/ODP-CF, Drobo 5D USB/TB DAS, or DroboShare offline">
         <option value="">Demo Modes…</option>
@@ -1048,9 +1048,9 @@ function switchTab(id) {
 }
 
 function tierPillClass(tier) {
-  if (tier === 'v3' || tier === 'v2_full' || tier === 'das_v3') return 'pill pill-v2f';
+  if (tier === 'v3' || tier === 'v2_full' || tier === 'das_v3' || tier === 'das_cf' || tier === 'b800fs_ssh' || tier === 'droboshare_custom') return 'pill pill-v2f';
   if (tier === 'v2_bays') return 'pill pill-v2b';
-  if (tier === 'v1' || tier === 'das_stock') return 'pill pill-v1';
+  if (tier === 'v1' || tier === 'das_stock' || tier === 'droboshare_stock') return 'pill pill-v1';
   return 'pill pill-stock';
 }
 
@@ -1134,7 +1134,7 @@ function applyFeatureGates(st) {
   STATE.features = f;
 
   // Header & Rail Firmware Tier badges
-  const isDas = st.transport === 'das' || fw.tier === 'das_stock' || fw.tier === 'das_v3';
+  const isDas = st.transport === 'das' || fw.tier === 'das_stock' || fw.tier === 'das_v3' || fw.tier === 'das_cf';
   const hdrPill = document.getElementById('hdr-tier-pill');
   hdrPill.className = tierPillClass(fw.tier);
   hdrPill.textContent = (fw.is_custom ? '✓ ' : (isDas ? '🔌 ' : '🔒 ')) + fw.label;
@@ -1144,7 +1144,7 @@ function applyFeatureGates(st) {
   shortBadge.className = tierPillClass(fw.tier);
   shortBadge.textContent = isDs
     ? (fw.is_custom ? 'DS-ODP-CF' : 'DROBOSHARE')
-    : (fw.tier === 'das_v3' ? '5D ODP-CF' : (isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'ODP-CF' : fw.tier.toUpperCase().replace('_', ' '))));
+    : ((fw.tier === 'das_v3' || fw.tier === 'das_cf') ? '5D ODP-CF' : (isDas ? 'DAS SCSI' : (fw.tier === 'v3' ? 'ODP-CF' : fw.tier.toUpperCase().replace('_', ' '))));
 
   document.getElementById('panel-card-title').textContent = isDs
     ? 'Live DroboShare Panel'
@@ -1173,9 +1173,10 @@ function applyFeatureGates(st) {
         ['USB/TB Vitals, Bays & Capacity (0x3A)', true, 'DAS SCSI'],
         ['Blink, Night, Dim, Clock & Power (0xEA)', true, 'DAS SCSI'],
         ['User Event Log & Raw Mode Page 0x3A', true, 'DAS SCSI'],
-        ['All 17 LEDs & 60s Boot Cylon (SYSOP 0x0A)', Boolean(f.led_shows_basic && f.led_bays && f.led_activity), 'Needs 5D ODP-CF'],
+        ['10 Blue + Power + PWM Shows (SYSOP 0x0A)', Boolean(f.led_shows_basic), 'Needs 5D ODP-CF'],
+        ['Live 5-Bay + Activity Paint (ledtest bays)', Boolean(f.led_bays && f.led_activity), 'Boot Cylon Only'],
         ['VxWorks USB/TB Console & PMU/18650 Telemetry', Boolean(f.vxworks_console && f.pmu_telemetry), 'Needs 5D ODP-CF'],
-        ['Hardware Read-Only CLI (readonly on/off)', Boolean(f.readonly_cli), 'Needs 5D ODP-CF'],
+        ['Hardware Read-Only CLI (readonly 1/0)', Boolean(f.readonly_cli), 'Needs 5D ODP-CF'],
         ['SMB Shares, DroboApps & Linux SSH', false, 'NAS Only'],
       ]
     : [
@@ -1225,7 +1226,9 @@ function applyFeatureGates(st) {
 
   const partial = document.getElementById('studio-partial-banner');
   if (f.led_shows_basic && !f.led_bays) {
-    partial.innerHTML = '<div><strong>ℹ Lab-Mode ODP-CF Detected:</strong> 10 Blue LEDs, Power LED, and PWM brightness work! Upgrade to <strong>ODP-CF 17-LED / +EXTRAS</strong> to also animate all Drive Bays + Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Open ODP-CF →</button>';
+    partial.innerHTML = isDas
+      ? '<div><strong>ℹ Drobo 5D ODP-CF Active (Custom 5D LED Shows Parked Offline):</strong> Stock 5D front-panel LED behavior is preserved cleanly. Live VxWorks Console, PMU/18650 Telemetry &amp; Hardware Read-Only are live-verified over USB 3.0; rapid multi-frame 5D LED Studio animations are parked for offline R&amp;D due to USB 3.0 <code>SysOp 0x0A</code> latency and missing stock 5D <code>ledtest bays</code> support.</div>'
+      : '<div><strong>ℹ Lab-Mode ODP-CF Detected:</strong> 10 Blue LEDs, Power LED, and PWM brightness work! Upgrade to <strong>ODP-CF 17-LED / +EXTRAS</strong> to also animate all Drive Bays + Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Open ODP-CF →</button>';
     partial.classList.add('show');
   } else if (f.led_bays && !f.led_activity) {
     partial.innerHTML = '<div><strong>ℹ 16-LED ODP-CF Detected:</strong> 16 of 17 LEDs unlocked! Flash updated <strong>ODP-CF</strong> (<code>hex14</code>) to also animate the 17th Activity LED (⇌).</div><button class="btn btn-warn btn-sm" onclick="switchTab(\'firmware\')">Open ODP-CF →</button>';
@@ -1369,9 +1372,9 @@ function renderStatus(st) {
   document.getElementById('val-cpu').textContent = t.cpu_c != null ? `${t.cpu_c} °C` : (st.temperature_c != null ? `${st.temperature_c} °C (chassis)` : '—');
   document.getElementById('val-pmu').textContent = t.pmu_c != null ? `${t.pmu_c} °C / Fan ${t.fan_speed ?? '?'}` : '—';
 
-  // Drive Bays table (Slot 5 on 5-bay 5N/5D models is the underside mSATA Hot Data Cache!)
+  // Drive Bays table (Slot 5 on 6-slot 5-bay 5N/5D models is the underside mSATA Hot Data Cache; NEVER on 8/12-bay units!)
   const slots = st.slots || [];
-  const hasMsataBay = /5n|5d/i.test(st.model || '') && !/b1200|b810|b800/i.test(st.model || '');
+  const hasMsataBay = slots.length === 6 && /5n|5d/i.test(st.model || '') && !/b1200|b810|b800/i.test(st.model || '');
   const baySlots = slots.filter(s => !(hasMsataBay && Number(s.slot) === 5));
   const msataSlot = slots.find(s => hasMsataBay && Number(s.slot) === 5);
   const populated = baySlots.filter(s => s.health && s.health.toLowerCase() !== 'empty').length;
@@ -1670,7 +1673,10 @@ function startShowPoller() {
       const j = await r.json();
       if (j.show) {
         updateShowUi(j.show);
-        if (!j.show.active) stopShowPoller();
+        if (!j.show.active) {
+          stopShowPoller();
+          if (j.show.last_error) toast(`Light show stopped: ${j.show.last_error}`, 'err');
+        }
       }
     } catch (_) {}
   }, 190);

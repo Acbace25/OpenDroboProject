@@ -1,6 +1,9 @@
 # Drobo 5N ("Shockwave")
 
-5-Bay Gigabit Ethernet NAS based on the **Marvell Armada XP MV78460** (quad-core ARMv7 @ 1.2 GHz, 2 GB DDR3) running a dual-OS AMP stack (**VxWorks 6.8** on Core 0 running `runesa.vxe` BeyondRAID + **Linux 3.2.96** on Cores 1–3 running Samba/AFP/DroboApps) supervised by a **TI MSP430F1611** Power Management Unit (PMU).
+> - 🧠 **[How the Drobo 5N Actually Works (`how-it-works.md`)](how-it-works.md)** 🆕 — Dual-OS AMP (`VxWorks 6.8` + `Linux 3.2.96-3`), `SHARED_MEM`, `MSP430F2252` PMU & BeyondRAID `2/18` architecture!
+> - 🚨 **Dead Drobo 5N?** Follow our [**Hardware-Free Data Recovery Handbook**](../../docs/guides/data-recovery.md) (`53/53` live 5N runs verified 100% SHA-256!).
+
+5-Bay Gigabit Ethernet NAS based on the **Marvell Armada XP MV78460** (quad-core ARMv7 @ 1.2 GHz, 2 GB DDR3) running a dual-OS AMP stack (**VxWorks 6.8** on Core 0 running `runesa.vxe` BeyondRAID + **Linux 3.2.96** on Cores 1–3 running Samba/AFP/DroboApps) supervised by a **TI MSP430F2252** Power Management Unit (PMU).
 
 **Primary Test Unit:** Serial `DRB134201A01182`, Firmware **`4.2.1-8.123.114095`**, 3 × 500 GB HDDs + 250 GB underside mSATA Accelerator Cache SSD.
 
@@ -35,7 +38,9 @@
 - [**PMU Failure & MSP430 Reflash Guide**](pmu-recovery.md) — Diagnosing `pmuCmd: "V" --> ""` loops and reflashing with `PMU_Full_v307a.txt` (preserving Info Segment A `0x10FC`–`0x10FF`!).
 - [**Testing & Dump Tracker (`devices/testing-tracker.md`)**](../testing-tracker.md#1-drobo-5n-shockwave--5-bay-nas) — All 8 completed 1–5 bay SDR/DDR dump campaigns (`53/53` verified runs) plus planned **Drobo 5N teardown guide & high-res PCB photography (`photos/`)**!
 - [**Custom Firmware Feasibility (`.tdf` Pipeline, Signing & Lab-Mode Study)**](custom-firmware-feasibility.md) — Proof of `flashCheckSignature` (`imageKey = 0x18812005`, zero RSA), full `nasd` → `fwDUpgrade` → `/bd0` update chain, ready-to-build 1-byte `CmdID 51` custom `.tdf` patch ([`tools/drobo5n-leds/`](../../tools/drobo5n-leds/README.md)), built-in UDP `4999` Dropbear SSH hook, and Samba hardening.
-- [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, and Phase 5 LED/PMU roadmap.
+- [**Pre-Built & Live-QEMU-Verified Kernel Modules (`kernel-modules/`: `fuse.ko`, `ntfs.ko`, `hfsplus.ko`)**](kernel-modules/README.md) 🆕 — Cross-compiled matching exact `vermagic=3.2.96-3 SMP mod_unload ARMv7 ` and live-verified via `insmod` inside unmodified stock Drobo 5N `LXKI.zImage` in QEMU `9.2.0` (`0` errors) for native on-box mounting of foreign 5D NTFS/HFS+ packs!
+- [**Selectable Boot Light-Show Presets (`custom-firmware/opendrobo-boot-show.sh`)**](custom-firmware/opendrobo-boot-show.sh) 🆕 — Zero-resident-RAM boot animation runner (`cylon`/`knight`/`pulse`/`solid`/`off`) driven by `/var/opendrobo/boot_show.conf` (configurable via Web Dashboard `POST /api/nas/tune`!).
+- [**Custom Mainline Linux (Debian 13)**](custom-linux/README.md) — Boot trampoline, `george-debian-drobo-5n` baseline, solderless `ENVY.bin`, LED brightness (`LT00`–`LT31`), and [`drobo-debian-health.sh`](custom-linux/opendrobo-debian-kit/drobo-debian-health.sh).
 
 ### Firmware Releases & Internal DOM OS
 - [**Firmware Archive & Unpacked Binaries (`firmware/`)**](firmware/README.md) — All 5 Drobo 5N `.tdf` releases (`3.1.1`, `4.1.2`, `4.2.1`, `4.3.0`, `4.3.1`), IEEE CRC-32 verified unpacked segments (`vxWorks`, `runesa.vxe`, `LxImage`, `rootfs.jffs2`), exported `runesa.vxe` symbol tables (`4.2.1` & `4.3.1`), TDIH container spec ([`firmware/containers.md`](firmware/containers.md)), and MSP430 PMU firmware ([`firmware/pmu/`](firmware/pmu/README.md)).

@@ -101,11 +101,13 @@ def overall_health(update: dict) -> str:
         if _LEVELS.index(to) > _LEVELS.index(level):
             level = to
 
-    for s in update.get("slots", []):
+    slots_list = update.get("slots", [])
+    has_msata_slot = len(slots_list) == 6
+    for s in slots_list:
         label = disk_state_label(s["disk_state"], s["status"])
         if label in _ESCALATE:
             slot_num = int(s["slot"])
-            bay_name = "mSATA SSD" if slot_num == 5 else f"Bay {slot_num + 1}"
+            bay_name = "mSATA SSD" if (has_msata_slot and slot_num == 5) else f"Bay {slot_num + 1}"
             bump(_ESCALATE[label]); reasons.append(f"{bay_name} {label}")
 
     total = update.get("cap_total", 0)
@@ -294,6 +296,21 @@ def parse_esaupdate(body: bytes) -> dict:
                 "disk_type": _text(n, "mDiskType"),
                 "rpm": _text(n, "RotationalSpeed"),
             })
+    # Legacy NAS daemons (e.g. Drobo B800fs nasd-fugi FW 2.1.8) omit <mModel> in <ESATMUpdate>;
+    # infer exact model from firmware build line, serial prefix & slot count so 8-bay units never misidentify as 5N.
+    raw_model = (info["model"] or "").strip()
+    if not raw_model or raw_model.lower() in ("drobo", "drobo nas"):
+        fw_s = (info["firmware"] or "").strip()
+        ser_u = (info["serial"] or "").strip().upper()
+        n_slots = len(info["slots"])
+        if any(tag in fw_s for tag in ("7.38.", "7.32.", "7.29.")) or (n_slots == 8 and ser_u.startswith(("TDB", "0DB"))):
+            info["model"] = "Drobo B800fs"
+        elif n_slots == 12:
+            info["model"] = "Drobo B1200i"
+        elif n_slots == 8:
+            info["model"] = "Drobo B810n" if fw_s.startswith(("3.", "4.")) else "Drobo B800fs"
+        elif n_slots == 6:
+            info["model"] = "Drobo 5N2" if fw_s.startswith(("4.2.2", "4.1.2", "4.0.")) else "Drobo 5N"
     return info
 
 

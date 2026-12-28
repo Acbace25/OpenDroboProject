@@ -1,0 +1,2051 @@
+//! Extended `OBR2` lifecycle, operational health, planner, snapshot, hot-spare, maintenance,
+//! membership portability, and `OBR1 -> OBR2` verified migration operations.
+//!
+//! Built cleanly upon Rico Trevisan's (`@ricotrevisan`) `Obr2Pool` core in [`crate::obr2`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use uuid::Uuid;
+
+use crate::block_pool::{
+    BlockPool, BlockSizeMigrationReport, DetailedScrubReport, ExpandPlan, ExpandReport,
+    FailureSurvivalPoint, MembershipDiskEntry, MembershipMap, MembershipVerifyReport,
+    MigrationReport, Obr2HealthReport, Obr2LunHint, Obr2Profile, OptimizePlan,
+    OptimizeProfileReport, PoolFormat, PoolHealthState, ReplaceReport, ScenarioPlan,
+    SnapshotSummary, VirtualExpandReport, WhatIfRemoval,
+};
+use crate::disk::{
+    calc_usable_chunks, read_exact_file_at, short_id, write_all_file_at, BlockRangeIter,
+    LockedMember, WriteKind,
+};
+use crate::error::{ObrError, Result};
+use crate::obr1::{Obr1OpenOptions, Obr1Pool};
+use crate::obr2::{
+    compare_obr2_profiles, pack_obr2_disk_header, parse_obr2_disk_header, plan_obr2_profile,
+    uuid_from_hex, Obr2DiskEntry, Obr2OpenOptions, Obr2Pool, Obr2Snapshot, Obr2StripeMode,
+    SlotAllocator, MAX_OBR2_BLOCK_SIZE, MAX_REDUNDANCY, OBR2_DATA_ARENA_OFFSET,
+    OBR2_DISK_HEADER_SIZE, OBR2_SB_SLOT_SIZE,
+};
+use crate::parity::{cauchy_encode, crc32c};
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn push_audit_event(events: &mut Vec<String>, msg: String) {
+    events.push(msg);
+    if events.len() > 32 {
+        let drain = events.len() - 32;
+        events.drain(..drain);
+    }
+}
+
+/// Optional cooperative bandwidth limiter for spinning-rust background operations.
+struct BandwidthPacer {
+    max_bytes_per_sec: u64,
+    started: Instant,
+    bytes_moved: u64,
+}
+
+impl BandwidthPacer {
+    fn new(max_mbps: Option<u64>) -> Option<Self> {
+        let mbps = max_mbps.filter(|&v| v > 0)?;
+        Some(Self {
+            max_bytes_per_sec: mbps.saturating_mul(1024 * 1024),
+            started: Instant::now(),
+            bytes_moved: 0,
+        })
+    }
+
+    fn account(&mut self, bytes: u64) {
+        self.bytes_moved = self.bytes_moved.saturating_add(bytes);
+        if self.max_bytes_per_sec == 0 {
+            return;
+        }
+        let target_ms = self
+            .bytes_moved
+            .saturating_mul(1000)
+            .checked_div(self.max_bytes_per_sec)
+            .unwrap_or(0);
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        if target_ms > elapsed_ms {
+            std::thread::sleep(Duration::from_millis((target_ms - elapsed_ms).min(250)));
+        }
+    }
+}
+
+fn check_not_paused(pause_flag: Option<&AtomicBool>) -> bool {
+    pause_flag.is_some_and(|f| f.load(Ordering::Relaxed))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Explicit Capacity / Survival / What-If Scenario Planner
+// ---------------------------------------------------------------------------
+
+/// Compute a complete capacity, failure-survival, and "What if I remove drive #i?" scenario plan.
+pub fn plan_obr2_scenario(
+    disk_sizes_bytes: &[u64],
+    desired_usable_bytes: Option<u64>,
+    max_simultaneous_failures: Option<usize>,
+    block_size_override: Option<u32>,
+) -> Result<ScenarioPlan> {
+    let all_profiles = compare_obr2_profiles(disk_sizes_bytes, block_size_override)?;
+    let want_t = max_simultaneous_failures
+        .unwrap_or(2)
+        .clamp(1, MAX_REDUNDANCY);
+
+    // Choose the highest-efficiency profile that satisfies `max_simultaneous_failures` (and desired_usable if possible).
+    let chosen = all_profiles
+        .iter()
+        .find(|p| {
+            p.redundancy >= want_t
+                && desired_usable_bytes.map_or(true, |need| p.usable_capacity_bytes >= need)
+        })
+        .or_else(|| all_profiles.iter().find(|p| p.redundancy >= want_t))
+        .unwrap_or_else(|| all_profiles.last().unwrap())
+        .clone();
+
+    let bs = u64::from(chosen.recommended_block_size);
+    let mut chunk_counts: Vec<u64> = disk_sizes_bytes
+        .iter()
+        .map(|&sz| sz.saturating_sub(OBR2_DATA_ARENA_OFFSET) / bs)
+        .collect();
+    chunk_counts.sort_unstable();
+
+    // Worst-case failure survival table: assume the LARGEST `f` drives fail simultaneously!
+    let mut survival_table = Vec::new();
+    let max_dead = disk_sizes_bytes.len().min(MAX_REDUNDANCY);
+    for dead in 1..=max_dead {
+        let surviving = disk_sizes_bytes.len().saturating_sub(dead);
+        let still_survives_data = dead <= chosen.redundancy;
+        let rem_t = chosen.redundancy.saturating_sub(dead);
+        // Remaining usable capacity if the pool were rebuilt on the smallest surviving drives at `rem_t`
+        let worst_chunks = &chunk_counts[..surviving];
+        let worst_usable = if still_survives_data && surviving >= 1 {
+            calc_usable_chunks(worst_chunks, rem_t.max(1).min(surviving.saturating_sub(1)))
+                .saturating_mul(bs)
+        } else {
+            0
+        };
+        survival_table.push(FailureSurvivalPoint {
+            dead_drives: dead,
+            surviving_drives: surviving,
+            worst_case_usable_bytes: worst_usable,
+            still_survives_data,
+            remaining_fault_tolerance: rem_t,
+        });
+    }
+
+    // "What if I remove drive #i?" scenarios
+    let mut what_if_removals = Vec::with_capacity(disk_sizes_bytes.len());
+    for (idx, &sz) in disk_sizes_bytes.iter().enumerate() {
+        let rem_chunks: Vec<u64> = disk_sizes_bytes
+            .iter()
+            .enumerate()
+            .filter(|&(j, _)| j != idx)
+            .map(|(_, &s)| s.saturating_sub(OBR2_DATA_ARENA_OFFSET) / bs)
+            .collect();
+        let still_meets = rem_chunks.len() >= chosen.redundancy + 1;
+        let rem_usable = if still_meets {
+            calc_usable_chunks(&rem_chunks, chosen.redundancy).saturating_mul(bs)
+        } else {
+            0
+        };
+        what_if_removals.push(WhatIfRemoval {
+            removed_index: idx,
+            removed_size_bytes: sz,
+            remaining_usable_bytes: rem_usable,
+            usable_delta_bytes: chosen.usable_capacity_bytes.saturating_sub(rem_usable),
+            still_meets_redundancy: still_meets,
+        });
+    }
+
+    let meets_desired_usable =
+        desired_usable_bytes.map_or(true, |need| chosen.usable_capacity_bytes >= need);
+    let meets_max_failures =
+        max_simultaneous_failures.map_or(true, |f| chosen.redundancy >= f);
+
+    Ok(ScenarioPlan {
+        recommended: chosen,
+        all_profiles,
+        desired_usable_bytes,
+        max_simultaneous_failures,
+        meets_desired_usable,
+        meets_max_failures,
+        survival_table,
+        what_if_removals,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Obr2Pool Extended Operational Methods (Items #1–#4, #6–#14)
+// ---------------------------------------------------------------------------
+
+impl Obr2Pool {
+    /// Non-destructive dry-run plan for adding 1 or more member drives (`obr expand-plan`).
+    pub fn expand_plan<P: AsRef<Path>>(
+        &self,
+        new_disk_paths: &[P],
+        rebalance: bool,
+    ) -> Result<ExpandPlan> {
+        if new_disk_paths.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "At least one new disk path must be specified for expand_plan".into(),
+            ));
+        }
+        let mut adding_sizes = Vec::with_capacity(new_disk_paths.len());
+        let mut adding_chunks = Vec::with_capacity(new_disk_paths.len());
+        let mut blocking_reason = None;
+        let bs = u64::from(self.block_size);
+
+        for p in new_disk_paths {
+            let meta = std::fs::metadata(p.as_ref())?;
+            let len = meta.len();
+            adding_sizes.push(len);
+            if len <= OBR2_DATA_ARENA_OFFSET {
+                blocking_reason = Some(format!(
+                    "New disk '{}' ({len} B) is smaller than OBR2 data arena offset ({OBR2_DATA_ARENA_OFFSET} B)",
+                    p.as_ref().display()
+                ));
+                adding_chunks.push(0);
+            } else {
+                let tc = (len - OBR2_DATA_ARENA_OFFSET) / bs;
+                if tc < 8 {
+                    blocking_reason = Some(format!(
+                        "New disk '{}' needs at least 8 chunks (has {tc})",
+                        p.as_ref().display()
+                    ));
+                }
+                adding_chunks.push(tc);
+            }
+        }
+
+        let current_primary_counts: Vec<u64> = self
+            .disks
+            .iter()
+            .filter(|(s, _)| !self.ext_meta.spare_slots.contains(s))
+            .map(|(_, d)| d.total_chunks)
+            .collect();
+        let current_usable_bytes =
+            calc_usable_chunks(&current_primary_counts, self.redundancy).saturating_mul(bs);
+        let mut projected_counts = current_primary_counts.clone();
+        projected_counts.extend_from_slice(&adding_chunks);
+        let projected_usable_bytes =
+            calc_usable_chunks(&projected_counts, self.redundancy).saturating_mul(bs);
+
+        let stripes_to_rebalance = if rebalance { self.stripes.len() } else { 0 };
+        let estimated_bytes_to_move = if rebalance {
+            self.stripes.values().fold(0u64, |acc, st| {
+                acc.saturating_add((st.cols.len() as u64).saturating_mul(bs))
+            })
+        } else {
+            0
+        };
+
+        Ok(ExpandPlan {
+            feasible: blocking_reason.is_none(),
+            blocking_reason,
+            adding_disk_sizes: adding_sizes,
+            current_disks: self.disks.len(),
+            new_disk_count: self.disks.len() + new_disk_paths.len(),
+            current_usable_bytes,
+            projected_usable_bytes,
+            usable_gain_bytes: projected_usable_bytes.saturating_sub(current_usable_bytes),
+            stripes_to_rebalance,
+            estimated_bytes_to_move,
+        })
+    }
+
+    /// Atomically add 1+ member disks AND optionally CoW-rebalance stripes across the new capacity
+    /// in ONE single generation bump (`obr expand`).
+    pub fn expand_disks<P: AsRef<Path>>(
+        &mut self,
+        new_disk_paths: &[P],
+        rebalance: bool,
+    ) -> Result<ExpandReport> {
+        self.require_writable()?;
+        if new_disk_paths.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "At least one new disk path must be specified".into(),
+            ));
+        }
+
+        let previous_disks = self.disks.len();
+        let previous_usable_bytes = self.usable_capacity_bytes();
+        let pool_uuid_bytes = uuid_from_hex(&self.pool_uuid)?;
+        let mut next_slot = match self.disk_table.keys().next_back() {
+            None => 0u16,
+            Some(&m) => m
+                .checked_add(1)
+                .ok_or_else(|| ObrError::NoSpace("OBR2 disk slot table exhausted".into()))?,
+        };
+
+        let mut seen_new_ids = BTreeSet::new();
+        let mut prepared: Vec<(u16, LockedMember, String, u64)> = Vec::new();
+
+        for p in new_disk_paths {
+            let (file, id, file_len, canonical) = LockedMember::open_locked(p.as_ref(), false)?;
+            if self.identities.contains(&id) || !seen_new_ids.insert(id) {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Duplicate or already-member disk: {}",
+                    canonical.display()
+                )));
+            }
+            if file_len <= OBR2_DATA_ARENA_OFFSET {
+                return Err(ObrError::InvalidArgument(format!(
+                    "New disk too small for OBR2: {}",
+                    canonical.display()
+                )));
+            }
+            let total = (file_len - OBR2_DATA_ARENA_OFFSET) / u64::from(self.block_size);
+            if total < 8 {
+                return Err(ObrError::InvalidArgument(format!(
+                    "New disk needs at least 8 chunks: {}",
+                    canonical.display()
+                )));
+            }
+            let mut existing = vec![0u8; OBR2_DISK_HEADER_SIZE];
+            if read_exact_file_at(&file, 0, &mut existing).is_ok() {
+                if let Ok(info) = parse_obr2_disk_header(&existing) {
+                    if self.uuid_to_slot.contains_key(&info.disk_uuid) {
+                        return Err(ObrError::InvalidArgument(format!(
+                            "Already a member disk: {}",
+                            canonical.display()
+                        )));
+                    }
+                }
+            }
+
+            let du_raw = Uuid::new_v4();
+            let du_hex = du_raw.simple().to_string();
+            let hdr = pack_obr2_disk_header(
+                &pool_uuid_bytes,
+                du_raw.as_bytes(),
+                self.block_size,
+                total,
+                self.redundancy as u8,
+            );
+            let mut prologue = Vec::with_capacity(OBR2_DISK_HEADER_SIZE + OBR2_SB_SLOT_SIZE * 2);
+            prologue.extend_from_slice(&hdr);
+            prologue.resize(OBR2_DISK_HEADER_SIZE + OBR2_SB_SLOT_SIZE * 2, 0);
+            write_all_file_at(&file, 0, &prologue, self.fsync)?;
+
+            let member = LockedMember::from_open(
+                canonical,
+                du_hex.clone(),
+                total,
+                self.block_size,
+                OBR2_DATA_ARENA_OFFSET,
+                id,
+                file,
+                false,
+            );
+            prepared.push((next_slot, member, du_hex, total));
+            next_slot = next_slot
+                .checked_add(1)
+                .ok_or_else(|| ObrError::NoSpace("OBR2 disk slot table exhausted".into()))?;
+        }
+
+        let joining_refs: Vec<(u16, &LockedMember)> =
+            prepared.iter().map(|(s, m, _, _)| (*s, m)).collect();
+        let mut next_table = self.disk_table.clone();
+        for (slot, _, du_hex, total) in &prepared {
+            next_table.insert(
+                *slot,
+                Obr2DiskEntry {
+                    disk_slot: *slot,
+                    disk_uuid: du_hex.clone(),
+                    total_chunks: *total,
+                },
+            );
+        }
+
+        let mut next_stripes = self.stripes.clone();
+        let mut rebalanced_stripes = 0usize;
+        if rebalance && !self.stripes.is_empty() {
+            let mut alloc =
+                SlotAllocator::from_pool_with_opts(self, &joining_refs, &BTreeSet::new(), true);
+            let ids: Vec<u64> = self.stripes.keys().copied().collect();
+            for id in ids {
+                let (blocks, _) = self.read_stripe(id)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc_many(
+                    &refs,
+                    self.redundancy,
+                    &mut alloc,
+                    &joining_refs,
+                )?;
+                next_stripes.insert(id, staged);
+                rebalanced_stripes += 1;
+            }
+        }
+
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.audit.last_expand_gen = Some(self.generation + 1);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: expanded pool +{} disk(s) ({} -> {}), rebalanced {} stripe(s)",
+                self.generation + 1,
+                prepared.len(),
+                previous_disks,
+                previous_disks + prepared.len(),
+                rebalanced_stripes
+            ),
+        );
+
+        self.commit_generation_full(
+            self.generation + 1,
+            next_stripes,
+            self.redundancy,
+            next_table,
+            &joining_refs,
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+
+        let mut added_disk_uuids = Vec::with_capacity(prepared.len());
+        for (slot, member, du_hex, _) in prepared {
+            self.identities.insert(member.identity);
+            self.uuid_to_slot.insert(du_hex.clone(), slot);
+            self.disks.insert(slot, member);
+            added_disk_uuids.push(du_hex);
+        }
+
+        Ok(ExpandReport {
+            added_disk_uuids,
+            previous_disks,
+            new_disk_count: self.disks.len(),
+            rebalanced_stripes,
+            previous_usable_bytes,
+            new_usable_bytes: self.usable_capacity_bytes(),
+            generation: self.generation,
+        })
+    }
+
+    /// Atomically grow the thin-provisioned virtual LUN size (`obr expand-virtual`).
+    pub fn expand_virtual_size(&mut self, new_virtual_size: u64) -> Result<VirtualExpandReport> {
+        self.require_writable()?;
+        let bs = u64::from(self.block_size);
+        if new_virtual_size < bs || (new_virtual_size % bs) != 0 {
+            return Err(ObrError::InvalidArgument(format!(
+                "new_virtual_size ({new_virtual_size}) must be a non-zero multiple of block_size ({bs})"
+            )));
+        }
+        if new_virtual_size < self.virtual_size {
+            return Err(ObrError::InvalidArgument(format!(
+                "new_virtual_size ({new_virtual_size}) is smaller than current virtual_size ({}); use shrink_virtual_size instead",
+                self.virtual_size
+            )));
+        }
+        let previous_virtual_size = self.virtual_size;
+        if new_virtual_size != previous_virtual_size {
+            let mut next_ext = self.ext_meta.clone();
+            next_ext.audit.last_expand_gen = Some(self.generation + 1);
+            push_audit_event(
+                &mut next_ext.audit.recent_events,
+                format!(
+                    "gen {}: expanded virtual LUN {} -> {} B",
+                    self.generation + 1,
+                    previous_virtual_size,
+                    new_virtual_size
+                ),
+            );
+            self.commit_generation_full(
+                self.generation + 1,
+                self.stripes.clone(),
+                self.redundancy,
+                self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
+                Some(new_virtual_size),
+                Some(next_ext),
+                None,
+                false,
+            )?;
+        }
+        Ok(VirtualExpandReport {
+            previous_virtual_size,
+            new_virtual_size: self.virtual_size,
+            generation: self.generation,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. Online Profile Migration With Constraints & Pinning
+    // -----------------------------------------------------------------------
+
+    /// Pin (or unpin) a storage profile in `OBR2SB01` so auto-relayout never overrides admin intent.
+    pub fn pin_profile(&mut self, profile: Option<Obr2Profile>) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: pinned profile -> {:?}", self.generation + 1, profile),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            Some((self.frozen, profile, self.verify_reads)),
+            false,
+        )
+    }
+
+    /// Non-destructive dry-run plan before running `optimize_for_profile_opts`.
+    pub fn optimize_plan(&self, profile: Obr2Profile) -> Result<OptimizePlan> {
+        let bs = u64::from(self.block_size);
+        let primary_sizes: Vec<u64> = self
+            .disks
+            .iter()
+            .filter(|(s, _)| !self.ext_meta.spare_slots.contains(s))
+            .map(|(_, d)| OBR2_DATA_ARENA_OFFSET.saturating_add(d.total_chunks.saturating_mul(bs)))
+            .collect();
+        let rec = plan_obr2_profile(&primary_sizes, profile, Some(self.block_size))?;
+        let pinned_conflict = self
+            .pinned_profile
+            .is_some_and(|pinned| pinned != profile);
+
+        let mut blocking_reason = None;
+        let max_k = self
+            .wide_stripes
+            .values()
+            .copied()
+            .max()
+            .map(usize::from)
+            .unwrap_or(1);
+        let max_supported_t = primary_sizes.len().saturating_sub(max_k).min(MAX_REDUNDANCY);
+        if rec.redundancy > max_supported_t {
+            blocking_reason = Some(format!(
+                "Profile {:?} requests redundancy={} on {} primary disks, but wide stripe width k={max_k} caps redundancy at {max_supported_t}",
+                profile,
+                rec.redundancy,
+                primary_sizes.len()
+            ));
+        }
+
+        let mut stripes_to_migrate = 0usize;
+        let mut bytes_to_move = 0u64;
+        let mut dry_alloc = SlotAllocator::from_pool(self, None);
+        if blocking_reason.is_none() {
+            for (&id, st) in &self.stripes {
+                if st.t as usize == rec.redundancy && self.redundancy == rec.redundancy {
+                    // Rebalance pass still moves existing stripes once
+                    stripes_to_migrate += 1;
+                } else if st.t as usize != rec.redundancy {
+                    stripes_to_migrate += 1;
+                }
+                let cols_needed = if st.k == 1 {
+                    rec.redundancy + 1
+                } else {
+                    usize::from(st.k) + rec.redundancy
+                };
+                bytes_to_move = bytes_to_move.saturating_add((cols_needed as u64).saturating_mul(bs));
+                if let Err(e) = dry_alloc.allocate(cols_needed) {
+                    blocking_reason = Some(format!(
+                        "Insufficient free chunks to migrate stripe {id} to {:?} (t={}): {e}",
+                        profile, rec.redundancy
+                    ));
+                    break;
+                }
+            }
+        }
+        if blocking_reason.is_none() {
+            let rep_factor = primary_sizes.len().min(rec.redundancy + 1).max(1);
+            let meta_chunks = self.page_replicas.len().max(1) + self.manifest_chunk_count().max(1);
+            for _ in 0..meta_chunks {
+                if let Err(e) = dry_alloc.allocate(rep_factor) {
+                    blocking_reason = Some(format!(
+                        "Insufficient free chunks for CoW metadata commit during profile migration: {e}"
+                    ));
+                    break;
+                }
+            }
+        }
+
+        // Conservative 100 MB/s baseline ETA estimate (in ms, >= 1 ms when moving bytes)
+        let estimated_eta_ms = if bytes_to_move == 0 {
+            0
+        } else {
+            ((bytes_to_move.saturating_mul(1000)) / (100 * 1024 * 1024)).max(1)
+        };
+        let generation_delta = if stripes_to_migrate > 0 || self.redundancy != rec.redundancy {
+            1
+        } else {
+            0
+        };
+
+        Ok(OptimizePlan {
+            feasible: blocking_reason.is_none(),
+            blocking_reason,
+            profile,
+            pinned_profile: self.pinned_profile,
+            pinned_conflict,
+            current_redundancy: self.redundancy,
+            target_redundancy: rec.redundancy,
+            stripes_to_migrate,
+            bytes_to_move,
+            estimated_eta_ms,
+            generation_delta,
+            current_usable_bytes: self.usable_capacity_bytes(),
+            projected_usable_bytes: rec.usable_capacity_bytes,
+        })
+    }
+
+    /// Constrained online profile migration with pinned-profile check, free-chunk preflight,
+    /// optional bandwidth throttling (`max_bandwidth_mbps`), and cooperative pause/cancel flag.
+    pub fn optimize_for_profile_opts(
+        &mut self,
+        profile: Obr2Profile,
+        force: bool,
+        max_bandwidth_mbps: Option<u64>,
+        pause_flag: Option<&AtomicBool>,
+    ) -> Result<OptimizeProfileReport> {
+        self.require_writable()?;
+        let plan = self.optimize_plan(profile)?;
+        if plan.pinned_conflict && !force {
+            return Err(ObrError::PolicyBlocked(format!(
+                "Pool profile is pinned to {:?}; refusing override to {:?} (pass force=true / --force or unpin first)",
+                plan.pinned_profile.unwrap(),
+                profile
+            )));
+        }
+        if !plan.feasible {
+            return Err(ObrError::NoSpace(
+                plan.blocking_reason
+                    .unwrap_or_else(|| "Profile optimization is not feasible".into()),
+            ));
+        }
+
+        let previous_redundancy = self.redundancy;
+        let target_t = plan.target_redundancy;
+        let mut pacer = BandwidthPacer::new(max_bandwidth_mbps);
+        let bs = u64::from(self.block_size);
+
+        let mut alloc = SlotAllocator::from_pool(self, None);
+        let mut next_stripes = self.stripes.clone();
+        let mut migrated = 0usize;
+        let mut rebalanced = 0usize;
+
+        let ids: Vec<u64> = self.stripes.keys().copied().collect();
+        for id in ids {
+            if check_not_paused(pause_flag) {
+                return Err(ObrError::PolicyBlocked(
+                    "Profile optimization paused/cancelled before commit; pool left cleanly at previous generation".into(),
+                ));
+            }
+            let same_t = self.stripes[&id].t as usize == target_t;
+            let (blocks, _) = self.read_stripe(id)?;
+            let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+            let staged = self.stage_stripe_with_alloc(&refs, target_t, &mut alloc)?;
+            if let Some(ref mut p) = pacer {
+                p.account((staged.cols.len() as u64).saturating_mul(bs));
+            }
+            next_stripes.insert(id, staged);
+            if same_t {
+                rebalanced += 1;
+            } else {
+                migrated += 1;
+            }
+        }
+
+        if migrated > 0 || rebalanced > 0 || self.redundancy != target_t {
+            let mut next_ext = self.ext_meta.clone();
+            next_ext.audit.last_optimize_gen = Some(self.generation + 1);
+            push_audit_event(
+                &mut next_ext.audit.recent_events,
+                format!(
+                    "gen {}: optimized profile -> {:?} (t={} -> {}, migrated={}, rebalanced={})",
+                    self.generation + 1,
+                    profile,
+                    previous_redundancy,
+                    target_t,
+                    migrated,
+                    rebalanced
+                ),
+            );
+            let next_pinned = if force && plan.pinned_conflict {
+                Some(profile)
+            } else {
+                self.pinned_profile
+            };
+            self.commit_generation_full(
+                self.generation + 1,
+                next_stripes,
+                target_t,
+                self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
+                None,
+                Some(next_ext),
+                Some((self.frozen, next_pinned, self.verify_reads)),
+                false,
+            )?;
+        }
+
+        Ok(OptimizeProfileReport {
+            profile,
+            previous_redundancy,
+            new_redundancy: self.redundancy,
+            stripes_migrated: migrated,
+            rebalanced_stripes: rebalanced,
+            usable_capacity_bytes: self.usable_capacity_bytes(),
+            generation: self.generation,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 3. First-Class Failed / Retiring Drive Replacement (`obr replace`)
+    // -----------------------------------------------------------------------
+
+    /// Replace a failed, missing, or aging member disk (`old_uuid`) with a fresh disk (`new_disk_path`),
+    /// rebuilding ONLY the stripes (+ snapshot stripes) that lived on `old_uuid` in ONE atomic CoW gen!
+    pub fn replace_disk<P: AsRef<Path>>(
+        &mut self,
+        old_uuid: &str,
+        new_disk_path: P,
+        max_bandwidth_mbps: Option<u64>,
+        pause_flag: Option<&AtomicBool>,
+    ) -> Result<ReplaceReport> {
+        self.require_writable()?;
+        let Some(&old_slot) = self.uuid_to_slot.get(old_uuid) else {
+            return Err(ObrError::InvalidArgument(format!(
+                "Old disk UUID '{old_uuid}' is not a member of this OBR2 pool"
+            )));
+        };
+
+        let (file, id, file_len, canonical) = LockedMember::open_locked(new_disk_path.as_ref(), false)?;
+        if self.identities.contains(&id) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Replacement disk '{}' is already a member of this pool",
+                canonical.display()
+            )));
+        }
+        let bs = u64::from(self.block_size);
+        if file_len <= OBR2_DATA_ARENA_OFFSET {
+            return Err(ObrError::InvalidArgument("Replacement disk too small for OBR2".into()));
+        }
+        let total = (file_len - OBR2_DATA_ARENA_OFFSET) / bs;
+        if total < 8 {
+            return Err(ObrError::InvalidArgument(
+                "Replacement disk needs at least 8 chunks".into(),
+            ));
+        }
+
+        let new_slot = match self.disk_table.keys().next_back() {
+            None => 0,
+            Some(&m) => m
+                .checked_add(1)
+                .ok_or_else(|| ObrError::NoSpace("OBR2 disk slot table exhausted".into()))?,
+        };
+        let du_raw = Uuid::new_v4();
+        let new_uuid = du_raw.simple().to_string();
+        let pool_uuid_bytes = uuid_from_hex(&self.pool_uuid)?;
+        let hdr = pack_obr2_disk_header(
+            &pool_uuid_bytes,
+            du_raw.as_bytes(),
+            self.block_size,
+            total,
+            self.redundancy as u8,
+        );
+        let mut prologue = Vec::with_capacity(OBR2_DISK_HEADER_SIZE + OBR2_SB_SLOT_SIZE * 2);
+        prologue.extend_from_slice(&hdr);
+        prologue.resize(OBR2_DISK_HEADER_SIZE + OBR2_SB_SLOT_SIZE * 2, 0);
+        write_all_file_at(&file, 0, &prologue, self.fsync)?;
+
+        let new_member = LockedMember::from_open(
+            canonical,
+            new_uuid.clone(),
+            total,
+            self.block_size,
+            OBR2_DATA_ARENA_OFFSET,
+            id,
+            file,
+            false,
+        );
+
+        let mut excluded = BTreeSet::new();
+        excluded.insert(old_slot);
+        let joining_refs = [(new_slot, &new_member)];
+        let mut alloc = SlotAllocator::from_pool_with_opts(self, &joining_refs, &excluded, true);
+        let mut pacer = BandwidthPacer::new(max_bandwidth_mbps);
+
+        let mut next_stripes = self.stripes.clone();
+        let mut stripes_rebuilt = 0usize;
+        let mut stripes_untouched = 0usize;
+        let mut bytes_rebuilt = 0u64;
+
+        let ids: Vec<u64> = self.stripes.keys().copied().collect();
+        let vulnerable_before = ids
+            .iter()
+            .filter(|id| {
+                self.stripes[id]
+                    .cols
+                    .iter()
+                    .any(|c| c.disk_slot == old_slot || !self.disks.contains_key(&c.disk_slot))
+            })
+            .count();
+
+        for id in ids {
+            if check_not_paused(pause_flag) {
+                return Err(ObrError::PolicyBlocked(
+                    "Disk replacement paused/cancelled before commit; pool untouched".into(),
+                ));
+            }
+            let touches_old = self.stripes[&id]
+                .cols
+                .iter()
+                .any(|c| c.disk_slot == old_slot);
+            if !touches_old {
+                stripes_untouched += 1;
+                continue;
+            }
+            let (blocks, _) = self.read_stripe(id)?;
+            let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+            let staged = self.stage_stripe_with_alloc_many(
+                &refs,
+                self.redundancy,
+                &mut alloc,
+                &joining_refs,
+            )?;
+            let moved_b = (staged.cols.len() as u64).saturating_mul(bs);
+            bytes_rebuilt = bytes_rebuilt.saturating_add(moved_b);
+            if let Some(ref mut p) = pacer {
+                p.account(moved_b);
+            }
+            next_stripes.insert(id, staged);
+            stripes_rebuilt += 1;
+        }
+
+        // Also rebuild any CoW snapshot stripes that lived on `old_slot`!
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.spare_slots.remove(&old_slot);
+        for snap in next_ext.snapshots.values_mut() {
+            let sids: Vec<u64> = snap.stripes.keys().copied().collect();
+            for sid in sids {
+                if !snap.stripes[&sid].cols.iter().any(|c| c.disk_slot == old_slot) {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_entry(sid, &snap.stripes[&sid])?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc_many(
+                    &refs,
+                    self.redundancy,
+                    &mut alloc,
+                    &joining_refs,
+                )?;
+                snap.stripes.insert(sid, staged);
+            }
+        }
+
+        let mut next_table = self.disk_table.clone();
+        next_table.remove(&old_slot);
+        next_table.insert(
+            new_slot,
+            Obr2DiskEntry {
+                disk_slot: new_slot,
+                disk_uuid: new_uuid.clone(),
+                total_chunks: total,
+            },
+        );
+
+        next_ext.audit.last_replace_gen = Some(self.generation + 1);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: replaced disk {} -> {} ({} stripes rebuilt)",
+                self.generation + 1,
+                short_id(old_uuid, 8),
+                short_id(&new_uuid, 8),
+                stripes_rebuilt
+            ),
+        );
+
+        self.commit_generation_full(
+            self.generation + 1,
+            next_stripes,
+            self.redundancy,
+            next_table,
+            &joining_refs,
+            &excluded,
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+
+        if let Some(removed) = self.disks.remove(&old_slot) {
+            self.identities.remove(&removed.identity);
+        }
+        self.uuid_to_slot.remove(old_uuid);
+        self.identities.insert(new_member.identity);
+        self.uuid_to_slot.insert(new_uuid.clone(), new_slot);
+        self.disks.insert(new_slot, new_member);
+
+        let vulnerable_after = self
+            .stripes
+            .values()
+            .filter(|st| st.cols.iter().any(|c| !self.disks.contains_key(&c.disk_slot)))
+            .count();
+
+        Ok(ReplaceReport {
+            old_disk_uuid: old_uuid.to_string(),
+            new_disk_uuid: new_uuid,
+            stripes_rebuilt,
+            stripes_untouched,
+            bytes_rebuilt,
+            vulnerable_stripes_before: vulnerable_before,
+            vulnerable_stripes_after: vulnerable_after,
+            percent_complete: 100,
+            remaining_disks: self.disks.len(),
+            generation: self.generation,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. Product-Grade Integrity & Bit-Rot Attribution Scrub (`obr scrub`)
+    // -----------------------------------------------------------------------
+
+    /// Full or partial CRC32C scrub with exact per-disk bad-chunk attribution, unrecoverable block
+    /// counting, optional bandwidth throttling, cooperative pause/cancel, and persistent audit!
+    pub fn scrub_detailed(
+        &mut self,
+        repair: bool,
+        start_stripe: Option<u64>,
+        max_stripes: Option<usize>,
+        max_bandwidth_mbps: Option<u64>,
+        pause_flag: Option<&AtomicBool>,
+    ) -> Result<DetailedScrubReport> {
+        if repair {
+            self.require_writable()?;
+        }
+        let mut rep = DetailedScrubReport {
+            rate_limited: max_bandwidth_mbps.is_some_and(|v| v > 0),
+            generation: self.generation,
+            ..DetailedScrubReport::default()
+        };
+        let mut pacer = BandwidthPacer::new(max_bandwidth_mbps);
+        let bs = u64::from(self.block_size);
+
+        let record_bad = |disk_table: &BTreeMap<u16, Obr2DiskEntry>,
+                          map: &mut BTreeMap<String, usize>,
+                          slot: u16| {
+            let key = disk_table
+                .get(&slot)
+                .map(|e| e.disk_uuid.clone())
+                .unwrap_or_else(|| format!("slot-{slot}"));
+            *map.entry(key).or_insert(0) += 1;
+        };
+
+        // 1. Verify metadata manifest segments & pages
+        let mut meta_issues = 0usize;
+        let target_reps = self
+            .disks
+            .keys()
+            .filter(|s| !self.ext_meta.spare_slots.contains(s))
+            .count()
+            .min(self.redundancy + 1)
+            .max(1);
+        for reps in self.all_meta_replica_sets()
+        {
+            let mut healthy = 0usize;
+            for r in reps {
+                rep.chunks_checked += 1;
+                let Some(disk) = self.disks.get(&r.disk_slot) else {
+                    rep.missing_cols += 1;
+                    meta_issues += 1;
+                    continue;
+                };
+                match disk.read_chunk(r.chunk) {
+                    Err(_) => {
+                        rep.read_errors += 1;
+                        record_bad(&self.disk_table, &mut rep.per_disk_bad_chunks, r.disk_slot);
+                        meta_issues += 1;
+                    }
+                    Ok(raw) if crc32c(&raw) != r.crc => {
+                        rep.bitrot_detected += 1;
+                        record_bad(&self.disk_table, &mut rep.per_disk_bad_chunks, r.disk_slot);
+                        meta_issues += 1;
+                    }
+                    Ok(_) => healthy += 1,
+                }
+            }
+            if healthy < target_reps {
+                meta_issues = meta_issues.max(target_reps - healthy);
+            }
+        }
+
+        // 2. Verify data + parity chunks across the requested stripe window
+        let mut ids: Vec<u64> = self
+            .stripes
+            .keys()
+            .copied()
+            .filter(|&id| start_stripe.map_or(true, |s| id >= s))
+            .collect();
+        if let Some(lim) = max_stripes {
+            ids.truncate(lim);
+        }
+
+        for id in ids {
+            if check_not_paused(pause_flag) {
+                rep.cancelled = true;
+                break;
+            }
+            rep.stripes_checked += 1;
+            let entry = self.stripes[&id].clone();
+            let mut corrupt = Vec::new();
+            for col in &entry.cols {
+                rep.chunks_checked += 1;
+                if let Some(ref mut p) = pacer {
+                    p.account(bs);
+                }
+                let Some(disk) = self.disks.get(&col.disk_slot) else {
+                    rep.missing_cols += 1;
+                    continue;
+                };
+                match disk.read_chunk(col.chunk) {
+                    Err(_) => {
+                        rep.read_errors += 1;
+                        record_bad(&self.disk_table, &mut rep.per_disk_bad_chunks, col.disk_slot);
+                        corrupt.push(col.clone());
+                    }
+                    Ok(raw) if crc32c(&raw) != col.crc => {
+                        rep.bitrot_detected += 1;
+                        record_bad(&self.disk_table, &mut rep.per_disk_bad_chunks, col.disk_slot);
+                        corrupt.push(col.clone());
+                    }
+                    Ok(_) => {}
+                }
+            }
+            if !corrupt.is_empty() {
+                match self.read_stripe(id) {
+                    Err(_) => {
+                        rep.unrecoverable_stripes += 1;
+                    }
+                    Ok((data_blocks, _)) if repair => {
+                        let parity_blocks = if entry.mode == Obr2StripeMode::CauchyRs {
+                            let refs: Vec<&[u8]> = data_blocks.iter().map(|b| b.as_slice()).collect();
+                            cauchy_encode(&refs, entry.t as usize)?
+                        } else {
+                            Vec::new()
+                        };
+                        for col in &corrupt {
+                            let good: &[u8] = if entry.mode == Obr2StripeMode::Mirror {
+                                &data_blocks[0]
+                            } else if (col.shard_idx as usize) < entry.k as usize {
+                                &data_blocks[col.shard_idx as usize]
+                            } else {
+                                &parity_blocks[col.shard_idx as usize - entry.k as usize]
+                            };
+                            if crc32c(good) != col.crc {
+                                rep.unrecoverable_stripes += 1;
+                                continue;
+                            }
+                            self.write_chunk_checked(
+                                WriteKind::Chunk,
+                                col.disk_slot,
+                                col.chunk,
+                                good,
+                                None,
+                            )?;
+                            rep.silent_corrections += 1;
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+
+        if repair && !rep.cancelled {
+            let mut next_ext = self.ext_meta.clone();
+            next_ext.audit.last_scrub_gen = Some(self.generation + 1);
+            next_ext.audit.last_scrub_bitrot = rep.bitrot_detected;
+            next_ext.audit.last_scrub_healed = rep.silent_corrections + meta_issues;
+            next_ext.audit.last_scrub_unrecoverable = rep.unrecoverable_stripes;
+            push_audit_event(
+                &mut next_ext.audit.recent_events,
+                format!(
+                    "gen {}: scrub checked {} stripes ({} bit-rot, {} healed, {} unrecoverable)",
+                    self.generation + 1,
+                    rep.stripes_checked,
+                    rep.bitrot_detected,
+                    rep.silent_corrections + meta_issues,
+                    rep.unrecoverable_stripes
+                ),
+            );
+            self.commit_generation_full(
+                self.generation + 1,
+                self.stripes.clone(),
+                self.redundancy,
+                self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
+                None,
+                Some(next_ext),
+                None,
+                false,
+            )?;
+            rep.silent_corrections += meta_issues;
+            rep.generation = self.generation;
+        }
+        Ok(rep)
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. Hot-Spare / Standby Policy (`obr spare`)
+    // -----------------------------------------------------------------------
+
+    /// Mark or unmark a present disk as a hot-spare (standby drives hold ZERO primary data).
+    ///
+    /// When marking a disk as a hot-spare, any existing primary data/metadata on it is
+    /// automatically CoW-evacuated onto remaining primary drives first!
+    pub fn set_hot_spare(&mut self, disk_uuid: &str, is_spare: bool) -> Result<()> {
+        self.require_writable()?;
+        let Some(&slot) = self.uuid_to_slot.get(disk_uuid) else {
+            return Err(ObrError::InvalidArgument(format!(
+                "Disk UUID '{disk_uuid}' is not a member of this OBR2 pool"
+            )));
+        };
+        if !self.disks.contains_key(&slot) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Disk {} is not present; cannot change hot-spare state",
+                short_id(disk_uuid, 8)
+            )));
+        }
+
+        let mut next_ext = self.ext_meta.clone();
+        let mut next_stripes = self.stripes.clone();
+        if is_spare {
+            if next_ext.spare_slots.contains(&slot) {
+                return Ok(());
+            }
+            let remaining_primary = self
+                .disks
+                .keys()
+                .filter(|&&s| s != slot && !next_ext.spare_slots.contains(&s))
+                .count();
+            if remaining_primary < self.redundancy + 1 {
+                return Err(ObrError::NoSpace(format!(
+                    "Cannot mark {} as hot-spare: redundancy={} needs at least {} primary disks (would leave {remaining_primary})",
+                    short_id(disk_uuid, 8),
+                    self.redundancy,
+                    self.redundancy + 1
+                )));
+            }
+            let mut excl = next_ext.spare_slots.clone();
+            excl.insert(slot);
+            let mut alloc = SlotAllocator::from_pool_with_opts(self, &[], &excl, false);
+            let ids: Vec<u64> = self.stripes.keys().copied().collect();
+            for id in ids {
+                if !self.stripes[&id].cols.iter().any(|c| c.disk_slot == slot) {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe(id)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+                next_stripes.insert(id, staged);
+            }
+            next_ext.spare_slots.insert(slot);
+        } else {
+            next_ext.spare_slots.remove(&slot);
+        }
+
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: disk {} hot-spare={is_spare}",
+                self.generation + 1,
+                short_id(disk_uuid, 8)
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            next_stripes,
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    /// Configure standby auto-replace policy and partial-spare reserved free-chunk headroom.
+    pub fn set_spare_policy(
+        &mut self,
+        auto_replace_spare: bool,
+        reserved_free_chunks: u64,
+    ) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.auto_replace_spare = auto_replace_spare;
+        next_ext.reserved_free_chunks = reserved_free_chunks;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: spare policy auto_replace={auto_replace_spare}, reserved_free_chunks={reserved_free_chunks}",
+                self.generation + 1
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    /// Promote the largest healthy hot-spare to replace a failed/missing disk (`failed_uuid`) in ONE CoW gen!
+    pub fn activate_hot_spare(&mut self, failed_uuid: &str) -> Result<ReplaceReport> {
+        self.require_writable()?;
+        let Some(&old_slot) = self.uuid_to_slot.get(failed_uuid) else {
+            return Err(ObrError::InvalidArgument(format!(
+                "Failed disk UUID '{failed_uuid}' is not in this pool"
+            )));
+        };
+        // Pick the largest healthy standby hot-spare!
+        let Some((spare_slot, spare_uuid)) = self
+            .ext_meta
+            .spare_slots
+            .iter()
+            .filter_map(|&s| self.disks.get(&s).map(|d| (d.total_chunks, s, d.disk_uuid.clone())))
+            .max_by_key(|(tc, _, _)| *tc)
+            .map(|(_, s, u)| (s, u))
+        else {
+            return Err(ObrError::NoSpace(
+                "No healthy standby hot-spare disk is available in this OBR2 pool".into(),
+            ));
+        };
+
+        let mut excluded = BTreeSet::new();
+        excluded.insert(old_slot);
+        // Allow allocating onto `spare_slot` while keeping any OTHER spares excluded!
+        let mut alloc_excl = self.ext_meta.spare_slots.clone();
+        alloc_excl.remove(&spare_slot);
+        alloc_excl.insert(old_slot);
+        let mut alloc = SlotAllocator::from_pool_with_opts(self, &[], &alloc_excl, false);
+
+        let bs = u64::from(self.block_size);
+        let mut next_stripes = self.stripes.clone();
+        let mut stripes_rebuilt = 0usize;
+        let mut stripes_untouched = 0usize;
+        let mut bytes_rebuilt = 0u64;
+        let ids: Vec<u64> = self.stripes.keys().copied().collect();
+        let vulnerable_before = ids
+            .iter()
+            .filter(|id| {
+                self.stripes[id]
+                    .cols
+                    .iter()
+                    .any(|c| c.disk_slot == old_slot || !self.disks.contains_key(&c.disk_slot))
+            })
+            .count();
+
+        for id in ids {
+            if !self.stripes[&id].cols.iter().any(|c| c.disk_slot == old_slot) {
+                stripes_untouched += 1;
+                continue;
+            }
+            let (blocks, _) = self.read_stripe(id)?;
+            let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+            let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+            bytes_rebuilt = bytes_rebuilt.saturating_add((staged.cols.len() as u64).saturating_mul(bs));
+            next_stripes.insert(id, staged);
+            stripes_rebuilt += 1;
+        }
+
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.spare_slots.remove(&spare_slot);
+        next_ext.spare_slots.remove(&old_slot);
+        for snap in next_ext.snapshots.values_mut() {
+            let sids: Vec<u64> = snap.stripes.keys().copied().collect();
+            for sid in sids {
+                if !snap.stripes[&sid].cols.iter().any(|c| c.disk_slot == old_slot) {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_entry(sid, &snap.stripes[&sid])?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+                snap.stripes.insert(sid, staged);
+            }
+        }
+        let mut next_table = self.disk_table.clone();
+        next_table.remove(&old_slot);
+        next_ext.audit.last_replace_gen = Some(self.generation + 1);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: promoted hot-spare {} replacing {} ({} stripes rebuilt)",
+                self.generation + 1,
+                short_id(&spare_uuid, 8),
+                short_id(failed_uuid, 8),
+                stripes_rebuilt
+            ),
+        );
+
+        self.commit_generation_full(
+            self.generation + 1,
+            next_stripes,
+            self.redundancy,
+            next_table,
+            &[],
+            &excluded,
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        if let Some(removed) = self.disks.remove(&old_slot) {
+            self.identities.remove(&removed.identity);
+        }
+        self.uuid_to_slot.remove(failed_uuid);
+
+        let vulnerable_after = self
+            .stripes
+            .values()
+            .filter(|st| st.cols.iter().any(|c| !self.disks.contains_key(&c.disk_slot)))
+            .count();
+
+        Ok(ReplaceReport {
+            old_disk_uuid: failed_uuid.to_string(),
+            new_disk_uuid: spare_uuid,
+            stripes_rebuilt,
+            stripes_untouched,
+            bytes_rebuilt,
+            vulnerable_stripes_before: vulnerable_before,
+            vulnerable_stripes_after: vulnerable_after,
+            percent_complete: 100,
+            remaining_disks: self.disks.len(),
+            generation: self.generation,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 7. CoW Generation Snapshots (`obr snapshot`)
+    // -----------------------------------------------------------------------
+
+    /// Create an instant zero-copy CoW snapshot bookmark freezing the current generation's data!
+    pub fn create_snapshot(&mut self, name: &str) -> Result<SnapshotSummary> {
+        self.require_writable()?;
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 {
+            return Err(ObrError::InvalidArgument(
+                "Snapshot name must be 1..=64 characters".into(),
+            ));
+        }
+        if self.ext_meta.snapshots.contains_key(trimmed) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Snapshot '{trimmed}' already exists"
+            )));
+        }
+        let snap = Obr2Snapshot {
+            name: trimmed.to_string(),
+            generation: self.generation,
+            created_unix: unix_now(),
+            virtual_size: self.virtual_size,
+            stripe_count: self.stripes.len() as u64,
+            stripes: self.stripes.clone(),
+        };
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.snapshots.insert(trimmed.to_string(), snap);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: created CoW snapshot '{}' ({} stripes pinned)",
+                self.generation + 1,
+                trimmed,
+                self.stripes.len()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(self
+            .list_snapshots()
+            .into_iter()
+            .find(|s| s.name == trimmed)
+            .unwrap())
+    }
+
+    /// List all committed CoW snapshots with exact pinned unique chunk counts.
+    pub fn list_snapshots(&self) -> Vec<SnapshotSummary> {
+        let mut live_chunks: BTreeSet<(u16, u64)> = BTreeSet::new();
+        for st in self.stripes.values() {
+            for col in &st.cols {
+                live_chunks.insert((col.disk_slot, col.chunk));
+            }
+        }
+        self.ext_meta
+            .snapshots
+            .values()
+            .map(|snap| {
+                let mut uniq = 0u64;
+                for st in snap.stripes.values() {
+                    for col in &st.cols {
+                        if !live_chunks.contains(&(col.disk_slot, col.chunk)) {
+                            uniq += 1;
+                        }
+                    }
+                }
+                SnapshotSummary {
+                    name: snap.name.clone(),
+                    generation: snap.generation,
+                    created_unix: snap.created_unix,
+                    virtual_size: snap.virtual_size,
+                    stripe_count: snap.stripe_count,
+                    pinned_unique_chunks: uniq,
+                }
+            })
+            .collect()
+    }
+
+    /// Delete a named CoW snapshot, immediately releasing its uniquely pinned chunks for reuse.
+    pub fn delete_snapshot(&mut self, name: &str) -> Result<bool> {
+        self.require_writable()?;
+        if !self.ext_meta.snapshots.contains_key(name) {
+            return Ok(false);
+        }
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.snapshots.remove(name);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: deleted snapshot '{name}'", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(true)
+    }
+
+    /// Read a frozen stripe directly from a named CoW snapshot (even after live writes/TRIMs!).
+    pub fn read_snapshot_stripe(
+        &self,
+        snapshot_name: &str,
+        stripe_id: u64,
+    ) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
+        let snap = self.ext_meta.snapshots.get(snapshot_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Snapshot '{snapshot_name}' not found"))
+        })?;
+        let entry = snap
+            .stripes
+            .get(&stripe_id)
+            .ok_or(ObrError::Unallocated(stripe_id))?;
+        self.read_stripe_entry(stripe_id, entry)
+    }
+
+    /// Read arbitrary bytes from a named CoW snapshot at point-in-time `offset..offset+length`.
+    pub fn read_snapshot_bytes(
+        &self,
+        snapshot_name: &str,
+        offset: u64,
+        length: usize,
+    ) -> Result<Vec<u8>> {
+        let snap = self.ext_meta.snapshots.get(snapshot_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Snapshot '{snapshot_name}' not found"))
+        })?;
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let iter = BlockRangeIter::new(offset, length, self.block_size, snap.virtual_size)
+            .map_err(|e| match e {
+                ObrError::NoSpace(msg) => ObrError::InvalidArgument(msg),
+                other => other,
+            })?;
+        let bs = self.block_size as usize;
+        let zero_blk = vec![0u8; bs];
+        let mut out = Vec::with_capacity(length);
+        for slice in iter {
+            if let Some(entry) = snap.stripes.get(&slice.block_idx) {
+                let (blks, _) = self.read_stripe_entry(slice.block_idx, entry)?;
+                out.extend_from_slice(
+                    &blks[0][slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
+            } else {
+                out.extend_from_slice(
+                    &zero_blk[slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Clone a frozen CoW snapshot into a separate independent `OBR2` pool for offline testing/repair!
+    pub fn clone_snapshot_to_pool<P: AsRef<Path>>(
+        &self,
+        snapshot_name: &str,
+        target_disks: &[P],
+        target_redundancy: Option<usize>,
+    ) -> Result<MigrationReport> {
+        let snap = self.ext_meta.snapshots.get(snapshot_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Snapshot '{snapshot_name}' not found"))
+        })?;
+        let red = target_redundancy.unwrap_or(self.redundancy);
+        let mut cloned = Obr2Pool::create(
+            target_disks,
+            red,
+            self.block_size,
+            Some(snap.virtual_size),
+            self.fsync,
+        )?;
+        let mut batch = Vec::with_capacity(snap.stripes.len());
+        let mut logical_bytes = 0u64;
+        let mut bitrot_healed = 0usize;
+        for (&sid, entry) in &snap.stripes {
+            let (blocks, notes) = self.read_stripe_entry(sid, entry)?;
+            bitrot_healed += notes.iter().filter(|n| n.contains("BIT-ROT")).count();
+            logical_bytes =
+                logical_bytes.saturating_add((blocks.len() as u64) * u64::from(self.block_size));
+            batch.push((sid, blocks));
+        }
+        cloned.write_stripes_batch(&batch)?;
+        for (sid, expected) in &batch {
+            let (actual, _) = cloned.read_stripe(*sid)?;
+            if &actual != expected {
+                return Err(ObrError::Integrity(format!(
+                    "Snapshot clone verification mismatch on stripe {sid}"
+                )));
+            }
+        }
+        Ok(MigrationReport {
+            source_pool_uuid: self.pool_uuid.clone(),
+            target_pool_uuid: cloned.pool_uuid().to_string(),
+            source_format: PoolFormat::Obr2,
+            target_format: PoolFormat::Obr2,
+            target_redundancy: red,
+            block_size: self.block_size,
+            stripes_copied: batch.len(),
+            logical_bytes_copied: logical_bytes,
+            source_bitrot_healed_during_copy: bitrot_healed,
+            verified_byte_for_byte: true,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 8. Per-LUN Intent / QoS Hints (`obr lun`)
+    // -----------------------------------------------------------------------
+
+    pub fn define_lun(&mut self, hint: Obr2LunHint) -> Result<()> {
+        self.require_writable()?;
+        if hint.name.trim().is_empty() {
+            return Err(ObrError::InvalidArgument("LUN name cannot be empty".into()));
+        }
+        let end = hint
+            .offset_bytes
+            .checked_add(hint.length_bytes)
+            .ok_or_else(|| ObrError::InvalidArgument("LUN range overflow".into()))?;
+        if hint.length_bytes == 0 || end > self.virtual_size {
+            return Err(ObrError::InvalidArgument(format!(
+                "LUN '{}' range {}..{end} exceeds pool virtual_size ({})",
+                hint.name, hint.offset_bytes, self.virtual_size
+            )));
+        }
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.luns.insert(hint.name.clone(), hint);
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    pub fn remove_lun(&mut self, name: &str) -> Result<bool> {
+        self.require_writable()?;
+        if !self.ext_meta.luns.contains_key(name) {
+            return Ok(false);
+        }
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.luns.remove(name);
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(true)
+    }
+
+    pub fn list_luns(&self) -> Vec<Obr2LunHint> {
+        self.ext_meta.luns.values().cloned().collect()
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. Unified Pool Health Model (`obr status`)
+    // -----------------------------------------------------------------------
+
+    /// Single authoritative operational health snapshot (`Healthy / Degraded / Critical / Frozen / Fenced`).
+    pub fn health_status(&self) -> Obr2HealthReport {
+        let sum = self.summary();
+        let used = self.used_chunks_per_slot();
+        let mut missing_disk_uuids = Vec::new();
+        let mut spare_disk_uuids = Vec::new();
+        let mut free_chunks = 0u64;
+        let mut min_used_pct = 1000u32;
+        let mut max_used_pct = 0u32;
+        let mut primary_present = 0usize;
+
+        for (&slot, entry) in &self.disk_table {
+            if self.ext_meta.spare_slots.contains(&slot) {
+                spare_disk_uuids.push(entry.disk_uuid.clone());
+            }
+            if let Some(member) = self.disks.get(&slot) {
+                let u = used.get(&slot).map_or(0, BTreeSet::len) as u64;
+                if !self.ext_meta.spare_slots.contains(&slot) {
+                    free_chunks = free_chunks.saturating_add(member.total_chunks.saturating_sub(u));
+                    let pct_x10 = if member.total_chunks == 0 {
+                        0
+                    } else {
+                        ((u128::from(u) * 1000) / u128::from(member.total_chunks)) as u32
+                    };
+                    min_used_pct = min_used_pct.min(pct_x10);
+                    max_used_pct = max_used_pct.max(pct_x10);
+                    primary_present += 1;
+                }
+            } else {
+                missing_disk_uuids.push(entry.disk_uuid.clone());
+            }
+        }
+        let rebalance_skew_percent_x10 = if primary_present >= 2 {
+            max_used_pct.saturating_sub(min_used_pct)
+        } else {
+            0
+        };
+
+        let state = if self.fenced {
+            PoolHealthState::Fenced
+        } else if self.frozen {
+            PoolHealthState::Frozen
+        } else if sum.redundancy < 0 {
+            PoolHealthState::Critical
+        } else if !missing_disk_uuids.is_empty()
+            || (sum.redundancy as usize) < self.redundancy
+            || self.has_stale_members
+        {
+            PoolHealthState::Degraded
+        } else {
+            PoolHealthState::Healthy
+        };
+
+        Obr2HealthReport {
+            state,
+            pool_uuid: self.pool_uuid.clone(),
+            generation: self.generation,
+            block_size: self.block_size,
+            virtual_size: self.virtual_size,
+            usable_capacity_bytes: sum.usable_capacity,
+            configured_redundancy: self.redundancy,
+            effective_redundancy: sum.redundancy,
+            present_disks: self.disks.len(),
+            known_disks: self.disk_table.len(),
+            missing_disk_uuids,
+            spare_disk_uuids,
+            auto_replace_spare: self.ext_meta.auto_replace_spare,
+            pinned_profile: self.pinned_profile,
+            frozen: self.frozen,
+            fenced: self.fenced,
+            verify_reads: self.verify_reads,
+            free_chunks,
+            reserved_free_chunks: self.ext_meta.reserved_free_chunks,
+            rebalance_skew_percent_x10,
+            snapshot_count: self.ext_meta.snapshots.len(),
+            lun_count: self.ext_meta.luns.len(),
+            audit: self.ext_meta.audit.clone(),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 11. Portable Membership Map Export (`obr membership export/verify`)
+    // -----------------------------------------------------------------------
+
+    pub fn export_membership_map(&self) -> MembershipMap {
+        let disks = self
+            .disk_table
+            .iter()
+            .map(|(&slot, entry)| MembershipDiskEntry {
+                disk_slot: slot,
+                disk_uuid: entry.disk_uuid.clone(),
+                total_chunks: entry.total_chunks,
+                is_spare: self.ext_meta.spare_slots.contains(&slot),
+                last_known_path: self
+                    .disks
+                    .get(&slot)
+                    .map(|m| m.path.display().to_string()),
+            })
+            .collect();
+        MembershipMap {
+            format: PoolFormat::Obr2,
+            pool_uuid: self.pool_uuid.clone(),
+            generation: self.generation,
+            redundancy: self.redundancy,
+            block_size: self.block_size,
+            virtual_size: self.virtual_size,
+            pinned_profile: self.pinned_profile,
+            frozen: self.frozen,
+            verify_reads: self.verify_reads,
+            disks,
+            snapshot_names: self.ext_meta.snapshots.keys().cloned().collect(),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 12 & 14. Maintenance Freeze/Thaw & Paranoid `--verify-reads` Policy
+    // -----------------------------------------------------------------------
+
+    /// Enter persistent maintenance freeze mode (`obr freeze`): zero writes/gen bumps permitted until `thaw()`.
+    pub fn freeze(&mut self) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: pool FROZEN for maintenance", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            Some((true, self.pinned_profile, self.verify_reads)),
+            false,
+        )
+    }
+
+    /// Leave maintenance freeze mode (`obr thaw`): re-enables normal CoW writes & lifecycle operations.
+    pub fn thaw(&mut self) -> Result<()> {
+        self.require_writable_allow_frozen()?;
+        if !self.frozen {
+            return Ok(());
+        }
+        let mut next_ext = self.ext_meta.clone();
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: pool THAWED (writes re-enabled)", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            Some((false, self.pinned_profile, self.verify_reads)),
+            true,
+        )
+    }
+
+    /// Persist or toggle paranoid `VerifyAllShards` read policy (`--verify-reads`).
+    pub fn set_verify_reads(&mut self, enabled: bool) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: verify_reads={enabled}", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            Some((self.frozen, self.pinned_profile, enabled)),
+            false,
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // 13. Full Pool-Wide Block-Size Migration (Honest Clean Rewrite)
+    // -----------------------------------------------------------------------
+
+    /// Perform a full, verified pool-wide migration to a new `block_size` on fresh target disks.
+    ///
+    /// Never half-mixes block sizes inside one pool: reads the entire logical address space of
+    /// `self` and writes non-zero blocks into a brand-new `OBR2` pool with `new_block_size`,
+    /// verifying every migrated block byte-for-byte before returning.
+    pub fn migrate_block_size<P: AsRef<Path>>(
+        &self,
+        target_disks: &[P],
+        new_block_size: u32,
+        target_redundancy: Option<usize>,
+    ) -> Result<BlockSizeMigrationReport> {
+        if new_block_size < 4096
+            || new_block_size > MAX_OBR2_BLOCK_SIZE
+            || !new_block_size.is_power_of_two()
+        {
+            return Err(ObrError::InvalidArgument(format!(
+                "Invalid target block_size {new_block_size}"
+            )));
+        }
+        if !self.wide_stripes.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "Pool-wide block-size migration operates on byte-addressable pools (k=1 block stripes)"
+                    .into(),
+            ));
+        }
+        let red = target_redundancy.unwrap_or(self.redundancy);
+        let aligned_vsize = self
+            .virtual_size
+            .div_ceil(u64::from(new_block_size))
+            .saturating_mul(u64::from(new_block_size));
+        let mut dst = Obr2Pool::create(
+            target_disks,
+            red,
+            new_block_size,
+            Some(aligned_vsize),
+            self.fsync,
+        )?;
+
+        // Collect every distinct destination block index overlapping any allocated source block.
+        let src_bs = u64::from(self.block_size);
+        let dst_bs = u64::from(new_block_size);
+        let mut dst_blocks: BTreeSet<u64> = BTreeSet::new();
+        for &src_blk in self.stripes.keys() {
+            let start = src_blk.saturating_mul(src_bs);
+            let end = start.saturating_add(src_bs);
+            let d0 = start / dst_bs;
+            let d1 = end.saturating_sub(1) / dst_bs;
+            for db in d0..=d1 {
+                dst_blocks.insert(db);
+            }
+        }
+
+        let mut logical_bytes_migrated = 0u64;
+        for db in &dst_blocks {
+            let off = db.saturating_mul(dst_bs);
+            let read_len = (self.virtual_size.saturating_sub(off)).min(dst_bs) as usize;
+            let mut buf = self.read_bytes(off, read_len)?;
+            buf.resize(dst_bs as usize, 0);
+            dst.write_bytes(off, &buf)?;
+            logical_bytes_migrated = logical_bytes_migrated.saturating_add(dst_bs);
+        }
+
+        // Byte-for-byte verification across every migrated block!
+        for db in &dst_blocks {
+            let off = db.saturating_mul(dst_bs);
+            let read_len = (self.virtual_size.saturating_sub(off)).min(dst_bs) as usize;
+            let mut expected = self.read_bytes(off, read_len)?;
+            expected.resize(dst_bs as usize, 0);
+            let actual = dst.read_bytes(off, dst_bs as usize)?;
+            if actual != expected {
+                return Err(ObrError::Integrity(format!(
+                    "Block-size migration verification mismatch at offset {off}"
+                )));
+            }
+        }
+
+        Ok(BlockSizeMigrationReport {
+            source_pool_uuid: self.pool_uuid.clone(),
+            target_pool_uuid: dst.pool_uuid().to_string(),
+            old_block_size: self.block_size,
+            new_block_size,
+            target_redundancy: red,
+            virtual_size: dst.virtual_size(),
+            logical_bytes_migrated,
+            verified_byte_for_byte: true,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11 (Verify). Rehydrate / Verify Moved Drives Against Exported MembershipMap
+// ---------------------------------------------------------------------------
+
+/// Verify a set of disks on a new host against a previously exported [`MembershipMap`].
+pub fn verify_membership_map<P: AsRef<Path>>(
+    disk_paths: &[P],
+    expected: &MembershipMap,
+) -> Result<MembershipVerifyReport> {
+    let pool = Obr2Pool::open(disk_paths, Obr2OpenOptions::read_only())?;
+    let mut notes = Vec::new();
+    let expected_uuids: BTreeSet<String> = expected
+        .disks
+        .iter()
+        .map(|d| d.disk_uuid.clone())
+        .collect();
+    let observed_uuids: BTreeSet<String> = pool
+        .disks
+        .values()
+        .map(|d| d.disk_uuid.clone())
+        .collect();
+
+    let missing_uuids: Vec<String> = expected_uuids
+        .difference(&observed_uuids)
+        .cloned()
+        .collect();
+    let extra_uuids: Vec<String> = observed_uuids
+        .difference(&expected_uuids)
+        .cloned()
+        .collect();
+
+    if pool.pool_uuid() != expected.pool_uuid {
+        notes.push(format!(
+            "Pool UUID mismatch: expected {}, got {}",
+            expected.pool_uuid,
+            pool.pool_uuid()
+        ));
+    }
+    if pool.generation() < expected.generation {
+        notes.push(format!(
+            "Observed generation {} is OLDER than exported generation {} (possible stale disk subset!)",
+            pool.generation(),
+            expected.generation
+        ));
+    } else if pool.generation() > expected.generation {
+        notes.push(format!(
+            "Observed generation {} is newer than exported generation {}",
+            pool.generation(),
+            expected.generation
+        ));
+    }
+    if !missing_uuids.is_empty() {
+        notes.push(format!("Missing {} expected member disk(s)", missing_uuids.len()));
+    }
+    if !extra_uuids.is_empty() {
+        notes.push(format!("Found {} additional member disk(s)", extra_uuids.len()));
+    }
+
+    let matches = pool.pool_uuid() == expected.pool_uuid
+        && pool.generation() >= expected.generation
+        && missing_uuids.is_empty();
+
+    Ok(MembershipVerifyReport {
+        matches,
+        pool_uuid: pool.pool_uuid().to_string(),
+        expected_generation: expected.generation,
+        observed_generation: pool.generation(),
+        missing_uuids,
+        extra_uuids,
+        notes,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 18. One-Shot Verified OBR1 -> OBR2 Migration (`obr migrate-obr1`)
+// ---------------------------------------------------------------------------
+
+/// Safely migrate an existing `OBR1` pool (opened STRICTLY READ-ONLY!) into a brand-new `OBR2` pool,
+/// reconstructing any degraded/bit-rotted stripes during copy and verifying every stripe byte-for-byte!
+pub fn migrate_obr1_to_obr2<P1: AsRef<Path>, P2: AsRef<Path>>(
+    obr1_disks: &[P1],
+    target_obr2_disks: &[P2],
+    target_redundancy: Option<usize>,
+    target_profile: Option<Obr2Profile>,
+    verify: bool,
+    fsync: bool,
+) -> Result<MigrationReport> {
+    let src = Obr1Pool::open(obr1_disks, Obr1OpenOptions::read_only())?;
+    let src_sum = src.summary();
+    let bs = src.block_size();
+    let vsize = src.virtual_size();
+
+    let (mut dst, red) = if let Some(prof) = target_profile {
+        let (p, rec) = Obr2Pool::create_with_profile(
+            target_obr2_disks,
+            prof,
+            Some(bs),
+            Some(vsize),
+            fsync,
+        )?;
+        (p, rec.redundancy)
+    } else {
+        let r = target_redundancy.unwrap_or(src_sum.configured_redundancy);
+        let p = Obr2Pool::create(target_obr2_disks, r, bs, Some(vsize), fsync)?;
+        (p, r)
+    };
+
+    let stripe_ids = src.stripe_ids();
+    let mut batch: Vec<(u64, Vec<Vec<u8>>)> = Vec::with_capacity(stripe_ids.len());
+    let mut logical_bytes = 0u64;
+    let mut healed_during_copy = 0usize;
+
+    for sid in stripe_ids {
+        let (blocks, notes) = src.read_stripe(sid)?;
+        healed_during_copy += notes.iter().filter(|n| n.contains("BIT-ROT")).count();
+        logical_bytes = logical_bytes.saturating_add((blocks.len() as u64) * u64::from(bs));
+        batch.push((sid, blocks));
+    }
+
+    dst.write_stripes_batch(&batch)?;
+
+    if verify {
+        for (sid, expected) in &batch {
+            let (actual, _) = dst.read_stripe(*sid)?;
+            if &actual != expected {
+                return Err(ObrError::Integrity(format!(
+                    "OBR1 -> OBR2 migration verification mismatch on stripe {sid}"
+                )));
+            }
+        }
+    }
+
+    Ok(MigrationReport {
+        source_pool_uuid: src_sum.pool_uuid,
+        target_pool_uuid: dst.pool_uuid().to_string(),
+        source_format: PoolFormat::Obr1,
+        target_format: PoolFormat::Obr2,
+        target_redundancy: red,
+        block_size: bs,
+        stripes_copied: batch.len(),
+        logical_bytes_copied: logical_bytes,
+        source_bitrot_healed_during_copy: healed_during_copy,
+        verified_byte_for_byte: verify,
+    })
+}

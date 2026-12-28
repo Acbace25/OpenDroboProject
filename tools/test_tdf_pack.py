@@ -750,7 +750,7 @@ class TestTdfPack(unittest.TestCase):
         self.assertEqual(calls[0][0][:4], bytes([0xEA, 0x10, 0x00, 0x0A]))
         self.assertEqual(calls[0][1], b"ledtest")
         self.assertEqual(calls[1][0][:4], bytes([0xEA, 0x10, 0x80, 0x0A]))
-        self.assertEqual(calls[1][2], 4096)
+        self.assertEqual(calls[1][2], 2048)
 
         # If local DroboApps_Full archive exists, verify straight from a zip read-only!
         arch_fw = next((f for d in cat for f in d["firmwares"] if f.get("source") == "archive_zip" and f.get("verifiable")), None)

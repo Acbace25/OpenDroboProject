@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Run Firmware Preflight Ship-Gate (All 12 Custom .tdf/.tds + Tier 1 MSP430)
+      - name: Run Firmware Preflight Ship-Gate (All 14 Custom .tdf/.tds + Tier 1 MSP430)
         run: python -W error tools/test_firmware_preflight.py -v
       - name: Run Repository Hygiene & Markdown Link Audit
         run: python tools/ci_audit.py

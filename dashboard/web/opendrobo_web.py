@@ -35,6 +35,7 @@ import mimetypes
 import os
 import re
 import socket
+import struct
 import sys
 import tempfile
 import threading
@@ -90,8 +91,8 @@ COMMON_TMCMDS: list[dict[str, Any]] = [
 # Firmware Tier Classification & Feature Gating
 # ---------------------------------------------------------------------------
 
-def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict[str, Any]:
-    """Classify detected Drobo 5N firmware tier, pulled-bad-release status, and exact feature flags."""
+def classify_firmware(caps: dict[str, bool], firmware_version: str = "", model: str = "") -> dict[str, Any]:
+    """Classify detected Drobo NAS firmware tier, pulled-bad-release status, and exact feature flags."""
     cmd51 = bool(caps.get("cmd51"))
     v2_bays = bool(caps.get("v2_bays"))
     v2_act = bool(caps.get("v2_activity"))
@@ -99,6 +100,8 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
     ssh_open = bool(caps.get("ssh_open"))
 
     fw_clean = (firmware_version or "").strip()
+    model_low = (model or "").strip().lower()
+    is_b800fs = ("b800fs" in model_low or "profs" in model_low or "7.38." in fw_clean or "7.32." in fw_clean)
     is_pulled_bad = fw_clean.startswith(("4.3.0", "4.3.1"))
     pulled_warning = (
         f"DANGER: Pulled/bad Drobo firmware {fw_clean} detected! Drobo pulled 4.3.0 and 4.3.1 after verified bugs — "
@@ -120,6 +123,21 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
         summary = (
             "Software-Defined Virtual Drobo 5N backed by a live OpenBeyondRAID v1 (OBR1) mixed-size CoW pool, "
             "Tier 1 MSP430F2252 Immortal PMU CPU emulator, and interactive Virtual Playground tab!"
+        )
+    elif is_b800fs and ssh_open and not cmd51:
+        tier = "b800fs_ssh"
+        label = "OpenDrobo B800fs ODP-CF / Persistent SSH (Stock LXKI + VXIM)"
+        summary = (
+            "Drobo B800fs / ProFS detected with Dropbear v0.52 SSH OPEN on port 22 (B800FS-ODP-CF-SSH+HARDENED or DroboApps SSH)! "
+            "Connect via: ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa -o MACs=+hmac-sha1 root@<IP>. "
+            "LXKI (Linux 2.6.22.18) and VXIM (VxWorks 6.3 + MSP430F2132) remain 100% untouched stock."
+        )
+    elif is_b800fs and not cmd51:
+        tier = "stock"
+        label = "Drobo B800fs Stock Official Firmware"
+        summary = (
+            "Stock Drobo B800fs / ProFS firmware detected (8-bay MV78200). Live monitoring, Drive Bays, Shares, Blink Identify, "
+            "Clock Sync & Power actions work! Flash B800FS-ODP-CF-SSH+HARDENED.tdf (LXFS-only) to add persistent Dropbear SSH and Zero Phone-Home hardening."
         )
     elif cmd51 and v3_hardened:
         tier = "v3"
@@ -163,7 +181,7 @@ def classify_firmware(caps: dict[str, bool], firmware_version: str = "") -> dict
     return {
         "tier": tier,
         "label": label,
-        "is_custom": cmd51,
+        "is_custom": cmd51 or (tier == "b800fs_ssh"),
         "is_pulled_bad": is_pulled_bad,
         "pulled_warning": pulled_warning,
         "summary": summary,
@@ -256,7 +274,7 @@ def _fmt_uptime(secs: int) -> str:
 
 def _bay_colors_from_slots(slots: list[dict[str, Any]], model: str = "") -> list[str]:
     m = (model or "").lower()
-    has_msata = any(k in m for k in ("5n", "5d")) and "b1200" not in m and "b8" not in m
+    has_msata = len(slots) == 6 and any(k in m for k in ("5n", "5d")) and "b1200" not in m and "b8" not in m
     bay_slots = [s for s in slots if not (has_msata and int(s.get("slot", 0) or 0) == 5)]
     if "b1200" in m:
         bay_count = 12
@@ -904,6 +922,19 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
             if fr and fr[1] == 0x87:
                 break
 
+        def _bin_cmd(msg_type: int, payload: bytes) -> bytes:
+            assert cmd_sock is not None
+            frame = b"DRINETTM" + bytes([msg_type & 0xFF, 0x01, 0x00, 0x00]) + struct.pack(">I", len(payload)) + payload
+            cmd_sock.sendall(frame)
+            want = (msg_type | 0x80) & 0xFF
+            for _ in range(6):
+                fr2 = vitals.read_frame(cmd_sock)
+                if fr2 is None:
+                    return b""
+                if fr2[1] == want:
+                    return fr2[3]
+            return b""
+
         def _tmcmd(cmd_id: int, inner: str = "", want: bytes | None = None) -> bytes:
             assert cmd_sock is not None
             cmd_sock.sendall(leds.build_tmcmd_frame(cmd_id, inner_xml=inner, esaid=esaid))
@@ -916,79 +947,102 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
                         return fr2[3]
             return b""
 
-        b61 = _tmcmd(61)
-        if b61:
-            sysinfo = vitals.parse_sysinfo(b61)
-        b30 = _tmcmd(30, "<Params><Network>Network</Network></Params>")
-        if b30:
-            network = vitals.parse_networkconfig(b30)
-        b77 = _tmcmd(77)
-        if b77 and b"<DroboApps" in b77:
-            apps = vitals.parse_droboapps(b77)
-        b81 = _tmcmd(81)
-        if b81:
-            shares = parse_shares_config(b81)
+        upd_model_low = (update.get("model") or "").lower()
+        upd_fw = (update.get("firmware") or "").strip()
+        is_legacy_bin_nas = (
+            "b800fs" in upd_model_low
+            or "profs" in upd_model_low
+            or "drobo fs" in upd_model_low
+            or any(tag in upd_fw for tag in ("7.38.", "7.32.", "7.29."))
+            or upd_fw.startswith(("2.1.", "1.2."))
+        )
 
-        # Probe OpenDrobo Custom FW v1 / v2 / v3 capabilities
-        b51 = _tmcmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
-        s51 = b51.decode("utf-8", "replace")
-        if "showLEDCommandHandler" in s51 or "LEDMan" in s51 or "<Result>0</Result>" in s51:
-            caps["cmd51"] = True
-            lt = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>").decode("utf-8", "replace")
-            )
-            if "[ODP-CF-VIRTUAL-LEGACY-RO]" in lt:
-                caps["virtual_legacy_ro"] = True
-                caps["v3"] = True
-                caps["v2_bays"] = True
-                caps["v2_activity"] = True
-            elif "[ODP-CF-VIRTUAL]" in lt:
-                caps["virtual_obr1"] = True
-                caps["v3"] = True
-                caps["v2_bays"] = True
-                caps["v2_activity"] = True
-            elif "[ODP-CF" in lt:
-                caps["v3"] = True
-                caps["v2_bays"] = True
-                caps["v2_activity"] = True
-            elif "[v3]" in lt:
-                caps["v3"] = True
-                caps["v2_bays"] = True
-                caps["v2_activity"] = ("hex14" in lt) or ("bays <hex" in lt)
-            elif "[v2]" in lt or "bays <hex" in lt:
-                caps["v2_bays"] = True
-                caps["v2_activity"] = ("hex14" in lt) or ("bays <hex" in lt)
+        if is_legacy_bin_nas:
+            # Drobo B800fs (nasd-fugi 2.1.8) & Drobo FS (nasd 1.2.7) speak binary DRINETTM
+            # SledCommandThread opcodes (msg_type=0x03) on TCP 5001 instead of XML <TMCmd> (0x0A)!
+            b_net = _bin_cmd(0x03, b"\x18")
+            if b_net:
+                network = vitals.parse_networkconfig(b_net)
+            b_apps = _bin_cmd(0x03, b"\x21")
+            if b_apps and b"<DroboApps" in b_apps:
+                apps = vitals.parse_droboapps(b_apps)
+            b_sh = _bin_cmd(0x03, b"\x19")
+            if b_sh:
+                shares = parse_shares_config(b_sh)
+        else:
+            b61 = _tmcmd(61)
+            if b61:
+                sysinfo = vitals.parse_sysinfo(b61)
+            b30 = _tmcmd(30, "<Params><Network>Network</Network></Params>")
+            if b30:
+                network = vitals.parse_networkconfig(b30)
+            b77 = _tmcmd(77)
+            if b77 and b"<DroboApps" in b77:
+                apps = vitals.parse_droboapps(b77)
+            b81 = _tmcmd(81)
+            if b81:
+                shares = parse_shares_config(b81)
 
-            batt_txt = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>showBattState</ESACommand></Params>").decode("utf-8", "replace")
-            )
-            if batt_txt:
-                battery = parse_batt_state(batt_txt)
+            # Probe OpenDrobo Custom FW v1 / v2 / v3 capabilities
+            b51 = _tmcmd(51, "<Params><ESACommand>ledman</ESACommand></Params>")
+            s51 = b51.decode("utf-8", "replace")
+            if "showLEDCommandHandler" in s51 or "LEDMan" in s51 or "<Result>0</Result>" in s51:
+                caps["cmd51"] = True
+                lt = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>ledtest</ESACommand></Params>").decode("utf-8", "replace")
+                )
+                if "[ODP-CF-VIRTUAL-LEGACY-RO]" in lt:
+                    caps["virtual_legacy_ro"] = True
+                    caps["v3"] = True
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = True
+                elif "[ODP-CF-VIRTUAL]" in lt:
+                    caps["virtual_obr1"] = True
+                    caps["v3"] = True
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = True
+                elif "[ODP-CF" in lt:
+                    caps["v3"] = True
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = True
+                elif "[v3]" in lt:
+                    caps["v3"] = True
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = ("hex14" in lt) or ("bays <hex" in lt)
+                elif "[v2]" in lt or "bays <hex" in lt:
+                    caps["v2_bays"] = True
+                    caps["v2_activity"] = ("hex14" in lt) or ("bays <hex" in lt)
 
-            temp_txt = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>showPMUTemps</ESACommand></Params>").decode("utf-8", "replace")
-            )
-            if temp_txt:
-                temps = parse_pmu_temps(temp_txt)
+                batt_txt = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>showBattState</ESACommand></Params>").decode("utf-8", "replace")
+                )
+                if batt_txt:
+                    battery = parse_batt_state(batt_txt)
 
-            bh_txt = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>batVoltHistory</ESACommand></Params>").decode("utf-8", "replace")
-            )
-            if bh_txt:
-                history["battery_mv"] = parse_numeric_history(bh_txt)
+                temp_txt = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>showPMUTemps</ESACommand></Params>").decode("utf-8", "replace")
+                )
+                if temp_txt:
+                    temps = parse_pmu_temps(temp_txt)
 
-            ch_txt = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>cpuTempHistory</ESACommand></Params>").decode("utf-8", "replace")
-            )
-            if ch_txt:
-                history["cpu_c"] = parse_numeric_history(ch_txt)
+                bh_txt = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>batVoltHistory</ESACommand></Params>").decode("utf-8", "replace")
+                )
+                if bh_txt:
+                    history["battery_mv"] = parse_numeric_history(bh_txt)
 
-            live_cap_raw = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>capacity</ESACommand></Params>").decode("utf-8", "replace")
-            )
-            live_part_raw = leds.extract_result_details(
-                _tmcmd(51, "<Params><ESACommand>partitions</ESACommand></Params>").decode("utf-8", "replace")
-            )
+                ch_txt = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>cpuTempHistory</ESACommand></Params>").decode("utf-8", "replace")
+                )
+                if ch_txt:
+                    history["cpu_c"] = parse_numeric_history(ch_txt)
+
+                live_cap_raw = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>capacity</ESACommand></Params>").decode("utf-8", "replace")
+                )
+                live_part_raw = leds.extract_result_details(
+                    _tmcmd(51, "<Params><ESACommand>partitions</ESACommand></Params>").decode("utf-8", "replace")
+                )
     finally:
         for sk in (cmd_sock, notify):
             if sk is not None:
@@ -998,7 +1052,9 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
                     pass
 
     _cache_caps(host, caps)
-    fw_info = classify_firmware(caps, firmware_version=update.get("firmware") or "")
+    raw_slots = update.get("slots", [])
+    detected_model = update.get("model") or ("Drobo B800fs" if len(raw_slots) == 8 else "Drobo 5N")
+    fw_info = classify_firmware(caps, firmware_version=update.get("firmware") or "", model=detected_model)
 
     cap_total = int(update.get("cap_total", 0) or 0)
     cap_used = int(update.get("cap_used", 0) or 0)
@@ -1006,7 +1062,6 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
     cap_pct = round((cap_used / cap_total) * 100.0, 1) if cap_total else 0.0
     blue_count = round(cap_pct / 10.0) if cap_total else 0
 
-    raw_slots = update.get("slots", [])
     clean_slots = [
         {
             "slot": s.get("slot", str(i)),
@@ -1029,7 +1084,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         "demo": False,
         "transport": "nas",
         "host": host,
-        "model": update.get("model") or "Drobo 5N",
+        "model": detected_model,
         "name": update.get("name") or "Drobo",
         "serial": (update.get("serial") or "").upper(),
         "firmware": update.get("firmware") or "?",
@@ -1051,7 +1106,7 @@ def fetch_full_status(host: str, timeout: float = 6.0) -> dict[str, Any]:
         "shares": shares,
         "apps": apps,
         "panel": {
-            "bays": _bay_colors_from_slots(raw_slots, model=update.get("model") or "Drobo 5N"),
+            "bays": _bay_colors_from_slots(raw_slots, model=detected_model),
             "blue_mask": leds._blue_bar(blue_count),
             "power": "green",
             "activity": False,
@@ -1111,7 +1166,7 @@ def _build_droboshare_status_dict(
     if cfg.get("workgroup"):
         net_map["Workgroup"] = str(cfg["workgroup"])
     net_map["Protocol"] = "Binary DRINETTM v1 (TCP 5000/5001 + UDP 5002)"
-    net_map["SoC / RAM / Flash"] = "Marvell 88F5182-A2 500MHz • 64 MiB DDR • 16 MiB NOR"
+    net_map["SoC / RAM / Flash"] = "Marvell 88F5182-A2 500MHz • 128 MiB DDR (2×64 MiB) • 16 MiB NOR"
 
     fw_label = (
         "OpenDrobo DroboShare Custom FW (SSH Open)"
@@ -1202,7 +1257,7 @@ def _build_droboshare_status_dict(
         },
         "beyondraid": {
             "layout_version": "DroboShare Sled (USB -> 1GbE)",
-            "silo": "USB 2.0 Host Bridge (Marvell 88F5182-A2 • 64 MiB DDR • 16 MiB NOR)",
+            "silo": "USB 2.0 Host Bridge (Marvell 88F5182-A2 • 128 MiB DDR • 16 MiB NOR)",
             "origin_device": "DroboShare ('Sled') — Zero MSP430 PMU / Zero 18650 Battery (Brownout-Immune!)",
             "pack_state": "Standalone Sled" if info.is_standalone else f"{len(info.attached_drobos)} USB Drobo(s) Attached",
             "redundancy_mode": "Provided by attached USB Drobo DAS",
@@ -1256,59 +1311,98 @@ def fetch_droboshare_status(host: str, *, timeout: float = 4.0, ssh_open: bool |
         return None
 
 
-def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.35) -> list[dict[str, str]]:
-    """Fast parallel TCP port 5000 probe across the local /24 subnet to discover Drobo NAS & DroboShare units."""
-    base_ip = subnet_hint.strip() or _lan_ip_hint()
+def _local_private_ipv4s() -> list[str]:
+    """Return all unique local private LAN IPv4 addresses (so Windows WSL/Hyper-V NICs don't hide real LAN)."""
+    ips: list[str] = []
+    hint = _lan_ip_hint()
+    if hint and hint != "127.0.0.1":
+        ips.append(hint)
     try:
-        net = ipaddress.ip_network(f"{base_ip}/24", strict=False)
-    except ValueError:
-        return []
-
-    # Send BOTH 5N/5N2 XML discovery AND DroboShare flags=0x03 UDP 5002 discovery bursts!
-    try:
-        pkt = leds.build_discovery_packet()
-        ds_pkt = ds_client.build_udp_announce(base_ip, 5000, flags=0x00000003)
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-            udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            for p in (pkt, ds_pkt):
-                udp.sendto(p, ("255.255.255.255", 5002))
-                udp.sendto(p, (str(net.broadcast_address), 5002))
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip_s = str(info[4][0])
+            try:
+                addr = ipaddress.IPv4Address(ip_s)
+            except ValueError:
+                continue
+            if addr.is_private and not addr.is_loopback and not addr.is_link_local and ip_s not in ips:
+                ips.append(ip_s)
     except OSError:
         pass
+    return ips or ["192.168.1.1"]
+
+
+def scan_lan_for_drobos(subnet_hint: str = "", timeout: float = 0.65) -> list[dict[str, str]]:
+    """Fast parallel TCP port 5000 probe across local /24 subnet(s) to discover Drobo NAS & DroboShare units."""
+    seed_ips = [subnet_hint.strip()] if subnet_hint.strip() else _local_private_ipv4s()
+    nets: list[tuple[str, ipaddress.IPv4Network]] = []
+    seen_nets: set[str] = set()
+    for base_ip in seed_ips:
+        try:
+            net = ipaddress.ip_network(f"{base_ip}/24", strict=False)
+        except ValueError:
+            continue
+        k = str(net)
+        if k not in seen_nets:
+            seen_nets.add(k)
+            nets.append((base_ip, net))
+    if not nets:
+        return []
+
+    # Send BOTH 5N/5N2/B800fs XML discovery AND DroboShare flags=0x03 UDP 5002 discovery bursts on each subnet!
+    for base_ip, net in nets:
+        try:
+            pkt = leds.build_discovery_packet()
+            ds_pkt = ds_client.build_udp_announce(base_ip, 5000, flags=0x00000003)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                try:
+                    udp.bind((base_ip, 0))
+                except OSError:
+                    pass
+                for p in (pkt, ds_pkt):
+                    udp.sendto(p, ("255.255.255.255", 5002))
+                    udp.sendto(p, (str(net.broadcast_address), 5002))
+        except OSError:
+            pass
 
     found: list[dict[str, str]] = []
+    seen_found: set[str] = set()
 
     def _check(ip_str: str) -> dict[str, str] | None:
         try:
             with socket.create_connection((ip_str, 5000), timeout=timeout) as s:
-                s.settimeout(1.0)
-                fr = vitals.read_frame(s)
-                if fr and fr[3].startswith(b"ESAINFO"):
-                    esa = ds_client.parse_esainfo(fr[3])
-                    return {
-                        "ip": ip_str,
-                        "model": "DroboShare",
-                        "name": "DroboShare",
-                        "serial": str(esa.get("serial") or "").upper(),
-                        "firmware": str(esa.get("firmware") or "1.1.2"),
-                    }
-                if fr and b"<ESATMUpdate>" in fr[3]:
-                    upd = vitals.parse_esaupdate(fr[3])
-                    return {
-                        "ip": ip_str,
-                        "model": upd.get("model") or "Drobo NAS",
-                        "name": upd.get("name") or "Drobo",
-                        "serial": (upd.get("serial") or "").upper(),
-                        "firmware": upd.get("firmware") or "?",
-                    }
+                s.settimeout(1.8)
+                for _ in range(4):
+                    fr = vitals.read_frame(s)
+                    if fr is None:
+                        break
+                    if fr[3].startswith(b"ESAINFO"):
+                        esa = ds_client.parse_esainfo(fr[3])
+                        return {
+                            "ip": ip_str,
+                            "model": "DroboShare",
+                            "name": "DroboShare",
+                            "serial": str(esa.get("serial") or "").upper(),
+                            "firmware": str(esa.get("firmware") or "1.1.2"),
+                        }
+                    if b"<ESATMUpdate>" in fr[3]:
+                        upd = vitals.parse_esaupdate(fr[3])
+                        return {
+                            "ip": ip_str,
+                            "model": upd.get("model") or "Drobo NAS",
+                            "name": upd.get("name") or "Drobo",
+                            "serial": (upd.get("serial") or "").upper(),
+                            "firmware": upd.get("firmware") or "?",
+                        }
         except Exception:  # noqa: BLE001
             return None
         return None
 
-    hosts = [str(ip) for ip in net.hosts()]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=48) as ex:
+    hosts = [str(ip) for _, net in nets[:3] for ip in net.hosts()]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
         for res in ex.map(_check, hosts):
-            if res is not None:
+            if res is not None and res["ip"] not in seen_found:
+                seen_found.add(res["ip"])
                 found.append(res)
     return found
 
@@ -1466,6 +1560,7 @@ def list_local_firmwares() -> dict[str, list[dict[str, Any]]]:
         _REPO_ROOT / "devices" / "drobo-5n" / "custom-firmware",
         _REPO_ROOT / "devices" / "drobo-5n2" / "custom-firmware",
         _REPO_ROOT / "devices" / "drobo-5d" / "custom-firmware",
+        _REPO_ROOT / "devices" / "drobo-b800fs" / "custom-firmware",
         _REPO_ROOT / "devices" / "drobo-5n" / "pmu",
         _REPO_ROOT / "devices" / "drobo-5n2" / "pmu",
         _REPO_ROOT / "devices" / "drobo-5d" / "pmu",
@@ -1674,10 +1769,11 @@ class ShowController:
     def stop(self, restore_host: str = "") -> None:
         self._stop_ev.set()
         t = self._thread
-        if t is not None and t.is_alive():
-            t.join(timeout=3.0)
+        was_running = bool(t is not None and t.is_alive())
+        if was_running and t is not None:
+            t.join(timeout=15.0)
         with self._lock:
-            target = restore_host or self.host
+            target = restore_host or (self.host if was_running else "")
             self.active = False
             self.preset = ""
             self._thread = None
@@ -1687,7 +1783,7 @@ class ShowController:
                 if caps.get("cmd51", True):
                     if drobo_das.is_das_target(target):
                         with drobo_das.DroboDasClient(target) as das_cli:
-                            das_cli.restore_stock_leds_das(restore_bays=bool(caps.get("v2_bays", True)))
+                            das_cli.restore_stock_leds_das(restore_bays=bool(caps.get("v2_bays", False)))
                     else:
                         with leds.DroboNetClient(target, timeout=5.0) as client:
                             use_v2 = leds.detect_v2_bays_net(client)
@@ -1729,9 +1825,8 @@ class ShowController:
                     if is_das:
                         das_cli = drobo_das.DroboDasClient(host)
                         das_cli.open()
-                        lt = das_cli.run_esa_command("ledtest")
-                        use_v2 = ("[ODP-CF" in lt) or ("bays <hex" in lt) or ("[v2]" in lt) or ("[v3]" in lt)
-                        use_act = ("[ODP-CF" in lt) or ("hex14" in lt) or ("bays <hex" in lt)
+                        use_v2 = bool(caps.get("v2_bays"))
+                        use_act = bool(caps.get("v2_activity"))
                     else:
                         client = leds.DroboNetClient(host, timeout=6.0)
                         client.connect()
@@ -1742,6 +1837,8 @@ class ShowController:
                 last_pwr: str | None = None
                 last_lvl: int | None = None
                 min_s = 0.02 if allow_fast else leds.MIN_SAFE_DELAY_SEC
+                if is_das:
+                    min_s = max(min_s, 0.25)
                 cyc = 0
                 while not self._stop_ev.is_set() and (cycles == 0 or cyc < cycles):
                     cyc += 1
@@ -1778,8 +1875,11 @@ class ShowController:
                                     cmds.append(f"ledLevel {lvl}")
                                     last_lvl = lvl
                             for c in cmds:
+                                if self._stop_ev.is_set():
+                                    break
                                 if das_cli is not None:
                                     das_cli.run_esa_command(c)
+                                    time.sleep(0.08)
                                 elif client is not None:
                                     client.send_tmcmd(51, f"<Params><ESACommand>{c}</ESACommand></Params>")
 
@@ -1914,11 +2014,11 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             if action in ("readonly_on", "readonly_off"):
                 if not caps.get("cmd51"):
                     raise PermissionError(
-                        f"Action '{action}' requires OpenDrobo 5D Custom FW v3 (on Stock 5D FW, use Drobo Dashboard Ctrl+Alt+Shift+R)."
+                        f"Action '{action}' requires OpenDrobo 5D Custom FW (+EXTRAS / SYSOP 0x0A) — on Stock 5D FW, use Drobo Dashboard Ctrl+Alt+Shift+R."
                     )
-                mode_arg = "on" if action == "readonly_on" else "off"
+                mode_arg = "1" if action == "readonly_on" else "0"
                 if is_demo:
-                    return 200, {"ok": True, "message": f"[Demo 5D v3] Executed `readonly {mode_arg}` over USB/TB SYSOP 0x0A."}
+                    return 200, {"ok": True, "message": f"[Demo 5D ODP-CF] Executed `readonly {mode_arg}` over USB/TB SYSOP 0x0A."}
                 with drobo_das.DroboDasClient(host) as cli:
                     out = cli.run_esa_command(f"readonly {mode_arg}")
                     return 200, {"ok": True, "message": out or f"Sent `readonly {mode_arg}` to Drobo 5D (SYSOP 0x0A)."}
@@ -1985,6 +2085,47 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             return 200, {"ok": True, "message": "Restored normal stock Drobo LEDs."}
 
         with leds.DroboNetClient(host, timeout=6.0) as client:
+            if client.is_legacy_binary_nas():
+                # Drobo B800fs (nasd-fugi 2.1.8) & Drobo FS (nasd 1.2.7) binary DRINETTM v1 TCP 5001 commands!
+                esaid_cstr = (client.esaid or "").encode("ascii", "ignore") + b"\x00"
+                esaid_200 = (client.esaid or "").encode("ascii", "ignore")[:199].ljust(200, b"\x00")
+                if action == "identify":
+                    client.send_legacy_binary_cmd(0x03, b"\x00" + esaid_cstr, reply_timeout=5.0)
+                    return 200, {"ok": True, "message": "Sent Blink Identify to B800fs / Drobo FS (Binary DRINETTM 0x03 / Op 0x00)."}
+                if action in ("stock_dim", "dim"):
+                    lvl = max(0, min(100, int(val or 100)))
+                    if action == "dim":
+                        lvl = max(0, min(100, round((max(1, min(64, int(val or 50))) / 64.0) * 100)))
+                    # nasd-fugi Op 0x26: [0x26] + 200B ESAID + 2B BE dim level (len >= 202)
+                    client.send_legacy_binary_cmd(0x03, b"\x26" + esaid_200 + struct.pack(">H", lvl), reply_timeout=5.0)
+                    return 200, {"ok": True, "message": f"Set B800fs / Drobo FS LED Dimming to {lvl}% (Binary Op 0x26)."}
+                if action == "sync_time":
+                    now_ts = int(time.time())
+                    # nasd-fugi msg_type=0x04 Op 0x11: [0x11] + 4B BE epoch + 1B flag (len >= 6)
+                    client.send_legacy_binary_cmd(0x04, b"\x11" + struct.pack(">I", now_ts) + b"\x00", reply_timeout=5.0)
+                    return 200, {"ok": True, "message": f"Synced B800fs / Drobo FS clock to epoch {now_ts} (Binary 0x04 / Op 0x11)."}
+                if action == "standby":
+                    try:
+                        client.send_legacy_binary_cmd(0x03, b"\x04" + esaid_cstr, reply_timeout=10.0)
+                    except (ConnectionError, OSError, TimeoutError):
+                        pass
+                    return 200, {"ok": True, "message": "Sent Standby / Spin-Down to B800fs / Drobo FS (Binary Op 0x04)!"}
+                if action == "reboot":
+                    try:
+                        client.send_legacy_binary_cmd(0x03, b"\x23" + esaid_cstr, reply_timeout=6.0)
+                    except (ConnectionError, OSError, TimeoutError):
+                        pass
+                    return 200, {"ok": True, "message": "Sent Safe Restart to B800fs / Drobo FS (Binary Op 0x23) — unit is rebooting!"}
+                if action == "shutdown":
+                    try:
+                        client.send_legacy_binary_cmd(0x03, b"\x22" + esaid_cstr, reply_timeout=10.0)
+                    except (ConnectionError, OSError, TimeoutError):
+                        pass
+                    return 200, {"ok": True, "message": "Sent Safe Shutdown to B800fs / Drobo FS (Binary Op 0x22) — unit is powering off!"}
+                if action == "night_mode":
+                    raise ValueError("Drobo B800fs / Drobo FS (FW 2.1.8 / 1.2.7) does not support Night Mode — use LED Dimming instead.")
+                raise ValueError(f"Unsupported B800fs / Drobo FS action: {action!r}")
+
             if action == "identify":
                 sec = max(1, min(120, int(val or 10)))
                 client.send_tmcmd(26, f"<Params><IdentifyInterval>{sec}</IdentifyInterval></Params>")
@@ -2220,7 +2361,100 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             arg=str(data.get("arg", "")).strip(),
         )
 
+    if path == "/api/nas/tune":
+        return 200, build_nas_tuning_plan(
+            host=host or "demo",
+            boot_preset=str(data.get("boot_preset", "cylon")).strip().lower(),
+            boot_duration=int(data.get("boot_duration", 60)),
+            boot_brightness=int(data.get("boot_brightness", 50)),
+            smb_protocol=str(data.get("smb_protocol", "SMB2")).strip().upper(),
+            vfs_fruit=bool(data.get("vfs_fruit", True)),
+            dirty_ratio=int(data.get("dirty_ratio", 5)),
+            dirty_bg_ratio=int(data.get("dirty_bg_ratio", 2)),
+            nr_requests=int(data.get("nr_requests", 32)),
+            vfs_cache_pressure=int(data.get("vfs_cache_pressure", 200)),
+        )
+
     return 404, {"ok": False, "error": f"Unknown API endpoint: {path}"}
+
+
+_ALLOWED_BOOT_PRESETS = frozenset({"cylon", "knight", "pulse", "solid", "off"})
+_ALLOWED_SMB_PROTOCOLS = frozenset({"NT1", "SMB2", "SMB3"})
+
+
+def build_nas_tuning_plan(
+    *,
+    host: str = "demo",
+    boot_preset: str = "cylon",
+    boot_duration: int = 60,
+    boot_brightness: int = 50,
+    smb_protocol: str = "SMB2",
+    vfs_fruit: bool = True,
+    dirty_ratio: int = 5,
+    dirty_bg_ratio: int = 2,
+    nr_requests: int = 32,
+    vfs_cache_pressure: int = 200,
+) -> dict[str, Any]:
+    """Generate safe, persistent 5N/5N2 NAS tuning snippets (Boot LED presets, Samba, Issue #9 VM/Queue)."""
+    preset = boot_preset if boot_preset in _ALLOWED_BOOT_PRESETS else "cylon"
+    dur = max(0, min(600, int(boot_duration)))
+    bright = max(1, min(64, int(boot_brightness)))
+    proto = smb_protocol if smb_protocol in _ALLOWED_SMB_PROTOCOLS else "SMB2"
+    dr = max(1, min(20, int(dirty_ratio)))
+    dbr = max(1, min(dr, int(dirty_bg_ratio)))
+    nrq = max(8, min(128, int(nr_requests)))
+    vcp = max(50, min(500, int(vfs_cache_pressure)))
+
+    boot_conf = f"PRESET={preset}\nDURATION_SEC={dur}\nBRIGHTNESS={bright}\n"
+    smb_lines = [
+        "# OpenDrobo Samba Tuning Block (append under [global] in /mnt/DroboFS/System/samba/etc/smb.conf)",
+        f"max protocol = {proto}",
+        "socket options = TCP_NODELAY IPTOS_LOWDELAY",
+        "min receivefile size = 16384",
+    ]
+    if vfs_fruit:
+        smb_lines.append("vfs objects = catia fruit streams_xattr")
+        smb_lines.append("fruit:metadata = stream")
+    smb_block = "\n".join(smb_lines) + "\n"
+
+    # Issue #9 Linux 3.2.96-3 dri_dnas / prune_dcache_sb mitigation commands
+    sysctl_cmds = [
+        f"sysctl -w vm.dirty_ratio={dr}",
+        f"sysctl -w vm.dirty_background_ratio={dbr}",
+        f"sysctl -w vm.vfs_cache_pressure={vcp}",
+        f"echo {nrq} > /sys/block/sda/queue/nr_requests 2>/dev/null || true",
+    ]
+    rc_local_snippet = (
+        "#!/bin/sh\n"
+        "# OpenDrobo Issue #9 (Linux 3.2.96 dri_dnas queue & dcache stability) + Boot Show Tuning\n"
+        + "\n".join(sysctl_cmds)
+        + "\n"
+    )
+    ssh_one_liner = (
+        f"ssh root@{host} \"mkdir -p /var/opendrobo && "
+        f"printf 'PRESET={preset}\\nDURATION_SEC={dur}\\nBRIGHTNESS={bright}\\n' > /var/opendrobo/boot_show.conf && "
+        + " && ".join(sysctl_cmds)
+        + "\""
+    )
+    return {
+        "ok": True,
+        "host": host,
+        "boot_show_conf": boot_conf,
+        "smb_conf_snippet": smb_block,
+        "rc_local_snippet": rc_local_snippet,
+        "ssh_command": ssh_one_liner,
+        "settings": {
+            "boot_preset": preset,
+            "boot_duration": dur,
+            "boot_brightness": bright,
+            "smb_protocol": proto,
+            "vfs_fruit": bool(vfs_fruit),
+            "dirty_ratio": dr,
+            "dirty_bg_ratio": dbr,
+            "nr_requests": nrq,
+            "vfs_cache_pressure": vcp,
+        },
+    }
 
 
 _ALLOWED_VIRTUAL_ACTIONS = frozenset({

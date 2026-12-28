@@ -471,6 +471,105 @@ fn handle_connection(
             };
             write_json(&mut stream, 200, "OK", &resp)
         }
+        ("GET", "/api/v1/obr2/status") => {
+            let reports = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_status_reports()
+            };
+            write_json(
+                &mut stream,
+                200,
+                "OK",
+                &serde_json::json!({ "obr2_pools": reports }),
+            )
+        }
+        ("POST", "/api/v1/obr2/plan") => {
+            #[derive(serde::Deserialize)]
+            struct PlanReq {
+                disk_sizes_bytes: Vec<u64>,
+                #[serde(default)]
+                desired_usable_bytes: Option<u64>,
+                #[serde(default)]
+                max_simultaneous_failures: Option<usize>,
+                #[serde(default)]
+                block_size: Option<u32>,
+            }
+            let req: PlanReq = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid plan JSON: {e}")}),
+                    );
+                }
+            };
+            match openbeyondraid::plan_obr2_scenario(
+                &req.disk_sizes_bytes,
+                req.desired_usable_bytes,
+                req.max_simultaneous_failures,
+                req.block_size,
+            ) {
+                Ok(plan) => write_json(&mut stream, 200, "OK", &plan),
+                Err(err) => write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &serde_json::json!({"error": err.to_string()}),
+                ),
+            }
+        }
+        ("POST", "/api/v1/obr2/optimize") => {
+            #[derive(serde::Deserialize)]
+            struct OptReq {
+                pool_index: usize,
+                profile: String,
+                #[serde(default)]
+                dry_run: bool,
+                #[serde(default)]
+                force: bool,
+            }
+            let req: OptReq = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid optimize JSON: {e}")}),
+                    );
+                }
+            };
+            let Some(profile) = openbeyondraid::Obr2Profile::parse(&req.profile) else {
+                return write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &serde_json::json!({"error": format!("unknown profile '{}'", req.profile)}),
+                );
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_optimize_pool(req.pool_index, profile, req.dry_run, req.force)
+            };
+            match res {
+                Ok(payload) => write_json(&mut stream, 200, "OK", &payload),
+                Err(err) => {
+                    let (code, reason) = match &err {
+                        ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => (403, "Forbidden"),
+                        ObrError::InvalidArgument(_) => (400, "Bad Request"),
+                        _ => (500, "Internal Server Error"),
+                    };
+                    write_json(
+                        &mut stream,
+                        code,
+                        reason,
+                        &serde_json::json!({"error": err.to_string()}),
+                    )
+                }
+            }
+        }
         ("POST", "/api/v1/action") => {
             let req: ActionRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,

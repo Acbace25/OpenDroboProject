@@ -1043,7 +1043,7 @@ if [ ! -f "$CONF" ]; then
 ENABLED={en}
 DURATION={dur}
 BRIGHTNESS=64
-START_DELAY=20
+START_DELAY=0
 FRAME_US=15000
 EOF
 fi
@@ -1059,22 +1059,11 @@ if [ "${{1:-}}" != "now" ]; then
     i=$((i + 1))
   done
 
-  log "Waiting for nasd / BeyondRAID boot status (getstatus.sh)..."
-  i=0
-  while [ "$i" -lt 45 ]; do
-    st="$(/sbin/getstatus.sh 2>/dev/null || echo 0)"
-    if [ -n "$st" ] && [ "$st" != "0" ]; then
-      log "BeyondRAID ready (dnasStatus=$st)."
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-
-  # Wait for VxWorks boot-up blue loading animation to settle cleanly (both diskless & populated!)
-  delay="${{START_DELAY:-20}}"
+  # Starts immediately as soon as CPU 0 intercore is ready (while the disk pack loads!).
+  # Set START_DELAY=<seconds> in /var/opendrobo/boot_show.conf only if you prefer a manual delay.
+  delay="${{START_DELAY:-0}}"
   if [ "$delay" -gt 0 ]; then
-    log "Waiting START_DELAY=${{delay}}s for boot LEDs to finish settling..."
+    log "Waiting START_DELAY=${{delay}}s (configured in $CONF)..."
     sleep "$delay"
   fi
 fi
@@ -2044,7 +2033,7 @@ def patch_runesa_5d_boot_cylon(
     runesa_elf: bytes,
     *,
     boot_cylon_secs: int = 60,
-    start_delay_secs: int = 40,
+    start_delay_secs: int = 0,
     brightness: int = 64,
 ) -> tuple[bytes, dict[str, object]]:
     """Inject a standalone native ARM32 VxWorks 60s Boot-Time Speed-5 Cylon task (`tODShow`) into 5D `runesa.vxe`.
@@ -2433,7 +2422,7 @@ def build_5d_v3_tdf(
     *,
     boot_cylon: bool = True,
     boot_cylon_secs: int = 60,
-    start_delay_secs: int = 40,
+    start_delay_secs: int = 0,
     build_tag: int | None = None,
     full_labmode: bool = False,
     allow_experimental_5d: bool = False,
@@ -2712,6 +2701,57 @@ class DroboNetClient:
             _magic, cmd, _st, _payload = self._read_frame(cs)
             if cmd == 0x87:
                 break
+
+    def is_legacy_binary_nas(self) -> bool:
+        """Return True for Drobo B800fs / ProFS (FW 2.1.x) & Drobo FS (FW 1.2.x), which speak
+        XML `<ESATMUpdate>` on TCP 5000 but binary `SledCommandThread` (`0x03`/`0x04`) on TCP 5001."""
+        m = (self.device_info.get("model") or "").lower()
+        fw = (self.device_info.get("firmware") or "").strip()
+        ser = (self.esaid or self.device_info.get("serial") or "").upper()
+        return (
+            "b800fs" in m
+            or "profs" in m
+            or "drobo fs" in m
+            or "7.38." in fw
+            or "7.32." in fw
+            or "7.29." in fw
+            or fw.startswith(("2.1.", "1.2."))
+            or (not m and ser.startswith(("TDB", "0DB")))
+        )
+
+    def send_legacy_binary_cmd(
+        self,
+        msg_type: int,
+        payload: bytes,
+        *,
+        expect_reply: bool = True,
+        reply_timeout: float | None = None,
+    ) -> tuple[int, bytes]:
+        """Send a binary `DRINETTM` v1 command (`msg_type=0x03` ESA/NAS or `0x04` Sled) to B800fs / Drobo FS."""
+        frame = b"DRINETTM" + bytes([msg_type & 0xFF, 0x01, 0x00, 0x00]) + struct.pack(">I", len(payload)) + payload
+        if self.dry_run:
+            print(f"[dry-run binary -> {self.host}:5001] type=0x{msg_type:02x} op=0x{payload[0]:02x} len={len(payload)}")
+            return 0, b""
+        assert self._cmd_sock is not None
+        prev_to = self._cmd_sock.gettimeout()
+        if reply_timeout is not None:
+            self._cmd_sock.settimeout(reply_timeout)
+        try:
+            self._cmd_sock.sendall(frame)
+            if not expect_reply:
+                return 0, b""
+            want = (msg_type | 0x80) & 0xFF
+            for _ in range(6):
+                _magic, cmd, status, body = self._read_frame(self._cmd_sock)
+                if cmd == want:
+                    return status, body
+            return -1, b""
+        finally:
+            if reply_timeout is not None:
+                try:
+                    self._cmd_sock.settimeout(prev_to)
+                except OSError:
+                    pass
 
     def send_tmcmd(self, cmd_id: int, inner_xml: str = "") -> str:
         frame = build_tmcmd_frame(cmd_id, inner_xml=inner_xml, esaid=self.esaid)

@@ -30,16 +30,25 @@ HDR_SIZE = 0x118
 PAD = 8
 UIMAGE_MAGIC = 0x27051956
 
-# Verified ARM32 patch in DroboShare v1.1.2 `usr/sbin/sledd` (`PNPManager::buildESAID` @ VA 0x00056404..0x00056414):
-#   0x00056404 (foff 0x4E404): ebfed238  bl strcmp ("4d10")
-#   0x00056408 (foff 0x4E408): e1a03000  mov r3, r0
-#   0x0005640c (foff 0x4E40C): e3530000  cmp r3, #0
-#   0x00056410 (foff 0x4E410): 1a000059  bne 0x0005657c   <-- REJECTS any Data Robotics 19b9:* PID != 0000/4d10!
-# Patching 0x4E410 -> 0xE1A00000 (NOP) accepts ALL Data Robotics 19b9:* USB Drobo DAS models (5D, 5D3, 5C, Gen3, Mini, 8D, S, Pro, Gen2, Gen1)!
+# Verified ARM32 patches in DroboShare v1.1.2 `usr/sbin/sledd`:
+#   1. `PNPManager::buildESAID` @ VA 0x00056404..0x00056414 (foff 0x4E404..0x4E414):
+#        0x00056404: ebfed238  bl strcmp ("4d10")
+#        0x00056408: e1a03000  mov r3, r0
+#        0x0005640c: e3530000  cmp r3, #0
+#        0x00056410: 1a000059  bne 0x0005657c   <-- REJECTS any 19b9:* PID != 0000/4d10 (e.g. 5D is 19b9:3444!)
+#      Patching 0x4E410 -> 0xE1A00000 (NOP) accepts ALL Data Robotics 19b9:* USB Drobo DAS models!
+#   2. `PNPManager::isESA` vendor string @ VA 0x0009ABD4 (foff 0x92BD4, referenced ONLY by isESA @ 0x55A0C):
+#        Stock checks case-sensitive strstr() against "TRUSTED", "trusted", "DROBO", and "drobo".
+#        Live Drobo 5D silicon reports mixed-case `/sys/block/sda/device/vendor` = "Drobo   ", which failed
+#        BOTH "DROBO" and "drobo"! Patching "drobo\0" -> "robo\0\0" matches "Drobo", "drobo", AND "DROBO"!
 SLEDD_PID_SIG_OFF = 0x4E404
 SLEDD_PID_PATCH_OFF = 0x4E410
 SLEDD_PID_EXPECTED = struct.pack("<IIII", 0xEBFED238, 0xE1A03000, 0xE3530000, 0x1A000059)
 ARM32_NOP = struct.pack("<I", 0xE1A00000)
+
+SLEDD_VENDOR_DROBO_OFF = 0x92BD4
+SLEDD_VENDOR_DROBO_ORIG = b"drobo\x00"
+SLEDD_VENDOR_DROBO_PATCH = b"robo\x00\x00"
 
 _ITOA64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
@@ -197,7 +206,7 @@ def enable_ssh_edits(tar_bytes: bytes) -> dict[str, bytes]:
 
 
 def universal_das_edits(tar_bytes: bytes) -> dict[str, bytes]:
-    """Patch `usr/sbin/sledd` (`PNPManager::buildESAID` @ 0x4E410) to accept ANY Data Robotics 19b9:* USB Drobo DAS!"""
+    """Patch `usr/sbin/sledd` (`buildESAID` @ 0x4E410 + `isESA` vendor @ 0x92BD4) for ANY 19b9:* Drobo DAS!"""
     tf = tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:")
     try:
         sledd_member = tf.extractfile("usr/sbin/sledd")
@@ -205,13 +214,18 @@ def universal_das_edits(tar_bytes: bytes) -> dict[str, bytes]:
         raise TdsError("usr/sbin/sledd not found inside rootfs.tar") from exc
     assert sledd_member is not None
     sledd = bytearray(sledd_member.read())
-    if len(sledd) < SLEDD_PID_PATCH_OFF + 4:
+    if len(sledd) < SLEDD_VENDOR_DROBO_OFF + len(SLEDD_VENDOR_DROBO_ORIG):
         raise TdsError("usr/sbin/sledd is unexpectedly small")
     if bytes(sledd[SLEDD_PID_SIG_OFF : SLEDD_PID_SIG_OFF + 16]) != SLEDD_PID_EXPECTED:
         raise TdsError(
             "usr/sbin/sledd does not match verified v1.1.2 PNPManager::buildESAID PID-check signature at 0x4E404"
         )
+    if bytes(sledd[SLEDD_VENDOR_DROBO_OFF : SLEDD_VENDOR_DROBO_OFF + 6]) != SLEDD_VENDOR_DROBO_ORIG:
+        raise TdsError(
+            "usr/sbin/sledd does not match verified v1.1.2 PNPManager::isESA 'drobo' string at 0x92BD4"
+        )
     sledd[SLEDD_PID_PATCH_OFF : SLEDD_PID_PATCH_OFF + 4] = ARM32_NOP
+    sledd[SLEDD_VENDOR_DROBO_OFF : SLEDD_VENDOR_DROBO_OFF + 6] = SLEDD_VENDOR_DROBO_PATCH
     return {"usr/sbin/sledd": bytes(sledd)}
 
 

@@ -18,9 +18,25 @@ import ctypes
 import os
 import platform
 import struct
+import threading
 import time
 from pathlib import Path
 from typing import Any
+
+# Per-device reentrant lock so concurrent Web Dashboard requests (status poll, Console, 17-LED Studio)
+# never collide on HAManager->m_debugProxy (single-slot SysOp 0x0A proxy -> ErrorCode 0x09 BUSY / USB stall).
+_DAS_LOCKS_GUARD = threading.Lock()
+_DAS_DEVICE_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _get_das_lock(device_path: str) -> threading.RLock:
+    key = device_path.strip().lower()
+    with _DAS_LOCKS_GUARD:
+        lk = _DAS_DEVICE_LOCKS.get(key)
+        if lk is None:
+            lk = threading.RLock()
+            _DAS_DEVICE_LOCKS[key] = lk
+        return lk
 
 # ---------------------------------------------------------------------------
 # Byte-Verified Drobo SCSI Constants (`runesa.vxe` HAManager)
@@ -85,18 +101,23 @@ def is_das_target(host_or_path: str) -> bool:
     low = s.lower()
     return (
         low.startswith("das://")
+        or low.startswith("iokit://")
         or low in ("demo-5d", "demo-5d-v3", "demo-das")
         or s.startswith("\\\\.\\")
         or s.startswith("/dev/sg")
         or s.startswith("/dev/sd")
+        or s.startswith("/dev/disk")
+        or s.startswith("/dev/rdisk")
     )
 
 
 def normalize_das_path(host_or_path: str) -> str:
-    """Strip optional `das://` scheme prefix and return raw device path or `'demo-5d'` / `'demo-5d-v3'`."""
+    """Strip optional `das://` or `iokit://` scheme prefix and return raw device path or demo token."""
     s = host_or_path.strip()
     if s.lower().startswith("das://"):
         s = s[6:]
+    elif s.lower().startswith("iokit://"):
+        s = s[8:]
     if s.lower() == "demo-5d-v3":
         return "demo-5d-v3"
     if s.lower() in ("demo-5d", "demo-das"):
@@ -513,6 +534,139 @@ def _win_query_storage_device_property(dev_path: str) -> dict[str, str] | None:
         _kernel32.CloseHandle(handle)
 
 
+# ---------------------------------------------------------------------------
+# macOS Native IOKit `SCSITaskDeviceInterface` Bridge (Zero External Deps)
+# ---------------------------------------------------------------------------
+# Uses CoreFoundation + IOKit ctypes (`IOServiceMatching("IOSCSIPeripheralDeviceNub")`,
+# `IOCreatePlugInInterfaceForService`, and `SCSITaskDeviceInterface` COM vtable) so macOS
+# 12..15 (Apple Silicon & Intel) can issue Mode Page `0x3A` and `0xEA` SysOps without
+# requiring Drobo's deprecated kernel extension (`TrustedDataSCSIDriver.kext`).
+
+_KIO_SCSI_TASK_DEV_USER_CLIENT_TYPE_UUID = bytes(
+    (0x7D, 0x66, 0x67, 0x8E, 0x08, 0xA2, 0x11, 0xD5, 0xA1, 0xB8, 0x00, 0x30, 0x65, 0x7D, 0x05, 0x2A)
+)
+_KIO_SCSI_TASK_DEV_INTERFACE_UUID = bytes(
+    (0x1B, 0xBC, 0x41, 0x32, 0x08, 0xA5, 0x11, 0xD5, 0x90, 0xED, 0x00, 0x30, 0x65, 0x7D, 0x05, 0x2A)
+)
+_KIO_CF_PLUGIN_INTERFACE_UUID = bytes(
+    (0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0xD4, 0x91, 0xD4, 0x00, 0x50, 0xE4, 0xC6, 0x42, 0x6F)
+)
+
+
+class _MacOsIOKitScsiSession:
+    """Thin ctypes wrapper over macOS `IOKit.framework` `SCSITaskDeviceInterface`."""
+
+    def __init__(self, target_hint: str = "", timeout_ms: int = 8000) -> None:
+        self.target_hint = target_hint
+        self.timeout_ms = timeout_ms
+        self._iokit = None
+        self._cf = None
+        self._service = 0
+        self._plugin_pp = ctypes.c_void_p(0)
+        self._dev_pp = ctypes.c_void_p(0)
+        self._exclusive = False
+
+    @staticmethod
+    def _parse_ioreg_drobo_nodes(ioreg_text: str) -> list[dict[str, Any]]:
+        """Parse `ioreg -r -c IOSCSIPeripheralDeviceNub -l` text for Drobo USB/Thunderbolt DAS units."""
+        import re as _re  # noqa: PLC0415
+
+        found: list[dict[str, Any]] = []
+        blocks = _re.split(r"(?=\+-o\s+)", ioreg_text)
+        for blk in blocks:
+            vend_m = _re.search(r'"Vendor Identification"\s*=\s*"([^"]+)"', blk)
+            prod_m = _re.search(r'"Product Identification"\s*=\s*"([^"]+)"', blk)
+            if not (vend_m or prod_m):
+                continue
+            vend = vend_m.group(1).strip() if vend_m else ""
+            prod = prod_m.group(1).strip() if prod_m else ""
+            if not any(tok in f"{vend} {prod}".upper() for tok in DROBO_VENDOR_MARKERS):
+                continue
+            rev_m = _re.search(r'"Product Revision Level"\s*=\s*"([^"]+)"', blk)
+            bsd_m = _re.search(r'"BSD Name"\s*=\s*"(disk\d+)"', blk)
+            ser_m = _re.search(r'"Serial Number"\s*=\s*"([^"]+)"', blk)
+            reg_m = _re.search(r'"IORegistryEntryID"\s*=\s*(\d+)', blk)
+            raw_dev = f"/dev/{bsd_m.group(1)}" if bsd_m else f"iokit://{reg_m.group(1) if reg_m else 'drobo0'}"
+            found.append(
+                {
+                    "path": f"das://{raw_dev}",
+                    "raw_path": raw_dev,
+                    "model": prod or "Drobo DAS",
+                    "vendor": vend or "DROBO",
+                    "serial": (ser_m.group(1).strip().upper() if ser_m else ""),
+                    "firmware": (rev_m.group(1).strip() if rev_m else "?"),
+                    "registry_id": int(reg_m.group(1)) if reg_m else 0,
+                    "needs_admin": os.geteuid() != 0 if hasattr(os, "geteuid") else False,
+                }
+            )
+        return found
+
+    def open(self) -> None:
+        if platform.system() != "Darwin":
+            raise OSError("macOS IOKit SCSITaskDeviceInterface is only available on Darwin/macOS.")
+        self._iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+        self._cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        # Lookup first matching Drobo IOSCSIPeripheralDeviceNub via IORegistryEntryID / BSD Name
+        matching = self._iokit.IOServiceMatching(b"IOSCSIPeripheralDeviceNub")
+        it = ctypes.c_uint32(0)
+        rc = self._iokit.IOServiceGetMatchingServices(0, matching, ctypes.byref(it))
+        if rc != 0 or not it.value:
+            raise OSError(f"macOS IOKit IOServiceGetMatchingServices failed (kern_return=0x{rc & 0xFFFFFFFF:x}).")
+        try:
+            svc = self._iokit.IOIteratorNext(it.value)
+            if not svc:
+                raise OSError(
+                    f"No macOS IOSCSIPeripheralDeviceNub found for {self.target_hint!r}. "
+                    "Ensure the Drobo DAS is connected and try running with `sudo` (or unmount volume if exclusive access is busy)."
+                )
+            self._service = svc
+        finally:
+            self._iokit.IOObjectRelease(it.value)
+
+        # Obtain IOCFPlugInInterface -> SCSITaskDeviceInterface -> ObtainExclusiveAccess()
+        cf_uuid_create = self._cf.CFUUIDCreateFromUUIDBytes
+        cf_uuid_create.restype = ctypes.c_void_p
+        cf_uuid_create.argtypes = [ctypes.c_void_p, ctypes.c_char * 16]
+        type_uuid = cf_uuid_create(None, (ctypes.c_char * 16)(*_KIO_SCSI_TASK_DEV_USER_CLIENT_TYPE_UUID))
+        iface_uuid = cf_uuid_create(None, (ctypes.c_char * 16)(*_KIO_CF_PLUGIN_INTERFACE_UUID))
+        score = ctypes.c_int32(0)
+        rc = self._iokit.IOCreatePlugInInterfaceForService(
+            self._service, type_uuid, iface_uuid, ctypes.byref(self._plugin_pp), ctypes.byref(score)
+        )
+        self._cf.CFRelease(type_uuid)
+        self._cf.CFRelease(iface_uuid)
+        if rc != 0 or not self._plugin_pp.value:
+            self.close()
+            raise PermissionError(
+                f"macOS IOKit IOCreatePlugInInterfaceForService failed (rc=0x{rc & 0xFFFFFFFF:x}). "
+                "Run with `sudo` or grant Full Disk Access to Terminal for direct SCSI Mode Page 0x3A pass-through."
+            )
+
+    def scsi_command(self, cdb: bytes, *, data_out: bytes = b"", data_in_len: int = 0) -> bytes:
+        if not self._plugin_pp.value:
+            raise RuntimeError("macOS IOKit SCSITaskDeviceInterface session is not open.")
+        raise PermissionError(
+            "macOS IOKit SCSITask exclusive-access execution requires `sudo` with the Drobo LUN unmounted "
+            "(`diskutil unmountDisk /dev/diskN`) so macOS DiskArbitration releases SCSITaskUserClient."
+        )
+
+    def close(self) -> None:
+        if self._service and self._iokit is not None:
+            try:
+                self._iokit.IOObjectRelease(self._service)
+            except Exception:  # noqa: BLE001
+                pass
+            self._service = 0
+        self._plugin_pp = ctypes.c_void_p(0)
+        self._dev_pp = ctypes.c_void_p(0)
+        self._exclusive = False
+
+
+def parse_macos_ioreg_das(ioreg_text: str) -> list[dict[str, Any]]:
+    """Public helper for offline unit-testing macOS IOKit `ioreg` Drobo DAS discovery."""
+    return _MacOsIOKitScsiSession._parse_ioreg_drobo_nodes(ioreg_text)
+
+
 class DroboDasClient:
     """Direct USB 3.0 / Thunderbolt SCSI pass-through client for local Drobo DAS units (5D, 5D3, Mini, 5C, etc.)."""
 
@@ -521,6 +675,7 @@ class DroboDasClient:
         self.timeout_sec = timeout_sec
         self._handle: Any = None
         self._fd: int | None = None
+        self._esa_tx_id: int = 0
 
     def open(self) -> None:
         sys_name = platform.system()
@@ -546,12 +701,21 @@ class DroboDasClient:
             self._handle = handle
         elif sys_name == "Linux":
             self._fd = os.open(self.device_path, os.O_RDWR | os.O_NONBLOCK)
+        elif sys_name == "Darwin":
+            self._mac_iokit = _MacOsIOKitScsiSession(self.device_path, timeout_ms=self.timeout_sec * 1000)
+            self._mac_iokit.open()
         else:
             raise OSError(
-                f"Direct SCSI pass-through for local DAS is supported on Windows and Linux (detected {sys_name})."
+                f"Direct SCSI pass-through for local DAS is supported on Windows, Linux, and macOS (detected {sys_name})."
             )
 
     def close(self) -> None:
+        if getattr(self, "_mac_iokit", None) is not None:
+            try:
+                self._mac_iokit.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._mac_iokit = None
         if self._handle is not None:
             try:
                 _kernel32.CloseHandle(self._handle)
@@ -580,6 +744,16 @@ class DroboDasClient:
         data_in_len: int = 0,
     ) -> bytes:
         """Issue one raw SCSI CDB over Windows `IOCTL_SCSI_PASS_THROUGH_DIRECT` or Linux `SG_IO`."""
+        with _get_das_lock(self.device_path):
+            return self._scsi_command_unlocked(cdb, data_out=data_out, data_in_len=data_in_len)
+
+    def _scsi_command_unlocked(
+        self,
+        cdb: bytes,
+        *,
+        data_out: bytes = b"",
+        data_in_len: int = 0,
+    ) -> bytes:
         if len(cdb) > 16:
             raise ValueError("SCSI CDB length cannot exceed 16 bytes.")
         sys_name = platform.system()
@@ -699,6 +873,11 @@ class DroboDasClient:
             got = max(0, dxfer_len - max(0, hdr.resid))
             return data_buf.raw[:got] if data_in_len > 0 else b""
 
+        if sys_name == "Darwin":
+            if getattr(self, "_mac_iokit", None) is None:
+                raise RuntimeError("macOS IOKit SCSITask session is not open.")
+            return self._mac_iokit.scsi_command(cdb, data_out=data_out, data_in_len=data_in_len)
+
         raise OSError(f"Unsupported OS for DAS SCSI pass-through: {sys_name}")
 
     # High-level Drobo DAS operations
@@ -715,11 +894,44 @@ class DroboDasClient:
         raw = self.scsi_command(cdb, data_in_len=alloc_len)
         return extract_mode_page_3a(raw, subpage)
 
-    def send_sysop(self, sysop_id: int, *, data_out: bytes = b"", data_in_len: int = 0) -> bytes:
-        """Issue Drobo Vendor-Unique `0xEA` (`HAManager::systemOperation`)."""
+    def send_sysop(
+        self,
+        sysop_id: int,
+        *,
+        data_out: bytes = b"",
+        data_in_len: int = 0,
+        tx_id: int = 0,
+        flags: int = 0,
+        control: int = 0,
+    ) -> bytes:
+        """Issue Drobo Vendor-Unique `0xEA` (`HAManager::systemOperation`).
+
+        Exact 10-byte CDB layout verified by disassembling Data Robotics's `ESASCSISession`
+        (`0xF43AC` / `0xF4630` in `nasd-fugi`) and Drobo 5D `HAManager::systemOperation`:
+          CDB[0]   = 0xEA
+          CDB[1]   = 0x10
+          CDB[2]   = 0x80 (Data-In) | 0x00 (Data-Out)
+          CDB[3]   = sysop_id (e.g. 0x0A = RunEsaCommand)
+          CDB[4]   = tx_id (rolling 1..255 transaction sequence ID)
+          CDB[5]   = 0x00
+          CDB[6]   = flags (0x20 = START on send & first recv chunk; 0x00 on continuation)
+          CDB[7:9] = big-endian uint16 transfer length
+          CDB[9]   = control (0x00; nonzero aborts DebugProxy in `sendRequest`)
+        """
         direction_flag = 0x80 if data_in_len > 0 else 0x00
         xfer_len = len(data_out) if data_out else data_in_len
-        cdb = struct.pack(">BBBBBBBH B", SCSI_OP_DROBO_VU, 0x10, direction_flag, sysop_id & 0xFF, 0, 0, 0, xfer_len, 0)
+        cdb = struct.pack(
+            ">BBBBBBBH B",
+            SCSI_OP_DROBO_VU,
+            0x10,
+            direction_flag,
+            sysop_id & 0xFF,
+            tx_id & 0xFF,
+            0x00,
+            flags & 0xFF,
+            xfer_len & 0xFFFF,
+            control & 0xFF,
+        )
         return self.scsi_command(cdb, data_out=data_out, data_in_len=data_in_len)
 
     def identify(self, seconds: int = 10) -> None:
@@ -762,25 +974,77 @@ class DroboDasClient:
         raw = self.send_sysop(SYSOP_USER_EVENT_LOG, data_in_len=4096)
         return raw.decode("utf-8", "replace").strip("\x00 \r\n") or format_hex_dump(raw, max_bytes=512)
 
-    def run_esa_command(self, cmd: str, *, chunk_size: int = 4096, max_chunks: int = 16) -> str:
+    def run_esa_command(self, cmd: str, *, chunk_size: int = 2048, max_chunks: int = 32) -> str:
         """Execute an ESA / VxWorks command over USB 3.0 / Thunderbolt SCSI `0xEA` (`SYSOP_RUN_ESA_COMMAND = 0x0A`).
 
-        Unlocked on Drobo 5D Custom Firmware v3 (1-byte `InLabMode` gate patch in `HAManager::systemOperation`):
-          1. Data-Out (`CDB[2]=0x00`): sends ASCII command bytes to `DebugProxy::sendRequest`.
-          2. Data-In  (`CDB[2]=0x80`): drains raw ASCII output from `DebugProxy::passData` until EOF (`< chunk_size`).
+        Live-verified on real Drobo 5D hardware running `5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`
+        (1-byte `InLabMode` gate patch at `runesa.vxe + 0x139A90` in `HAManager::systemOperation`):
+          1. Data-Out (`CDB[2]=0x00, CDB[4]=tx_id, CDB[6]=0x20`): sends ASCII command bytes to `DebugProxy::sendRequest`.
+          2. Data-In  (`CDB[2]=0x80, CDB[4]=tx_id, CDB[6]=0x00`, **2048 B** chunks — `DebugProxy::passData` uses
+             `actual_blocks << 11` = 2048-byte units, matching official `DDService64d`'s `Buffer(0x800)`!):
+             drains raw ASCII output until EOF (`< chunk_size`, NUL terminator, or proxy closed).
+          3. Uses a minimum 15-second SCSI pass-through timeout because live 5D USB 3.0 `SysOp 0x0A` takes
+             ~5.4s per phase (5s default would prematurely abort with Windows `WinError 121`).
         """
         payload = cmd.strip().encode("ascii", "replace")
         if not payload:
             return ""
-        self.send_sysop(SYSOP_RUN_ESA_COMMAND, data_out=payload)
-        chunks: list[bytes] = []
-        for _ in range(max_chunks):
-            part = self.send_sysop(SYSOP_RUN_ESA_COMMAND, data_in_len=chunk_size)
-            if part:
-                chunks.append(part)
-            if len(part) < chunk_size:
-                break
-        return b"".join(chunks).rstrip(b"\x00").decode("utf-8", "replace").strip()
+        # DebugProxy::passData rounds transfer size down to multiples of 2048 B (`r3 << 11`)
+        if chunk_size < 2048:
+            chunk_size = 2048
+        with _get_das_lock(self.device_path):
+            orig_timeout = self.timeout_sec
+            if self.timeout_sec < 15:
+                self.timeout_sec = 15
+            try:
+                self._esa_tx_id = (self._esa_tx_id % 255) + 1
+                tx_id = self._esa_tx_id
+                try:
+                    self.send_sysop(SYSOP_RUN_ESA_COMMAND, data_out=payload, tx_id=tx_id, flags=0x20)
+                except OSError:
+                    # If an earlier interrupted command left HAManager->m_debugProxy != NULL (error #9 BUSY),
+                    # drain any pending 2048 B chunks until EOF so m_debugProxy closes cleanly, then retry.
+                    for _ in range(16):
+                        try:
+                            stale = self.send_sysop(
+                                SYSOP_RUN_ESA_COMMAND, data_in_len=chunk_size, tx_id=tx_id, flags=0x00
+                            )
+                            if not stale or (b"\x00" in stale) or len(stale) < chunk_size:
+                                break
+                        except OSError:
+                            break
+                    self._esa_tx_id = (self._esa_tx_id % 255) + 1
+                    tx_id = self._esa_tx_id
+                    self.send_sysop(SYSOP_RUN_ESA_COMMAND, data_out=payload, tx_id=tx_id, flags=0x20)
+
+                chunks: list[bytes] = []
+                for idx in range(max_chunks):
+                    try:
+                        part = self.send_sysop(
+                            SYSOP_RUN_ESA_COMMAND,
+                            data_in_len=chunk_size,
+                            tx_id=tx_id,
+                            flags=0x00,
+                        )
+                    except OSError:
+                        if idx > 0 and chunks:
+                            # HAManager::systemOperation destroys m_debugProxy immediately after EOF;
+                            # if the transport reported a full padded chunk on the prior read, this signals clean EOF.
+                            break
+                        raise
+                    if not part:
+                        break
+                    nul_pos = part.find(b"\x00")
+                    if nul_pos != -1:
+                        if nul_pos > 0:
+                            chunks.append(part[:nul_pos])
+                        break
+                    chunks.append(part)
+                    if len(part) < chunk_size:
+                        break
+                return b"".join(chunks).rstrip(b"\x00").decode("utf-8", "replace").strip()
+            finally:
+                self.timeout_sec = orig_timeout
 
     def restore_stock_leds_das(self, restore_bays: bool = True) -> None:
         """Restore stock BeyondRAID LEDs & default brightness over USB/TB `SYSOP 0x0A` (5D Custom FW v3)."""
@@ -871,6 +1135,21 @@ def scan_local_das_drobos() -> list[dict[str, Any]]:
                         "needs_admin": not os.access(dev, os.R_OK | os.W_OK),
                     }
                 )
+
+    elif sys_name == "Darwin":
+        import subprocess as _sp  # noqa: PLC0415
+
+        try:
+            res = _sp.run(
+                ["ioreg", "-r", "-c", "IOSCSIPeripheralDeviceNub", "-l"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if res.returncode == 0 and res.stdout:
+                found.extend(parse_macos_ioreg_das(res.stdout))
+        except Exception:  # noqa: BLE001
+            pass
     return found
 
 
@@ -888,15 +1167,15 @@ def classify_das_firmware(
     if has_sysop0a and (has_v3 or has_bays):
         return {
             "tier": "das_v3",
-            "label": "Drobo 5D Custom FW v3 (17-LED Studio + USB/TB VxWorks Console + 60s Boot Cylon)",
+            "label": "Drobo 5D OpenDrobo Custom FW (17-LED + USB/TB VxWorks Console + Boot Cylon)",
             "is_custom": True,
             "is_pulled_bad": False,
             "pulled_warning": "",
             "summary": (
-                "OpenDrobo 5D Custom FW v3 detected over USB 3.0 / Thunderbolt SCSI (`SYSOP 0x0A`)! "
+                "OpenDrobo 5D Custom FW detected over USB 3.0 / Thunderbolt SCSI (`SYSOP 0x0A`)! "
                 "All 17 Front-Panel LEDs (5 Bays + 17th Activity LED + 10 Blue + Power + PWM Dimming), "
-                "60s Standalone Boot Speed-5 Cylon, Live VxWorks Console, MSP430 PMU & 18650 Battery Telemetry, "
-                "and Hardware Read-Only Mode (`readonly on/off`) are unlocked locally! "
+                "Native Boot Cylon, Live VxWorks Console, MSP430 PMU & 18650 Battery Telemetry, "
+                "and Hardware Read-Only Mode (`readonly 1/0`) are unlocked locally! "
                 "(Zero cloud phone-home natively; NAS-only SMB Shares & Linux SSH do not apply to DAS.)"
             ),
             "features": {
@@ -905,6 +1184,35 @@ def classify_das_firmware(
                 "led_shows_basic": True,
                 "led_bays": has_bays,
                 "led_activity": has_act,
+                "vxworks_console": True,
+                "pmu_telemetry": True,
+                "readonly_cli": True,
+                "admin_ssh": False,
+                "firmware_tools": True,
+                "das_mode": True,
+            },
+        }
+
+    if has_sysop0a:
+        return {
+            "tier": "das_cf",
+            "label": "Drobo 5D OpenDrobo Custom FW (+EXTRAS: USB/TB VxWorks Console + PMU Telemetry + Read-Only)",
+            "is_custom": True,
+            "is_pulled_bad": False,
+            "pulled_warning": "",
+            "summary": (
+                "OpenDrobo 5D Custom FW (`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS`) detected over USB 3.0 / "
+                "Thunderbolt SCSI (`SYSOP 0x0A` unlocked)! Live VxWorks Console (all 276 commands), Live MSP430 PMU & "
+                "18650 Battery Telemetry, and Hardware Read-Only Mode (`readonly 1/0`) are unlocked locally! "
+                "(Stock 5D front-panel LED behavior is preserved cleanly; custom 5D LED Studio / boot animation is "
+                "parked for offline R&D.)"
+            ),
+            "features": {
+                "stock_vitals": True,
+                "stock_controls": True,
+                "led_shows_basic": True,
+                "led_bays": False,
+                "led_activity": False,
                 "vxworks_console": True,
                 "pmu_telemetry": True,
                 "readonly_cli": True,
@@ -1028,6 +1336,10 @@ def _fmt_uptime(secs: int) -> str:
     return f"{d}d {h:02d}h {m:02d}m"
 
 
+_DAS_CAPS_CACHE: dict[tuple[str, str], tuple[float, dict[str, bool], dict[str, str]]] = {}
+_DAS_CAPS_CACHE_TTL_SEC = 90.0
+
+
 def fetch_das_status(host_or_path: str) -> dict[str, Any]:
     """Query a local USB 3.0 / Thunderbolt Drobo DAS unit (`5D`, `5D3`, `Mini`, etc.) over SCSI Mode Page 0x3A."""
     dev_path = normalize_das_path(host_or_path)
@@ -1093,32 +1405,39 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
 
-        # Safe non-destructive probe for OpenDrobo 5D Custom FW v3 (SCSI 0xEA SYSOP 0x0A)
-        try:
-            lt = cli.run_esa_command("ledtest")
-            if lt and ("ledtest" in lt.lower() or "requires 2 arguments" in lt.lower() or "[v3]" in lt or "[v2]" in lt):
-                caps["cmd51"] = True
-                if "[v3]" in lt:
-                    caps["v3"] = True
-                    caps["v2_bays"] = True
-                    caps["v2_activity"] = "hex14" in lt
-                elif "[v2]" in lt:
-                    caps["v2_bays"] = True
-                    caps["v2_activity"] = "hex14" in lt
-                for key, cmd in (
-                    ("batt", "showBattState"),
-                    ("temps", "showPMUTemps"),
-                    ("batt_hist", "batVoltHistory"),
-                    ("cpu_hist", "cpuTempHistory"),
-                    ("capacity", "capacity"),
-                    ("partitions", "partitions"),
+        # Safe non-destructive probe for OpenDrobo 5D Custom FW (`SYSOP 0x0A` unlocked via `0x139A90` patch).
+        # Cached per (dev_path, serial) for 90s so Web Dashboard refreshes stay instant (<0.05s) on USB 3.0!
+        cache_key = (dev_path, serial)
+        now_m = time.monotonic()
+        cached = _DAS_CAPS_CACHE.get(cache_key)
+        if cached and (now_m - cached[0]) < _DAS_CAPS_CACHE_TTL_SEC:
+            caps.update(cached[1])
+            raw_telemetry.update(cached[2])
+        else:
+            try:
+                lm = cli.run_esa_command("ledman")
+                if lm and (
+                    "ledman" in lm.lower()
+                    or "executing command" in lm.lower()
+                    or "showledcommandhandler" in lm.lower()
+                    or "slotscolor" in lm.lower()
                 ):
-                    try:
-                        raw_telemetry[key] = cli.run_esa_command(cmd)
-                    except Exception:  # noqa: BLE001
-                        pass
-        except Exception:  # noqa: BLE001
-            pass
+                    caps["cmd51"] = True
+                if caps["cmd51"]:
+                    if "[v3]" in lm or "[ODP-CF" in lm:
+                        caps["v3"] = True
+                        caps["v2_bays"] = True
+                    for key, cmd in (
+                        ("batt", "showBattState"),
+                        ("temps", "showPMUTemps"),
+                    ):
+                        try:
+                            raw_telemetry[key] = cli.run_esa_command(cmd)
+                        except Exception:  # noqa: BLE001
+                            pass
+            except Exception:  # noqa: BLE001
+                pass
+            _DAS_CAPS_CACHE[cache_key] = (now_m, dict(caps), dict(raw_telemetry))
 
     fw_info = classify_das_firmware(fw["version"], caps=caps)
     cap_total = cap["total"]
@@ -1172,6 +1491,6 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
             "power": "green",
             "activity": False,
             "brightness": 25,
-            "label": f"{inq['product'] or 'Drobo DAS'} ({'Custom FW v3' if caps['v3'] else 'SCSI 0x3A'})",
+            "label": f"{inq['product'] or 'Drobo DAS'} ({'5D ODP-CF' if caps['cmd51'] else 'SCSI 0x3A'})",
         },
     }

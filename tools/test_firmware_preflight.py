@@ -44,6 +44,8 @@ for _p in (TOOLS_DIR, PMU_DIR, EMU_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import build_5d_custom_tdf as b5d  # noqa: E402
+import build_b800fs_custom_tdf as b800  # noqa: E402
 import patch_supercompatible as sc  # noqa: E402
 import tdf_pack  # noqa: E402
 import tdf_unpack  # noqa: E402
@@ -217,6 +219,20 @@ class TestFirmwarePreflightShipGate(unittest.TestCase):
 
         for path, raw in self.tdf_bytes.items():
             rel = path.relative_to(REPO_ROOT)
+            model_dir = path.relative_to(DEVICES_DIR).parts[0]
+            if model_dir == "drobo-b800fs":
+                # B800fs custom .tdf is strictly LXFS-only; MSP430F2132 inside VXIM is intentionally untouched.
+                with self.subTest(tdf=str(rel), mode="b800fs-lxfs-only"):
+                    ok, report = b800.verify_b800fs_tdf(path)
+                    self.assertTrue(ok, f"B800fs verification failed for {rel}: {report}")
+                    jffs2 = _get_segment_bytes(raw, "LXFS")
+                    files = t2.extract_jffs2_files(jffs2, {"/etc/opendrobo-release"})
+                    kv = _parse_kv_file(files["/etc/opendrobo-release"])
+                    self.assertEqual(kv.get("OPENDROBO_PMU_TOUCHED"), "0")
+                    self.assertEqual(kv.get("OPENDROBO_VXIM_STOCK"), "1")
+                    self.assertEqual(kv.get("OPENDROBO_LXKI_STOCK"), "1")
+                continue
+
             with self.subTest(tdf=str(rel)):
                 srec_txt = _extract_embedded_srec_text(raw)
                 mem = dict(self.stock_pmu_mem)
@@ -297,11 +313,13 @@ class TestFirmwarePreflightShipGate(unittest.TestCase):
                 self.assertEqual(kv.get("OPENDROBO_SUPERCOMPATIBLE"), "1" if is_super else "0")
                 self.assertEqual(kv.get("OPENDROBO_EXTRAS_SSH_VXSH_UPS"), "1" if is_extras else "0")
 
-                # 3. Boot Cylon light show present on all ODP-CF variants, bounded & clean LF!
+                # 3. Boot Cylon light show present on all ODP-CF variants, immediate start (START_DELAY=0), bounded & clean LF!
                 self.assertIn("/usr/local/bin/opendrobo-boot-show.sh", files)
                 boot_show = files["/usr/local/bin/opendrobo-boot-show.sh"]
                 self.assertNotIn(b"\r\n", boot_show, f"Windows CRLF found in opendrobo-boot-show.sh ({rel})")
                 self.assertTrue(boot_show.startswith(b"#!/bin/sh\n"), f"Bad shebang in boot-show ({rel})")
+                self.assertIn(b"START_DELAY=0", boot_show, f"Boot show must have START_DELAY=0 ({rel})")
+                self.assertNotIn(b"getstatus.sh", boot_show, f"Legacy 45s getstatus.sh wait loop still present ({rel})")
 
                 # 4. rcS.2 POSIX hygiene & zero active UDP 4999 / analytics_boot.sh execution!
                 self.assertIn("/etc/init.d/rcS.2", files)
@@ -377,12 +395,19 @@ class TestFirmwarePreflightShipGate(unittest.TestCase):
 
                     sledd = tf.extractfile("usr/sbin/sledd").read()
                     patch_word = sledd[tp.SLEDD_PID_PATCH_OFF : tp.SLEDD_PID_PATCH_OFF + 4]
+                    vendor_str = sledd[tp.SLEDD_VENDOR_DROBO_OFF : tp.SLEDD_VENDOR_DROBO_OFF + 6]
                     if "UNIVERSAL_DAS" in path.stem:
                         self.assertEqual(kv.get("OPENDROBO_UNIVERSAL_DAS"), "1")
                         self.assertEqual(patch_word, tp.ARM32_NOP, f"Expected ARM32 NOP in {rel} sledd")
+                        self.assertEqual(
+                            vendor_str,
+                            tp.SLEDD_VENDOR_DROBO_PATCH,
+                            f"Expected mixed-case 'robo\\0' vendor patch at 0x92BD4 in {rel} sledd",
+                        )
                     else:
                         self.assertEqual(kv.get("OPENDROBO_UNIVERSAL_DAS"), "0")
                         self.assertNotEqual(patch_word, tp.ARM32_NOP, f"Unexpected NOP in non-Universal {rel}")
+                        self.assertEqual(vendor_str, tp.SLEDD_VENDOR_DROBO_ORIG, f"Unexpected vendor patch in {rel}")
 
     # ------------------------------------------------------------------
     # Gate 5: SuperCompatible ARM32 Binary Patch Verification (All 10 .tdfs)
@@ -423,6 +448,11 @@ class TestFirmwarePreflightShipGate(unittest.TestCase):
                         target.preserve_dis_orig,
                         f"Non-SuperCompatible image {rel} unexpectedly modified preserve-dis @ 0x{target.preserve_dis_off:X}!",
                     )
+
+                # For Drobo 5D +EXTRAS, assert zero .rela.text conflicts + SYSOP 0x0A + untouched stock LEDMan (tODShow parked)!
+                if model_dir == "drobo-5d" and "EXTRAS" in path.stem:
+                    ok5d, rep5d = b5d.verify_5d_tdf(path, expect_led_show=False)
+                    self.assertTrue(ok5d, f"5D +EXTRAS clean SYSOP/stock-LED check failed for {rel}: {rep5d}")
 
 
 if __name__ == "__main__":

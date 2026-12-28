@@ -1,5 +1,7 @@
 # OpenDrobo BeyondRAID Recovery Engine (`beyondraid/recovery/`)
 
+> ⭐ **New Here With a Dead Drobo?** Start with our step-by-step [**Hardware-Free Data Recovery Handbook (`docs/guides/data-recovery.md`)**](../../docs/guides/data-recovery.md) (decision flowchart, Golden Rules, Windows/macOS/Linux walkthroughs, clone-first `ddrescue`, 7 failure playbooks & FAQ!).
+
 **World-first free, open-source, hardware-free BeyondRAID data recovery & live plug-and-play virtual drive engine** — written in **100% pure Python 3.10+ stdlib** (zero `pip install`, zero proprietary drivers, zero Drobo chassis required!).
 
 > **Why this is a breakthrough (`v1.5+` Headline Feature):** If your Drobo chassis dies (dead power supply, dead MSP430 PMU battery lockup, fried mainboard), you can pull your drives out, plug them into **any regular Windows, Linux, or macOS PC using an external multi-bay USB/SATA caddy** (in **any bay order**, even with **1 drive missing in SDR** or **2 drives missing in DDR**!), and mount your entire **Drobo NAS (`ext4`) OR Drobo DAS (`NTFS`, `HFS+`/`HFSX`, `exFAT`)** array as a **read-only drive letter (`R:\` on Windows File Explorer or `/dev/nbd0` on Linux)** in seconds — **completely free and strictly read-only!**

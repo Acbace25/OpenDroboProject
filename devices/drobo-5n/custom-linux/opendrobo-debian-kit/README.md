@@ -53,6 +53,9 @@ sudo update-initramfs -u
 sudo drobo-brightness night     # LT00 (completely dark!)
 sudo drobo-brightness 10        # LT10 (subtle bedroom glow)
 sudo drobo-brightness day       # LT25 (stock brightness)
+
+# Verify MSP430 PMU ('V' -> 1.0.0x307C), GPIO 40 power button, mSATA Port 1, PCA9555 0x20/0x21 & drobo-service:
+sudo bash drobo-debian-health.sh
 ```
 
 ---

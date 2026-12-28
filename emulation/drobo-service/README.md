@@ -11,7 +11,7 @@ A standalone, zero-dependency, cross-platform (**Linux / Debian 13 ARMv7 on real
 | **Dashboard** *(Web + Android)* | [`dashboard/`](../../dashboard/README.md) | **One unified dashboard** with full support for **all Drobos — both real hardware AND both of our emulators**! |
 | **Emulator #1 — Classic / Legacy Drobo (THIS APP)** | **`emulation/drobo-service/`** | **Pure classic Drobo stuff (zero `OpenBeyondRAID`):** Drives real mainline-Linux Drobo hardware (`george-debian-drobo-5n` I²C `PCA9555` 17-LEDs, staggered bay power, 30s PMU fan keepalive, `GPIO 40` power button), hosts strictly-RO Legacy BeyondRAID packs, and speaks Official Drobo LAN protocol across all 24 profiles! |
 | **Emulator #2 — `OpenBeyondRAID` Virtual Drobo (+ Tier 1–4 QEMU)** | [`emulation/`](../README.md) & [`emulation/qemu/`](../qemu/README.md) | **Next-gen `OpenBeyondRAID` (`OBR1`) Virtual Drobo** R/W Playground (all 21 models, Official Dashboard `3.5.0` discovery) + **Tier 1–4 Real-Firmware QEMU `9.2.0`** booting real stock & custom Drobo firmware binaries! |
-| **Recovery GUI/CLI & Rust Bench** | [`beyondraid/recovery/`](../../beyondraid/recovery/README.md) · [`rust/opendrobo-app/`](../../rust/opendrobo-app/README.md) | Dedicated one-shot dead-chassis data extraction & `@ricotrevisan`'s native Rust `OBR1`/`OBR2` workbench. |
+| **Recovery GUI/CLI & Rust `OBR2` Bench** | [`beyondraid/recovery/`](../../beyondraid/recovery/README.md) · [`rust/opendrobo-app/`](../../rust/opendrobo-app/README.md) | Dedicated one-shot dead-chassis data extraction ([Data Recovery Handbook](../../docs/guides/data-recovery.md)) & `@ricotrevisan`'s native Rust `OBR1`/`OBR2` workbench. |
 
 ---
 

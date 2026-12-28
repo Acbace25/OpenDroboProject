@@ -10,6 +10,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/irq.h"
+#include "hw/qdev-properties.h"
 #include "hw/arm/drobo_armada_xp.h"
 #include "qom/object.h"
 
@@ -24,6 +25,7 @@ struct ArmadaXpPcieUsb3380State {
     MemoryRegion plx_bar0;   /* 0xE0000000 (0x10000): PLX USB3380 USB 3.0 Gadget MMIO */
     qemu_irq irq;
 
+    uint32_t dev_id;
     uint32_t conf_addr;
     uint32_t pcie_regs[0x800]; /* Full 8 KiB RW backing so U-Boot PCIe register patches stick */
     uint32_t plx_devinit;
@@ -40,9 +42,10 @@ static uint32_t axp_pcie_read_cfg(ArmadaXpPcieUsb3380State *s)
     uint32_t reg = s->conf_addr & 0xFCU;
 
     if (bus == 0 && dev == 0) {
-        /* Marvell MV78460 PCIe Root Port (11AB:7846) */
+        /* Marvell PCIe Root Port (11AB:7846 Armada XP, 11AB:7820 MV78200, 11AB:6281 Kirkwood) */
+        uint32_t did = s->dev_id ? s->dev_id : 0x7846U;
         switch (reg) {
-        case 0x00: return 0x784611ABU;
+        case 0x00: return (did << 16) | 0x11ABU;
         case 0x04: return 0x00100007U;
         case 0x08: return 0x06040001U; /* PCI-to-PCI bridge */
         case 0x0C: return 0x00010000U;
@@ -50,6 +53,18 @@ static uint32_t axp_pcie_read_cfg(ArmadaXpPcieUsb3380State *s)
         }
     }
     if (bus == 1 && dev == 0) {
+        if (s->dev_id == 0x7820) {
+            /* Marvell 88SX7042 4-Port PCIe SATA-II Controller (Drobo B800fs / ProFS / DroboPro U24 & U25) */
+            switch (reg) {
+            case 0x00: return 0x704211ABU;
+            case 0x04: return 0x00100007U;
+            case 0x08: return 0x01000002U; /* Mass Storage / SCSI-SATA controller */
+            case 0x10: return 0xE8000004U; /* 64-bit MMIO BAR0 */
+            case 0x2C: return 0x704211ABU;
+            case 0x3C: return 0x00000120U;
+            default:   return 0;
+            }
+        }
         /* PLX Technology USB3380 PCIe-to-USB 3.0 Peripheral Controller (Drobo 5D/5D3/Mini) */
         switch (reg) {
         case 0x00: return 0x338010B5U;
@@ -77,8 +92,10 @@ static uint32_t axp_pcie_read_cfg(ArmadaXpPcieUsb3380State *s)
 static uint64_t axp_pcie_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArmadaXpPcieUsb3380State *s = ARMADA_XP_PCIE_USB3380(opaque);
+    uint32_t did = s->dev_id ? s->dev_id : 0x7846U;
     switch (offset) {
-    case 0x0000: return s->pcie_regs[0] ? s->pcie_regs[0] : 0x784611ABU;
+    case 0x0000: return s->pcie_regs[0] ? s->pcie_regs[0] : ((did << 16) | 0x11ABU);
+    case 0x0008: return s->pcie_regs[2] ? s->pcie_regs[2] : 0x06040001U;
     case 0x18F8: return s->conf_addr;
     case 0x18FC: return axp_pcie_read_cfg(s);
     case 0x1A04: return 0x00000000U; /* PCIE_STAT: bit0=0 means Link UP! */
@@ -169,8 +186,10 @@ static uint64_t axp_mvneta_read(void *opaque, hwaddr offset, unsigned size)
 {
     ArmadaXpMvnetaState *s = ARMADA_XP_MVNETA(opaque);
     switch (offset) {
-    case 0x2004: /* MVNETA_SMI: Marvell 88E1512 PHY ID & 1000M Link-Up BMSR */
+    case 0x2004: /* MVNETA_SMI (+0x72004 = MV643XX_ETH_SMI on MV78200/Kirkwood!): PHY ID & 1000M Link-Up */
         return s->smi_reg | (1U << 27); /* READ_VALID, not BUSY */
+    case 0x2444: /* MV643XX_ETH Port Status (+0x72444 / +0x76444): Link UP + 1000M + Full Duplex */
+        return 0x0000003BU;
     case 0x2C10: /* MVNETA_GMAC_STATUS: Link UP + 1000 Mbps + Full Duplex */
         return 0x00000007U;
     default:
@@ -213,11 +232,23 @@ static void armada_xp_mvneta_init(Object *obj)
     sysbus_init_mmio(sbd, &s->iomem);
 }
 
+static Property axp_pcie_properties[] = {
+    DEFINE_PROP_UINT32("dev-id", ArmadaXpPcieUsb3380State, dev_id, 0x7846),
+    DEFINE_PROP_END_OF_LIST(),
+};
+
+static void armada_xp_pcie_usb3380_class_init(ObjectClass *oc, void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+    device_class_set_props(dc, axp_pcie_properties);
+}
+
 static const TypeInfo armada_xp_pcie_usb3380_info = {
     .name = TYPE_ARMADA_XP_PCIE_USB3380,
     .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(ArmadaXpPcieUsb3380State),
     .instance_init = armada_xp_pcie_usb3380_init,
+    .class_init = armada_xp_pcie_usb3380_class_init,
 };
 
 static const TypeInfo armada_xp_mvneta_info = {

@@ -286,6 +286,131 @@ class TestOpenDroboWebV2(unittest.TestCase):
         self.assertEqual(s5["rpm"], "SSD")
         self.assertTrue(s5["is_cache"])
 
+    def test_macos_iokit_ioreg_discovery_and_target_detection(self) -> None:
+        import drobo_das
+        sample_ioreg = """
+        +-o IOSCSIPeripheralDeviceNub  <class IOSCSIPeripheralDeviceNub>
+          |   "Vendor Identification" = "DROBO"
+          |   "Product Identification" = "Drobo 5D"
+          |   "Product Revision Level" = "4.2.3"
+          |   "Serial Number" = "TDB123456789"
+          |   "IORegistryEntryID" = 4294968901
+          |   "BSD Name" = "disk4"
+        +-o IOSCSIPeripheralDeviceNub  <class IOSCSIPeripheralDeviceNub>
+          |   "Vendor Identification" = "APPLE"
+          |   "Product Identification" = "AP1024Q"
+          |   "BSD Name" = "disk0"
+        """
+        found = drobo_das.parse_macos_ioreg_das(sample_ioreg)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["model"], "Drobo 5D")
+        self.assertEqual(found[0]["raw_path"], "/dev/disk4")
+        self.assertEqual(found[0]["serial"], "TDB123456789")
+        self.assertEqual(found[0]["firmware"], "4.2.3")
+        self.assertTrue(drobo_das.is_das_target("das:///dev/disk4"))
+        self.assertTrue(drobo_das.is_das_target("iokit://4294968901"))
+        self.assertEqual(drobo_das.normalize_das_path("iokit://4294968901"), "4294968901")
+
+    def test_nas_tune_endpoint_boot_presets_samba_and_issue9(self) -> None:
+        code, res = web._handle_api_post(
+            "/api/nas/tune",
+            {
+                "host": "192.168.0.112",
+                "boot_preset": "knight",
+                "boot_duration": 45,
+                "boot_brightness": 40,
+                "smb_protocol": "SMB3",
+                "vfs_fruit": True,
+                "dirty_ratio": 5,
+                "dirty_bg_ratio": 2,
+                "nr_requests": 32,
+                "vfs_cache_pressure": 200,
+            },
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+        self.assertIn("PRESET=knight", res["boot_show_conf"])
+        self.assertIn("DURATION_SEC=45", res["boot_show_conf"])
+        self.assertIn("max protocol = SMB3", res["smb_conf_snippet"])
+        self.assertIn("vfs objects = catia fruit streams_xattr", res["smb_conf_snippet"])
+        self.assertIn("vm.dirty_ratio=5", res["rc_local_snippet"])
+        self.assertIn("nr_requests", res["rc_local_snippet"])
+
+    def test_b800fs_xml_inference_8bay_no_msata_and_ssh_classification(self) -> None:
+        # Exact wire profile observed on live Drobo B800fs FW 2.1.8 [7.38.12635] (omits <mModel>, 8 slots 0..7)
+        slots_xml = "".join(
+            f"<n{i}><mSlotNumber>{i}</mSlotNumber><mStatus>128</mStatus><mDiskState>0</mDiskState>"
+            f"<mErrorCount>0</mErrorCount><mTemperature>0</mTemperature><mMake></mMake>"
+            f"<mDiskFwRev></mDiskFwRev><mSerial></mSerial><mPhysicalCapacity>0</mPhysicalCapacity></n{i}>"
+            for i in range(8)
+        )
+        raw_xml = (
+            f"<ESATMUpdate><mName>Drobo</mName><mSerial>0DB1421C0321</mSerial>"
+            f"<mVersion>2.1.8 [7.38.12635]</mVersion><mSlotsExp>{slots_xml}</mSlotsExp></ESATMUpdate>"
+        ).encode("utf-8")
+        upd = web.vitals.parse_esaupdate(raw_xml)
+        self.assertEqual(upd["model"], "Drobo B800fs")
+        self.assertEqual(len(upd["slots"]), 8)
+        bays = web._bay_colors_from_slots(upd["slots"], model=upd["model"])
+        self.assertEqual(len(bays), 8)
+        fw_ssh = web.classify_firmware({"cmd51": False, "ssh_open": True}, upd["firmware"], model=upd["model"])
+        self.assertEqual(fw_ssh["tier"], "b800fs_ssh")
+        self.assertTrue(fw_ssh["is_custom"])
+        self.assertIn("hmac-sha1", fw_ssh["summary"])
+
+        # Verify legacy binary DRINETTM detection for B800fs & Drobo FS
+        cli = web.leds.DroboNetClient("192.168.0.4", esaid="0DB1421C0321", dry_run=True)
+        cli.device_info = {"model": "", "firmware": "2.1.8 [7.38.12635]", "serial": "0DB1421C0321"}
+        self.assertTrue(cli.is_legacy_binary_nas())
+        st, body = cli.send_legacy_binary_cmd(0x03, b"\x220DB1421C0321\x00")
+        self.assertEqual((st, body), (0, b""))
+
+        cli_5n = web.leds.DroboNetClient("192.168.0.112", esaid="DRB144401A00550", dry_run=True)
+        cli_5n.device_info = {"model": "Drobo 5N", "firmware": "4.2.1 [8.123.114095]", "serial": "DRB144401A00550"}
+        self.assertFalse(cli_5n.is_legacy_binary_nas())
+
+    def test_5d_sysop_0a_cdb_framing_and_das_cf_unlock(self) -> None:
+        import drobo_das
+
+        # 1. Verify 10-byte SCSI 0xEA SysOp 0x0A CDB matches live-verified 5D 4.2.3 & DDService64d (2048 B chunks!)
+        cli = drobo_das.DroboDasClient("das://\\\\.\\PhysicalDrive3", timeout_sec=5)
+        seen_cdbs: list[tuple[bytes, bytes, int, int]] = []
+        replies = iter([
+            b"",                                          # Data-Out reply
+            b"A" * 2048,                                  # Data-In chunk 0 (full 2048 B)
+            b"Executing command 'ledman'\nLEDMan : OK\x00" + b"\x00" * 100,  # Data-In chunk 1 (NUL-terminated)
+        ])
+
+        def _fake_scsi(cdb: bytes, *, data_out: bytes = b"", data_in_len: int = 0) -> bytes:
+            seen_cdbs.append((cdb, data_out, data_in_len, cli.timeout_sec))
+            return next(replies)
+
+        cli.scsi_command = _fake_scsi  # type: ignore[method-assign]
+        out = cli.run_esa_command("ledman")
+        self.assertEqual(len(seen_cdbs), 3)
+        self.assertEqual(cli.timeout_sec, 5)  # original timeout restored after call
+        # Minimum 15s timeout enforced during SysOp 0x0A (live 5D USB 3.0 takes ~5.4s per phase!)
+        self.assertGreaterEqual(seen_cdbs[0][3], 15)
+        # SEND CDB: 0xEA, 0x10, 0x00 (OUT), 0x0A, tx_id=1, 0x00, 0x20 (START), len=6, 0x00
+        self.assertEqual(seen_cdbs[0][0], bytes([0xEA, 0x10, 0x00, 0x0A, 0x01, 0x00, 0x20, 0x00, 0x06, 0x00]))
+        self.assertEqual(seen_cdbs[0][1], b"ledman")
+        # RECV chunk 0 CDB: 0xEA, 0x10, 0x80 (IN), 0x0A, tx_id=1, 0x00, 0x00, len=2048 (0x0800), 0x00
+        self.assertEqual(seen_cdbs[1][0], bytes([0xEA, 0x10, 0x80, 0x0A, 0x01, 0x00, 0x00, 0x08, 0x00, 0x00]))
+        # RECV chunk 1 CDB: 0xEA, 0x10, 0x80 (IN), 0x0A, tx_id=1, 0x00, 0x00, len=2048 (0x0800), 0x00
+        self.assertEqual(seen_cdbs[2][0], bytes([0xEA, 0x10, 0x80, 0x0A, 0x01, 0x00, 0x00, 0x08, 0x00, 0x00]))
+        self.assertTrue(out.startswith("A" * 16))
+        self.assertIn("LEDMan : OK", out)
+
+        # 2. Verify classify_das_firmware unlocks Console + LED Studio + PMU on 5D +EXTRAS (cmd51=True, v2_bays=False)
+        fw_cf = drobo_das.classify_das_firmware("4.2.3", caps={"cmd51": True, "v2_bays": False, "v2_activity": False, "v3": False})
+        self.assertEqual(fw_cf["tier"], "das_cf")
+        self.assertTrue(fw_cf["is_custom"])
+        self.assertTrue(fw_cf["features"]["vxworks_console"])
+        self.assertTrue(fw_cf["features"]["led_shows_basic"])
+        self.assertTrue(fw_cf["features"]["pmu_telemetry"])
+        self.assertTrue(fw_cf["features"]["readonly_cli"])
+        self.assertFalse(fw_cf["features"]["led_bays"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,8 @@
 # DroboPro (`DRPR1-A`, 8-Bay) — Hardware & Firmware Baseline (Community / Future Target)
 
+> - 🧠 **[How the DroboPro & B800i Actually Work (`how-it-works.md`)](how-it-works.md)** 🆕 — Shared `DroboPro MB V3.1` Dual-OS `MV78200` AMP (`VxWorks 6.3` + `Linux 2.6.22.18` `iscsiTgt`), `MSP430F2132` & Layout `0/24`!
+> - 🚨 **Dead DroboPro / B800i?** Follow our [**Hardware-Free Data Recovery Handbook**](../../docs/guides/data-recovery.md)!
+
 8-Bay enterprise/prosumer Direct-Attached / single-initiator iSCSI unit (**iSCSI / FireWire 800 / USB 2.0**) — shares the `MV78200` dual-OS motherboard family with **Drobo B800fs / ProFS** (community dumps & contributions welcome; Acbace25's owned 8-bay unit is a [**Drobo B800fs**](../drobo-b800fs/README.md)).
 
 ---
@@ -12,7 +15,7 @@
 | **SoC / Dual-OS Architecture** | Marvell **`MV78200`** (`TD78200-A0`) dual-core AMP — **one core runs VxWorks** (BeyondRAID engine) and **one core runs Linux `2.6.22.18`** (iSCSI target on DroboPro; SMB/NAS UI on DroboPro FS). Shares the same motherboard with **DroboPro FS** (DroboPro populates 1 GbE NIC + USB + FireWire 800; DroboPro FS populates 2 NICs). |
 | **Firmware `1.2.3` (`TDIH`)** | `release.Drobo_pro1.tdf` (`22,278,440 B`, `model='DroboPro'`) — **verified to use the exact same unsigned `imageKey = 0x18812005` XOR signature** as 5N and 5D! Uses flash-aligned segments: `LXKI` @ `0x0` (`2.84 MB` `Linux-2.6.22.18` `uImage`), `LXFS` @ `0x400000` (`14.68 MB`), `VXIM` @ `0x1200000` (`3.40 MB` `TD78200-A0:DROBOPRO` `uImage`). |
 | **BeyondRAID Layout Family** | **`0/24`** (DAS / single-initiator iSCSI — distinct from SAN `1/xx` DroboElite/B800i/B810i; see [`cross-chassis-and-migration.md`](../../docs/beyondraid/cross-chassis-and-migration.md)). |
-| **Rootfs (`LXFS`) & Security Findings** | Stock `/etc/passwd` ships with hardcoded empty-salt MD5-crypt password **`root`** (`$1$$oCLuEVgI1iAqOA8pwkzAg1`), shared across `DroboPro`, `Drobo FS`, `B800fs`, and `B800i`. Stock `/etc/init.d/rcS` intentionally comments out `#/etc/init.d/enable_var` (*"may be causing us some problems with kernel crashes"*) and starts `/usr/bin/iscsiTgt &`. **No TI MSP430 PMU** (immune to Armada XP brownout bricking). See [`complete-18-model-source-archive-re.md`](../../docs/stock-firmware-analysis/complete-18-model-source-archive-re.md). |
+| **Rootfs (`LXFS`) & Security Findings** | Stock `/etc/passwd` ships with hardcoded empty-salt MD5-crypt password **`root`** (`$1$$oCLuEVgI1iAqOA8pwkzAg1`), shared across `DroboPro`, `Drobo FS`, `B800fs`, and `B800i`. Stock `/etc/init.d/rcS` intentionally comments out `#/etc/init.d/enable_var` (*"may be causing us some problems with kernel crashes"*) and starts `/usr/bin/iscsiTgt &`. **Physically verified `U47 = TI MSP430F2132` PMU** on the shared `DroboPro MB V3.1` PCB (different chip from Armada XP's `MSP430F2252`, but shares its own `Info B` wear risk — see [`../drobo-b800fs/pmu/README.md`](../drobo-b800fs/pmu/README.md)). See [`complete-18-model-source-archive-re.md`](../../docs/stock-firmware-analysis/complete-18-model-source-archive-re.md). |
 
 ---
 

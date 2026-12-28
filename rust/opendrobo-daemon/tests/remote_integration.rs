@@ -346,3 +346,69 @@ fn slow_drip_request_line_hits_absolute_deadline_and_magicdns_host_allowed_with_
 
     daemon.shutdown();
 }
+
+#[test]
+fn daemon_obr2_plan_status_and_optimize_endpoints() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let td = tempfile::tempdir().unwrap();
+    let mgr = LiveBenchManager::open_sandbox(&td.path().join("sandbox"), true).unwrap();
+    let mut daemon = opendrobo_daemon::spawn_daemon(
+        "127.0.0.1:0",
+        Arc::new(Mutex::new(mgr)),
+        Some("obr2-tok".into()),
+    )
+    .unwrap();
+    let addr = daemon.local_addr;
+
+    let http_json = |method: &str, path: &str, body: Option<&str>| -> (u16, serde_json::Value) {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let req = match body {
+            Some(b) => format!(
+                "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer obr2-tok\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                b.len()
+            ),
+            None => format!(
+                "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer obr2-tok\r\nConnection: close\r\n\r\n"
+            ),
+        };
+        s.write_all(req.as_bytes()).unwrap();
+        let mut raw = String::new();
+        s.read_to_string(&mut raw).unwrap();
+        let status: u16 = raw
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("{}");
+        (status, serde_json::from_str(body_str).unwrap())
+    };
+
+    // 1. GET /api/v1/obr2/status
+    let (st, val) = http_json("GET", "/api/v1/obr2/status", None);
+    assert_eq!(st, 200);
+    let pools = val["obr2_pools"].as_array().unwrap();
+    assert!(!pools.is_empty(), "expected sandbox to include an OBR2 pool");
+    let obr2_idx = pools[0]["pool_index"].as_u64().unwrap();
+    assert_eq!(pools[0]["health"]["state"], "Healthy");
+
+    // 2. POST /api/v1/obr2/plan
+    let plan_body = r#"{"disk_sizes_bytes":[4000000000000,4000000000000,8000000000000,12000000000000,16000000000000],"max_simultaneous_failures":2}"#;
+    let (st2, plan) = http_json("POST", "/api/v1/obr2/plan", Some(plan_body));
+    assert_eq!(st2, 200);
+    assert_eq!(plan["meets_max_failures"], true);
+    assert_eq!(plan["what_if_removals"].as_array().unwrap().len(), 5);
+
+    // 3. POST /api/v1/obr2/optimize (dry_run = true)
+    let opt_body = format!(r#"{{"pool_index":{obr2_idx},"profile":"balanced","dry_run":true}}"#);
+    let (st3, opt) = http_json("POST", "/api/v1/obr2/optimize", Some(&opt_body));
+    assert_eq!(st3, 200);
+    assert_eq!(opt["feasible"], true);
+
+    daemon.shutdown();
+}

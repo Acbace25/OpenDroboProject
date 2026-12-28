@@ -17,9 +17,19 @@ use openbeyondraid::obr1::{DATA_ARENA_OFFSET as OBR1_DATA_OFF, SB_SLOT_A_OFFSET,
 use openbeyondraid::obr2::{OBR2_DATA_ARENA_OFFSET, OBR2_SB_SLOT_A_OFFSET, OBR2_SB_SLOT_B_OFFSET};
 use openbeyondraid::ublk::{dispatch_ublk_op, UblkCompletion, UblkDeviceGeometry, UblkOp};
 use openbeyondraid::{
-    detect_disk_format, Obr1OpenOptions, Obr1Pool, Obr2OpenOptions, Obr2Pool, ObrError, PoolFormat,
-    WriteKind,
+    compare_obr2_profiles, detect_disk_format, migrate_obr1_to_obr2, plan_obr2_profile,
+    plan_obr2_scenario, verify_membership_map, LunIntent, Obr1OpenOptions, Obr1Pool, Obr2LunHint,
+    Obr2OpenOptions, Obr2Pool, Obr2Profile, ObrError, PoolFormat, PoolHealthState, WriteKind,
 };
+
+fn python_bin() -> &'static str {
+    if cfg!(windows) {
+        if Command::new("python").arg("--version").output().is_ok() {
+            return "python";
+        }
+    }
+    "python3"
+}
 
 fn make_disks(root: &Path, sizes_kb: &[usize]) -> Vec<PathBuf> {
     sizes_kb
@@ -39,28 +49,14 @@ fn pattern(seed: u8, len: usize) -> Vec<u8> {
         .collect()
 }
 
-fn python_command() -> &'static str {
-    for candidate in ["python3", "python"] {
-        if Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-        {
-            return candidate;
-        }
-    }
-    "python3"
-}
-
 #[test]
 fn obr1_python_rust_bidirectional_interop() {
     let td = tempfile::tempdir().unwrap();
     let disks = make_disks(td.path(), &[256, 320, 384, 512, 640]);
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
+        .ancestors()
+        .find(|p| p.join("beyondraid").join("open_beyondraid").is_dir())
+        .expect("could not locate OpenDroboProject repository root");
 
     // 1. Python creates a 5-disk DDR OBR1 pool, writes Mirror3 + RS_PQ_5 + unaligned bytes,
     //    and injects double silent bit-rot onto stripe 1!
@@ -85,14 +81,13 @@ with OpenBeyondRaidPool.create(disks, redundancy=2, block_size=4096, fsync=False
             f.seek(DATA_ARENA_OFFSET + col["chunk"] * 4096 + 77)
             f.write(bytes([b0 ^ 0xFF]))
 "#;
-    let py = python_command();
-    let out = Command::new(py)
+    let out = Command::new(python_bin())
         .env("PYTHONPATH", repo_root)
         .arg("-c")
         .arg(py_create)
         .args(&disks)
         .output()
-        .expect("python3 must be available for interop test");
+        .expect("python must be available for interop test");
     assert!(
         out.status.success(),
         "Python OBR1 setup failed: {}",
@@ -153,7 +148,7 @@ with OpenBeyondRaidPool.open(disks, fsync=False) as pool:
     rep = pool.scrub(repair=False)
     assert rep["bitrot_detected"] == 0 and rep["missing_cols"] == 0, rep
 "#;
-    let out2 = Command::new(py)
+    let out2 = Command::new(python_bin())
         .env("PYTHONPATH", repo_root)
         .arg("-c")
         .arg(py_verify)
@@ -1200,4 +1195,907 @@ fn malformed_metadata_and_truncated_backing_files_rejected_cleanly_at_open() {
             .expect("out-of-range OBR1 chunk must fail validation at open");
         assert!(matches!(err, ObrError::InvalidFormat(_)));
     }
+}
+
+#[test]
+fn obr2_evacuate_disk_migrates_data_and_metadata_and_retires_drive_cleanly() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[256, 320, 384, 512, 640]);
+    let wide_blocks = vec![pattern(41, 4096), pattern(42, 4096)];
+    let wide_refs: Vec<&[u8]> = wide_blocks.iter().map(|b| b.as_slice()).collect();
+
+    let (evac_uuid, pre_gen) = {
+        let mut pool = Obr2Pool::create(&disks, 2, 4096, Some(1024 * 1024), false).unwrap();
+        for s in 0..6u64 {
+            pool.write_stripe(s, &[&pattern((s + 10) as u8, 4096)]).unwrap();
+        }
+        pool.write_stripe(100, &wide_refs).unwrap(); // CauchyRS(k=2, t=2) = 4 cols
+        pool.write_bytes(81920 + 77, b"survives-graceful-evacuation!").unwrap();
+
+        let layout_before = pool.layout_info();
+        assert_eq!(layout_before.disks.len(), 5);
+        assert_eq!(layout_before.mirror_stripes, 7);
+        assert_eq!(layout_before.cauchy_rs_stripes, 1);
+        assert_eq!(layout_before.manifest_format, "OBR2MFST");
+
+        let pre_gen = pool.generation();
+        // Evacuate the LARGEST disk (slot 4, 640 KiB) first so both data & metadata must migrate!
+        let report = pool.evacuate_disk(&disks[4]).unwrap();
+        assert!(report.was_present);
+        assert!(report.stripes_migrated > 0, "expected active stripes to migrate off largest disk");
+        assert_eq!(report.remaining_disks, 4);
+        assert_eq!(report.generation, pre_gen + 1);
+        assert!(report.stripes_migrated + report.stripes_untouched == 8);
+
+        let sum = pool.summary();
+        assert_eq!(sum.present_disks, 4);
+        assert_eq!(sum.known_disks, 4);
+        assert_eq!(sum.redundancy, 2); // ZERO degradation!
+        assert_eq!(pool.layout_info().disks.len(), 4);
+
+        // Attempting to evacuate another disk while a 4-column CauchyRS(2,2) stripe exists
+        // must fail cleanly BEFORE mutating generation or metadata!
+        let gen_after_first = pool.generation();
+        let err = pool.evacuate_disk(&disks[3]).unwrap_err();
+        assert!(matches!(err, ObrError::NoSpace(_)), "expected NoSpace, got {err:?}");
+        assert_eq!(pool.generation(), gen_after_first);
+
+        // After trimming the wide 4-col stripe, evacuating down to 3 disks (DDR minimum t+1=3) succeeds,
+        // and trying to drop to 2 disks (below t+1=3) must fail cleanly!
+        pool.trim_stripe(100).unwrap();
+        let rep2 = pool.evacuate_disk(&disks[3]).unwrap();
+        assert_eq!(rep2.remaining_disks, 3);
+        let gen_at_three = pool.generation();
+        let err2 = pool.evacuate_disk(&disks[2]).unwrap_err();
+        assert!(matches!(err2, ObrError::NoSpace(_)), "expected NoSpace below t+1, got {err2:?}");
+        assert_eq!(pool.generation(), gen_at_three);
+
+        (report.evacuated_disk_uuid, pre_gen)
+    };
+    let _ = (evac_uuid, pre_gen);
+
+    // Permanently delete BOTH evacuated disks from disk!
+    std::fs::remove_file(&disks[4]).unwrap();
+    std::fs::remove_file(&disks[3]).unwrap();
+
+    // Reopen ONLY the 3 remaining disks -> 100% healthy DDR, zero bit-rot, zero missing cols!
+    let mut reopened = Obr2Pool::open(&disks[..3], Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.summary().present_disks, 3);
+    assert_eq!(reopened.summary().known_disks, 3);
+    assert_eq!(reopened.summary().redundancy, 2);
+    for s in 0..6u64 {
+        assert_eq!(reopened.read_stripe(s).unwrap().0[0], pattern((s + 10) as u8, 4096));
+    }
+    assert_eq!(
+        reopened.read_bytes(81920 + 77, 29).unwrap(),
+        b"survives-graceful-evacuation!"
+    );
+    let scrub = reopened.scrub(false).unwrap();
+    assert_eq!(scrub.bitrot_detected, 0);
+    assert_eq!(scrub.missing_cols, 0);
+    assert_eq!(scrub.read_errors, 0);
+}
+
+#[test]
+fn obr2_evacuate_dead_missing_disk_by_uuid_heals_degraded_pool_to_healthy() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[256, 320, 384, 512]);
+    let dead_uuid = {
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(512 * 1024), false).unwrap();
+        for s in 0..8u64 {
+            pool.write_stripe(s, &[&pattern((s + 50) as u8, 4096)]).unwrap();
+        }
+        // Destroy the LARGEST disk (slot 3, 512 KiB) which is guaranteed to hold data + metadata!
+        pool.layout_info().disks[3].disk_uuid.clone()
+    };
+
+    // Physically destroy disk 3
+    std::fs::remove_file(&disks[3]).unwrap();
+
+    // Open remaining 3 disks (degraded 3/4, has majority quorum 3*2 > 4) and retire dead_uuid
+    {
+        let mut pool = Obr2Pool::open(&disks[..3], Obr2OpenOptions::non_durable()).unwrap();
+        assert_eq!(pool.summary().present_disks, 3);
+        assert_eq!(pool.summary().known_disks, 4);
+        assert_eq!(pool.summary().redundancy, 0);
+
+        let rep = pool.evacuate_disk_by_uuid(&dead_uuid).unwrap();
+        assert!(!rep.was_present);
+        assert_eq!(rep.evacuated_disk_uuid, dead_uuid);
+        assert!(rep.stripes_migrated > 0, "expected degraded stripes to be rebuilt off dead disk");
+        assert_eq!(rep.remaining_disks, 3);
+        assert_eq!(pool.summary().present_disks, 3);
+        assert_eq!(pool.summary().known_disks, 3);
+        assert_eq!(pool.summary().redundancy, 1);
+    }
+
+    // Reopen 3 surviving disks -> 100% healthy SDR pool with zero missing columns!
+    let mut verified = Obr2Pool::open(&disks[..3], Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(verified.summary().present_disks, 3);
+    assert_eq!(verified.summary().known_disks, 3);
+    assert_eq!(verified.summary().redundancy, 1);
+    for s in 0..8u64 {
+        assert_eq!(verified.read_stripe(s).unwrap().0[0], pattern((s + 50) as u8, 4096));
+    }
+    let scrub = verified.scrub(false).unwrap();
+    assert_eq!(scrub.missing_cols, 0);
+    assert_eq!(scrub.bitrot_detected, 0);
+}
+
+#[test]
+fn obr2_evacuate_disk_power_cut_safety_before_and_during_superblock_flip() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[320, 384, 448, 512]);
+    {
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(512 * 1024), false).unwrap();
+        for s in 0..5u64 {
+            pool.write_stripe(s, &[&pattern((s + 70) as u8, 4096)]).unwrap();
+        }
+    }
+
+    // 1. Power cut during MetaPage staging (BEFORE superblock flip):
+    //    All 4 disks must cleanly reopen at the old generation with 100% intact data!
+    {
+        let mut opts = Obr2OpenOptions::non_durable();
+        opts.write_hook = Some(Arc::new(|kind, _, _| {
+            if kind == WriteKind::MetaPage {
+                Err(ObrError::SimulatedPowerCut("meta-cut-during-evac".into()))
+            } else {
+                Ok(None)
+            }
+        }));
+        let mut pool = Obr2Pool::open(&disks, opts).unwrap();
+        let pre_gen = pool.generation();
+        let err = pool.evacuate_disk(&disks[0]).unwrap_err();
+        assert!(matches!(err, ObrError::SimulatedPowerCut(_)));
+        assert!(!pool.is_fenced()); // superblock flip never started!
+        drop(pool);
+
+        let check = Obr2Pool::open(&disks, Obr2OpenOptions::read_only()).unwrap();
+        assert_eq!(check.generation(), pre_gen);
+        assert_eq!(check.summary().known_disks, 4);
+        for s in 0..5u64 {
+            assert_eq!(check.read_stripe(s).unwrap().0[0], pattern((s + 70) as u8, 4096));
+        }
+    }
+
+    // 2. Power cut mid-Superblock flip (after disk 1 gets new gen, disk 2 tears mid-write):
+    //    Handle is fenced, AND reopening the 3 remaining disks cleanly adopts new gen with 100% data!
+    {
+        let seen = Arc::new(AtomicUsize::new(0));
+        let seen_c = Arc::clone(&seen);
+        let mut opts = Obr2OpenOptions::non_durable();
+        opts.write_hook = Some(Arc::new(move |kind, _, _| {
+            if kind == WriteKind::Superblock && seen_c.fetch_add(1, Ordering::SeqCst) == 1 {
+                Ok(Some(21))
+            } else {
+                Ok(None)
+            }
+        }));
+        let mut pool = Obr2Pool::open(&disks, opts).unwrap();
+        let pre_gen = pool.generation();
+        let err = pool.evacuate_disk(&disks[0]).unwrap_err();
+        assert!(matches!(err, ObrError::SimulatedPowerCut(_)));
+        assert!(pool.is_fenced());
+        drop(pool);
+
+        // Remaining 3 disks recover cleanly at `pre_gen + 1` and roll forward stale disk 2/3!
+        let mut recovered = Obr2Pool::open(&disks[1..], Obr2OpenOptions::non_durable()).unwrap();
+        assert_eq!(recovered.generation(), pre_gen + 1);
+        assert_eq!(recovered.summary().present_disks, 3);
+        assert_eq!(recovered.summary().known_disks, 3);
+        assert_eq!(recovered.summary().redundancy, 1);
+        for s in 0..5u64 {
+            assert_eq!(recovered.read_stripe(s).unwrap().0[0], pattern((s + 70) as u8, 4096));
+        }
+        let scrub = recovered.scrub(false).unwrap();
+        assert_eq!(scrub.missing_cols, 0);
+        assert_eq!(scrub.bitrot_detected, 0);
+    }
+}
+
+#[test]
+fn obr_cli_end_to_end_lifecycle_obr2() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[256, 320, 384]);
+    let extra = td.path().join("disk_extra_512k.img");
+    std::fs::write(&extra, vec![0u8; 512 * 1024]).unwrap();
+    let bin = env!("CARGO_BIN_EXE_obr");
+
+    let run_json = |args: &[&str]| -> serde_json::Value {
+        let out = Command::new(bin).args(args).output().expect("spawn obr CLI");
+        assert!(
+            out.status.success(),
+            "obr {:?} failed:\nstdout={}\nstderr={}",
+            args,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("obr CLI must emit valid JSON")
+    };
+
+    let d0 = disks[0].to_str().unwrap();
+    let d1 = disks[1].to_str().unwrap();
+    let d2 = disks[2].to_str().unwrap();
+    let d3 = extra.to_str().unwrap();
+
+    // 1. create
+    let created = run_json(&["create", "--format", "obr2", "--redundancy", "1", d0, d1, d2]);
+    assert_eq!(created["format"], "Obr2");
+    assert_eq!(created["present_disks"], 3);
+
+    // 2. inspect --verbose
+    let inspected = run_json(&["inspect", "--verbose", d0, d1, d2]);
+    assert_eq!(inspected["layout"]["manifest_format"], "OBR2MFST");
+    assert_eq!(inspected["layout"]["disks"].as_array().unwrap().len(), 3);
+
+    // 3. add-disk
+    let added = run_json(&["add-disk", "--new-disk", d3, d0, d1, d2]);
+    assert_eq!(added["summary"]["present_disks"], 4);
+
+    // 4. relayout SDR -> DDR
+    let rel = run_json(&["relayout", "--redundancy", "2", d0, d1, d2, d3]);
+    assert_eq!(rel["redundancy"], 2);
+
+    // 5. rebalance + scrub
+    let _reb = run_json(&["rebalance", d0, d1, d2, d3]);
+    let scrub = run_json(&["scrub", d0, d1, d2, d3]);
+    assert_eq!(scrub["bitrot_detected"], 0);
+    assert_eq!(scrub["missing_cols"], 0);
+
+    // 6. evacuate d0 cleanly, delete d0, then inspect remaining 3 disks!
+    let evac = run_json(&["evacuate", "--disk", d0, d0, d1, d2, d3]);
+    assert_eq!(evac["was_present"], true);
+    assert_eq!(evac["remaining_disks"], 3);
+    std::fs::remove_file(&disks[0]).unwrap();
+
+    let final_insp = run_json(&["inspect", "--verbose", d1, d2, d3]);
+    assert_eq!(final_insp["summary"]["present_disks"], 3);
+    assert_eq!(final_insp["summary"]["known_disks"], 3);
+    assert_eq!(final_insp["summary"]["redundancy"], 2);
+}
+
+#[test]
+fn obr2_profiles_max_speed_balanced_max_protection_and_live_switch() {
+    // 1. Compare all 3 profiles on an 8-bay mixed-size fleet (2TB, 2TB, 4TB, 4TB, 8TB, 8TB, 12TB, 16TB)
+    let tb = 1024u64 * 1024 * 1024 * 1024;
+    let mixed = vec![2 * tb, 2 * tb, 4 * tb, 4 * tb, 8 * tb, 8 * tb, 12 * tb, 16 * tb];
+    let plans = compare_obr2_profiles(&mixed, None).unwrap();
+    assert_eq!(plans.len(), 3);
+    assert_eq!(plans[0].profile, Obr2Profile::MaxSpeed);
+    assert_eq!(plans[0].redundancy, 1);
+    assert_eq!(plans[0].recommended_block_size, 65_536);
+    assert_eq!(plans[1].profile, Obr2Profile::Balanced);
+    assert_eq!(plans[1].redundancy, 2);
+    assert_eq!(plans[1].recommended_block_size, 16_384);
+    assert_eq!(plans[2].profile, Obr2Profile::MaxProtection);
+    assert_eq!(plans[2].redundancy, 4); // QDR on 6+ drives!
+    assert!(plans[0].usable_capacity_bytes > plans[1].usable_capacity_bytes);
+    assert!(plans[1].usable_capacity_bytes > plans[2].usable_capacity_bytes);
+
+    // 5-bay MaxProtection selects TDR (t=3)
+    let rec5 = plan_obr2_profile(&mixed[..5], Obr2Profile::MaxProtection, None).unwrap();
+    assert_eq!(rec5.redundancy, 3);
+
+    // 2. Create pool with MaxSpeed -> write data -> live switch Balanced -> MaxProtection (QDR!) -> MaxSpeed!
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512, 512, 640, 640, 768, 768]);
+    let (mut pool, rec) =
+        Obr2Pool::create_with_profile(&disks, Obr2Profile::MaxSpeed, Some(4096), None, false)
+            .unwrap();
+    assert_eq!(rec.redundancy, 1);
+    for s in 0..10u64 {
+        pool.write_stripe(s, &[&pattern((s + 15) as u8, 4096)]).unwrap();
+    }
+
+    let opt_bal = pool.optimize_for_profile(Obr2Profile::Balanced).unwrap();
+    assert_eq!(opt_bal.previous_redundancy, 1);
+    assert_eq!(opt_bal.new_redundancy, 2);
+
+    let opt_prot = pool.optimize_for_profile(Obr2Profile::MaxProtection).unwrap();
+    assert_eq!(opt_prot.previous_redundancy, 2);
+    assert_eq!(opt_prot.new_redundancy, 4); // QDR across 6 disks!
+    assert_eq!(pool.summary().redundancy, 4);
+
+    let opt_speed = pool.optimize_for_profile(Obr2Profile::MaxSpeed).unwrap();
+    assert_eq!(opt_speed.previous_redundancy, 4);
+    assert_eq!(opt_speed.new_redundancy, 1);
+    for s in 0..10u64 {
+        assert_eq!(pool.read_stripe(s).unwrap().0[0], pattern((s + 15) as u8, 4096));
+    }
+}
+
+#[test]
+fn obr2_multi_disk_live_array_shrink_and_virtual_lun_shrink() {
+    let td = tempfile::tempdir().unwrap();
+    // 6-disk mixed-size DDR pool (t=2): shrink by TWO disks AT ONCE (6 -> 4) in one atomic CoW gen!
+    let disks = make_disks(td.path(), &[320, 384, 448, 512, 640, 768]);
+    {
+        let mut pool = Obr2Pool::create(&disks, 2, 4096, Some(1024 * 1024), false).unwrap();
+        for s in 0..12u64 {
+            pool.write_stripe(s, &[&pattern((s + 30) as u8, 4096)]).unwrap();
+        }
+        // Write a tail block near 512 KiB (block 120 = byte 491520..495616)
+        pool.write_bytes(120 * 4096, &pattern(200, 4096)).unwrap();
+
+        // 1. Virtual shrink MUST refuse shrinking below 495616 B while block 120 exists!
+        let err_v = pool.shrink_virtual_size(256 * 1024).unwrap_err();
+        assert!(matches!(err_v, ObrError::InvalidArgument(_)));
+
+        // After TRIMming block 120, virtual shrink down to 256 KiB succeeds cleanly!
+        assert_eq!(pool.trim_bytes(120 * 4096, 4096).unwrap(), 1);
+        let vrep = pool.shrink_virtual_size(256 * 1024).unwrap();
+        assert_eq!(vrep.previous_virtual_size, 1024 * 1024);
+        assert_eq!(vrep.new_virtual_size, 256 * 1024);
+        assert_eq!(pool.virtual_size(), 256 * 1024);
+
+        // 2. Multi-disk shrink plan: removing 4 drives from 6 (leaving 2 < t+1=3) is infeasible!
+        let bad_plan = pool.shrink_plan(&disks[2..]).unwrap();
+        assert!(!bad_plan.feasible);
+        assert!(bad_plan.blocking_reason.is_some());
+
+        // 3. Multi-disk shrink plan: removing the TWO largest drives (disks[4], disks[5]) -> 4 remain!
+        let good_plan = pool.shrink_plan(&disks[4..]).unwrap();
+        assert!(good_plan.feasible, "expected feasible shrink plan: {good_plan:?}");
+        assert_eq!(good_plan.remaining_disks, 4);
+        assert!(good_plan.stripes_to_migrate > 0);
+        assert!(good_plan.projected_usable_bytes < good_plan.current_usable_bytes);
+
+        let srep = pool.shrink_disks(&disks[4..]).unwrap();
+        assert_eq!(srep.retired_disk_uuids.len(), 2);
+        assert_eq!(srep.remaining_disks, 4);
+        assert!(srep.stripes_migrated > 0);
+        assert_eq!(pool.summary().present_disks, 4);
+        assert_eq!(pool.summary().known_disks, 4);
+        assert_eq!(pool.summary().redundancy, 2);
+    }
+
+    // Permanently delete BOTH retired largest drives!
+    std::fs::remove_file(&disks[4]).unwrap();
+    std::fs::remove_file(&disks[5]).unwrap();
+
+    // Reopen ONLY the 4 surviving disks -> 100% healthy DDR, virtual_size=256 KiB, zero errors!
+    let mut reopened = Obr2Pool::open(&disks[..4], Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.virtual_size(), 256 * 1024);
+    assert_eq!(reopened.summary().present_disks, 4);
+    assert_eq!(reopened.summary().known_disks, 4);
+    assert_eq!(reopened.summary().redundancy, 2);
+    for s in 0..12u64 {
+        assert_eq!(reopened.read_stripe(s).unwrap().0[0], pattern((s + 30) as u8, 4096));
+    }
+    let scrub = reopened.scrub(false).unwrap();
+    assert_eq!(scrub.bitrot_detected, 0);
+    assert_eq!(scrub.missing_cols, 0);
+}
+
+#[test]
+fn obr_cli_plan_optimize_shrink_and_shrink_virtual_end_to_end() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[320, 384, 448, 512, 640]);
+    let bin = env!("CARGO_BIN_EXE_obr");
+
+    let run_json = |args: &[&str]| -> serde_json::Value {
+        let out = Command::new(bin).args(args).output().expect("spawn obr CLI");
+        assert!(
+            out.status.success(),
+            "obr {:?} failed:\nstdout={}\nstderr={}",
+            args,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("obr CLI must emit valid JSON")
+    };
+
+    // 1. obr plan --sizes 2TB,4TB,8TB,12TB,16TB
+    let plans = run_json(&["plan", "--sizes", "2TB,4TB,8TB,12TB,16TB"]);
+    assert_eq!(plans.as_array().unwrap().len(), 3);
+    assert_eq!(plans[0]["redundancy"], 1);
+    assert_eq!(plans[1]["redundancy"], 2);
+    assert_eq!(plans[2]["redundancy"], 3); // 5 drives -> TDR!
+
+    let d: Vec<&str> = disks.iter().map(|p| p.to_str().unwrap()).collect();
+
+    // 2. create with --profile max-speed --block-size 4096 --virtual-size 512KB
+    let created = run_json(&[
+        "create",
+        "--profile",
+        "max-speed",
+        "--block-size",
+        "4096",
+        "--virtual-size",
+        "512KB",
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        d[4],
+    ]);
+    assert_eq!(created["summary"]["configured_redundancy"], 1);
+    assert_eq!(created["summary"]["virtual_size"], 512 * 1024);
+
+    // 3. optimize -> balanced (DDR)
+    let opt = run_json(&["optimize", "--profile", "balanced", d[0], d[1], d[2], d[3], d[4]]);
+    assert_eq!(opt["new_redundancy"], 2);
+
+    // 4. shrink-virtual -> 256KB
+    let sv = run_json(&[
+        "shrink-virtual",
+        "--virtual-size",
+        "256KB",
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        d[4],
+    ]);
+    assert_eq!(sv["new_virtual_size"], 256 * 1024);
+
+    // 5. shrink-plan + multi-disk shrink removing d[3] and d[4] (5 -> 3 DDR)
+    let sp = run_json(&[
+        "shrink-plan",
+        "--disk",
+        d[3],
+        "--disk",
+        d[4],
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        d[4],
+    ]);
+    assert_eq!(sp["feasible"], true);
+    assert_eq!(sp["remaining_disks"], 3);
+
+    let sr = run_json(&[
+        "shrink",
+        "--disk",
+        d[3],
+        "--disk",
+        d[4],
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        d[4],
+    ]);
+    assert_eq!(sr["remaining_disks"], 3);
+    std::fs::remove_file(&disks[3]).unwrap();
+    std::fs::remove_file(&disks[4]).unwrap();
+
+    let insp = run_json(&["inspect", "--verbose", d[0], d[1], d[2]]);
+    assert_eq!(insp["summary"]["present_disks"], 3);
+    assert_eq!(insp["summary"]["known_disks"], 3);
+    assert_eq!(insp["summary"]["redundancy"], 2);
+    assert_eq!(insp["summary"]["virtual_size"], 256 * 1024);
+}
+
+#[test]
+fn obr2_live_expand_multi_disk_and_virtual_lun_growth() {
+    let td = tempfile::tempdir().unwrap();
+    let base = make_disks(td.path(), &[256, 320, 384]);
+    let extras = vec![
+        td.path().join("expand_512k.img"),
+        td.path().join("expand_640k.img"),
+    ];
+    std::fs::write(&extras[0], vec![0u8; 512 * 1024]).unwrap();
+    std::fs::write(&extras[1], vec![0u8; 640 * 1024]).unwrap();
+
+    {
+        let mut pool = Obr2Pool::create(&base, 1, 4096, Some(512 * 1024), false).unwrap();
+        for s in 0..8u64 {
+            pool.write_stripe(s, &[&pattern((s + 11) as u8, 4096)]).unwrap();
+        }
+        let pre_gen = pool.generation();
+        let plan = pool.expand_plan(&extras, true).unwrap();
+        assert!(plan.feasible);
+        assert_eq!(plan.new_disk_count, 5);
+        assert!(plan.usable_gain_bytes > 0);
+        assert_eq!(plan.stripes_to_rebalance, 8);
+
+        // Single atomic generation bump adds BOTH disks + rebalances all 8 stripes!
+        let rep = pool.expand_disks(&extras, true).unwrap();
+        assert_eq!(rep.added_disk_uuids.len(), 2);
+        assert_eq!(rep.new_disk_count, 5);
+        assert_eq!(rep.rebalanced_stripes, 8);
+        assert_eq!(rep.generation, pre_gen + 1);
+        assert!(rep.new_usable_bytes > rep.previous_usable_bytes);
+
+        // Grow thin LUN virtual size
+        let vrep = pool.expand_virtual_size(2 * 1024 * 1024).unwrap();
+        assert_eq!(vrep.previous_virtual_size, 512 * 1024);
+        assert_eq!(vrep.new_virtual_size, 2 * 1024 * 1024);
+        assert_eq!(pool.virtual_size(), 2 * 1024 * 1024);
+    }
+
+    let mut all = base.clone();
+    all.extend_from_slice(&extras);
+    let reopened = Obr2Pool::open(&all, Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(reopened.summary().present_disks, 5);
+    assert_eq!(reopened.virtual_size(), 2 * 1024 * 1024);
+    assert!(reopened.health_status().audit.last_expand_gen.is_some());
+    for s in 0..8u64 {
+        assert_eq!(reopened.read_stripe(s).unwrap().0[0], pattern((s + 11) as u8, 4096));
+    }
+}
+
+#[test]
+fn obr2_profile_pinning_optimize_plan_and_cooperative_pause() {
+    use std::sync::atomic::AtomicBool;
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[384, 384, 512, 512, 640]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, None, false).unwrap();
+    for s in 0..6u64 {
+        pool.write_stripe(s, &[&pattern((s + 22) as u8, 4096)]).unwrap();
+    }
+
+    // Pin Balanced -> plan reports pinned_conflict for MaxProtection, unforced optimize refuses!
+    pool.pin_profile(Some(Obr2Profile::Balanced)).unwrap();
+    assert_eq!(pool.pinned_profile(), Some(Obr2Profile::Balanced));
+    let plan = pool.optimize_plan(Obr2Profile::MaxProtection).unwrap();
+    assert!(plan.feasible);
+    assert!(plan.pinned_conflict);
+    assert_eq!(plan.target_redundancy, 3);
+    assert!(plan.bytes_to_move > 0);
+    let err = pool.optimize_for_profile(Obr2Profile::MaxProtection).unwrap_err();
+    assert!(matches!(err, ObrError::PolicyBlocked(_)));
+
+    // Cooperative pause flag aborts cleanly before commit leaving generation unchanged!
+    let paused = AtomicBool::new(true);
+    let pre_gen = pool.generation();
+    let err_pause = pool
+        .optimize_for_profile_opts(Obr2Profile::MaxProtection, true, None, Some(&paused))
+        .unwrap_err();
+    assert!(matches!(err_pause, ObrError::PolicyBlocked(_)));
+    assert_eq!(pool.generation(), pre_gen);
+
+    // Forced unpaused optimize succeeds and persists updated pin + audit!
+    let rep = pool
+        .optimize_for_profile_opts(Obr2Profile::MaxProtection, true, Some(500), None)
+        .unwrap();
+    assert_eq!(rep.new_redundancy, 3);
+    assert_eq!(pool.pinned_profile(), Some(Obr2Profile::MaxProtection));
+    assert!(pool.health_status().audit.last_optimize_gen.is_some());
+}
+
+#[test]
+fn obr2_failed_disk_replace_and_detailed_bitrot_scrub_and_verify_reads() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[256, 320, 384, 512]);
+    let replacement = td.path().join("replacement_768k.img");
+    std::fs::write(&replacement, vec![0u8; 768 * 1024]).unwrap();
+
+    let dead_uuid = {
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(512 * 1024), false).unwrap();
+        for s in 0..8u64 {
+            pool.write_stripe(s, &[&pattern((s + 40) as u8, 4096)]).unwrap();
+        }
+        // Enable paranoid verify_reads on-disk!
+        pool.set_verify_reads(true).unwrap();
+        pool.layout_info().disks[3].disk_uuid.clone()
+    };
+
+    // Destroy largest disk (slot 3) and replace with a BIGGER 768 KiB drive!
+    std::fs::remove_file(&disks[3]).unwrap();
+    {
+        let mut pool = Obr2Pool::open(&disks[..3], Obr2OpenOptions::non_durable()).unwrap();
+        assert_eq!(pool.health_status().state, PoolHealthState::Degraded);
+        assert!(pool.verify_reads_enabled());
+        let rrep = pool.replace_disk(&dead_uuid, &replacement, None, None).unwrap();
+        assert_eq!(rrep.old_disk_uuid, dead_uuid);
+        assert!(rrep.stripes_rebuilt > 0);
+        assert_eq!(rrep.vulnerable_stripes_after, 0);
+        assert_eq!(rrep.percent_complete, 100);
+        assert_eq!(pool.health_status().state, PoolHealthState::Healthy);
+    }
+
+    let mut new_set = disks[..3].to_vec();
+    new_set.push(replacement);
+
+    // Inject silent 1-byte bit-rot into the SECOND mirror copy of stripe 0!
+    let (bad_disk_uuid, bad_path, bad_chunk) = {
+        let pool = Obr2Pool::open(&new_set, Obr2OpenOptions::read_only()).unwrap();
+        let (du, p, ch) = pool.sample_allocated_chunk(None).unwrap();
+        (du, p, ch)
+    };
+    {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&bad_path).unwrap();
+        let off = OBR2_DATA_ARENA_OFFSET + bad_chunk * 4096 + 17;
+        f.seek(SeekFrom::Start(off)).unwrap();
+        let mut b = [0u8; 1];
+        f.read_exact(&mut b).unwrap();
+        b[0] ^= 0xFF;
+        f.seek(SeekFrom::Start(off)).unwrap();
+        f.write_all(&b).unwrap();
+    }
+
+    // verify_reads surfaces bit-rot even on a healthy mirror read, AND scrub_detailed attributes exact disk UUID & heals!
+    {
+        let mut pool = Obr2Pool::open(&new_set, Obr2OpenOptions::non_durable()).unwrap();
+        let (_, notes) = pool.read_stripe(0).unwrap();
+        assert!(notes.iter().any(|n| n.contains("BIT-ROT")), "verify_reads must surface mirror bit-rot: {notes:?}");
+
+        let sc = pool.scrub_detailed(true, None, None, None, None).unwrap();
+        assert_eq!(sc.bitrot_detected, 1);
+        assert_eq!(sc.silent_corrections, 1);
+        assert_eq!(sc.unrecoverable_stripes, 0);
+        assert_eq!(sc.per_disk_bad_chunks.get(&bad_disk_uuid).copied(), Some(1));
+        assert_eq!(pool.health_status().audit.last_scrub_healed, 1);
+
+        // Second scrub is 100% clean!
+        let sc2 = pool.scrub_detailed(false, None, None, None, None).unwrap();
+        assert_eq!(sc2.bitrot_detected, 0);
+        assert!(sc2.per_disk_bad_chunks.is_empty());
+    }
+}
+
+#[test]
+fn obr2_cow_snapshots_clone_hot_spares_luns_freeze_thaw_unlocked_ro_and_membership() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[384, 384, 512, 512, 640]);
+    let clone_disks = vec![
+        td.path().join("clone0.img"),
+        td.path().join("clone1.img"),
+    ];
+    std::fs::write(&clone_disks[0], vec![0u8; 384 * 1024]).unwrap();
+    std::fs::write(&clone_disks[1], vec![0u8; 384 * 1024]).unwrap();
+
+    let (spare_uuid, failed_uuid, membership_map) = {
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(1024 * 1024), false).unwrap();
+
+        // 1. Write v1 data -> create zero-copy CoW snapshot "v1" -> overwrite live block with v2!
+        pool.write_bytes(0, b"SNAPSHOT-VERSION-ONE-DATA!").unwrap();
+        let snap = pool.create_snapshot("v1").unwrap();
+        assert_eq!(snap.name, "v1");
+        assert_eq!(snap.stripe_count, 1);
+
+        pool.write_bytes(0, b"LIVE-VERSION-TWO-OVERWRITE").unwrap();
+        assert_eq!(pool.read_bytes(0, 26).unwrap(), b"LIVE-VERSION-TWO-OVERWRITE");
+        assert_eq!(pool.read_snapshot_bytes("v1", 0, 26).unwrap(), b"SNAPSHOT-VERSION-ONE-DATA!");
+
+        // Clone snapshot "v1" onto independent pool & verify frozen v1 data!
+        let clone_rep = pool.clone_snapshot_to_pool("v1", &clone_disks, Some(1)).unwrap();
+        assert!(clone_rep.verified_byte_for_byte);
+        let cloned = Obr2Pool::open(&clone_disks, Obr2OpenOptions::read_only()).unwrap();
+        assert_eq!(cloned.read_bytes(0, 26).unwrap(), b"SNAPSHOT-VERSION-ONE-DATA!");
+        drop(cloned);
+
+        // 2. Define per-LUN QoS hint
+        pool.define_lun(Obr2LunHint {
+            name: "media-share".into(),
+            offset_bytes: 0,
+            length_bytes: 512 * 1024,
+            intent: LunIntent::SequentialMedia,
+            preferred_block_size: 65_536,
+            read_only: false,
+        })
+        .unwrap();
+        assert_eq!(pool.list_luns().len(), 1);
+
+        // 3. Configure disk 4 as standby hot-spare + partial-spare reserved free-chunk budget
+        let info = pool.layout_info();
+        let spare_u = info.disks[4].disk_uuid.clone();
+        let fail_u = info.disks[3].disk_uuid.clone();
+        pool.set_hot_spare(&spare_u, true).unwrap();
+        pool.set_spare_policy(true, 4).unwrap();
+        let st = pool.health_status();
+        assert_eq!(st.spare_disk_uuids, vec![spare_u.clone()]);
+        assert_eq!(st.reserved_free_chunks, 4);
+        assert_eq!(st.snapshot_count, 1);
+        assert_eq!(st.lun_count, 1);
+
+        // 4. Emergency read-only unlocked open works EVEN WHILE we hold the exclusive write lock!
+        let ro_peek = Obr2Pool::open(&disks, Obr2OpenOptions::read_only_unlocked()).unwrap();
+        assert_eq!(ro_peek.read_bytes(0, 26).unwrap(), b"LIVE-VERSION-TWO-OVERWRITE");
+        assert_eq!(ro_peek.read_snapshot_bytes("v1", 0, 26).unwrap(), b"SNAPSHOT-VERSION-ONE-DATA!");
+        drop(ro_peek);
+
+        // 5. Maintenance freeze persists across reopen and blocks writes until thaw!
+        pool.freeze().unwrap();
+        assert_eq!(pool.health_status().state, PoolHealthState::Frozen);
+        assert!(matches!(
+            pool.write_bytes(4096, b"blocked-while-frozen"),
+            Err(ObrError::PolicyBlocked(_))
+        ));
+        let map = pool.export_membership_map();
+        assert!(map.frozen);
+        (spare_u, fail_u, map)
+    };
+
+    // Reopen -> verify frozen persisted, membership map matches, thaw, then destroy disk 3 & promote hot-spare!
+    let mv = verify_membership_map(&disks, &membership_map).unwrap();
+    assert!(mv.matches);
+
+    {
+        let mut pool = Obr2Pool::open(&disks, Obr2OpenOptions::non_durable()).unwrap();
+        assert!(pool.is_frozen());
+        assert!(matches!(pool.write_bytes(4096, b"still-frozen"), Err(ObrError::PolicyBlocked(_))));
+        pool.thaw().unwrap();
+        assert!(!pool.is_frozen());
+    }
+
+    // Kill primary disk 3 -> open [0,1,2,4] -> activate hot-spare -> healthy 4/4 AND snapshot v1 still intact!
+    std::fs::remove_file(&disks[3]).unwrap();
+    let survivors = vec![disks[0].clone(), disks[1].clone(), disks[2].clone(), disks[4].clone()];
+    {
+        let mut pool = Obr2Pool::open(&survivors, Obr2OpenOptions::non_durable()).unwrap();
+        let rep = pool.activate_hot_spare(&failed_uuid).unwrap();
+        assert_eq!(rep.old_disk_uuid, failed_uuid);
+        assert_eq!(rep.new_disk_uuid, spare_uuid);
+        assert_eq!(pool.health_status().state, PoolHealthState::Healthy);
+        assert!(pool.health_status().spare_disk_uuids.is_empty());
+        assert_eq!(pool.read_bytes(0, 26).unwrap(), b"LIVE-VERSION-TWO-OVERWRITE");
+        assert_eq!(pool.read_snapshot_bytes("v1", 0, 26).unwrap(), b"SNAPSHOT-VERSION-ONE-DATA!");
+        assert!(pool.delete_snapshot("v1").unwrap());
+        assert!(pool.list_snapshots().is_empty());
+    }
+}
+
+#[test]
+fn obr2_scenario_planner_and_obr1_migration_and_block_size_migration() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let tb = 1024u64 * 1024 * 1024 * 1024;
+    let sizes = vec![2 * tb, 4 * tb, 8 * tb, 12 * tb, 16 * tb];
+    let scen = plan_obr2_scenario(&sizes, Some(10 * tb), Some(2), None).unwrap();
+    assert!(scen.meets_desired_usable);
+    assert!(scen.meets_max_failures);
+    assert_eq!(scen.recommended.redundancy, 2);
+    assert_eq!(scen.survival_table.len(), 4);
+    assert!(scen.survival_table[0].still_survives_data);
+    assert!(scen.survival_table[1].still_survives_data);
+    assert!(!scen.survival_table[2].still_survives_data);
+    assert_eq!(scen.what_if_removals.len(), 5);
+
+    // 1. Create OBR1 pool, write stripes, inject 1-byte bit-rot -> migrate_obr1_to_obr2 heals & verifies!
+    let td = tempfile::tempdir().unwrap();
+    let obr1_disks = make_disks(td.path(), &[256, 256, 320]);
+    let obr2_disks = vec![
+        td.path().join("mig_d0.img"),
+        td.path().join("mig_d1.img"),
+        td.path().join("mig_d2.img"),
+        td.path().join("mig_d3.img"),
+    ];
+    for p in &obr2_disks {
+        std::fs::write(p, vec![0u8; 384 * 1024]).unwrap();
+    }
+    let b0 = pattern(71, 4096);
+    let b1 = pattern(72, 4096);
+    {
+        let mut p1 = Obr1Pool::create(&obr1_disks, 1, 4096, Some(256 * 1024), false).unwrap();
+        p1.write_stripe(0, &[&b0]).unwrap();
+        p1.write_stripe(1, &[&b1]).unwrap();
+        // Flip 1 byte in an allocated chunk on disk
+        let (du0, _ch0, off0) = p1.first_stripe_chunk_location(None).unwrap();
+        let path0 = p1.disk_path(&du0).unwrap().to_path_buf();
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&path0).unwrap();
+        let off = off0 + 9;
+        f.seek(SeekFrom::Start(off)).unwrap();
+        let mut byte = [0u8; 1];
+        f.read_exact(&mut byte).unwrap();
+        byte[0] ^= 0xAA;
+        f.seek(SeekFrom::Start(off)).unwrap();
+        f.write_all(&byte).unwrap();
+    }
+
+    let mrep = migrate_obr1_to_obr2(
+        &obr1_disks,
+        &obr2_disks,
+        None,
+        Some(Obr2Profile::Balanced),
+        true,
+        false,
+    )
+    .unwrap();
+    assert_eq!(mrep.source_format, PoolFormat::Obr1);
+    assert_eq!(mrep.target_format, PoolFormat::Obr2);
+    assert_eq!(mrep.target_redundancy, 2);
+    assert_eq!(mrep.stripes_copied, 2);
+    assert_eq!(mrep.source_bitrot_healed_during_copy, 1);
+    assert!(mrep.verified_byte_for_byte);
+
+    // 2. Full pool-wide block-size migration (4 KiB -> 16 KiB) with byte-for-byte verification!
+    let bs16_disks = vec![
+        td.path().join("bs16_d0.img"),
+        td.path().join("bs16_d1.img"),
+        td.path().join("bs16_d2.img"),
+    ];
+    for p in &bs16_disks {
+        std::fs::write(p, vec![0u8; 512 * 1024]).unwrap();
+    }
+    let obr2_src = Obr2Pool::open(&obr2_disks, Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(obr2_src.read_stripe(0).unwrap().0[0], b0);
+    assert_eq!(obr2_src.read_stripe(1).unwrap().0[0], b1);
+    let brep = obr2_src.migrate_block_size(&bs16_disks, 16_384, Some(1)).unwrap();
+    assert_eq!(brep.old_block_size, 4096);
+    assert_eq!(brep.new_block_size, 16_384);
+    assert!(brep.verified_byte_for_byte);
+    let obr2_16k = Obr2Pool::open(&bs16_disks, Obr2OpenOptions::read_only()).unwrap();
+    assert_eq!(obr2_16k.block_size(), 16_384);
+    assert_eq!(obr2_16k.read_bytes(0, 4096).unwrap(), b0);
+    assert_eq!(obr2_16k.read_bytes(4096, 4096).unwrap(), b1);
+}
+
+#[test]
+fn obr_cli_complete_18_point_lifecycle_end_to_end() {
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[320, 384, 448]);
+    let extra = td.path().join("cli_expand_512k.img");
+    std::fs::write(&extra, vec![0u8; 512 * 1024]).unwrap();
+    let bin = env!("CARGO_BIN_EXE_obr");
+
+    let run_json = |args: &[&str]| -> serde_json::Value {
+        let out = Command::new(bin).args(args).output().expect("spawn obr CLI");
+        assert!(
+            out.status.success(),
+            "obr {:?} failed:\nstdout={}\nstderr={}",
+            args,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("obr CLI must emit valid JSON")
+    };
+
+    // Scenario planner with --desired-usable & --max-failures
+    let scen = run_json(&[
+        "plan",
+        "--sizes",
+        "4TB,4TB,8TB,12TB,12TB",
+        "--desired-usable",
+        "12TB",
+        "--max-failures",
+        "2",
+    ]);
+    assert_eq!(scen["meets_max_failures"], true);
+    assert_eq!(scen["what_if_removals"].as_array().unwrap().len(), 5);
+
+    let d0 = disks[0].to_str().unwrap();
+    let d1 = disks[1].to_str().unwrap();
+    let d2 = disks[2].to_str().unwrap();
+    let d3 = extra.to_str().unwrap();
+
+    run_json(&["create", "--format", "obr2", "--redundancy", "1", "--virtual-size", "256KB", d0, d1, d2]);
+    let st = run_json(&["status", d0, d1, d2]);
+    assert_eq!(st["state"], "Healthy");
+
+    let ep = run_json(&["expand-plan", "--disk", d3, "--rebalance", d0, d1, d2]);
+    assert_eq!(ep["feasible"], true);
+    let er = run_json(&["expand", "--disk", d3, "--rebalance", d0, d1, d2]);
+    assert_eq!(er["new_disk_count"], 4);
+
+    let ev = run_json(&["expand-virtual", "--virtual-size", "1MB", d0, d1, d2, d3]);
+    assert_eq!(ev["new_virtual_size"], 1024 * 1024);
+
+    let sn = run_json(&["snapshot", "create", "--name", "snap-cli", d0, d1, d2, d3]);
+    assert_eq!(sn["name"], "snap-cli");
+    let sn_list = run_json(&["snapshot", "list", d0, d1, d2, d3]);
+    assert_eq!(sn_list.as_array().unwrap().len(), 1);
+
+    let luns = run_json(&[
+        "lun", "add", "--name", "db-lun", "--offset", "0", "--length", "256KB", "--intent", "db",
+        d0, d1, d2, d3,
+    ]);
+    assert_eq!(luns.as_array().unwrap().len(), 1);
+
+    let pinned = run_json(&["pin-profile", "--profile", "balanced", d0, d1, d2, d3]);
+    assert_eq!(pinned["pinned_profile"], "Balanced");
+    let opt_dry = run_json(&["optimize", "--profile", "max-protection", "--dry-run", d0, d1, d2, d3]);
+    assert_eq!(opt_dry["pinned_conflict"], true);
+
+    let fr = run_json(&["freeze", d0, d1, d2, d3]);
+    assert_eq!(fr["state"], "Frozen");
+    let th = run_json(&["thaw", d0, d1, d2, d3]);
+    assert_eq!(th["state"], "Healthy");
+
+    let vr = run_json(&["verify-reads", "--enable", d0, d1, d2, d3]);
+    assert_eq!(vr["verify_reads"], true);
+
+    // Membership export + verify
+    let mmap = run_json(&["membership", "export", d0, d1, d2, d3]);
+    let map_path = td.path().join("membership.json");
+    std::fs::write(&map_path, serde_json::to_vec_pretty(&mmap).unwrap()).unwrap();
+    let mv = run_json(&["membership", "verify", "--map", map_path.to_str().unwrap(), d0, d1, d2, d3]);
+    assert_eq!(mv["matches"], true);
+
+    let sc = run_json(&["scrub", "--repair", d0, d1, d2, d3]);
+    assert_eq!(sc["unrecoverable_stripes"], 0);
 }

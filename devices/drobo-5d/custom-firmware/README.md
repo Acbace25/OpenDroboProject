@@ -12,10 +12,11 @@
 
 ## Choose Your Drobo 5D Build
 
-| Folder / `.tdf` Build | Immortal PMU `v124` | SuperCompatible (`--preserve-dis`) | Boot Cylon / LED Show | Status |
+| Folder / `.tdf` Build | Immortal PMU `v124` | SuperCompatible (`--preserve-dis`) | `SYSOP 0x0A` Console/PMU/RO | Status |
 |---|:---:|:---:|:---:|---|
-| [**`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) ⭐ | ✅ | ✅ | *(pending UART0)* | ✅ **LIVE-VERIFIED** on Acbace25's Drobo 5D (`2026-12-09`) — loaded a **Drobo 5N2 (`2/19`)** pack straight to 3 solid green bays (`769.81 GB`)! |
-| [**`5D-ODP-CF-LED_SHOW_PAUSED/`**](5D-ODP-CF-LED_SHOW_PAUSED/README.md) | — | — | ⚠️ Paused | Technical post-mortem & roadmap for PC-relative 5D Boot Cylon LED show (paused pending `UART0` bench capture). |
+| [**`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/`**](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE/README.md) ⭐ | ✅ | ✅ | — | ✅ **LIVE-VERIFIED ON HARDWARE** (`2026-12-09`) — known-good patched stock; loaded a **Drobo 5N2 (`2/19`)** pack straight to 3 solid green bays (`769.81 GB`)! |
+| [**`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/`**](5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) ⭐ | ✅ | ✅ | ✅ (1-byte, `0` `.rela` hits!) | ✅ **LIVE-VERIFIED ON HARDWARE (`2026-12-27`)!** Clean no-lighting build (stock LEDs 100% untouched; no boot anim) + live USB 3.0 VxWorks Console (`276` cmds), PMU/18650 Telemetry & Hardware Read-Only + Preflight 5/5! |
+| [**`5D-ODP-CF-LED_SHOW_PAUSED/`**](5D-ODP-CF-LED_SHOW_PAUSED/README.md) | *(offline R&D)* | *(offline R&D)* | *(parked)* | ⏸️ **PARKED OFFLINE:** Custom 5D lighting & boot animation (`tODShow`) parked for offline R&D — documents all `2026-12-27` live bench findings until 5N-parity Cylon + clean bay-LED handback are verified. |
 
 ---
 
