@@ -75,7 +75,7 @@ COMMON_DAS_MODEPAGES: list[dict[str, Any]] = [
     {"subpage": 0x08, "hex": "0x08", "name": "ESAFirmwareInfo", "desc": "Firmware version string, build date, arch & feature mask"},
     {"subpage": 0x09, "hex": "0x09", "name": "ESAStatusInfo", "desc": "Overall health status flags & relayout block count"},
     {"subpage": 0x11, "hex": "0x11", "name": "ESADiskPackInfo", "desc": "BeyondRAID disk pack metadata & redundancy status"},
-    {"subpage": 0x15, "hex": "0x15", "name": "ESALUNIdentity", "desc": "Per-LUN NAA / WWN identity descriptors"},
+    {"subpage": 0x15, "hex": "0x15", "name": "ESALUNIdentity", "desc": "LUN identity & unmodified chassis serial (preferred over USB VPD 0x80)"},
     {"subpage": 0x30, "hex": "0x30", "name": "ESAOptions", "desc": "Dual-Disk Redundancy & spindown option flags"},
     {"subpage": 0x31, "hex": "0x31", "name": "ESAOptions2", "desc": "Extended options (DDR, spindown delay, MVM, static IP, admin)"},
     {"subpage": 0x33, "hex": "0x33", "name": "ESASysStatus", "desc": "Live chassis uptime (seconds) & backplane temperature (°C)"},
@@ -447,6 +447,20 @@ def infer_ddr_from_capacity(slots: list[dict[str, Any]], cap_total: int, flag_dd
         if ddr_gross > 0 and cap_total <= ddr_gross * 1.02 and sdr_gross >= ddr_gross * 1.25:
             return True
     return False
+
+
+def parse_lun_identity_15_serial(page: bytes) -> str:
+    """Parse Subpage 0x15 (`ESALUNIdentity` — `HAManager::GetLunIdentity` `+8..+33` chassis serial).
+
+    Preferred over USB VPD 0x80 because Drobo 5D `usbTgtMscInit` overwrites byte 1 (`'R'` -> `'0'`,
+    e.g. `DRB...` -> `D0B...`) in the USB serial string for USB MSC hex compliance.
+    """
+    if len(page) < 12:
+        return ""
+    serial = _clean_ascii(page[8 : min(len(page), 33)]).upper()
+    if len(serial) >= 4 and all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in serial):
+        return serial
+    return ""
 
 
 def parse_sys_status_33(page: bytes) -> dict[str, int | None]:
@@ -932,6 +946,19 @@ class DroboDasClient:
         cdb = bytes((SCSI_OP_INQUIRY, 0x01, 0x80, 0, 128, 0))
         return parse_vpd_serial(self.scsi_command(cdb, data_in_len=128))
 
+    def chassis_serial(self) -> str:
+        """Return unmodified chassis serial from Subpage 0x15 (`ESALUNIdentity`), falling back to VPD 0x80."""
+        try:
+            serial = parse_lun_identity_15_serial(self.mode_sense_3a(0x15, alloc_len=64))
+            if serial:
+                return serial
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return self.vpd_serial().upper()
+        except Exception:  # noqa: BLE001
+            return ""
+
     def mode_sense_3a(self, subpage: int, alloc_len: int = 1024) -> bytes:
         cdb = struct.pack(">BBBBBBBH B", SCSI_OP_MODE_SENSE_10, 0, DROBO_MODE_PAGE, subpage, 0, 0, 0, alloc_len, 0)
         raw = self.scsi_command(cdb, data_in_len=alloc_len)
@@ -1139,9 +1166,9 @@ def scan_local_das_drobos() -> list[dict[str, Any]]:
                     fw = parse_firmware_08(cli.mode_sense_3a(0x08, alloc_len=512))
                     if fw["version"] and fw["version"] != "?":
                         entry["firmware"] = fw["version"]
-                    ser = cli.vpd_serial()
+                    ser = cli.chassis_serial()
                     if ser:
-                        entry["serial"] = ser.upper()
+                        entry["serial"] = ser
             except PermissionError:
                 entry["needs_admin"] = True
             except Exception:  # noqa: BLE001
@@ -1403,11 +1430,7 @@ def fetch_das_status(host_or_path: str) -> dict[str, Any]:
 
     with DroboDasClient(dev_path) as cli:
         inq = cli.inquiry()
-        serial = ""
-        try:
-            serial = cli.vpd_serial().upper()
-        except Exception:  # noqa: BLE001
-            pass
+        serial = cli.chassis_serial()
 
         cfg01: dict[str, int] = {"max_slots": 5, "max_luns": 1, "max_lun_bytes": 0}
         try:

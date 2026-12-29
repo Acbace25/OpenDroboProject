@@ -429,6 +429,47 @@ class TestOpenDroboWebV2(unittest.TestCase):
         self.assertTrue(fw_cf["features"]["readonly_cli"])
         self.assertFalse(fw_cf["features"]["led_bays"])
 
+    def test_das_subpage_0x15_chassis_serial_preferred_over_usb_vpd(self) -> None:
+        """Verify Subpage 0x15 round-trip and chassis_serial() prefer DRB... over USB-mangled VPD 0x80."""
+        import struct
+        import drobo_das
+        emu_dir = WEB_DIR.parent.parent / "emulation"
+        if str(emu_dir) not in sys.path:
+            sys.path.insert(0, str(emu_dir))
+        from drobo_scsi_iscsi import DroboScsiDevice, SCSI_STATUS_GOOD
+
+        dev = DroboScsiDevice(model_label="Drobo 5D", serial="DRB123401700001", slot_count=6)
+        cdb_15 = struct.pack(">BBBBBBBH B", 0x5A, 0x00, 0x3A, 0x15, 0, 0, 0, 64, 0)
+        status, raw_15 = dev.execute_cdb(cdb_15)
+        self.assertEqual(status, SCSI_STATUS_GOOD)
+        page = drobo_das.extract_mode_page_3a(raw_15, 0x15)
+        self.assertEqual(drobo_das.parse_lun_identity_15_serial(page), "DRB123401700001")
+
+        # Short, zeroed, or binary payloads must yield empty string so callers fall back to VPD 0x80.
+        self.assertEqual(drobo_das.parse_lun_identity_15_serial(page[:10]), "")
+        self.assertEqual(drobo_das.parse_lun_identity_15_serial(b"\x00" * 33), "")
+        self.assertEqual(drobo_das.parse_lun_identity_15_serial(page[:8] + b"\x60\x01\xff\xfe" + b"\x00" * 21), "")
+
+        # DroboDasClient.chassis_serial() prefers Subpage 0x15 (DRB...) over USB-mangled VPD 0x80 (D0B...),
+        # and falls back to VPD 0x80 when Subpage 0x15 is unsupported.
+        vpd_mangled = bytes((0x00, 0x80, 0x00, 15)) + b"D0B123401700001"
+        cli = drobo_das.DroboDasClient("das:///dev/sg2")
+        subpage_15_reply: bytes | Exception = raw_15
+
+        def _fake_scsi(cdb: bytes, *, data_out: bytes = b"", data_in_len: int = 0) -> bytes:
+            if cdb[0] == 0x5A and cdb[2] == 0x3A and cdb[3] == 0x15:
+                if isinstance(subpage_15_reply, Exception):
+                    raise subpage_15_reply
+                return subpage_15_reply
+            if cdb[0] == 0x12 and cdb[1] == 0x01 and cdb[2] == 0x80:
+                return vpd_mangled
+            raise AssertionError(f"unexpected CDB: {cdb.hex()}")
+
+        cli.scsi_command = _fake_scsi  # type: ignore[method-assign]
+        self.assertEqual(cli.chassis_serial(), "DRB123401700001")
+        subpage_15_reply = OSError("Subpage 0x15 unsupported")
+        self.assertEqual(cli.chassis_serial(), "D0B123401700001")
+
 
 if __name__ == "__main__":
     unittest.main()

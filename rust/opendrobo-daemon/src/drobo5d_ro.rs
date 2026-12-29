@@ -327,6 +327,29 @@ pub fn parse_vpd_serial(data: &[u8]) -> String {
     clean_ascii(&data[4..end])
 }
 
+/// Parse Subpage `0x15` (`ESALUNIdentity` — `HAManager::GetLunIdentity` in 5D FW `4.2.3` @ `0x123284`
+/// & 5N FW `4.2.1` @ `0x10de3c`): `[0..4]` mode-page header, `[4..8]` flags/LUN/LUN ID, `[8..33]`
+/// 25-byte NUL-terminated chassis serial from `HRManager::getSerialNumber()`.
+///
+/// Preferred over SCSI VPD `0x80` on USB-attached 5D units because `usbTgtMscInit` overwrites byte 1
+/// (`'R'` -> `'0'`, e.g. `DRB...` -> `D0B...`) in the USB serial string for USB MSC hex compliance.
+pub fn parse_lun_identity_15_serial(page: &[u8]) -> String {
+    if page.len() < 12 {
+        return String::new();
+    }
+    let end = page.len().min(33);
+    let serial = clean_ascii(&page[8..end]);
+    if serial.len() >= 4
+        && serial
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        serial
+    } else {
+        String::new()
+    }
+}
+
 pub fn extract_mode_page_3a(raw: &[u8], subpage: u8) -> Vec<u8> {
     if raw.len() < 4 {
         return Vec::new();
@@ -808,11 +831,16 @@ impl PhysicalDrobo5dProvider {
         let inq = inq_res.map(|r| parse_inquiry(&r)).unwrap_or_default();
         // Fast-fail if INQUIRY itself errors (avoids waiting through 10+ Mode Sense timeouts on an offline unit).
         let (serial, p01, p02, p03, p35, p05, p08, p09, p0b, p33) = if inq_ok {
-            let serial = self
-                .transport
-                .execute(ReadOnlyScsiCmd::InquiryVpdSerial)
-                .map(|r| parse_vpd_serial(&r))
-                .unwrap_or_default();
+            let p15 = self.query_mode_3a(0x15, 64);
+            let serial_15 = parse_lun_identity_15_serial(&p15);
+            let serial = if !serial_15.is_empty() {
+                serial_15
+            } else {
+                self.transport
+                    .execute(ReadOnlyScsiCmd::InquiryVpdSerial)
+                    .map(|r| parse_vpd_serial(&r))
+                    .unwrap_or_default()
+            };
             (
                 serial,
                 self.query_mode_3a(0x01, 64),
@@ -1465,6 +1493,60 @@ mod tests {
         assert_eq!(parsed[1].drive_temp_c, Some(38));
         assert_eq!(parsed[1].ssd_life_pct, Some(94));
         assert_eq!(parsed[1].rpm_code, 1);
+    }
+
+    #[test]
+    fn parse_lun_identity_15_serial_prefers_unmodified_chassis_serial_over_usb_vpd() {
+        // Synthetic payload matching the Drobo 5D FW 4.2.3 Subpage 0x15 layout (33 bytes total)
+        let mut page = vec![0u8; 33];
+        page[0] = DROBO_MODE_PAGE_SPF;
+        page[1] = 0x15;
+        page[2..4].copy_from_slice(&29u16.to_be_bytes());
+        page[4] = 0x01;
+        page[5] = 0x00;
+        page[6..8].copy_from_slice(&0x03E8u16.to_be_bytes());
+        page[8..23].copy_from_slice(b"DRB123401700001");
+        assert_eq!(parse_lun_identity_15_serial(&page), "DRB123401700001");
+
+        // Short, zeroed, or binary payloads must return empty so callers fall back to VPD 0x80.
+        assert_eq!(parse_lun_identity_15_serial(&page[..10]), "");
+        assert_eq!(parse_lun_identity_15_serial(&vec![0u8; 33]), "");
+        let mut bad = page.clone();
+        bad[8..12].copy_from_slice(&[0x60, 0x01, 0xFF, 0xFE]);
+        assert_eq!(parse_lun_identity_15_serial(&bad), "");
+
+        // Provider prefers Subpage 0x15 (`DRB...`) over USB-mangled VPD 0x80 (`D0B...`).
+        struct UsbMangled5dTransport {
+            inner: MockDrobo5dTransport,
+            chassis_serial: &'static str,
+        }
+        impl ScsiReadOnlyTransport for UsbMangled5dTransport {
+            fn device_label(&self) -> &str {
+                self.inner.device_label()
+            }
+            fn execute(&self, cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>> {
+                match cmd {
+                    ReadOnlyScsiCmd::ModeSense3a { subpage: 0x15, .. } => {
+                        let mut body = vec![0u8; 29];
+                        body[0] = 0x01;
+                        body[2..4].copy_from_slice(&0x03E8u16.to_be_bytes());
+                        let sb = self.chassis_serial.as_bytes();
+                        body[4..4 + sb.len()].copy_from_slice(sb);
+                        Ok(MockDrobo5dTransport::wrap_mode_sense(0x15, &body))
+                    }
+                    other => self.inner.execute(other),
+                }
+            }
+        }
+        let mut inner = MockDrobo5dTransport::sample_5d();
+        inner.serial = "D0B123401700001".into();
+        let mut prov = PhysicalDrobo5dProvider::new(Box::new(UsbMangled5dTransport {
+            inner,
+            chassis_serial: "DRB123401700001",
+        }));
+        let tel = prov.snapshot().telemetry_summary.unwrap();
+        assert!(tel.contains("S/N DRB123401700001"), "{tel}");
+        assert!(!tel.contains("D0B123401700001"), "{tel}");
     }
 
     #[test]
