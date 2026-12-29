@@ -202,6 +202,8 @@ class DroboScsiDevice:
         elif subpage == 0x0B:  # ESAOptions2
             flags = (0x01 if snap.get("ddr") else 0) | (0x02 if snap.get("spindown") else 0)
             payload = struct.pack(">I", flags)
+        elif subpage == 0x15:  # ESALUNIdentity (HAManager::GetLunIdentity: unmodified chassis serial at +8..+33)
+            payload = struct.pack(">BBH", 1, 0, 0x03E8) + _pad_ascii(self.serial, 25)
         elif subpage == 0x33:  # ESASysStatus
             uptime_s = int(time.time() - self.started_at)
             temp_c = int(snap.get("temp_c", 36))
