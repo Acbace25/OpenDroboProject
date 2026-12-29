@@ -237,36 +237,87 @@ jobs:
           path: dist/*-macos.zip
 
   build-opendrobo-macos:
-    name: Build OpenDrobo.app (${{ matrix.arch }})
-    needs: [ preflight-gate ]
+    name: Build OpenDrobo.app + Rust CLI (${{ matrix.arch }})
+    needs: [ build-macos ]
     permissions:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - runner: macos-15
             arch: arm64
-          - runner: macos-15-intel
+            target: aarch64-apple-darwin
+          - runner: macos-15
             arch: x86_64
+            target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update
-      - name: Run Rust workspace tests before packaging
+      - name: Install stable Rust + target ${{ matrix.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add ${{ matrix.target }}
+      - name: Run Rust workspace tests (native arm64 host)
+        if: matrix.arch == 'arm64'
         working-directory: rust
         env:
           RUSTUP_TOOLCHAIN: stable
-        run: cargo test --workspace
-      - name: Package and verify OpenDrobo.app
+        run: cargo test --workspace --locked
+      - name: Package OpenDrobo.app (arm64) or CLI+Daemon (x86_64 cross)
         env:
           RUSTUP_TOOLCHAIN: stable
-        run: bash rust/opendrobo-app/macos/package.sh
+        run: |
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            bash rust/opendrobo-app/macos/package.sh
+          else
+            cd rust
+            cargo build --release --locked --target x86_64-apple-darwin -p openbeyondraid --bin obr
+            cargo build --release --locked --target x86_64-apple-darwin -p opendrobo-daemon --bin opendrobo-daemon
+            mkdir -p target/macos-x86_64-pkg
+            cp target/x86_64-apple-darwin/release/obr target/x86_64-apple-darwin/release/opendrobo-daemon target/macos-x86_64-pkg/
+            ditto -c -k --keepParent target/macos-x86_64-pkg target/OpenDrobo-macOS-x86_64.zip
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: OpenDrobo-macOS-${{ matrix.arch }}
           path: rust/target/OpenDrobo-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  build-opendrobo-windows:
+    name: Build OpenDrobo Rust Suite (Windows x86_64 — obr.exe + daemon + GPUI app)
+    needs: [ preflight-gate ]
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Run Rust workspace tests (Windows)
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: Build Rust obr.exe, opendrobo-daemon.exe & opendrobo-app.exe (Windows x86_64)
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          cargo build --release --locked -p openbeyondraid --bin obr
+          cargo build --release --locked -p opendrobo-daemon --bin opendrobo-daemon
+          New-Item -ItemType Directory -Force -Path target\win-pkg | Out-Null
+          Copy-Item target\release\obr.exe, target\release\opendrobo-daemon.exe target\win-pkg\
+          cargo build --release --locked -p opendrobo-app --bin opendrobo-app
+          if ($LASTEXITCODE -eq 0 -and (Test-Path target\release\opendrobo-app.exe)) {
+            Copy-Item target\release\opendrobo-app.exe target\win-pkg\
+          }
+          Compress-Archive -Path target\win-pkg\* -DestinationPath target\OpenDrobo-Rust-Windows-x86_64.zip -Force
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenDrobo-Rust-Windows-x86_64
+          path: rust/target/OpenDrobo-Rust-Windows-x86_64.zip
           if-no-files-found: error
 
   build-opendrobo-linux:
@@ -329,7 +380,7 @@ jobs:
         working-directory: dashboard/android
         run: |
           VER_NAME="${GITHUB_REF_NAME#v}"
-          if [ -z "$VER_NAME" ] || [ "$VER_NAME" = "main" ]; then VER_NAME="2.0"; fi
+          if [ -z "$VER_NAME" ] || [ "$VER_NAME" = "main" ]; then VER_NAME="2.4"; fi
           gradle assembleDebug \
             -PopendroboVersionName="$VER_NAME" \
             -PopendroboVersionCode="${GITHUB_RUN_NUMBER:-2}" \
@@ -347,15 +398,19 @@ jobs:
     name: Attach Binaries, macOS App & Android APK to GitHub Release
     # Keep macOS & Rust Linux jobs optional: publish any available assets even if a runner is unavailable.
     if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.preflight-gate.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-android.result == 'success' }}
-    needs: [ preflight-gate, build-windows, build-linux, build-macos, build-opendrobo-macos, build-opendrobo-linux, build-android ]
+    needs: [ preflight-gate, build-windows, build-linux, build-macos, build-opendrobo-macos, build-opendrobo-windows, build-opendrobo-linux, build-android ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6
         with:
           path: release-assets
           merge-multiple: true
-      - name: List assets to publish
-        run: ls -lh release-assets/
+      - name: Generate unified SHA256SUMS.txt across all release assets
+        run: |
+          cd release-assets
+          sha256sum * | grep -v 'SHA256SUMS.txt' > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:

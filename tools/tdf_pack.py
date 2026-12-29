@@ -32,9 +32,10 @@ import sys
 import zlib
 from pathlib import Path
 
-TDIH_HEADER_SIZE = 0x22C  # 556 bytes
+TDIH_V4_HEADER_SIZE = 0x1E4  # 484 bytes (Drobo Gen 1 'RaptorM' & Gen 2 'Drobbie')
+TDIH_HEADER_SIZE = 0x22C     # 556 bytes (TDIH v5 — all other 16 Drobo models)
 TDIH_MAGIC = b"TDIH"
-IMAGE_KEY_5N = 0x18812005  # Verified in Drobo 5N vxWorks @ 0x013b1e24 (`imageKey`)
+IMAGE_KEY_5N = 0x18812005    # Verified 18/18 Drobo models (Gen 1 RaptorM through 5D3/B1200i!)
 
 TAG_TO_FILENAME: dict[str, str] = {
     "VXI2": "vxWorks",
@@ -57,18 +58,24 @@ def compute_tdih_signature(build_tag: int, payload_size: int, payload_crc: int, 
 
 def compute_tdih_header_crc(hdr: bytes | bytearray) -> int:
     """Compute the 32-bit TDIH+0x134 header IEEE CRC-32 (`flashCheckHeader` @ 0x01289bfc)."""
-    buf = bytearray(hdr[:TDIH_HEADER_SIZE])
+    hdr_len = struct.unpack_from(">I", hdr, 0x000)[0]
+    if hdr_len not in (TDIH_V4_HEADER_SIZE, TDIH_HEADER_SIZE):
+        hdr_len = min(len(hdr), TDIH_HEADER_SIZE)
+    buf = bytearray(hdr[:hdr_len])
     buf[0x134:0x138] = b"\x00\x00\x00\x00"
     return zlib.crc32(buf) & 0xFFFFFFFF
 
 
 def parse_tdf(raw: bytes) -> tuple[bytes, list[tuple[str, int, int, int, int, int]]]:
-    if len(raw) < TDIH_HEADER_SIZE:
+    if len(raw) < TDIH_V4_HEADER_SIZE:
         raise ValueError(f"File too short for TDIH header ({len(raw)} B)")
-    hdr = raw[:TDIH_HEADER_SIZE]
-    hdr_len, hdr_ver, magic, _build_tag = struct.unpack_from(">II4sI", hdr, 0x000)
-    if hdr_len != TDIH_HEADER_SIZE or magic != TDIH_MAGIC:
-        raise ValueError(f"Invalid TDIH header (len=0x{hdr_len:x}, magic={magic!r})")
+    hdr_len, hdr_ver, magic, build_tag = struct.unpack_from(">II4sI", raw, 0x000)
+    if hdr_len not in (TDIH_V4_HEADER_SIZE, TDIH_HEADER_SIZE) or magic != TDIH_MAGIC or len(raw) < hdr_len:
+        raise ValueError(f"Invalid TDIH header (len=0x{hdr_len:x}, ver={hdr_ver}, magic={magic!r})")
+    hdr = raw[:hdr_len]
+    if hdr_len == TDIH_V4_HEADER_SIZE:
+        pay_sz, pay_crc = struct.unpack_from(">II", hdr, 0x02C)
+        return hdr, [("VXIM", 0, pay_sz, 0, build_tag, pay_crc)]
     num_segs, = struct.unpack_from(">I", hdr, 0x168)
     if num_segs > 8:
         raise ValueError(f"Unexpected segment count: {num_segs}")
@@ -82,7 +89,7 @@ def parse_tdf(raw: bytes) -> tuple[bytes, list[tuple[str, int, int, int, int, in
 def verify_tdf_bytes(raw: bytes, image_key: int = IMAGE_KEY_5N) -> tuple[bool, list[str]]:
     lines: list[str] = []
     hdr, segs = parse_tdf(raw)
-    payload = raw[TDIH_HEADER_SIZE:]
+    payload = raw[len(hdr):]
     build_tag, = struct.unpack_from(">I", hdr, 0x00C)
     model = hdr[0x010:0x02C].split(b"\x00", 1)[0].decode("ascii", errors="replace")
     pay_sz, pay_crc = struct.unpack_from(">II", hdr, 0x02C)

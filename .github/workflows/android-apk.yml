@@ -3,6 +3,11 @@ name: Auto-Build Android Dashboard APK
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "dashboard/android/**"
+      - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
 permissions:
@@ -32,8 +37,8 @@ jobs:
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
           gradle assembleDebug \
-            -PopendroboVersionName="2.0-${SHORT_SHA}" \
-            -PopendroboVersionCode="${GITHUB_RUN_NUMBER:-2}" \
+            -PopendroboVersionName="2.4-${SHORT_SHA}" \
+            -PopendroboVersionCode="${GITHUB_RUN_NUMBER:-6}" \
             --no-daemon
           mkdir -p dist-apk
           cp app/build/outputs/apk/debug/app-debug.apk dist-apk/OpenDrobo-Dashboard-android.apk

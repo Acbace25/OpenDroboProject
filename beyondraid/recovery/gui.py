@@ -147,6 +147,24 @@ class RecoveryGuiApp:
         self.summary_var = tk.StringVar(value="No disk pack loaded yet. Add .img files above and click 'Open Disk Pack'.")
         ttk.Label(info_frame, textvariable=self.summary_var, font=("Segoe UI", 9)).pack(anchor=tk.W)
 
+        opt_row = ttk.Frame(info_frame)
+        opt_row.pack(fill=tk.X, pady=(4, 2))
+        ttk.Label(opt_row, text="LUN:").pack(side=tk.LEFT, padx=(0, 4))
+        self.lun_var = tk.IntVar(value=0)
+        self.lun_spin = ttk.Spinbox(opt_row, from_=0, to=15, width=4, textvariable=self.lun_var)
+        self.lun_spin.pack(side=tk.LEFT, padx=(0, 10))
+
+        ttk.Label(opt_row, text="Partition:").pack(side=tk.LEFT, padx=(0, 4))
+        self.part_var = tk.StringVar(value="Auto")
+        self.part_combo = ttk.Combobox(opt_row, textvariable=self.part_var, width=22, state="readonly", values=["Auto"])
+        self.part_combo.pack(side=tk.LEFT, padx=(0, 12))
+
+        self.tolerate_errors_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opt_row, text="Tolerate bad sectors (zero-fill)", variable=self.tolerate_errors_var).pack(side=tk.LEFT, padx=(0, 10))
+
+        self.backup_zt_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opt_row, text="Backup ZoneTable", variable=self.backup_zt_var).pack(side=tk.LEFT, padx=(0, 10))
+
         self.drop_frame = ttk.Frame(info_frame)
         self.drop_frame.pack(fill=tk.X, pady=(4, 0))
 
@@ -332,10 +350,13 @@ class RecoveryGuiApp:
         if self.pack is None or self.volume is None:
             return
         try:
+            selected_lun = int(self.lun_var.get()) if hasattr(self, "lun_var") else 0
             label = self.volume.volume_label or f"{self.pack.model}-{self.fs_kind}"
             self._dav_srv = ReadOnlyWebDavServer(self.volume, host="127.0.0.1", port=8089, volume_label=label)
             dav_port = self._dav_srv.start()
-            self._nbd_srv = ReadOnlyNbdServer(self.pack, host="127.0.0.1", port=10809, lun_index=0, export_name="drobo")
+            self._nbd_srv = ReadOnlyNbdServer(
+                self.pack, host="127.0.0.1", port=10809, lun_index=selected_lun, export_name="drobo"
+            )
             nbd_port = self._nbd_srv.start()
         except Exception as exc:
             self._stop_virtual_mount()
@@ -420,23 +441,54 @@ class RecoveryGuiApp:
             return
 
         drop_lds = [ld for ld, var in self.drop_vars.items() if var.get()] if preserve_drops else []
+        selected_lun = int(self.lun_var.get()) if hasattr(self, "lun_var") else 0
+        tolerate_err = bool(self.tolerate_errors_var.get()) if hasattr(self, "tolerate_errors_var") else False
+        use_bkp_zt = bool(self.backup_zt_var.get()) if hasattr(self, "backup_zt_var") else False
+        part_choice = self.part_var.get() if hasattr(self, "part_var") else "Auto"
         self._close_pack()
         self._clear_tree()
-        self.status_var.set("Opening BeyondRAID disk pack (read-only)...")
+        self.status_var.set(f"Opening BeyondRAID disk pack (LUN {selected_lun}, read-only)...")
         self.root.update_idletasks()
 
         try:
-            pack = BeyondRaidPack(self.disk_paths, drop_lds=drop_lds)
-            parts = parse_partitions(pack, lun_index=0)
+            pack = BeyondRaidPack(
+                self.disk_paths,
+                drop_lds=drop_lds,
+                tolerate_read_errors=tolerate_err,
+                use_backup_zone_table=use_bkp_zt,
+            )
+            parts = parse_partitions(pack, lun_index=selected_lun)
+            part_labels = ["Auto"] + [
+                f"Part {p.index}: {p.scheme} ({_fmt_size(p.size_bytes)}) {p.name}".strip()
+                for p in parts
+            ]
+            if hasattr(self, "part_combo"):
+                self.part_combo.configure(values=part_labels)
+                if part_choice not in part_labels:
+                    part_choice = "Auto"
+                    self.part_var.set("Auto")
             opened_kind = ""
             vol: Any = None
-            for p in parts:
-                res = _try_open_fs(pack, p.start_byte, 0)
-                if res is not None:
-                    opened_kind, vol = res
-                    break
+            forced_part: int | None = None
+            if part_choice.startswith("Part "):
+                try:
+                    forced_part = int(part_choice.split(":", 1)[0].split()[1])
+                except ValueError:
+                    forced_part = None
+            if forced_part is not None:
+                p_sel = next((p for p in parts if p.index == forced_part), None)
+                if p_sel is not None:
+                    res = _try_open_fs(pack, p_sel.start_byte, selected_lun)
+                    if res is not None:
+                        opened_kind, vol = res
             if vol is None:
-                vol = _open_volume(pack, 0, None)
+                for p in parts:
+                    res = _try_open_fs(pack, p.start_byte, selected_lun)
+                    if res is not None:
+                        opened_kind, vol = res
+                        break
+            if vol is None:
+                vol = _open_volume(pack, selected_lun, forced_part)
                 opened_kind = getattr(vol, "fs_type", "NTFS" if isinstance(vol, NtfsVolume) else "ext4")
         except Exception as exc:
             messagebox.showerror("Failed to Open Disk Pack", str(exc))
@@ -453,9 +505,9 @@ class RecoveryGuiApp:
         layout = f"{first_dis.global_meta_major}/{first_dis.global_meta_minor} ({fam})"
         active_zones = sum(1 for z in pack.zone_table.entries.values() if z.has_regions)
         drop_note = f" | SIMULATED FAILED LDs: {drop_lds}" if drop_lds else ""
-        am_note = " | TI0Z-MA Aligned" if pack.alignment_tables.get(0) else ""
+        am_note = " | TI0Z-MA Aligned" if pack.alignment_tables.get(selected_lun) else ""
         self.summary_var.set(
-            f"Model: {pack.model} | Layout: {layout} | UUID: {pack.pack_uuid.hex()} | "
+            f"Model: {pack.model} | LUN {selected_lun} | Layout: {layout} | UUID: {pack.pack_uuid.hex()} | "
             f"Zones: {active_zones} | FS: {opened_kind} ({vol.volume_label or 'unlabeled'}, bs={vol.block_size})"
             f"{am_note}{drop_note}"
         )

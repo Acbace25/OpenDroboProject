@@ -16,21 +16,21 @@ Directly sweeping the unpacked `VXI2`, `VXIM`, `RTPI`, and `LXFS` segments of al
 | **Drobo FS** | `1.2.7` | 6 | 6 | 0 | ❌ None | ❌ | ❌ | ✅ | ✅ |
 | **Drobo B800fs / ProFS** | `2.1.8` | 6 | 6 | 0 | ❌ **None!** | ❌ | ❌ | ✅ | ✅ |
 | **Drobo B800i / Elite** | `2.0.6` | 6 | 6 | 6 | ❌ None | ❌ | ❌ | ✅ | ✅ |
-| **Drobo B1200i** *(MIPS64 Linux)* | `1.3.7` | *(in BE JFFS2)* | *(in BE JFFS2)* | — | — | ✅ **Present!** | ❌ | *(Linux)* | — |
-| **Drobo Mini** | `3.5.1` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ❌ | ❌ | ✅ | ✅ |
-| **Drobo Gen 3** | `4.2.3` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ❌ | ❌ | ✅ | ✅ |
-| **Drobo 5C** | `4.2.3` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ❌ | ❌ | ✅ | ✅ |
-| **Drobo 5D** | `4.2.3` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ❌ | ❌ | ✅ | ✅ |
-| **Drobo 5D3** | `4.2.3` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ❌ | ❌ | ✅ | ✅ |
-| **Drobo 8D** | `4.2.3` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ❌ | ❌ | ✅ | ✅ |
-| **Drobo 5N** | `4.2.1` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ✅ **Hidden!** | ✅ **Present** | ✅ | ✅ |
-| **Drobo 5N2** | `4.2.2` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ✅ Present | ✅ **Present** | ✅ | ✅ |
-| **Drobo B810n** | `4.2.2` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ✅ Present | ✅ **Present** | ✅ | ✅ |
-| **Drobo B810i** | `2.0.1` | 6 | 6 | 7 | ✅ `PQStripe{,4,5,6,8,10}` | ✅ **Present!** | ❌ | ✅ | ✅ |
+| **Drobo B1200i** *(MIPS64 BE Dual-OS)* | `1.3.7` | ✅ `HStripe` (`runesa.vxe`) | ✅ `DRStripe10` | ✅ | ✅ **SOLE MODEL with compiled `PQStripe4..10` (`GF(2^8)` RS)!** | ✅ **Present!** | ❌ | ✅ (`3/1`, `3/2`) | ✅ |
+| **Drobo Mini** | `3.5.1` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ❌ | ❌ | ✅ | ✅ |
+| **Drobo Gen 3** | `4.2.3` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ❌ | ❌ | ✅ | ✅ |
+| **Drobo 5C** | `4.2.3` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ❌ | ❌ | ✅ | ✅ |
+| **Drobo 5D** | `4.2.3` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ❌ | ❌ | ✅ | ✅ |
+| **Drobo 5D3** | `4.2.3` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ❌ | ❌ | ✅ | ✅ |
+| **Drobo 8D** | `4.2.3` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ❌ | ❌ | ✅ | ✅ |
+| **Drobo 5N** | `4.2.1` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ✅ **Hidden!** | ✅ **Present** | ✅ | ✅ |
+| **Drobo 5N2** | `4.2.2` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ✅ Present | ✅ **Present** | ✅ | ✅ |
+| **Drobo B810n** | `4.2.2` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ✅ Present | ✅ **Present** | ✅ | ✅ |
+| **Drobo B810i** | `2.0.1` | 6 | 6 | 7 | ❌ Enum string only *(0 compiled `PQStripe`!)* | ✅ **Present!** | ❌ | ✅ | ✅ |
 
 ### Key Breakthroughs Proven Above
-1. **`B800fs` (`Fugitoid`) `PQStripe` Mystery Solved Before Powering On Hardware:** `B800fs`, `Drobo FS`, `DroboPro`, `Drobo S`, `B800i`, and `Gen2` contain **ZERO `PQStripe` code**! `B800fs` uses ONLY `HStripe` + `DRStripe` (`XOR2DWindow` RDP) — meaning our existing **Stage 4A–4D Legacy BeyondRAID recovery engine ALREADY supports 100% of `B800fs`'s compiled parity algorithms**!
-2. **All 10 Armada XP (`VxWorks 6.8`) Models Share One Unified BeyondRAID Codebase:** `Mini`, `Gen3`, `5C`, `5D`, `5D3`, `8D`, `5N`, `5N2`, `B810n`, and `B810i` all compile the exact same stripe hierarchy (`HStripe` + `DRStripe` + `MStripe` + `PQStripe{,4,5,6,8,10}`), `DataScrubber`, `InLabMode`, `SlowMode` watermarks, and `understandLayout`.
+1. **Definitive `PQStripe` Closure (`b1200i-drobos-gen2-deep-re.md`):** Headless Ghidra `12.2` decompilation proved that **ALL 16 ARM Drobo models** (`Gen2`, `S`, `Pro`, `FS`, `B800fs`, `B800i`, `Mini`, `Gen3`, `5C`, `5D`, `5D3`, `8D`, `5N`, `5N2`, `B810n`, `B810i`) compile **ZERO `PQStripe` / Galois-field code** (the `PQStripe` strings present in Armada XP binaries are unused `ZoneTable` enum-name debug strings only!). **ONLY the Cavium Octeon MIPS64 BE `B1200i`** compiles real hardware `GF(2^8)` Reed-Solomon `PQStripe4..10`!
+2. **All 10 Armada XP (`VxWorks 6.8`) Models Share One Unified BeyondRAID Codebase:** `Mini`, `Gen3`, `5C`, `5D`, `5D3`, `8D`, `5N`, `5N2`, `B810n`, and `B810i` all compile the exact same stripe hierarchy (`HStripe` + `DRStripe` RDP + `MStripe`), `DataScrubber`, `InLabMode`, `SlowMode` watermarks, and `understandLayout`.
 3. **Google Analytics (`UA-18066430`) Is Exclusive to `5N`, `5N2`, and `B810n`:** Older NAS units (`Drobo FS`, `B800fs`), all DAS units (`Gen2` through `8D`), and iSCSI SAN units (`B800i`, `B810i`, `B1200i`) do **not** embed Google Analytics.
 4. **`DroboDR` Exists Inside `B810i` AND `B1200i`:** Not just `5N2`/`B810n` (and hidden `5N`).
 

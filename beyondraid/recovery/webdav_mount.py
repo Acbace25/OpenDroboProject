@@ -22,6 +22,7 @@ import posixpath
 import sys
 import threading
 import urllib.parse
+from datetime import datetime, timezone
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -59,10 +60,22 @@ def _href_for(path: str, is_dir: bool) -> str:
     return href
 
 
-def _dav_response_xml(path: str, name: str, is_dir: bool, size: int, ino: int) -> str:
+def _format_timestamps(mtime: int) -> tuple[str, str]:
+    """Return `(iso8601_utc, rfc1123_http)` strings for a Unix epoch timestamp."""
+    if not mtime or mtime < 0:
+        return ("1970-01-01T00:00:00Z", _EPOCH_HTTP)
+    try:
+        iso = datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return (iso, formatdate(mtime, usegmt=True))
+    except (OverflowError, OSError, ValueError):
+        return ("1970-01-01T00:00:00Z", _EPOCH_HTTP)
+
+
+def _dav_response_xml(path: str, name: str, is_dir: bool, size: int, ino: int, mtime: int = 0) -> str:
     href = xml_escape(_href_for(path, is_dir))
     disp = xml_escape(name or "OpenDrobo")
-    etag = xml_escape(f'"{ino}-{size}"')
+    etag = xml_escape(f'"{ino}-{size}-{mtime}"')
+    iso_ts, http_ts = _format_timestamps(mtime)
     win32_attr = "00000011" if is_dir else "00000001"
     if is_dir:
         res_type = "<D:resourcetype><D:collection/></D:resourcetype>"
@@ -79,8 +92,8 @@ def _dav_response_xml(path: str, name: str, is_dir: bool, size: int, ino: int) -
         "<D:propstat><D:prop>"
         f"<D:displayname>{disp}</D:displayname>"
         f"{res_type}{len_xml}{ctype_xml}"
-        "<D:creationdate>1970-01-01T00:00:00Z</D:creationdate>"
-        f"<D:getlastmodified>{_EPOCH_HTTP}</D:getlastmodified>"
+        f"<D:creationdate>{iso_ts}</D:creationdate>"
+        f"<D:getlastmodified>{http_ts}</D:getlastmodified>"
         f"<D:getetag>{etag}</D:getetag>"
         "<D:ishidden>0</D:ishidden>"
         "<D:isreadonly>1</D:isreadonly>"
@@ -122,10 +135,14 @@ class ReadOnlyWebDavServer:
         return f"http://{self.host}:{self.bound_port}/"
 
     def _read_file_slice(self, inode: Any, start: int, end_inclusive: int) -> bytes:
-        """Stream `[start..end_inclusive]` from an Ext4Inode or NtfsInode under lock."""
+        """Read `[start..end_inclusive]` directly via O(log N)/extent seeking under lock."""
         want = end_inclusive - start + 1
         if want <= 0:
             return b""
+        range_fn = getattr(self.volume, "read_file_range", None)
+        if callable(range_fn):
+            with self._vol_lock:
+                return range_fn(inode, start, want)
         out = bytearray()
         pos = 0
         with self._vol_lock:
@@ -224,6 +241,7 @@ class ReadOnlyWebDavServer:
                                 inode.is_dir,
                                 0 if inode.is_dir else inode.size,
                                 inode.ino,
+                                getattr(inode, "mtime", 0),
                             )
                         ]
                         if inode.is_dir and depth == "1":
@@ -241,6 +259,7 @@ class ReadOnlyWebDavServer:
                                         c_ino.is_dir,
                                         0 if c_ino.is_dir else c_ino.size,
                                         c_ino.ino,
+                                        getattr(c_ino, "mtime", 0),
                                     )
                                 )
                 except FileNotFoundError:
@@ -313,6 +332,7 @@ class ReadOnlyWebDavServer:
                     return
 
                 size = inode.size
+                _, last_mod_http = _format_timestamps(getattr(inode, "mtime", 0))
                 ctype, _ = mimetypes.guess_type(norm)
                 ctype = ctype or "application/octet-stream"
                 range_hdr = self.headers.get("Range")
@@ -344,7 +364,7 @@ class ReadOnlyWebDavServer:
                     self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
                     self.send_header("Content-Length", str(part_len))
-                    self.send_header("Last-Modified", _EPOCH_HTTP)
+                    self.send_header("Last-Modified", last_mod_http)
                     self.end_headers()
                     if send_body:
                         data = parent._read_file_slice(inode, start, end)
@@ -356,7 +376,7 @@ class ReadOnlyWebDavServer:
                 self.send_header("Content-Type", ctype)
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Content-Length", str(size))
-                self.send_header("Last-Modified", _EPOCH_HTTP)
+                self.send_header("Last-Modified", last_mod_http)
                 self.end_headers()
                 if send_body and size > 0:
                     with parent._vol_lock:

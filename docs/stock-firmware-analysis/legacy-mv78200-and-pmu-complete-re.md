@@ -25,7 +25,7 @@ Unpacking `release.Drobo_pro1.tdf` (`DroboPro 1.2.3`) and `release.Drobo_elite1.
    - **Zero MSP430 PMU (100% Immune):** `Drobo Gen1`, `Drobo Gen2` (`1.4.2`), `DroboShare` (`1.1.2`).
    - **`TI MSP430F2132` (`0xE000..0xF5FE`, `2` `FCTL3` unlocks → `Info B` write hazard):** `Drobo S` (`2.1.5`), `Drobo FS` (`1.2.7`), `DroboPro` (`1.2.3`), `Drobo B800i` (`2.0.6`), `Drobo B800fs` (`2.1.8`).
    - **`TI MSP430F2252` Family A (`0xC000..0xE7FF`, `0xF32C` brownout hazard — Immortal `v124` live-verified!):** `5N`, `5N2`, `5D`, `5D3`, `Mini`.
-   - **`TI MSP430F2272` Family B (`0xC000..0xE7FF`, `0xF32C` brownout hazard — Immortal `v124` Tier-1 verified!):** `5C`, `Gen3`, `8D`, `B810n`, `B810i`.
+   - **`TI MSP430F2272` Family B (`0x8000..0xDFFE`, `App_v111 → Immortal v112` Tier-1 verified!):** `5C`, `Gen3`, `8D`, `B810n`, `B810i`.
    - **Cavium Octeon MIPS64 BE (`B1200i`):** Dual hot-swap PSU power controller (no MSP430F2252/F2132).
 2. **`B800i` `iscsiTgt` Hardcoded CHAP Usernames & `/developer` Flag:**
    - `/usr/bin/iscsiTgt` (`1,821,969 B`) contains explicit fallback strings: `"Accepting 'Drobo' as CHAP username for target: %s"` and `"Accepting 'DroboElite' as CHAP usernane for target: %s"` (original vendor typo `"usernane"`).

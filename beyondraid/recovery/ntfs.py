@@ -104,6 +104,67 @@ def parse_partitions(pack: BeyondRaidPack, lun_index: int = 0) -> list[Partition
     return parts
 
 
+def decompress_lznt1_unit(raw: bytes, *, chunk_size: int = 4096) -> bytes:
+    """Decompress a single NTFS LZNT1 compression unit (MS-XCA / NTFS `$DATA` format).
+
+    Each unit is a sequence of 16-bit chunk headers (`length = (hdr & 0x0FFF) + 1`,
+    flag `0x8000` = LZNT1 compressed, otherwise uncompressed literal chunk) terminated
+    by a zero 16-bit header or end-of-buffer.
+    """
+    out = bytearray()
+    pos = 0
+    n = len(raw)
+    while pos + 2 <= n:
+        hdr = struct.unpack_from("<H", raw, pos)[0]
+        pos += 2
+        if hdr == 0:
+            break
+        clen = (hdr & 0x0FFF) + 1
+        is_comp = bool(hdr & 0x8000)
+        end = min(n, pos + clen)
+        if not is_comp:
+            out.extend(raw[pos:end])
+            pos = end
+            continue
+        chunk_start = len(out)
+        while pos < end:
+            flags = raw[pos]
+            pos += 1
+            for bit in range(8):
+                if pos >= end:
+                    break
+                if (flags & (1 << bit)) == 0:
+                    out.append(raw[pos])
+                    pos += 1
+                else:
+                    if pos + 2 > end:
+                        pos = end
+                        break
+                    token = struct.unpack_from("<H", raw, pos)[0]
+                    pos += 2
+                    rel = len(out) - chunk_start
+                    # Dynamic split per MS-XCA §2.5.1: l_bits shrinks as rel grows
+                    l_shift = 12
+                    thresh = 0x10
+                    while rel > thresh and l_shift > 4:
+                        l_shift -= 1
+                        thresh <<= 1
+                    len_mask = (1 << l_shift) - 1
+                    match_len = (token & len_mask) + 3
+                    match_off = (token >> l_shift) + 1
+                    if match_off > len(out):
+                        raise BeyondRaidError(
+                            f"Corrupt NTFS LZNT1 back-reference (offset {match_off} > {len(out)})"
+                        )
+                    for _ in range(match_len):
+                        out.append(out[-match_off])
+        # Pad compressed chunk to chunk_size if followed by more chunks
+        rem = (len(out) - chunk_start) % chunk_size
+        if rem and pos + 2 <= n and struct.unpack_from("<H", raw, pos)[0] != 0:
+            out.extend(b"\x00" * (chunk_size - rem))
+    return bytes(out)
+
+
 def _apply_usa_fixup(raw: bytes, expected_magic: bytes) -> bytes:
     """Apply NTFS Update Sequence Array (USA) multi-sector fixup to a FILE or INDX record."""
     if len(raw) < 48 or raw[0:4] != expected_magic:
@@ -179,6 +240,7 @@ class NtfsInode:
     is_encrypted: bool
     resident_data: bytes | None
     data_runs: tuple[tuple[int | None, int], ...]
+    mtime: int = 0
 
     @property
     def is_dir(self) -> bool:
@@ -435,6 +497,14 @@ class NtfsVolume:
                 ext_rec = self._read_mft_record_raw(ext_ino)
                 attrs.extend(_parse_record_attrs(ext_rec))
 
+        # Parse modification time from $STANDARD_INFORMATION (0x10) Windows FILETIME -> Unix epoch
+        unix_mtime = 0
+        si_attr = next((a for a in attrs if a.attr_type == 0x10 and not a.non_resident), None)
+        if si_attr is not None and len(si_attr.resident_data) >= 16:
+            ft_mtime = struct.unpack_from("<Q", si_attr.resident_data, 8)[0]
+            if ft_mtime > 116444736000000000:
+                unix_mtime = (ft_mtime - 116444736000000000) // 10_000_000
+
         data_attrs = [a for a in attrs if a.attr_type == ATTR_DATA and a.name == ""]
         if not data_attrs:
             return NtfsInode(
@@ -445,6 +515,7 @@ class NtfsVolume:
                 is_encrypted=False,
                 resident_data=b"",
                 data_runs=(),
+                mtime=unix_mtime,
             )
 
         # Resident default $DATA
@@ -458,6 +529,7 @@ class NtfsVolume:
                 is_encrypted=bool(res_attr.flags & 0x4000),
                 resident_data=res_attr.resident_data,
                 data_runs=(),
+                mtime=unix_mtime,
             )
 
         # Non-resident default $DATA (possibly split across multiple VCN extents)
@@ -476,18 +548,83 @@ class NtfsVolume:
             is_encrypted=is_enc,
             resident_data=None,
             data_runs=tuple(merged_runs),
+            mtime=unix_mtime,
         )
+
+    def _read_compressed_file_bytes(self, inode: NtfsInode) -> bytes:
+        """Decode an NTFS LZNT1-compressed non-resident `$DATA` stream (default 16-cluster compression units)."""
+        if inode.resident_data is not None:
+            return inode.resident_data[: inode.size]
+        csz = self.cluster_size
+        cu_clusters = 16  # Standard NTFS 4 KiB cluster compression unit = 16 clusters (64 KiB)
+        cu_bytes = cu_clusters * csz
+        out = bytearray()
+        # Group runs into compression units: compressed units are < 16 clusters followed by sparse padding!
+        unit_runs: list[tuple[int | None, int]] = []
+        unit_clusters = 0
+        for lcn, cnt in inode.data_runs:
+            rem_cnt = cnt
+            cur_lcn = lcn
+            while rem_cnt > 0 and len(out) < inode.size:
+                need = cu_clusters - unit_clusters
+                take = min(rem_cnt, need)
+                unit_runs.append((cur_lcn, take))
+                unit_clusters += take
+                if cur_lcn is not None:
+                    cur_lcn += take
+                rem_cnt -= take
+                if unit_clusters == cu_clusters:
+                    has_sparse = any(r_lcn is None for r_lcn, _ in unit_runs)
+                    has_data = any(r_lcn is not None for r_lcn, _ in unit_runs)
+                    if not has_data:
+                        out.extend(b"\x00" * cu_bytes)
+                    elif not has_sparse:
+                        for r_lcn, r_cnt in unit_runs:
+                            out.extend(self._read_part(r_lcn * csz, r_cnt * csz))  # type: ignore[operator]
+                    else:
+                        comp_raw = bytearray()
+                        for r_lcn, r_cnt in unit_runs:
+                            if r_lcn is not None:
+                                comp_raw.extend(self._read_part(r_lcn * csz, r_cnt * csz))
+                        dec = decompress_lznt1_unit(bytes(comp_raw))
+                        if len(dec) < cu_bytes:
+                            dec = dec + b"\x00" * (cu_bytes - len(dec))
+                        out.extend(dec[:cu_bytes])
+                    unit_runs.clear()
+                    unit_clusters = 0
+        if unit_runs and len(out) < inode.size:
+            has_sparse = any(r_lcn is None for r_lcn, _ in unit_runs)
+            has_data = any(r_lcn is not None for r_lcn, _ in unit_runs)
+            if not has_data:
+                out.extend(b"\x00" * (inode.size - len(out)))
+            elif not has_sparse:
+                for r_lcn, r_cnt in unit_runs:
+                    out.extend(self._read_part(r_lcn * csz, r_cnt * csz))  # type: ignore[operator]
+            else:
+                comp_raw = bytearray()
+                for r_lcn, r_cnt in unit_runs:
+                    if r_lcn is not None:
+                        comp_raw.extend(self._read_part(r_lcn * csz, r_cnt * csz))
+                out.extend(decompress_lznt1_unit(bytes(comp_raw)))
+        if len(out) < inode.size:
+            out.extend(b"\x00" * (inode.size - len(out)))
+        return bytes(out[: inode.size])
 
     def iter_file_chunks(
         self, inode: NtfsInode, chunk_bytes: int = 1024 * 1024
     ) -> Iterator[bytes]:
-        """Stream file contents in chunks (default 1 MiB), preserving sparse holes."""
+        """Stream file contents in chunks (default 1 MiB), supporting sparse holes & NTFS LZNT1 compression."""
         if inode.size == 0:
             return
-        if inode.is_compressed or inode.is_encrypted:
+        if inode.is_encrypted:
             raise BeyondRaidError(
-                f"MFT #{inode.ino} uses NTFS compression/EFS encryption (not yet supported for direct streaming)"
+                f"MFT #{inode.ino} uses NTFS EFS encryption (cannot decrypt without Windows EFS private key)"
             )
+        if inode.is_compressed:
+            decoded = self._read_compressed_file_bytes(inode)
+            for pos in range(0, len(decoded), chunk_bytes):
+                yield decoded[pos : pos + chunk_bytes]
+            return
         if inode.resident_data is not None:
             yield inode.resident_data[: inode.size]
             return
@@ -517,6 +654,23 @@ class NtfsVolume:
 
     def read_file(self, inode: NtfsInode) -> bytes:
         return b"".join(self.iter_file_chunks(inode))
+
+    def read_file_range(self, inode: NtfsInode, start: int, length: int) -> bytes:
+        """Read `[start, start + length)` directly via run seeking (zero wasted reads before `start`)."""
+        if length <= 0 or start >= inode.size:
+            return b""
+        if start < 0:
+            raise ValueError("start must be non-negative")
+        if inode.is_encrypted:
+            raise BeyondRaidError(
+                f"MFT #{inode.ino} uses NTFS EFS encryption (cannot decrypt without Windows EFS private key)"
+            )
+        want = min(length, inode.size - start)
+        if inode.is_compressed:
+            return self._read_compressed_file_bytes(inode)[start : start + want]
+        if inode.resident_data is not None:
+            return inode.resident_data[start : start + want]
+        return self._read_runs_slice(inode.data_runs, start, want)
 
     @staticmethod
     def _parse_index_entries(

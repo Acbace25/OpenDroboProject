@@ -20,9 +20,17 @@ Drobo firmware, hardware architecture, internal boot OS, and host interfaces **d
 | [`droboshare/`](droboshare/README.md) · [How It Works](droboshare/how-it-works.md) | **DroboShare** ("Sled") | USB 2.0 → 1 GbE NAS Sled (for USB Drobo DAS) | Marvell Orion `88F5182-A2`, **Linux `2.6.12.6-arm1` ONLY** (zero VxWorks, **zero MSP430 PMU!**), Paragon `ufsd.ko`, `16 MiB` NOR | Native NTFS / HFS+ / ext3 / FAT32 over SMB | ✅ **2 Units Owned** (PCB teardown, live `.tds` OTA, `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` ready for live 5D USB test!) |
 | [`drobo-pro/`](drobo-pro/README.md) · [How It Works](drobo-pro/how-it-works.md) | **DroboPro** (`DRPR1-A`) | 8 × 3.5" SATA, iSCSI / FireWire 800 / USB 2.0 | Shares `DroboPro MB V3.1` `MV78200` Dual-OS (`VxWorks 6.3` + `Linux 2.6.22.18` `iscsiTgt`) + `TI MSP430F2132` with B800fs | Host-formatted DAS / single-initiator iSCSI (`0/24`) | ⬜ **Community / Future Target** |
 
+### Complete 13-Model Reference Device Hubs (19/19 Total Drobo Models Documented!)
+
+Every other Drobo product ever released now has its own dedicated hub (`README.md` + `how-it-works.md`) with verified SoC, OS, `TDIH`, PMU, and BeyondRAID recovery details:
+
+- **Direct-Attached (DAS):** [`drobo-gen1/`](drobo-gen1/README.md) (`RaptorM`) · [`drobo-gen2/`](drobo-gen2/README.md) (`Drobbie`) · [`drobo-s/`](drobo-s/README.md) (`Drobo3` + Virtex-5 FPGA) · [`drobo-mini/`](drobo-mini/README.md) (`Wheems`) · [`drobo-gen3/`](drobo-gen3/README.md) (`4D`) · [`drobo-5c/`](drobo-5c/README.md) (`4D/5C`) · [`drobo-5d3/`](drobo-5d3/README.md) (`Marvin`) · [`drobo-8d/`](drobo-8d/README.md) (`Gerty`)
+- **Network-Attached (NAS):** [`drobo-fs/`](drobo-fs/README.md) (`DroboNAS`) · [`drobo-b810n/`](drobo-b810n/README.md) (`Kryten`)
+- **iSCSI SAN:** [`drobo-b800i/`](drobo-b800i/README.md) (`Voltron`) · [`drobo-b810i/`](drobo-b810i/README.md) (`Heatwave`) · [`drobo-b1200i/`](drobo-b1200i/README.md) (`Cavium Octeon` `PQStripe`)
+
 ---
 
-## 2. Cross-Model `TDIH` Firmware Discovery (`imageKey = 0x18812005` — **17 / 17 Models Verified!**)
+## 2. Cross-Model `TDIH` Firmware Discovery (`imageKey = 0x18812005` — **18 / 18 Models Verified!**)
 
 > **Full 17-Model Deep-Dive Matrix:** See [**`all-models-hardware-matrix.md`**](all-models-hardware-matrix.md) for the complete internal Board-ID/Codename map (`01A`–`02D`), per-model I²C expander (`0x20`/`0x23`/`0x22`), Blue LED (`bspBlueLedMap`), and `PMU_DiskTempDelta` tables, Drobo Mini (`Wheems`) & B1200i (Cavium Octeon MIPS64 BE) profiles, all 13 Drobo 5N firmware releases (`3.1.1` → `4.3.1`), and the DroboShare `.tds` (`DSIH` v1) header spec!
 

@@ -203,6 +203,10 @@ If your Drobo 5N boots past the PMU (quiet fan, front LEDs light) but stalls or 
 | **1× `300 ms`, 3× `80 ms`, 3× `160 ms`, 3× `80 ms`, 2× `160 ms` (+ short fan spin-up)** | PMU (`v7a` / `v122`) entering regular Standby after AC connect / reset |
 
 - **Disassembly & 3D-Printable Bench Carrier:** See **[`github.com/xsrf/Drobo5N`](https://github.com/xsrf/Drobo5N)** for a 25-step photo disassembly guide (`PH1`, `PH2`, 3 mm flathead) and OpenSCAD/STL 3D-printable Drobo 5N PCB bench carriers (`Drobo-PCB-Carrier*.scad`).
+- **Verified Logic-Analyzer (`sigrok` / PulseView) Backplane I²C Bus Traces (`U13 @ 0x20` & `U15 @ 0x23`):**
+  - `U15` (`TCA9555` @ `0x23`) controls per-bay drive power (`Port 0`: `P03=Slot0`, `P02=Slot1`, `P01=Slot2`, `P00=Slot3`, `P04=Slot4`) and active-LOW drive presence sensing (`Port 1`: `P13=Slot0`, `P12=Slot1`, `P11=Slot2`, `P10=Slot3`, `P14=Slot4`; `0x17` = Slot 0 inserted, `0xFF` = empty).
+  - On power-up, VxWorks initializes `W 23 07 FF` → polls `R 23 01` → sets `W 23 06 00` / `W 23 02 00` → enables individual bays staggered via `W 23 02 <bitmask>` (e.g. `0x08` = Slot 0 only) and cuts all bay power on shutdown with `W 23 02 00`.
+  - `U13` (`TCA9555` @ `0x20`) drives the 5 bi-color green/red drive bay LEDs (`P06/P07=Slot0`, `P04/P05=Slot1`, `P02/P03=Slot2`, `P00/P01=Slot3`, `P10/P11=Slot4`).
 
 ---
 

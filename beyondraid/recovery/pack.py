@@ -1642,6 +1642,123 @@ class BeyondRaidPack:
                 self._rdp_cache.popitem(last=False)
         return solved
 
+    @staticmethod
+    def _pq_gf_tables() -> tuple[list[int], list[int]]:
+        """GF(2^8) exp/log tables for Cavium Octeon B1200i RAID-6 (`poly = 0x11D`, `g = 0x02`)."""
+        cache = getattr(BeyondRaidPack, "_PQ_GF_CACHE", None)
+        if cache is not None:
+            return cache
+        exp = [0] * 512
+        log = [0] * 256
+        x = 1
+        for i in range(255):
+            exp[i] = x
+            log[x] = i
+            x <<= 1
+            if x & 0x100:
+                x ^= 0x11D
+        for i in range(255, 512):
+            exp[i] = exp[i - 255]
+        BeyondRaidPack._PQ_GF_CACHE = (exp, log)  # type: ignore[attr-defined]
+        return (exp, log)
+
+    @staticmethod
+    def _pq_gf_mul_buf(buf: bytes, coeff: int, exp: list[int], log: list[int]) -> bytes:
+        if coeff == 0:
+            return bytes(len(buf))
+        if coeff == 1:
+            return buf
+        lc = log[coeff]
+        lut = bytes(0 if b == 0 else exp[lc + log[b]] for b in range(256))
+        return buf.translate(lut)
+
+    def _recover_pqstripe_chunk(
+        self,
+        z: ZoneTableEntry,
+        data_cols: int,
+        regs_per_col: int,
+        reg_in_col: int,
+        in_reg: int,
+        length: int,
+        target_col: int,
+    ) -> bytes:
+        """Recover `target_col` in a B1200i `PQStripe4..10` zone under 2-disk failure.
+
+        Matches Ghidra 12.2 decompilation of `cvmrc_raid6_recover_2datablocks @ 0xc1895d84`
+        (Cavium Octeon GF(2^8) Vandermonde RAID-6: `P = XOR(D_i)`, `Q = XOR(2^i * D_i)`).
+        """
+        exp, log = self._pq_gf_tables()
+        data_bufs: list[bytes | None] = []
+        missing_data: list[int] = []
+        for c in range(data_cols):
+            chunk = self._read_slot(z, c * regs_per_col + reg_in_col, in_reg, length)
+            data_bufs.append(chunk)
+            if chunk is None:
+                missing_data.append(c)
+
+        p_buf = self._read_slot(z, data_cols * regs_per_col + reg_in_col, in_reg, length)
+        q_buf = self._read_slot(z, (data_cols + 1) * regs_per_col + reg_in_col, in_reg, length)
+
+        if target_col not in missing_data and data_bufs[target_col] is not None:
+            return data_bufs[target_col]  # type: ignore[return-value]
+
+        # Case 1: 1 missing data column `x` + missing `P` (Q survives): D_x = g^(-x) * (Q ^ sum_{i!=x} g^i * D_i)
+        if len(missing_data) == 1:
+            if q_buf is None:
+                raise BeyondRaidError(
+                    f"Zone {z.zone_num} ({z.redundancy.name}) unrecoverable: data col {missing_data[0]}, P, and Q all missing"
+                )
+            x = missing_data[0]
+            q_acc = q_buf
+            for i in range(data_cols):
+                if i == x:
+                    continue
+                gi = exp[i % 255]
+                q_acc = _xor_bytes(q_acc, self._pq_gf_mul_buf(data_bufs[i], gi, exp, log))  # type: ignore[arg-type]
+            inv_gx = exp[(255 - (x % 255)) % 255]
+            return self._pq_gf_mul_buf(q_acc, inv_gx, exp, log)
+
+        # Case 2: 2 missing data columns `x < y` (both P and Q survive)
+        if len(missing_data) == 2 and p_buf is not None and q_buf is not None:
+            x, y = missing_data[0], missing_data[1]
+            p_xy = p_buf
+            q_xy = q_buf
+            for i in range(data_cols):
+                if i in (x, y):
+                    continue
+                db = data_bufs[i]
+                assert db is not None
+                p_xy = _xor_bytes(p_xy, db)
+                q_xy = _xor_bytes(q_xy, self._pq_gf_mul_buf(db, exp[i % 255], exp, log))
+
+            # Exact Octeon cvmrc_raid6_recover_2datablocks Vandermonde inverse:
+            #   denom = g^(y - x) ^ 1
+            #   A = inv(denom)
+            #   B = A * g^(-y)
+            #   D_y = (g^x * P_xy ^ Q_xy) / (g^y ^ g^x) = g^(-x) * A * Q_xy ^ A * P_xy -> solved cleanly:
+            #   Since P_xy = D_x ^ D_y and Q_xy = g^x*D_x ^ g^y*D_y:
+            #     g^y * P_xy ^ Q_xy = (g^y ^ g^x) * D_x
+            #     => D_x = (g^y / (g^y ^ g^x)) * P_xy ^ (1 / (g^y ^ g^x)) * Q_xy
+            #     Notice g^y / (g^y ^ g^x) = 1 / (1 ^ g^(x-y)) = g^(y-x) / (g^(y-x) ^ 1) = (A * g^(y-x))
+            #     and 1 / (g^y ^ g^x) = g^(-x) * inv(g^(y-x) ^ 1) = A * g^(-x)!
+            denom = exp[(y - x) % 255] ^ 1
+            inv_denom = exp[255 - log[denom]]
+            c_p = exp[(log[inv_denom] + (y - x)) % 255]
+            c_q = exp[(log[inv_denom] + (255 - (x % 255))) % 255]
+            dx = _xor_bytes(
+                self._pq_gf_mul_buf(p_xy, c_p, exp, log),
+                self._pq_gf_mul_buf(q_xy, c_q, exp, log),
+            )
+            if target_col == x:
+                return dx
+            return _xor_bytes(p_xy, dx)
+
+        raise BeyondRaidError(
+            f"Zone {z.zone_num} ({z.redundancy.name}) unrecoverable: "
+            f"missing_data={missing_data}, P={'ok' if p_buf is not None else 'missing'}, "
+            f"Q={'ok' if q_buf is not None else 'missing'}"
+        )
+
     def _read_striped_chunk(
         self,
         z: ZoneTableEntry,
@@ -1704,9 +1821,9 @@ class BeyondRaidPack:
                 f"all 3 mirror copies missing or unreadable"
             )
 
-        # Degraded path 3: HStripe / DRStripe / PQStripe single-disk horizontal XOR via P parity
+        # Degraded path 3: HStripe / VStripe / DRStripe / PQStripe single-disk horizontal XOR via P parity
         # Primary parity P is ALWAYS in column `data_cols` (slots 24 .. 24 + regs_per_col - 1).
-        elif red.is_hstripe or red.is_drstripe or red.is_pqstripe:
+        elif red.is_hstripe or red.is_vstripe or red.is_drstripe or red.is_pqstripe:
             acc: bytes | None = None
             missing_cols: list[int] = [col]
             for c in range(data_cols + 1):  # data columns 0..data_cols-1 plus P column data_cols
@@ -1742,10 +1859,12 @@ class BeyondRaidPack:
                 except BeyondRaidError as rdp_exc:
                     err = rdp_exc
             elif red.is_pqstripe:
-                err = BeyondRaidError(
-                    f"Zone {z.zone_num} ({red.name}) has {len(missing_cols)} missing columns "
-                    f"({missing_cols}); PQStripe 2-disk Galois Q parity reconstruction is not yet implemented"
-                )
+                try:
+                    return self._recover_pqstripe_chunk(
+                        z, data_cols, regs_per_col, reg_in_col, in_reg, length, col
+                    )
+                except BeyondRaidError as pq_exc:
+                    err = pq_exc
             else:
                 err = BeyondRaidError(
                     f"Zone {z.zone_num} ({red.name}) unrecoverable: "

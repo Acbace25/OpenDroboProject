@@ -25,7 +25,7 @@ Extracted directly from `vxWorks` board-identification tables across the Armada 
 | — | **Drobo Gen2** | **Drobbie** | DAS (`0/xx`) | 4 × 3.5" | USB 2.0 + FireWire 800 |
 | — | **Drobo S / S2** | **Drobo3** | DAS (`0/xx`) | 5 × 3.5" | USB 2.0/3.0 + FireWire 800 + eSATA |
 | — | **Drobo FS** | **DroboNAS** | NAS (`2/xx`) | 5 × 3.5" | 1 × GbE |
-| — | **Drobo B800fs / ProFS** | **Fugitoid** | NAS (`2/xx`) | 8 × 3.5" | 1 × GbE |
+| — | **Drobo B800fs / ProFS** | **Fugitoid** | NAS (`2/xx`) | 8 × 3.5" | 2 × GbE (`Marvell 88E1121R`) |
 | — | **DroboPro** | **DroboPro** | iSCSI/DAS (`1/xx`) | 8 × 3.5" | GbE iSCSI + FW800 + USB 2.0 |
 | — | **Drobo B800i / Elite** | **Voltron** | iSCSI (`1/xx`) | 8 × 3.5" | 2 × GbE iSCSI + USB 2.0 |
 | — | **Drobo B1200i** | **B1200i** | iSCSI (`1/xx`) | 12 × 3.5" | 3 × GbE iSCSI (MIPS64 Cavium Octeon) |
@@ -55,13 +55,13 @@ Extracted directly from `vxWorks` board-identification tables across the Armada 
 | **DroboPro** | `1.2.3` | Marvell MV78200 ARM32 LE | Dual-OS (`Linux 2.6.22.18` + VxWorks `8.18 MB`) | Onboard NOR Flash | Flash-aligned `LXKI` (`0x0`), `LXFS` (`0x400000`), `VXIM` (`0x1200000`) | ✅ |
 | **B800i / Elite** (`Voltron`) | `2.0.6` (`.tdz`) | Marvell MV78200 ARM32 LE | Dual-OS (`Linux 2.6.22.18` + VxWorks `8.30 MB`) | Onboard NOR Flash | Flash-aligned `LXKI` + `LXFS` + `VXIM` | ✅ |
 | **B810i** (`Heatwave`) | `2.0.1` | Marvell Armada XP ARM32 LE | Dual-OS AMP (VxWorks 6.8 + `Linux 3.2.96-3`) | Internal eUSB DOM + 64 MiB NOR + SPI | `VXI2` + `RTPI` + `LXKI` + `LXFS` (`30 MiB` JFFS2 LE) | ✅ |
-| **B1200i** | `1.3.7` | **Cavium Octeon MIPS64 BE** (`ELF64 MSB`) | **Linux-only** (`Linux 2.6.34.10-WR4.3.0.0_standard`, Wind River Linux) | Onboard Flash | `LXKI` (`6.18 MB` MIPS64 ELF) + `LXFS` (`22.02 MB` **Big-Endian JFFS2** `0x1985`) | ✅ |
+| **B1200i** | `1.3.7` | **Cavium Octeon MIPS64 BE** (`ELF64 MSB`) | **Dual-OS AMP** (Wind River `Linux 2.6.34.10` + `/vxWorks` `24.5 MiB` MIPS32 BE ELF + `runesa.vxe` `82,480` syms!) | Onboard Flash | `LXKI` (`6.18 MB` MIPS64 ELF) + `LXFS` (`22.02 MB` **Big-Endian JFFS2** `0x1985`) | ✅ |
 
 ---
 
 ## 3. Armada XP Per-Model Hardware Deltas (I²C Expanders, Blue LEDs & Thermal Offsets)
 
-Every modern Armada XP Drobo firmware image (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `Gen3`, `5C`, `8D`, `B810n`, `B810i`) shares the **same core `vxWorks` BSP software layout**: `PMUDevName = "/tyCo/2"`, `Pmu_DVT_Firmware` / `sysPmuInit`, `SPANSION S25FL128` / `MX25L6405` SPI flash, internal FAT16 eUSB DOM (`/bd0`), and PCA9555 I²C expanders — differing in three compile-time tables verified directly from `vxWorks`. *(Hardware note: physical TI MSP430 PMU silicon & `PMU_Full_v307a` flash compatibility are **only hardware-verified on Drobo 5N so far** — do NOT assume identical PMU chip/pinout on other Armada XP units until physically confirmed, and older/non-Armada-XP models `Gen2`, `S`, `Pro`, `FS`, `B800fs`, `B800i`, `B1200i` contain NO MSP430 / `Pmu_DVT_Firmware` images!)*
+Every modern Armada XP Drobo firmware image (`5N`, `5N2`, `5D`, `5D3`, `Mini`, `Gen3`, `5C`, `8D`, `B810n`, `B810i`) shares the **same core `vxWorks` BSP software layout**: `PMUDevName = "/tyCo/2"`, `Pmu_DVT_Firmware` / `sysPmuInit`, `SPANSION S25FL128` / `MX25L6405` SPI flash, internal FAT16 eUSB DOM (`/bd0`), and PCA9555 I²C expanders — differing in three compile-time tables verified directly from `vxWorks`. *(Hardware note: Family A **`MSP430F2252`** silicon & Immortal PMU `v124` are **live hardware-verified on `5N`, `5N2`, and `5D`**; `S`, `Pro`, `FS`, `B800fs`, and `B800i` use the older **`TI MSP430F2132`** (`U47`, `8 KiB` flash, `0xE000..0xF5FE`, live-verified on Acbace25's `B800fs`!); only **`Gen1`, `Gen2`, `DroboShare`, and `B1200i`** contain NO MSP430 PMU! See [`devices/pmu/README.md`](pmu/README.md).)*
 
 | Platform Table | `I2CExpanderTable` (TWSI1 / `i2c-1` PCA9555s) | 10 Blue LEDs (`bspBlueLedMap` @ `i2c-0 0x21`) | `PMU_DiskTempDelta` (Signed °C per slot) |
 |---|---|---|---|

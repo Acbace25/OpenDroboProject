@@ -69,16 +69,55 @@ B800FS_LXFS_SIZE = 0x01500000    # 21 MiB (mtd1 root_fs = 21m@4m)
 B800FS_VXIM_OFFSET = 0x01800000  # 24 MiB (3m + 21m)
 B800FS_CLEANMARKER_LEN = 24      # 0x1985 0x2005 totlen=0x18
 
-OPENDROBO_RELEASE_CONTENT = (
-    "OPENDROBO_VARIANT=B800FS-ODP-CF-SSH+HARDENED\n"
-    "OPENDROBO_BASE_MODEL=Drobo B800fs / ProFS (Fugitoid, MV78200)\n"
-    "OPENDROBO_BASE_FIRMWARE=2.1.8 [7.38.78171]\n"
-    "OPENDROBO_HARDENED_NO_PHONE_HOME=1\n"
-    "OPENDROBO_SSH_PERSISTENT=1\n"
-    "OPENDROBO_LXKI_STOCK=1\n"
-    "OPENDROBO_VXIM_STOCK=1\n"
-    "OPENDROBO_PMU_TOUCHED=0\n"
-).encode("ascii")
+MODEL_METADATA: dict[str, dict[str, str]] = {
+    "b800fs": {
+        "variant": "B800FS-ODP-CF-SSH+HARDENED",
+        "model": "Drobo B800fs / ProFS (Fugitoid, MV78200)",
+        "firmware": "2.1.8 [7.38.78171]",
+        "status_title": "OpenDrobo B800fs Status",
+        "daemon_grep": "dropbear|nasd-fugi|smbd",
+    },
+    "fs": {
+        "variant": "FS-ODP-CF-SSH+HARDENED",
+        "model": "Drobo FS (DroboNAS, MV78100)",
+        "firmware": "1.2.7 [7.2.46]",
+        "status_title": "OpenDrobo FS Status",
+        "daemon_grep": "dropbear|nasd|smbd",
+    },
+}
+
+
+def make_release_content(model: str = "b800fs") -> bytes:
+    meta = MODEL_METADATA[model]
+    return (
+        f"OPENDROBO_VARIANT={meta['variant']}\n"
+        f"OPENDROBO_BASE_MODEL={meta['model']}\n"
+        f"OPENDROBO_BASE_FIRMWARE={meta['firmware']}\n"
+        "OPENDROBO_HARDENED_NO_PHONE_HOME=1\n"
+        "OPENDROBO_SSH_PERSISTENT=1\n"
+        "OPENDROBO_LXKI_STOCK=1\n"
+        "OPENDROBO_VXIM_STOCK=1\n"
+        "OPENDROBO_PMU_TOUCHED=0\n"
+    ).encode("ascii")
+
+
+def make_status_sh(model: str = "b800fs") -> bytes:
+    meta = MODEL_METADATA[model]
+    return (
+        "#!/bin/sh\n"
+        f"# OpenDroboProject {model.upper()} Status Helper (POSIX BusyBox ash)\n"
+        f"echo \"=== {meta['status_title']} ===\"\n"
+        "if [ -f /etc/opendrobo-release ]; then cat /etc/opendrobo-release; fi\n"
+        "echo \"Kernel : $(uname -a)\"\n"
+        "echo \"Uptime : $(uptime)\"\n"
+        "echo \"MTD    :\"\n"
+        "cat /proc/mtd 2>/dev/null || true\n"
+        "echo \"Daemons:\"\n"
+        f"ps | grep -E '{meta['daemon_grep']}' | grep -v grep || true\n"
+    ).encode("ascii")
+
+
+OPENDROBO_RELEASE_CONTENT = make_release_content("b800fs")
 
 HARDENED_HOSTS_CONTENT = (
     "127.0.0.1\tlocalhost\n"
@@ -89,18 +128,7 @@ HARDENED_HOSTS_CONTENT = (
     "127.0.0.1\tdroboports.com droboapps.drobo.com\n"
 ).encode("ascii")
 
-OPENDROBO_STATUS_SH = (
-    "#!/bin/sh\n"
-    "# OpenDroboProject B800fs Status Helper (POSIX BusyBox ash)\n"
-    "echo \"=== OpenDrobo B800fs Status ===\"\n"
-    "if [ -f /etc/opendrobo-release ]; then cat /etc/opendrobo-release; fi\n"
-    "echo \"Kernel : $(uname -a)\"\n"
-    "echo \"Uptime : $(uptime)\"\n"
-    "echo \"MTD    :\"\n"
-    "cat /proc/mtd 2>/dev/null || true\n"
-    "echo \"Daemons:\"\n"
-    "ps | grep -E 'dropbear|nasd-fugi|smbd' | grep -v grep || true\n"
-).encode("ascii")
+OPENDROBO_STATUS_SH = make_status_sh("b800fs")
 
 RCS_OPENDROBO_SNIPPET = (
     "\n# --- OpenDroboProject B800FS-ODP-CF-SSH+HARDENED ---\n"
@@ -245,27 +273,43 @@ def append_files_to_b800fs_jffs2(
     tree: dict[tuple[int, str], tuple[int, int]] = dict(dirents)
     max_ino, max_ver = _scan_jffs2_max_ino_and_versions(lxfs_bytes)
 
-    # Locate trailing empty cleanmarked eraseblocks (first 24B = cleanmarker, rest all 0xFF)
-    free_ebs = [
-        i
-        for i in range(len(buf) // B800FS_ERASEBLOCK)
-        if buf[i * B800FS_ERASEBLOCK + 32 : (i + 1) * B800FS_ERASEBLOCK]
-        == b"\xff" * (B800FS_ERASEBLOCK - 32)
-    ]
-    if not free_ebs:
-        raise RuntimeError("No free cleanmarked eraseblocks available in B800fs LXFS!")
+    # Locate trailing empty cleanmarked eraseblocks (12B 0x2003 or 24B 0x2005 cleanmarker, rest all 0xFF)
+    free_spans: list[tuple[int, int]] = []
+    for i in range(len(buf) // B800FS_ERASEBLOCK):
+        eb_start = i * B800FS_ERASEBLOCK
+        eb_end = eb_start + B800FS_ERASEBLOCK
+        cm_len = 12 if buf[eb_start : eb_start + 4] == b"\x85\x19\x03\x20" else (
+            B800FS_CLEANMARKER_LEN if buf[eb_start : eb_start + 4] == b"\x85\x19\x05\x20" else 0
+        )
+        if cm_len and buf[eb_start + cm_len : eb_end] == b"\xff" * (B800FS_ERASEBLOCK - cm_len):
+            free_spans.append((eb_start + cm_len, eb_end))
 
-    eb_idx = 0
-    write_pos = free_ebs[eb_idx] * B800FS_ERASEBLOCK + B800FS_CLEANMARKER_LEN
+    # Fallback (e.g. Drobo 5N 30 MiB LXFS where all 240 EBs hold files): harvest trailing 0xFF slack inside EBs!
+    if not free_spans:
+        for i in range(len(buf) // B800FS_ERASEBLOCK - 1, -1, -1):
+            eb_start = i * B800FS_ERASEBLOCK
+            eb_end = eb_start + B800FS_ERASEBLOCK
+            end_used = eb_end
+            while end_used > eb_start and buf[end_used - 1] == 0xFF:
+                end_used -= 1
+            start_free = (end_used + 3) & ~3
+            if eb_end - start_free >= 4096:
+                free_spans.append((start_free, eb_end))
+        free_spans.reverse()
+
+    if not free_spans:
+        raise RuntimeError("No free cleanmarked eraseblocks or trailing 0xFF slack available in LXFS!")
+
+    span_idx = 0
+    write_pos, span_end = free_spans[span_idx]
 
     def _write_node(node: bytes) -> None:
-        nonlocal eb_idx, write_pos
-        eb_end = (free_ebs[eb_idx] + 1) * B800FS_ERASEBLOCK
-        if write_pos + len(node) > eb_end:
-            eb_idx += 1
-            if eb_idx >= len(free_ebs):
-                raise RuntimeError("Ran out of free eraseblocks in B800fs LXFS!")
-            write_pos = free_ebs[eb_idx] * B800FS_ERASEBLOCK + B800FS_CLEANMARKER_LEN
+        nonlocal span_idx, write_pos, span_end
+        while write_pos + len(node) > span_end:
+            span_idx += 1
+            if span_idx >= len(free_spans):
+                raise RuntimeError("Ran out of free JFFS2 eraseblock space in LXFS!")
+            write_pos, span_end = free_spans[span_idx]
         buf[write_pos : write_pos + len(node)] = node
         write_pos += len(node)
 
@@ -368,12 +412,22 @@ def rebuild_b800fs_tdf_aligned(base_raw: bytes, new_lxfs: bytes) -> bytes:
     return bytes(new_hdr) + new_payload
 
 
-def build_b800fs_hardened_tdf(base_path: Path, out_path: Path, *, enable_ssh: bool = True) -> dict[str, object]:
-    """Build and self-verify `B800FS-ODP-CF-SSH+HARDENED.tdf` from stock B800fs `2.1.8`."""
+def build_b800fs_hardened_tdf(
+    base_path: Path,
+    out_path: Path,
+    *,
+    enable_ssh: bool = True,
+    model: str = "b800fs",
+) -> dict[str, object]:
+    """Build and self-verify a hardened `LXFS`-only `.tdf` from stock B800fs `2.1.8` or Drobo FS `1.2.7`."""
+    if model not in MODEL_METADATA:
+        raise ValueError(f"Unsupported model {model!r} (choose from {sorted(MODEL_METADATA)})")
+    release_content = make_release_content(model)
+    status_sh = make_status_sh(model)
     base_raw = load_base_b800fs_tdf(base_path)
     ok_base, _ = tdf_pack.verify_tdf_bytes(base_raw)
     if not ok_base:
-        raise ValueError("Base B800fs .tdf failed TDIH CRC/signature check!")
+        raise ValueError(f"Base {model} .tdf failed TDIH CRC/signature check!")
 
     _hdr, segs = tdf_pack.parse_tdf(base_raw)
     base_pay = base_raw[tdf_pack.TDIH_HEADER_SIZE :]
@@ -383,7 +437,7 @@ def build_b800fs_hardened_tdf(base_path: Path, out_path: Path, *, enable_ssh: bo
 
     extracted = extract_jffs2_files(orig_lxfs, {"/etc/init.d/rcS", "/etc/hosts"})
     if "/etc/init.d/rcS" not in extracted:
-        raise RuntimeError("Could not extract /etc/init.d/rcS from stock B800fs LXFS")
+        raise RuntimeError(f"Could not extract /etc/init.d/rcS from stock {model} LXFS")
 
     orig_rcs = extracted["/etc/init.d/rcS"].decode("utf-8", "replace")
     new_rcs = orig_rcs
@@ -391,9 +445,9 @@ def build_b800fs_hardened_tdf(base_path: Path, out_path: Path, *, enable_ssh: bo
         new_rcs = orig_rcs.rstrip() + "\n" + RCS_OPENDROBO_SNIPPET
 
     updates: list[tuple[str, bytes, int]] = [
-        ("/etc/opendrobo-release", OPENDROBO_RELEASE_CONTENT, stat.S_IFREG | 0o644),
+        ("/etc/opendrobo-release", release_content, stat.S_IFREG | 0o644),
         ("/etc/hosts", HARDENED_HOSTS_CONTENT, stat.S_IFREG | 0o644),
-        ("/usr/bin/opendrobo-status", OPENDROBO_STATUS_SH, stat.S_IFREG | 0o755),
+        ("/usr/bin/opendrobo-status", status_sh, stat.S_IFREG | 0o755),
     ]
     if enable_ssh:
         updates.append(("/etc/init.d/rcS", new_rcs.encode("utf-8"), stat.S_IFREG | 0o755))
@@ -404,7 +458,7 @@ def build_b800fs_hardened_tdf(base_path: Path, out_path: Path, *, enable_ssh: bo
     # Full 5-gate self-verification before writing!
     ok_out, lines = tdf_pack.verify_tdf_bytes(out_raw)
     if not ok_out:
-        raise RuntimeError("Output B800fs .tdf failed TDIH verification:\n" + "\n".join(lines))
+        raise RuntimeError(f"Output {model} .tdf failed TDIH verification:\n" + "\n".join(lines))
 
     out_pay = out_raw[tdf_pack.TDIH_HEADER_SIZE :]
     assert out_pay[segs[0][1] : segs[0][1] + segs[0][2]] == orig_lxki, "LXKI was modified!"
@@ -414,15 +468,17 @@ def build_b800fs_hardened_tdf(base_path: Path, out_path: Path, *, enable_ssh: bo
         new_lxfs,
         {"/etc/opendrobo-release", "/etc/hosts", "/etc/init.d/rcS", "/usr/bin/opendrobo-status"},
     )
-    assert check_files.get("/etc/opendrobo-release") == OPENDROBO_RELEASE_CONTENT
+    assert check_files.get("/etc/opendrobo-release") == release_content
     assert b"updates.drobo.com" in check_files.get("/etc/hosts", b"")
-    assert b"OpenDrobo B800fs Status" in check_files.get("/usr/bin/opendrobo-status", b"")
+    assert MODEL_METADATA[model]["status_title"].encode("ascii") in check_files.get("/usr/bin/opendrobo-status", b"")
     if enable_ssh:
         assert b"/etc/init.d/enable_dropbear" in check_files.get("/etc/init.d/rcS", b"")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(out_raw)
     return {
+        "model": model,
+        "variant": MODEL_METADATA[model]["variant"],
         "out_path": str(out_path),
         "size": len(out_raw),
         "sha256": hashlib.sha256(out_raw).hexdigest(),
@@ -449,7 +505,7 @@ def verify_b800fs_tdf(tdf_path: Path) -> tuple[bool, list[str]]:
     hosts = files.get("/etc/hosts", b"").decode("utf-8", "replace")
     rcs = files.get("/etc/init.d/rcS", b"").decode("utf-8", "replace")
     checks = [
-        ("opendrobo-release", "B800FS-ODP-CF-SSH+HARDENED" in rel),
+        ("opendrobo-release", ("B800FS-ODP-CF-SSH+HARDENED" in rel) or ("FS-ODP-CF-SSH+HARDENED" in rel)),
         ("no-phone-home-hosts", "updates.drobo.com" in hosts),
         ("persistent-dropbear", "enable_dropbear" in rcs),
         ("opendrobo-status", "/usr/bin/opendrobo-status" in files),
@@ -461,11 +517,12 @@ def verify_b800fs_tdf(tdf_path: Path) -> tuple[bool, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Build/verify B800fs 2.1.8 safe LXFS-only hardened custom .tdf")
-    ap.add_argument("--base", type=Path, help="Stock B800fs 2.1.8 .tdf, .tdz, or .zip")
+    ap = argparse.ArgumentParser(description="Build/verify B800fs 2.1.8 or Drobo FS 1.2.7 safe LXFS-only hardened custom .tdf")
+    ap.add_argument("--model", default="b800fs", choices=sorted(MODEL_METADATA), help="Target legacy MV78xx0 NAS model (b800fs or fs)")
+    ap.add_argument("--base", type=Path, help="Stock B800fs 2.1.8 or Drobo FS 1.2.7 .tdf, .tdz, or .zip")
     ap.add_argument("--out", type=Path, help="Output custom .tdf path")
     ap.add_argument("--no-ssh", action="store_true", help="Do not auto-start Dropbear SSH in /etc/init.d/rcS")
-    ap.add_argument("--verify", type=Path, help="Verify an existing B800FS-ODP-CF .tdf")
+    ap.add_argument("--verify", type=Path, help="Verify an existing B800FS-ODP-CF or FS-ODP-CF .tdf")
     args = ap.parse_args(argv)
 
     if args.verify:
@@ -476,8 +533,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.base or not args.out:
         ap.error("Provide --base and --out (or --verify)")
 
-    res = build_b800fs_hardened_tdf(args.base, args.out, enable_ssh=not args.no_ssh)
-    print(f"[PASS] Built {res['out_path']} ({res['size']:,} B)")
+    res = build_b800fs_hardened_tdf(args.base, args.out, enable_ssh=not args.no_ssh, model=args.model)
+    print(f"[PASS] Built {res['variant']} -> {res['out_path']} ({res['size']:,} B)")
     print(f"  TDF  SHA-256: {res['sha256']}")
     print(f"  LXKI SHA-256: {res['lxki_sha256']} (100% stock)")
     print(f"  VXIM SHA-256: {res['vxim_sha256']} (100% stock, MSP430F2132 untouched)")

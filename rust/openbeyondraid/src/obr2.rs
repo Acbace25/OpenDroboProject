@@ -23,10 +23,12 @@ use crate::block_pool::{
     RebalanceReport, RebuildReport, RelayoutReport, ScrubReport, ShrinkPlan, ShrinkReport,
     VirtualShrinkReport,
 };
+use crate::cache::{ArcReadCache, WriteCachePolicy, WriteIntentBitmap};
 use crate::crypto::{
     hex_decode, hex_encode, EncryptionCipher, KeyMaterial, PoolCryptoContext,
     PoolEncryptionMetadata,
 };
+use crate::datasets::{ChecksumAlgo, Obr2Dataset};
 use crate::disk::{
     calc_usable_chunks, read_exact_file_at, short_id, validate_backing_geometry, write_all_file_at,
     BlockRangeIter, FileIdentity, LockedMember, WriteHook, WriteKind,
@@ -34,6 +36,8 @@ use crate::disk::{
 use crate::error::{ObrError, Result};
 use crate::parity::{cauchy_encode, cauchy_recover_data, crc32c};
 use crate::perf::{IoSchedulerConfig, PoolTelemetry};
+use crate::policy::PoolPolicyConfig;
+use crate::topology::VdevGroup;
 
 pub const OBR2_DISK_MAGIC: &[u8; 8] = b"OBR2DISK";
 pub const OBR2_SB_MAGIC: &[u8; 8] = b"OBR2SB01";
@@ -146,6 +150,8 @@ pub struct Obr2Snapshot {
     pub stripe_auth_tags: BTreeMap<String, Obr2BlockAuth>,
     #[serde(default)]
     pub compressed_blocks: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub block_sha256: BTreeMap<String, String>,
 }
 
 /// Extended optional `OBR2MET2` pool metadata (zstd-compressed alongside the stripe map).
@@ -181,6 +187,22 @@ pub struct Obr2ExtMeta {
     pub dedup_table: BTreeMap<String, Obr2DedupEntry>,
     #[serde(default)]
     pub nonce_counter: u64,
+    #[serde(default)]
+    pub datasets: BTreeMap<String, Obr2Dataset>,
+    #[serde(default)]
+    pub checksum_algo: ChecksumAlgo,
+    #[serde(default)]
+    pub block_sha256: BTreeMap<String, String>,
+    #[serde(default)]
+    pub adaptive_striping: bool,
+    #[serde(default)]
+    pub write_cache_policy: WriteCachePolicy,
+    #[serde(default)]
+    pub write_intent_bitmap: WriteIntentBitmap,
+    #[serde(default)]
+    pub vdev_groups: BTreeMap<String, VdevGroup>,
+    #[serde(default)]
+    pub policy: PoolPolicyConfig,
 }
 
 impl Obr2ExtMeta {
@@ -200,6 +222,14 @@ impl Obr2ExtMeta {
             && self.compressed_blocks.is_empty()
             && self.dedup_table.is_empty()
             && self.nonce_counter == 0
+            && self.datasets.is_empty()
+            && self.checksum_algo == ChecksumAlgo::Crc32c
+            && self.block_sha256.is_empty()
+            && !self.adaptive_striping
+            && self.write_cache_policy == WriteCachePolicy::StrictFsync
+            && self.write_intent_bitmap.is_empty()
+            && self.vdev_groups.is_empty()
+            && self.policy == PoolPolicyConfig::default()
     }
 }
 
@@ -1339,6 +1369,7 @@ pub struct Obr2Pool {
     pub(crate) ext_meta: Obr2ExtMeta,
     pub(crate) crypto: Option<PoolCryptoContext>,
     pub(crate) telemetry: PoolTelemetry,
+    pub(crate) arc_cache: ArcReadCache,
     pub(crate) write_hook: Option<WriteHook>,
 }
 
@@ -1528,6 +1559,7 @@ impl Obr2Pool {
             ext_meta: Obr2ExtMeta::default(),
             crypto: None,
             telemetry: PoolTelemetry::default(),
+            arc_cache: ArcReadCache::default(),
             write_hook: None,
         };
         pool.commit_generation(0, pool.stripes.clone(), pool.redundancy, pool.disk_table.clone(), None)?;
@@ -1868,6 +1900,42 @@ impl Obr2Pool {
                 }
             }
         }
+        for (ds_name, ds) in &ext_meta.datasets {
+            for (&sid, st) in &ds.stripes {
+                for col in &st.cols {
+                    let Some(entry) = disk_table.get(&col.disk_slot) else {
+                        return Err(ObrError::InvalidFormat(format!(
+                            "OBR2 dataset '{ds_name}' stripe {sid} references unknown disk slot {}",
+                            col.disk_slot
+                        )));
+                    };
+                    if col.chunk >= entry.total_chunks {
+                        return Err(ObrError::InvalidFormat(format!(
+                            "OBR2 dataset '{ds_name}' stripe {sid} chunk {} out of range for slot {}",
+                            col.chunk, col.disk_slot
+                        )));
+                    }
+                }
+            }
+            for (ds_snap_name, dsnap) in &ds.snapshots {
+                for (&sid, st) in &dsnap.stripes {
+                    for col in &st.cols {
+                        let Some(entry) = disk_table.get(&col.disk_slot) else {
+                            return Err(ObrError::InvalidFormat(format!(
+                                "OBR2 dataset '{ds_name}@{ds_snap_name}' stripe {sid} references unknown disk slot {}",
+                                col.disk_slot
+                            )));
+                        };
+                        if col.chunk >= entry.total_chunks {
+                            return Err(ObrError::InvalidFormat(format!(
+                                "OBR2 dataset '{ds_name}@{ds_snap_name}' stripe {sid} chunk {} out of range for slot {}",
+                                col.chunk, col.disk_slot
+                            )));
+                        }
+                    }
+                }
+            }
+        }
 
         // Roll forward any stale present members BEFORE returning a writable handle so
         // subsequent CoW chunk allocations cannot overwrite chunks still referenced by
@@ -1922,6 +1990,7 @@ impl Obr2Pool {
             ext_meta,
             crypto,
             telemetry: PoolTelemetry::default(),
+            arc_cache: ArcReadCache::default(),
             write_hook: opts.write_hook,
         })
     }
@@ -2165,6 +2234,21 @@ impl Obr2Pool {
                 }
             }
         }
+        // Pin every chunk referenced by ANY independent dataset & dataset snapshot!
+        for ds in self.ext_meta.datasets.values() {
+            for st in ds.stripes.values() {
+                for col in &st.cols {
+                    used.entry(col.disk_slot).or_default().insert(col.chunk);
+                }
+            }
+            for snap in ds.snapshots.values() {
+                for st in snap.stripes.values() {
+                    for col in &st.cols {
+                        used.entry(col.disk_slot).or_default().insert(col.chunk);
+                    }
+                }
+            }
+        }
         for &(slot, chunk) in &self.committed_meta_chunks {
             used.entry(slot).or_default().insert(chunk);
         }
@@ -2190,6 +2274,84 @@ impl Obr2Pool {
             hook(kind, &disk.disk_uuid, chunk)?;
         }
         disk.write_chunk(chunk, data, self.fsync)
+    }
+
+    /// Estimate total uncompressed `OBR2MET2` metadata size including extended JSON payload.
+    fn projected_meta_raw_bytes(&self, stripe_map_len: usize) -> usize {
+        if self.ext_meta.is_empty() {
+            stripe_map_len
+        } else {
+            let ext_len = serde_json::to_vec(&self.ext_meta).map(|v| v.len()).unwrap_or(0);
+            stripe_map_len.saturating_add(12).saturating_add(ext_len)
+        }
+    }
+
+    /// Garbage-collect `dedup_table` entries whose physical chunks are no longer referenced by
+    /// any live root stripe, dataset stripe, or snapshot stripe (prevents unbounded stale pins).
+    fn prune_orphaned_dedup_entries(
+        root_stripes: &BTreeMap<u64, Obr2Stripe>,
+        ext_meta: &mut Obr2ExtMeta,
+    ) {
+        if ext_meta.dedup_table.is_empty() {
+            return;
+        }
+        let mut live: BTreeSet<(u16, u64)> = BTreeSet::new();
+        for st in root_stripes.values() {
+            for col in &st.cols {
+                live.insert((col.disk_slot, col.chunk));
+            }
+        }
+        for snap in ext_meta.snapshots.values() {
+            for st in snap.stripes.values() {
+                for col in &st.cols {
+                    live.insert((col.disk_slot, col.chunk));
+                }
+            }
+        }
+        for ds in ext_meta.datasets.values() {
+            for st in ds.stripes.values() {
+                for col in &st.cols {
+                    live.insert((col.disk_slot, col.chunk));
+                }
+            }
+            for snap in ds.snapshots.values() {
+                for st in snap.stripes.values() {
+                    for col in &st.cols {
+                        live.insert((col.disk_slot, col.chunk));
+                    }
+                }
+            }
+        }
+        ext_meta.dedup_table.retain(|_, entry| {
+            !entry.cols.is_empty()
+                && entry
+                    .cols
+                    .iter()
+                    .all(|c| live.contains(&(c.disk_slot, c.chunk)))
+        });
+    }
+
+    pub(crate) fn root_vdev_excluded_slots(&self) -> BTreeSet<u16> {
+        if self.ext_meta.vdev_groups.is_empty() {
+            return BTreeSet::new();
+        }
+        let mut vdev_slots: BTreeSet<u16> = BTreeSet::new();
+        for vg in self.ext_meta.vdev_groups.values() {
+            for &s in &vg.disk_slots {
+                vdev_slots.insert(s);
+            }
+        }
+        let unassigned_healthy = self
+            .disks
+            .keys()
+            .filter(|s| !vdev_slots.contains(s) && !self.ext_meta.spare_slots.contains(s))
+            .count();
+        // Isolate root-pool writes from dedicated vdev groups whenever unassigned drives can satisfy `t+1`.
+        if unassigned_healthy >= self.redundancy + 1 {
+            vdev_slots
+        } else {
+            BTreeSet::new()
+        }
     }
 
     pub(crate) fn write_chunk_checked(
@@ -2249,7 +2411,8 @@ impl Obr2Pool {
         }
         let bs = self.block_size as usize;
         let next_virtual_size = virtual_size_override.unwrap_or(self.virtual_size);
-        let next_ext = ext_meta_override.unwrap_or_else(|| self.ext_meta.clone());
+        let mut next_ext = ext_meta_override.unwrap_or_else(|| self.ext_meta.clone());
+        Self::prune_orphaned_dedup_entries(&new_stripes, &mut next_ext);
         let (next_frozen, next_pinned, next_verify) =
             flags_override.unwrap_or((self.frozen, self.pinned_profile, self.verify_reads));
 
@@ -2269,6 +2432,20 @@ impl Obr2Pool {
             for st in snap.stripes.values() {
                 for col in &st.cols {
                     alloc.reserve(col.disk_slot, col.chunk);
+                }
+            }
+        }
+        for ds in next_ext.datasets.values() {
+            for st in ds.stripes.values() {
+                for col in &st.cols {
+                    alloc.reserve(col.disk_slot, col.chunk);
+                }
+            }
+            for snap in ds.snapshots.values() {
+                for st in snap.stripes.values() {
+                    for col in &st.cols {
+                        alloc.reserve(col.disk_slot, col.chunk);
+                    }
                 }
             }
         }
@@ -2444,6 +2621,8 @@ impl Obr2Pool {
             OBR2_SB_SLOT_B_OFFSET
         };
 
+        let effective_fsync =
+            self.fsync && next_ext.write_cache_policy != WriteCachePolicy::BatteryBackedWriteBack;
         let mut attempted = false;
         let res: Result<()> = (|| {
             for (&slot, disk) in &self.disks {
@@ -2459,7 +2638,7 @@ impl Obr2Pool {
                     Some(t) => &sb_bytes[..t.min(sb_bytes.len())],
                     None => sb_bytes.as_slice(),
                 };
-                disk.write_all_at(slot_off, payload, self.fsync)?;
+                disk.write_all_at(slot_off, payload, effective_fsync)?;
                 if let Some(t) = trunc {
                     return Err(ObrError::SimulatedPowerCut(format!(
                         "Simulated torn OBR2 superblock write ({t} B) on {} gen {new_gen}",
@@ -2477,7 +2656,7 @@ impl Obr2Pool {
                     Some(t) => &sb_bytes[..t.min(sb_bytes.len())],
                     None => sb_bytes.as_slice(),
                 };
-                jdisk.write_all_at(slot_off, payload, self.fsync)?;
+                jdisk.write_all_at(slot_off, payload, effective_fsync)?;
                 if let Some(t) = trunc {
                     return Err(ObrError::SimulatedPowerCut(format!(
                         "Simulated torn OBR2 superblock write ({t} B) on joining {} gen {new_gen}",
@@ -2569,7 +2748,14 @@ impl Obr2Pool {
             }
             Obr2StripeMode::Mirror
         } else {
-            let parity = cauchy_encode(data_blocks, redundancy)?;
+            // Wire rayon multi-threaded parity across wide multi-parity stripes (>= 64 KiB, t >= 2)!
+            let parity = if redundancy >= 2 && self.block_size >= 65536 {
+                let owned: Vec<Vec<u8>> = data_blocks.iter().map(|b| b.to_vec()).collect();
+                let res = crate::perf::encode_stripes_parallel(&[owned], redundancy)?;
+                res.into_iter().next().unwrap_or_default()
+            } else {
+                cauchy_encode(data_blocks, redundancy)?
+            };
             for (idx, &blk) in data_blocks.iter().enumerate() {
                 let (slot, ch) = alloc[idx];
                 self.write_chunk_checked_many(WriteKind::Chunk, slot, ch, blk, joining)?;
@@ -2691,7 +2877,105 @@ impl Obr2Pool {
             let key = format!("{stripe_id}:{i}");
             ext.stripe_auth_tags.remove(&key);
             ext.compressed_blocks.remove(&key);
+            ext.block_sha256.remove(&key);
         }
+    }
+
+    pub(crate) fn missing_primary_slots(&self) -> Vec<u16> {
+        self.disk_table
+            .keys()
+            .copied()
+            .filter(|s| !self.disks.contains_key(s) && !self.ext_meta.spare_slots.contains(s))
+            .collect()
+    }
+
+    /// Reusable logical block transform (`compress -> sha256 -> encrypt -> stage`) shared by
+    /// both the root pool AND independent [`Obr2Dataset`] volumes!
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn stage_transformed_blocks_generic(
+        &self,
+        stripe_id: u64,
+        data_blocks: &[&[u8]],
+        redundancy: usize,
+        compression: CompressionCodec,
+        checksum: ChecksumAlgo,
+        prefer_fast: Option<bool>,
+        allocator: &mut SlotAllocator,
+        nonce_counter: &mut u64,
+        auth_tags: &mut BTreeMap<String, Obr2BlockAuth>,
+        comp_blocks: &mut BTreeMap<String, u32>,
+        sha_map: &mut BTreeMap<String, String>,
+    ) -> Result<Obr2Stripe> {
+        let k = data_blocks.len();
+        if k == 0 || data_blocks.iter().any(|b| b.len() != self.block_size as usize) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Each block must be exactly {} B",
+                self.block_size
+            )));
+        }
+        let mut prepared_blocks: Vec<Vec<u8>> = Vec::with_capacity(k);
+        for (idx, &raw) in data_blocks.iter().enumerate() {
+            let key = format!("{stripe_id}:{idx}");
+            if checksum == ChecksumAlgo::Sha256 {
+                let d = digest::digest(&digest::SHA256, raw);
+                sha_map.insert(key.clone(), hex_encode(d.as_ref()));
+            } else {
+                sha_map.remove(&key);
+            }
+            let (after_comp, comp_len) = Self::compress_block_if_beneficial(compression, raw);
+            if let Some(clen) = comp_len {
+                comp_blocks.insert(key.clone(), clen);
+                self.telemetry
+                    .record_compression(raw.len().saturating_sub(clen as usize) as u64);
+            } else {
+                comp_blocks.remove(&key);
+            }
+            let final_blk = if let Some(ref crypto) = self.crypto {
+                *nonce_counter = nonce_counter.saturating_add(1);
+                let epoch = *nonce_counter;
+                let (ct, tag) = crypto.seal_fixed_block(
+                    &self.pool_uuid,
+                    stripe_id,
+                    idx as u16,
+                    epoch,
+                    &after_comp,
+                )?;
+                auth_tags.insert(
+                    key,
+                    Obr2BlockAuth {
+                        nonce_epoch: epoch,
+                        tag_hex: hex_encode(&tag),
+                        aad_stripe_id: None,
+                    },
+                );
+                ct
+            } else {
+                auth_tags.remove(&key);
+                after_comp
+            };
+            prepared_blocks.push(final_blk);
+        }
+        let refs: Vec<&[u8]> = prepared_blocks.iter().map(Vec::as_slice).collect();
+        self.stage_stripe_with_tier_many(&refs, redundancy, allocator, &[], prefer_fast)
+    }
+
+    pub(crate) fn verify_block_sha256_map(
+        stripe_id: u64,
+        blocks: &[Vec<u8>],
+        sha_map: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        for (idx, blk) in blocks.iter().enumerate() {
+            let key = format!("{stripe_id}:{idx}");
+            if let Some(expected_hex) = sha_map.get(&key) {
+                let actual = hex_encode(digest::digest(&digest::SHA256, blk).as_ref());
+                if &actual != expected_hex {
+                    return Err(ObrError::Integrity(format!(
+                        "SHA-256 end-to-end checksum mismatch on stripe {stripe_id}:{idx}"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Apply opt-in dedup (for `k == 1`), transparent zstd compression, and native AEAD encryption
@@ -2757,12 +3041,16 @@ impl Obr2Pool {
             }
         }
 
-        // 2. Transparent compression -> native AEAD encryption per block.
+        // 2. Transparent compression -> SHA-256 checksum -> native AEAD encryption per block.
         let mut prepared_blocks: Vec<Vec<u8>> = Vec::with_capacity(k);
         let mut first_comp_len: Option<u32> = None;
         let mut first_block_auth: Option<Obr2BlockAuth> = None;
         for (idx, &raw) in data_blocks.iter().enumerate() {
             let key = format!("{stripe_id}:{idx}");
+            if next_ext.checksum_algo == ChecksumAlgo::Sha256 {
+                let d = digest::digest(&digest::SHA256, raw);
+                next_ext.block_sha256.insert(key.clone(), hex_encode(d.as_ref()));
+            }
             let (after_comp, comp_len) =
                 Self::compress_block_if_beneficial(next_ext.compression, raw);
             if let Some(clen) = comp_len {
@@ -2817,6 +3105,13 @@ impl Obr2Pool {
                     compressed_len: first_comp_len,
                 },
             );
+        }
+        // Record dirty stripe in Write-Intent Bitmap (WIB) for any currently absent primary disk!
+        let missing = self.missing_primary_slots();
+        if !missing.is_empty() {
+            next_ext
+                .write_intent_bitmap
+                .record_dirty_for_missing_slots(missing, stripe_id);
         }
         Ok(entry)
     }
@@ -2884,15 +3179,18 @@ impl Obr2Pool {
             .stripes
             .get(&stripe_id)
             .map_or(0, |st| encoded_stripe_entry_len(st.cols.len()));
-        let new_raw_len = encoded_stripe_map_len(&self.stripes)
-            .saturating_sub(old_len)
-            .saturating_add(encoded_stripe_entry_len(cols_needed));
+        let new_raw_len = self.projected_meta_raw_bytes(
+            encoded_stripe_map_len(&self.stripes)
+                .saturating_sub(old_len)
+                .saturating_add(encoded_stripe_entry_len(cols_needed)),
+        );
         if new_raw_len > MAX_OBR2_META_RAW_BYTES as usize {
             return Err(ObrError::NoSpace(format!(
                 "OBR2 uncompressed metadata ({new_raw_len} B) would exceed maximum ({MAX_OBR2_META_RAW_BYTES} B)"
             )));
         }
-        let mut alloc = SlotAllocator::from_pool(self, None);
+        let vdev_excl = self.root_vdev_excluded_slots();
+        let mut alloc = SlotAllocator::from_pool_excluding_set(self, None, &vdev_excl);
         let mut next_stripes = self.stripes.clone();
         let mut next_ext = self.ext_meta.clone();
         let entry = self.stage_logical_stripe(
@@ -2925,6 +3223,7 @@ impl Obr2Pool {
             None,
             false,
         )?;
+        self.arc_cache.invalidate(None, stripe_id);
         self.telemetry.record_write(
             (data_blocks.len() as u64).saturating_mul(u64::from(self.block_size)),
             t0.elapsed().as_micros() as u64,
@@ -2959,12 +3258,14 @@ impl Obr2Pool {
                 .saturating_sub(old_len)
                 .saturating_add(encoded_stripe_entry_len(cols_needed));
         }
-        if projected_len > MAX_OBR2_META_RAW_BYTES as usize {
+        let projected_total = self.projected_meta_raw_bytes(projected_len);
+        if projected_total > MAX_OBR2_META_RAW_BYTES as usize {
             return Err(ObrError::NoSpace(format!(
-                "OBR2 uncompressed metadata ({projected_len} B) would exceed maximum ({MAX_OBR2_META_RAW_BYTES} B)"
+                "OBR2 uncompressed metadata ({projected_total} B) would exceed maximum ({MAX_OBR2_META_RAW_BYTES} B)"
             )));
         }
-        let mut alloc = SlotAllocator::from_pool(self, None);
+        let vdev_excl = self.root_vdev_excluded_slots();
+        let mut alloc = SlotAllocator::from_pool_excluding_set(self, None, &vdev_excl);
         let mut next_stripes = self.stripes.clone();
         let mut next_ext = self.ext_meta.clone();
         let mut total_bytes = 0u64;
@@ -3003,6 +3304,9 @@ impl Obr2Pool {
             None,
             false,
         )?;
+        for (stripe_id, _) in batch {
+            self.arc_cache.invalidate(None, *stripe_id);
+        }
         self.telemetry
             .record_write(total_bytes, t0.elapsed().as_micros() as u64);
         Ok(())
@@ -3013,7 +3317,21 @@ impl Obr2Pool {
             .stripes
             .get(&stripe_id)
             .ok_or(ObrError::Unallocated(stripe_id))?;
-        self.read_stripe_entry(stripe_id, entry)
+        // Serve from ARC read cache on fast path (bypass when paranoid `--verify-reads` is active!)
+        if !self.verify_reads {
+            if let Some(cached) = self.arc_cache.get(None, stripe_id) {
+                self.telemetry.record_read(
+                    (cached.len() as u64).saturating_mul(u64::from(self.block_size)),
+                    1,
+                );
+                return Ok((cached, Vec::new()));
+            }
+        }
+        let (blocks, notes) = self.read_stripe_entry(stripe_id, entry)?;
+        if !self.verify_reads {
+            self.arc_cache.insert(None, stripe_id, blocks.clone());
+        }
+        Ok((blocks, notes))
     }
 
     pub(crate) fn read_stripe_entry(
@@ -3021,12 +3339,14 @@ impl Obr2Pool {
         stripe_id: u64,
         entry: &Obr2Stripe,
     ) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
-        self.read_stripe_entry_with_meta(
+        let (plain, notes) = self.read_stripe_entry_with_meta(
             stripe_id,
             entry,
             &self.ext_meta.stripe_auth_tags,
             &self.ext_meta.compressed_blocks,
-        )
+        )?;
+        Self::verify_block_sha256_map(stripe_id, &plain, &self.ext_meta.block_sha256)?;
+        Ok((plain, notes))
     }
 
     pub(crate) fn read_stripe_entry_with_meta(
@@ -3211,6 +3531,7 @@ impl Obr2Pool {
             None,
             false,
         )?;
+        self.arc_cache.invalidate(None, stripe_id);
         self.telemetry.record_trim();
         Ok(true)
     }
@@ -3459,6 +3780,63 @@ impl Obr2Pool {
                 }
             }
         }
+        // Also scrub every dataset's live stripes (and dataset snapshots)!
+        let ds_names: Vec<String> = self.ext_meta.datasets.keys().cloned().collect();
+        for ds_name in ds_names {
+            let ds_entries: Vec<(u64, Obr2Stripe)> = self.ext_meta.datasets[&ds_name]
+                .stripes
+                .iter()
+                .map(|(&id, e)| (id, e.clone()))
+                .collect();
+            for (id, entry) in ds_entries {
+                report.stripes_checked += 1;
+                let mut corrupt = Vec::new();
+                for col in &entry.cols {
+                    report.chunks_checked += 1;
+                    let Some(disk) = self.disks.get(&col.disk_slot) else {
+                        report.missing_cols += 1;
+                        continue;
+                    };
+                    match disk.read_chunk(col.chunk) {
+                        Err(_) => {
+                            report.read_errors += 1;
+                            corrupt.push(col.clone());
+                        }
+                        Ok(raw) if crc32c(&raw) != col.crc => {
+                            report.bitrot_detected += 1;
+                            corrupt.push(col.clone());
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                if !corrupt.is_empty() && repair {
+                    let (data_blocks, _) = self.read_stripe_raw_entry(id, &entry)?;
+                    let parity_blocks = if entry.mode == Obr2StripeMode::CauchyRs {
+                        let refs: Vec<&[u8]> = data_blocks.iter().map(|b| b.as_slice()).collect();
+                        cauchy_encode(&refs, entry.t as usize)?
+                    } else {
+                        Vec::new()
+                    };
+                    for col in &corrupt {
+                        let good: &[u8] = if entry.mode == Obr2StripeMode::Mirror {
+                            &data_blocks[0]
+                        } else if (col.shard_idx as usize) < entry.k as usize {
+                            &data_blocks[col.shard_idx as usize]
+                        } else {
+                            &parity_blocks[col.shard_idx as usize - entry.k as usize]
+                        };
+                        if crc32c(good) != col.crc {
+                            return Err(ObrError::Integrity(format!(
+                                "OBR2 dataset '{ds_name}' stripe {id}: reconstructed shard {} failed CRC32C",
+                                col.shard_idx
+                            )));
+                        }
+                        self.write_chunk_checked(WriteKind::Chunk, col.disk_slot, col.chunk, good, None)?;
+                        report.healed += 1;
+                    }
+                }
+            }
+        }
         if repair && (meta_issues > 0 || self.has_stale_members) {
             self.commit_generation(
                 self.generation + 1,
@@ -3511,14 +3889,64 @@ impl Obr2Pool {
             next_stripes.insert(id, staged);
             rebuilt += 1;
         }
+        // Also rebuild degraded dataset & dataset-snapshot stripes!
+        let mut next_ext = self.ext_meta.clone();
+        let mut ext_changed = false;
+        let ds_names: Vec<String> = next_ext.datasets.keys().cloned().collect();
+        for ds_name in ds_names {
+            let ds_red = next_ext.datasets[&ds_name].redundancy;
+            let ds_ids: Vec<u64> = next_ext.datasets[&ds_name].stripes.keys().copied().collect();
+            for sid in ds_ids {
+                let entry = next_ext.datasets[&ds_name].stripes[&sid].clone();
+                let needs = entry.cols.iter().any(|col| match self.disks.get(&col.disk_slot) {
+                    None => true,
+                    Some(d) => d.read_chunk(col.chunk).map_or(true, |raw| crc32c(&raw) != col.crc),
+                });
+                if !needs {
+                    healthy += 1;
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                next_ext.datasets.get_mut(&ds_name).unwrap().stripes.insert(sid, staged);
+                rebuilt += 1;
+                ext_changed = true;
+            }
+            let snap_names: Vec<String> = next_ext.datasets[&ds_name].snapshots.keys().cloned().collect();
+            for sname in snap_names {
+                let sids: Vec<u64> = next_ext.datasets[&ds_name].snapshots[&sname].stripes.keys().copied().collect();
+                for sid in sids {
+                    let entry = next_ext.datasets[&ds_name].snapshots[&sname].stripes[&sid].clone();
+                    let needs = entry.cols.iter().any(|col| match self.disks.get(&col.disk_slot) {
+                        None => true,
+                        Some(d) => d.read_chunk(col.chunk).map_or(true, |raw| crc32c(&raw) != col.crc),
+                    });
+                    if !needs {
+                        continue;
+                    }
+                    let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                    let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                    next_ext.datasets.get_mut(&ds_name).unwrap().snapshots.get_mut(&sname).unwrap().stripes.insert(sid, staged);
+                    rebuilt += 1;
+                    ext_changed = true;
+                }
+            }
+        }
         let needs_meta = self.meta_needs_rebuild();
         if rebuilt > 0 || needs_meta || self.has_stale_members {
-            self.commit_generation(
+            self.commit_generation_full(
                 self.generation + 1,
                 next_stripes,
                 self.redundancy,
                 self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
                 None,
+                if ext_changed { Some(next_ext) } else { None },
+                None,
+                false,
             )?;
             if rebuilt == 0 && needs_meta {
                 rebuilt = 1;
@@ -3532,20 +3960,41 @@ impl Obr2Pool {
         let mut alloc = SlotAllocator::from_pool(self, None);
         let mut next_stripes = self.stripes.clone();
         let ids: Vec<u64> = self.stripes.keys().copied().collect();
-        let moved = ids.len();
+        let mut moved = ids.len();
         for id in ids {
             let (blocks, _) = self.read_stripe_raw_entry(id, &self.stripes[&id])?;
             let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
             let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
             next_stripes.insert(id, staged);
         }
+        let mut next_ext = self.ext_meta.clone();
+        let mut ext_changed = false;
+        let ds_names: Vec<String> = next_ext.datasets.keys().cloned().collect();
+        for ds_name in ds_names {
+            let ds_red = next_ext.datasets[&ds_name].redundancy;
+            let ds_ids: Vec<u64> = next_ext.datasets[&ds_name].stripes.keys().copied().collect();
+            for sid in ds_ids {
+                let entry = next_ext.datasets[&ds_name].stripes[&sid].clone();
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                next_ext.datasets.get_mut(&ds_name).unwrap().stripes.insert(sid, staged);
+                moved += 1;
+                ext_changed = true;
+            }
+        }
         if moved > 0 {
-            self.commit_generation(
+            self.commit_generation_full(
                 self.generation + 1,
                 next_stripes,
                 self.redundancy,
                 self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
                 None,
+                if ext_changed { Some(next_ext) } else { None },
+                None,
+                false,
             )?;
         }
         Ok(RebalanceReport { moved })
@@ -3670,6 +4119,56 @@ impl Obr2Pool {
             }
         }
 
+        // Count root stripes, root snapshot stripes, AND dataset + dataset-snapshot stripes!
+        let mut extra_entries_to_migrate: Vec<(String, u64, usize)> = Vec::new();
+        for (sname, snap) in &self.ext_meta.snapshots {
+            for (&sid, entry) in &snap.stripes {
+                if entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                    let cols_needed = if entry.k == 1 {
+                        self.redundancy + 1
+                    } else {
+                        usize::from(entry.k) + self.redundancy
+                    };
+                    stripes_to_migrate += 1;
+                    chunks_to_relocate = chunks_to_relocate.saturating_add(cols_needed as u64);
+                    extra_entries_to_migrate.push((format!("snap:{sname}"), sid, cols_needed));
+                }
+            }
+        }
+        for (dname, ds) in &self.ext_meta.datasets {
+            for (&sid, entry) in &ds.stripes {
+                if entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                    let cols_needed = if entry.k == 1 {
+                        ds.redundancy + 1
+                    } else {
+                        usize::from(entry.k) + ds.redundancy
+                    };
+                    stripes_to_migrate += 1;
+                    chunks_to_relocate = chunks_to_relocate.saturating_add(cols_needed as u64);
+                    if width_blocker.is_none() && remaining_disks < cols_needed {
+                        width_blocker = Some(format!(
+                            "Dataset '{dname}' stripe {sid} requires {cols_needed} distinct disks, but only {remaining_disks} would remain"
+                        ));
+                    }
+                    extra_entries_to_migrate.push((format!("ds:{dname}"), sid, cols_needed));
+                }
+            }
+            for (sname, dsnap) in &ds.snapshots {
+                for (&sid, entry) in &dsnap.stripes {
+                    if entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                        let cols_needed = if entry.k == 1 {
+                            ds.redundancy + 1
+                        } else {
+                            usize::from(entry.k) + ds.redundancy
+                        };
+                        stripes_to_migrate += 1;
+                        chunks_to_relocate = chunks_to_relocate.saturating_add(cols_needed as u64);
+                        extra_entries_to_migrate.push((format!("ds:{dname}@{sname}"), sid, cols_needed));
+                    }
+                }
+            }
+        }
+
         let mut blocking_reason = None;
         if remaining_disks < self.redundancy + 1 {
             blocking_reason = Some(format!(
@@ -3681,7 +4180,7 @@ impl Obr2Pool {
             blocking_reason = Some(msg);
         }
 
-        // Simulate exact CoW placement on the surviving disks (data + worst-case metadata pages + manifest)!
+        // Simulate exact CoW placement on the surviving disks (data + datasets + snapshots + metadata)!
         let mut dry_alloc = SlotAllocator::from_pool_excluding_set(self, None, &excluded);
         if blocking_reason.is_none() {
             for (&id, entry) in &self.stripes {
@@ -3696,6 +4195,16 @@ impl Obr2Pool {
                 if let Err(e) = dry_alloc.allocate(cols_needed) {
                     blocking_reason = Some(format!(
                         "Insufficient free space on surviving disks to relocate stripe {id}: {e}"
+                    ));
+                    break;
+                }
+            }
+        }
+        if blocking_reason.is_none() {
+            for (label, sid, cols_needed) in &extra_entries_to_migrate {
+                if let Err(e) = dry_alloc.allocate(*cols_needed) {
+                    blocking_reason = Some(format!(
+                        "Insufficient free space on surviving disks to relocate {label} stripe {sid}: {e}"
                     ));
                     break;
                 }
@@ -3783,11 +4292,14 @@ impl Obr2Pool {
         for &slot in &excluded {
             next_table.remove(&slot);
         }
-        // Also migrate any CoW snapshot stripes touching retiring slots so snapshots survive shrink!
+        // Also migrate any CoW snapshot, dataset, and dataset-snapshot stripes touching retiring slots!
         let mut next_ext = self.ext_meta.clone();
         for &slot in &excluded {
             next_ext.spare_slots.remove(&slot);
             next_ext.disk_tiers.remove(&slot);
+        }
+        for vg in next_ext.vdev_groups.values_mut() {
+            vg.disk_slots.retain(|s| !excluded.contains(s));
         }
         for snap in next_ext.snapshots.values_mut() {
             let snap_ids: Vec<u64> = snap.stripes.keys().copied().collect();
@@ -3803,6 +4315,38 @@ impl Obr2Pool {
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
                 snap.stripes.insert(sid, staged);
+                stripes_migrated += 1;
+            }
+        }
+        let ds_names: Vec<String> = next_ext.datasets.keys().cloned().collect();
+        for ds_name in ds_names {
+            let ds_red = next_ext.datasets[&ds_name].redundancy;
+            let ds_ids: Vec<u64> = next_ext.datasets[&ds_name].stripes.keys().copied().collect();
+            for sid in ds_ids {
+                let entry = next_ext.datasets[&ds_name].stripes[&sid].clone();
+                if !entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                next_ext.datasets.get_mut(&ds_name).unwrap().stripes.insert(sid, staged);
+                stripes_migrated += 1;
+            }
+            let s_names: Vec<String> = next_ext.datasets[&ds_name].snapshots.keys().cloned().collect();
+            for sname in s_names {
+                let sids: Vec<u64> = next_ext.datasets[&ds_name].snapshots[&sname].stripes.keys().copied().collect();
+                for sid in sids {
+                    let entry = next_ext.datasets[&ds_name].snapshots[&sname].stripes[&sid].clone();
+                    if !entry.cols.iter().any(|c| excluded.contains(&c.disk_slot)) {
+                        continue;
+                    }
+                    let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                    let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                    next_ext.datasets.get_mut(&ds_name).unwrap().snapshots.get_mut(&sname).unwrap().stripes.insert(sid, staged);
+                    stripes_migrated += 1;
+                }
             }
         }
         next_ext.audit.last_shrink_gen = Some(self.generation + 1);
@@ -3954,6 +4498,30 @@ impl Obr2Pool {
         }
         Ok(())
     }
+    fn find_covering_stripe(&self, block_idx: u64) -> Option<(u64, usize)> {
+        if self.stripes.contains_key(&block_idx) {
+            return Some((block_idx, 0));
+        }
+        if let Some((&start, &k)) = self.wide_stripes.range(..=block_idx).next_back() {
+            if start.saturating_add(u64::from(k)) > block_idx {
+                return Some((start, (block_idx - start) as usize));
+            }
+        }
+        None
+    }
+
+    fn read_logical_block(&self, block_idx: u64) -> Result<Vec<u8>> {
+        let bs = self.block_size as usize;
+        if let Some((sid, inner)) = self.find_covering_stripe(block_idx) {
+            let (blks, _) = self.read_stripe(sid)?;
+            Ok(blks
+                .into_iter()
+                .nth(inner)
+                .unwrap_or_else(|| vec![0u8; bs]))
+        } else {
+            Ok(vec![0u8; bs])
+        }
+    }
 }
 
 fn read_replicated_chunk(
@@ -3998,13 +4566,20 @@ impl BlockPool for Obr2Pool {
                 ObrError::NoSpace(msg) => ObrError::InvalidArgument(msg),
                 other => other,
             })?;
-        self.check_no_multiblock_overlap(offset, iter.end())?;
+        if !self.ext_meta.adaptive_striping {
+            self.check_no_multiblock_overlap(offset, iter.end())?;
+        }
 
         let bs = self.block_size as usize;
         let mut out = Vec::with_capacity(length);
         let zero_blk = vec![0u8; bs];
         for slice in iter {
-            if self.stripes.contains_key(&slice.block_idx) {
+            if self.ext_meta.adaptive_striping {
+                let blk = self.read_logical_block(slice.block_idx)?;
+                out.extend_from_slice(
+                    &blk[slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
+            } else if self.stripes.contains_key(&slice.block_idx) {
                 let (blks, _) = self.read_stripe(slice.block_idx)?;
                 out.extend_from_slice(
                     &blks[0][slice.in_block_offset..slice.in_block_offset + slice.len],
@@ -4025,42 +4600,154 @@ impl BlockPool for Obr2Pool {
         }
         let t0 = Instant::now();
         let iter = BlockRangeIter::new(offset, data.len(), self.block_size, self.virtual_size)?;
-        self.check_no_multiblock_overlap(offset, iter.end())?;
+        if !self.ext_meta.adaptive_striping {
+            self.check_no_multiblock_overlap(offset, iter.end())?;
+        }
 
         let bs = self.block_size as usize;
         let mut alloc = SlotAllocator::from_pool(self, None);
         let mut next_stripes = self.stripes.clone();
         let mut next_ext = self.ext_meta.clone();
+        let mut invalidated_sids: Vec<u64> = Vec::new();
 
-        for slice in iter {
-            let piece = &data[slice.buf_offset..slice.buf_offset + slice.len];
-            let stripe = if slice.in_block_offset == 0 && slice.len == bs {
-                self.stage_logical_stripe(
-                    slice.block_idx,
-                    &[piece],
-                    self.redundancy,
-                    &mut alloc,
-                    &next_stripes,
-                    &mut next_ext,
-                )?
-            } else {
-                let mut cur = if self.stripes.contains_key(&slice.block_idx) {
-                    self.read_stripe(slice.block_idx)?.0.into_iter().next().unwrap()
+        // Adaptive wide-stripe coalescing path: split any overlapping wide stripes and
+        // pack contiguous full-block runs into wide CauchyRs(k, t) stripes!
+        let slices: Vec<_> = iter.collect();
+        if self.ext_meta.adaptive_striping {
+            let first_blk = slices[0].block_idx;
+            let last_blk = slices[slices.len() - 1].block_idx;
+            // Split any pre-existing wide stripe overlapping [first_blk..=last_blk]
+            let overlapping_wide: Vec<(u64, u16)> = self
+                .wide_stripes
+                .iter()
+                .filter(|&(&ws, &wk)| ws <= last_blk && ws + u64::from(wk) > first_blk)
+                .map(|(&ws, &wk)| (ws, wk))
+                .collect();
+            for (ws, wk) in overlapping_wide {
+                let (old_blocks, _) = self.read_stripe(ws)?;
+                next_stripes.remove(&ws);
+                Self::clear_stripe_transform_meta(&mut next_ext, ws, wk);
+                invalidated_sids.push(ws);
+                for (i, blk) in old_blocks.into_iter().enumerate() {
+                    let b_idx = ws + (i as u64);
+                    if b_idx < first_blk || b_idx > last_blk {
+                        let st = self.stage_logical_stripe(
+                            b_idx,
+                            &[&blk],
+                            self.redundancy,
+                            &mut alloc,
+                            &next_stripes,
+                            &mut next_ext,
+                        )?;
+                        next_stripes.insert(b_idx, st);
+                        invalidated_sids.push(b_idx);
+                    }
+                }
+            }
+
+            let primary_present = self
+                .disks
+                .keys()
+                .filter(|s| !self.ext_meta.spare_slots.contains(s))
+                .count();
+            let max_k = primary_present.saturating_sub(self.redundancy).clamp(1, 8);
+
+            let mut idx = 0usize;
+            while idx < slices.len() {
+                let s0 = &slices[idx];
+                // Check if we can coalesce a contiguous run of full-block aligned writes into CauchyRs(k, t)
+                if max_k >= 2 && s0.in_block_offset == 0 && s0.len == bs {
+                    let mut run = 1usize;
+                    while run < max_k && idx + run < slices.len() {
+                        let sn = &slices[idx + run];
+                        if sn.block_idx == s0.block_idx + (run as u64)
+                            && sn.in_block_offset == 0
+                            && sn.len == bs
+                        {
+                            run += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if run >= 2 {
+                        let mut blk_refs: Vec<&[u8]> = Vec::with_capacity(run);
+                        for r in 0..run {
+                            let sl = &slices[idx + r];
+                            next_stripes.remove(&sl.block_idx);
+                            invalidated_sids.push(sl.block_idx);
+                            blk_refs.push(&data[sl.buf_offset..sl.buf_offset + sl.len]);
+                        }
+                        let stripe = self.stage_logical_stripe(
+                            s0.block_idx,
+                            &blk_refs,
+                            self.redundancy,
+                            &mut alloc,
+                            &next_stripes,
+                            &mut next_ext,
+                        )?;
+                        next_stripes.insert(s0.block_idx, stripe);
+                        idx += run;
+                        continue;
+                    }
+                }
+                let piece = &data[s0.buf_offset..s0.buf_offset + s0.len];
+                let stripe = if s0.in_block_offset == 0 && s0.len == bs {
+                    self.stage_logical_stripe(
+                        s0.block_idx,
+                        &[piece],
+                        self.redundancy,
+                        &mut alloc,
+                        &next_stripes,
+                        &mut next_ext,
+                    )?
                 } else {
-                    vec![0u8; bs]
+                    let mut cur = self.read_logical_block(s0.block_idx)?;
+                    cur[s0.in_block_offset..s0.in_block_offset + s0.len].copy_from_slice(piece);
+                    self.stage_logical_stripe(
+                        s0.block_idx,
+                        &[&cur],
+                        self.redundancy,
+                        &mut alloc,
+                        &next_stripes,
+                        &mut next_ext,
+                    )?
                 };
-                cur[slice.in_block_offset..slice.in_block_offset + slice.len]
-                    .copy_from_slice(piece);
-                self.stage_logical_stripe(
-                    slice.block_idx,
-                    &[&cur],
-                    self.redundancy,
-                    &mut alloc,
-                    &next_stripes,
-                    &mut next_ext,
-                )?
-            };
-            next_stripes.insert(slice.block_idx, stripe);
+                next_stripes.insert(s0.block_idx, stripe);
+                invalidated_sids.push(s0.block_idx);
+                idx += 1;
+            }
+        } else {
+            for slice in slices {
+                let piece = &data[slice.buf_offset..slice.buf_offset + slice.len];
+                let stripe = if slice.in_block_offset == 0 && slice.len == bs {
+                    self.stage_logical_stripe(
+                        slice.block_idx,
+                        &[piece],
+                        self.redundancy,
+                        &mut alloc,
+                        &next_stripes,
+                        &mut next_ext,
+                    )?
+                } else {
+                    let mut cur = if self.stripes.contains_key(&slice.block_idx) {
+                        self.read_stripe(slice.block_idx)?.0.into_iter().next().unwrap()
+                    } else {
+                        vec![0u8; bs]
+                    };
+                    cur[slice.in_block_offset..slice.in_block_offset + slice.len]
+                        .copy_from_slice(piece);
+                    self.stage_logical_stripe(
+                        slice.block_idx,
+                        &[&cur],
+                        self.redundancy,
+                        &mut alloc,
+                        &next_stripes,
+                        &mut next_ext,
+                    )?
+                };
+                next_stripes.insert(slice.block_idx, stripe);
+                invalidated_sids.push(slice.block_idx);
+            }
         }
 
         self.commit_generation_full(
@@ -4075,6 +4762,9 @@ impl BlockPool for Obr2Pool {
             None,
             false,
         )?;
+        for sid in invalidated_sids {
+            self.arc_cache.invalidate(None, sid);
+        }
         self.telemetry
             .record_write(data.len() as u64, t0.elapsed().as_micros() as u64);
         Ok(())
@@ -4094,7 +4784,9 @@ impl BlockPool for Obr2Pool {
                 self.virtual_size
             )));
         }
-        self.check_no_multiblock_overlap(offset, end)?;
+        if !self.ext_meta.adaptive_striping {
+            self.check_no_multiblock_overlap(offset, end)?;
+        }
 
         let bs = u64::from(self.block_size);
         let start_blk = offset.div_ceil(bs);
@@ -4102,10 +4794,16 @@ impl BlockPool for Obr2Pool {
         let mut trimmed = 0;
         let mut next = self.stripes.clone();
         let mut next_ext = self.ext_meta.clone();
+        let mut removed_sids = Vec::new();
         for blk_idx in start_blk..end_blk {
-            if let Some(old) = next.remove(&blk_idx) {
-                Self::clear_stripe_transform_meta(&mut next_ext, blk_idx, old.k);
-                trimmed += 1;
+            if let Some(old) = next.get(&blk_idx) {
+                let k = old.k;
+                if blk_idx + u64::from(k) <= end_blk {
+                    next.remove(&blk_idx);
+                    Self::clear_stripe_transform_meta(&mut next_ext, blk_idx, k);
+                    removed_sids.push(blk_idx);
+                    trimmed += usize::from(k);
+                }
             }
         }
         if trimmed > 0 {
@@ -4121,6 +4819,9 @@ impl BlockPool for Obr2Pool {
                 None,
                 false,
             )?;
+            for sid in removed_sids {
+                self.arc_cache.invalidate(None, sid);
+            }
             self.telemetry.record_trim();
         }
         Ok(trimmed)

@@ -26,13 +26,17 @@ License: GNU GPL-3.0 (OpenDroboProject)
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
+import os
+import secrets
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
@@ -42,6 +46,22 @@ from beyondraid_host import LegacyBeyondRaidHost  # noqa: E402
 from drobo_protocol import LegacyDroboProtocolServer  # noqa: E402
 from hardware_hal import DroboHardwareHAL  # noqa: E402
 from models import LEGACY_DROBO_MODELS  # noqa: E402
+
+
+_MAX_SVC_BODY_BYTES = 1024 * 1024  # 1 MiB cap for local/LAN JSON control bodies
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
+def _is_loopback_host(host_hdr: str) -> bool:
+    if not host_hdr:
+        return False
+    h = host_hdr.strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        h = h[: end + 1] if end != -1 else h
+    elif ":" in h:
+        h = h.rsplit(":", 1)[0]
+    return h in _LOOPBACK_HOSTS
 
 
 class LegacyDroboService:
@@ -54,6 +74,7 @@ class LegacyDroboService:
         allow_live_hardware: bool = False,
         http_host: str = "127.0.0.1",
         http_port: int = 8095,
+        auth_token: str | None = None,
         enable_drobo_protocol: bool = False,
         fan_interval_s: float = 30.0,
         button_poll_s: float = 1.0,
@@ -62,6 +83,7 @@ class LegacyDroboService:
         self.pack_host = LegacyBeyondRaidHost(self.hal)
         self.http_host = http_host
         self.http_port = http_port
+        self.auth_token = auth_token
         self.enable_drobo_protocol = enable_drobo_protocol
         self.fan_interval_s = fan_interval_s
         self.button_poll_s = button_poll_s
@@ -96,7 +118,34 @@ class LegacyDroboService:
                 self.end_headers()
                 self.wfile.write(raw)
 
+            def _check_security(self, *, is_post: bool) -> bool:
+                # 1. Optional Bearer token authentication (mandatory for non-loopback binds unless --no-auth)
+                if svc.auth_token:
+                    auth_hdr = self.headers.get("Authorization", "")
+                    supplied = auth_hdr[7:].strip() if auth_hdr.startswith("Bearer ") else self.headers.get("X-OpenDrobo-Token", "").strip()
+                    if not supplied or not hmac.compare_digest(supplied, svc.auth_token):
+                        self._send_json(401, {"error": "Unauthorized: valid Bearer token required"})
+                        return False
+                elif _is_loopback_host(svc.http_host):
+                    # DNS rebinding guard on unauthenticated loopback
+                    host_hdr = self.headers.get("Host", "")
+                    if host_hdr and not _is_loopback_host(host_hdr):
+                        self._send_json(403, {"error": "Forbidden: non-loopback Host header rejected"})
+                        return False
+                # 2. Cross-origin browser CSRF guard on POST
+                if is_post:
+                    origin = self.headers.get("Origin", "").strip()
+                    if origin:
+                        ohost = urlparse(origin).hostname or ""
+                        req_host = self.headers.get("Host", "")
+                        if not _is_loopback_host(ohost) and (not req_host or ohost.lower() != req_host.split(":", 1)[0].lower()):
+                            self._send_json(403, {"error": "Forbidden: cross-origin POST rejected (CSRF guard)"})
+                            return False
+                return True
+
             def do_GET(self) -> None:  # noqa: N802
+                if not self._check_security(is_post=False):
+                    return
                 if self.path in ("/", "/api/status"):
                     self._send_json(200, svc.status_payload())
                 elif self.path == "/api/models":
@@ -109,8 +158,28 @@ class LegacyDroboService:
                     self._send_json(404, {"error": f"Unknown endpoint {self.path}"})
 
             def do_POST(self) -> None:  # noqa: N802
-                n = int(self.headers.get("Content-Length", "0") or "0")
-                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                try:
+                    n = int(self.headers.get("Content-Length", "0") or "0")
+                except ValueError:
+                    self._send_json(400, {"error": "Invalid Content-Length header"})
+                    return
+                if n < 0 or n > _MAX_SVC_BODY_BYTES:
+                    self._send_json(413, {"error": f"Request body exceeds {_MAX_SVC_BODY_BYTES} byte limit"})
+                    return
+                if not self._check_security(is_post=True):
+                    if 0 < n <= 65536:
+                        try:
+                            _ = self.rfile.read(n)
+                        except OSError:
+                            pass
+                    return
+                try:
+                    body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                    if not isinstance(body, dict):
+                        raise ValueError("JSON body must be an object")
+                except Exception as exc:
+                    self._send_json(400, {"error": f"Invalid JSON body: {exc}"})
+                    return
                 if self.path == "/api/leds":
                     if "bay_colors" in body:
                         svc.hal.set_bay_leds(list(body["bay_colors"]))
@@ -205,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--auto-detect-pack", action="store_true", help="Auto-detect physical Legacy BeyondRAID drives strictly RO")
     p_run.add_argument("--http-host", default="127.0.0.1")
     p_run.add_argument("--http-port", type=int, default=8095)
+    p_run.add_argument("--token", default=os.environ.get("OPENDROBO_SVC_TOKEN"), help="Bearer token for REST API auth (auto-generated when binding non-loopback unless --no-auth)")
+    p_run.add_argument("--no-auth", action="store_true", help="Disable auto-generated Bearer token on non-loopback binds (trusted LAN only)")
     p_run.add_argument("--enable-drobo-protocol", action="store_true", help="Expose UDP 5002 + TCP 5000/5001 for Official & OpenDrobo Dashboards")
 
     p_pmu = sub.add_parser("pmu", help="Send a direct UART2 command to the TI MSP430 PMU (V, Y, LT25, FT20, S)")
@@ -237,11 +308,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "run":
+        token = args.token
+        if not token and not args.no_auth and not _is_loopback_host(args.http_host):
+            token = secrets.token_hex(16)
+            print(f"[AUTH] Non-loopback bind {args.http_host}: generated Bearer token: {token}", flush=True)
         svc = LegacyDroboService(
             args.model,
             allow_live_hardware=args.live_hardware,
             http_host=args.http_host,
             http_port=args.http_port,
+            auth_token=token,
             enable_drobo_protocol=args.enable_drobo_protocol,
         )
         if args.stagger_bays:

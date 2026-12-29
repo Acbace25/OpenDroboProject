@@ -1,6 +1,6 @@
 # `DS-ODP-CF-SSH+UNIVERSAL_DAS` — DroboShare Universal Drobo DAS + SSH + Hardened Firmware
 
-Ready-to-flash OpenDrobo custom `.tds` firmware built from official stock **DroboShare `v1.1.2.tds`** (`DSIH` v1). Unlocks **ALL Data Robotics `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) with a surgical **4-byte ARM32 patch** to `usr/sbin/sledd`, while keeping the stock `uImage` kernel **100% bit-for-bit identical**.
+Ready-to-flash OpenDrobo custom `.tds` firmware built from official stock **DroboShare `v1.1.2.tds`** (`DSIH` v1). Unlocks **ALL Data Robotics `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) with a surgical **2-spot ARM32 patch** (`0x4E410` PID unlock + `0x92BD4` case-insensitive vendor `"robo\0\0"`) to `usr/sbin/sledd`, while keeping the stock `uImage` kernel **100% bit-for-bit identical**.
 
 ---
 
@@ -74,7 +74,7 @@ Every row below is verified directly against stock Drobo firmware binaries (`Dro
 
 > **Live-Verified Result on Drobo 5D `64 TiB` NTFS (`2026-12-28`):** The DroboShare kernel (`Linux-2.6.12.6-arm1`) + 2008 Paragon `ufsd.ko` 6.14 **DOES natively mount a `64 TiB` thin-provisioned Drobo 5D GPT NTFS LUN (`/dev/sda2`, `137,438,920,664` sectors) at `/mnt/DroboShares/Drobo1`** and shares it over Gigabit Ethernet (`SambaInterface::addShare`)! Initial mount of a `64 TiB` NTFS volume takes ~60–90 seconds while `ufsd.ko` parses the metadata; allow it to finish mounting before browsing.
 
-1. Keep your second DroboShare untouched stock! Flash `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` to **Unit #1** via Drobo Dashboard (do not unplug power during the ~30s update reboot).
+1. Keep your second DroboShare untouched stock! Flash `DS-ODP-CF-SSH+UNIVERSAL_DAS.tds` to **Unit #1** via **OpenDrobo Web Dashboard** (`SSH & Firmware` tab) or `py tools\droboshare_client.py flash <IP> --tds ... --yes` (do not unplug power during the ~45s–2 min flash & reboot).
 2. Connect via SSH (modern OpenSSH needs legacy KEX, RSA host-key, CBC cipher & SHA1 MAC flags for 2006 Dropbear `0.48`):
    ```bash
    ssh -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o Ciphers=+aes128-cbc -o MACs=+hmac-sha1 root@<DROBOSHARE_IP>

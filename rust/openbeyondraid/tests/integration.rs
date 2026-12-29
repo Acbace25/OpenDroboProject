@@ -2600,3 +2600,500 @@ fn obr2_iscsi_target_rfc3720_session_and_nfs_smb_share_configs() {
     let smb = generate_share_config("smb", "media", "/mnt/obr2", "10.0.0.0/24", true).unwrap();
     assert!(smb.contains("[media]") && smb.contains("read only = yes"));
 }
+
+#[test]
+fn obr2_independent_datasets_quotas_recursive_snapshots_clones_and_blockpool_adapter() {
+    use openbeyondraid::{
+        ChecksumAlgo, CompressionCodec, DatasetBlockPool, DatasetCreateConfig, LunIntent,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 4]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+    // Dataset 1: DDR (t=2), SHA-256 checksums, strict 8 KiB refquota (live) + 16 KiB total quota (live + snapshots)!
+    let mut cfg1 = DatasetCreateConfig::simple("db-prod", 64 * 1024);
+    cfg1.redundancy = Some(2);
+    cfg1.checksum = Some(ChecksumAlgo::Sha256);
+    cfg1.intent = Some(LunIntent::RandomDb);
+    cfg1.refquota_bytes = Some(8192);
+    cfg1.quota_bytes = Some(16384);
+    let ds1 = pool.create_dataset(cfg1).unwrap();
+    assert_eq!(ds1.redundancy, 2);
+    assert_eq!(ds1.checksum, ChecksumAlgo::Sha256);
+
+    // Dataset 2: SDR (t=1), zstd-balanced compression!
+    let mut cfg2 = DatasetCreateConfig::simple("media-vol", 64 * 1024);
+    cfg2.redundancy = Some(1);
+    cfg2.compression = Some(CompressionCodec::ZstdBalanced);
+    pool.create_dataset(cfg2).unwrap();
+
+    // Write 8 KiB into db-prod (fits refquota), then 3rd live block MUST fail refquota!
+    let b0 = vec![0xAAu8; 4096];
+    let b1 = vec![0xBBu8; 4096];
+    let b2 = vec![0xCCu8; 4096];
+    pool.write_dataset_bytes("db-prod", 0, &b0).unwrap();
+    pool.write_dataset_bytes("db-prod", 4096, &b1).unwrap();
+    assert!(matches!(
+        pool.write_dataset_bytes("db-prod", 8192, &b2),
+        Err(ObrError::NoSpace(_))
+    ));
+
+    // Recursive snapshot across root + ALL datasets in one atomic generation!
+    let rec = pool.create_recursive_snapshot("nightly-01").unwrap();
+    assert!(rec.root_included);
+    assert_eq!(rec.datasets_snapshotted.len(), 2);
+
+    // Zero-copy writable clone from db-prod@nightly-01
+    let cl = pool
+        .clone_dataset("db-prod", "nightly-01", "db-staging")
+        .unwrap();
+    assert_eq!(cl.inherited_stripes, 2);
+
+    // Mutate staging clone — parent db-prod MUST remain untouched!
+    let mut_blk = vec![0x55u8; 4096];
+    pool.write_dataset_bytes("db-staging", 0, &mut_blk).unwrap();
+    assert_eq!(pool.read_dataset_bytes("db-staging", 0, 4096).unwrap(), mut_blk);
+    assert_eq!(pool.read_dataset_bytes("db-prod", 0, 4096).unwrap(), b0);
+
+    // Mutate db-prod then rollback to nightly-01!
+    pool.write_dataset_bytes("db-prod", 0, &mut_blk).unwrap();
+    assert_eq!(pool.read_dataset_bytes("db-prod", 0, 4096).unwrap(), mut_blk);
+    pool.rollback_dataset_snapshot("db-prod", "nightly-01").unwrap();
+    assert_eq!(pool.read_dataset_bytes("db-prod", 0, 4096).unwrap(), b0);
+
+    // Export media-vol via DatasetBlockPool trait adapter!
+    let shared = Arc::new(Mutex::new(pool));
+    let mut ds_bp = DatasetBlockPool::new(Arc::clone(&shared), "media-vol").unwrap();
+    let sample = b"OBR2-DATASET-BLOCKPOOL-PAYLOAD".repeat(150);
+    ds_bp.write_bytes(0, &sample[..4096]).unwrap();
+    assert_eq!(ds_bp.read_bytes(0, 4096).unwrap(), &sample[..4096]);
+    assert_eq!(ds_bp.trim_bytes(0, 4096).unwrap(), 1);
+}
+
+#[test]
+fn obr2_arc_read_cache_wib_fast_resilver_and_write_cache_policy() {
+    use openbeyondraid::WriteCachePolicy;
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 4]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+    // Write 6 stripes and test ARC read cache hits + invalidation
+    for s in 0..6u64 {
+        pool.write_stripe(s, &[&vec![(s + 10) as u8; 4096]]).unwrap();
+    }
+    let _ = pool.read_stripe(0).unwrap(); // miss -> populate T1
+    let _ = pool.read_stripe(0).unwrap(); // hit -> promote T2!
+    let _ = pool.read_stripe(0).unwrap(); // hit in T2!
+    let arc1 = pool.arc_stats();
+    assert!(arc1.hits >= 2, "expected ARC hits >= 2, got {arc1:?}");
+    assert!(arc1.t2_len >= 1, "expected frequent stripe promoted to T2");
+
+    // Write-Cache Policy toggle + flush
+    pool.set_write_cache_policy(WriteCachePolicy::BatteryBackedWriteBack)
+        .unwrap();
+    pool.flush().unwrap();
+    drop(pool);
+
+    // Simulate transient disconnect of disk 0: open degraded on disks[1..4] and write ONLY stripes 0 & 1!
+    {
+        let mut degraded = Obr2Pool::open(&disks[1..4], Obr2OpenOptions::non_durable()).unwrap();
+        degraded.write_stripe(0, &[&vec![0xF1u8; 4096]]).unwrap();
+        degraded.write_stripe(1, &[&vec![0xF2u8; 4096]]).unwrap();
+        assert_eq!(
+            degraded.write_intent_bitmap().total_dirty_entries(),
+            2,
+            "WIB must record exact 2 dirty stripes for missing slot 0"
+        );
+    }
+
+    // Reattach disk 0 and run WIB fast re-silver -> rebuilds ONLY the 2 dirty stripes, skipping 4 clean ones!
+    let mut reattached = Obr2Pool::open(&disks, Obr2OpenOptions::non_durable()).unwrap();
+    let wib_rep = reattached.fast_resilver_with_wib().unwrap();
+    assert_eq!(wib_rep.stripes_rebuilt, 2);
+    assert_eq!(wib_rep.clean_stripes_skipped, 4);
+    assert!(reattached.write_intent_bitmap().is_empty());
+    assert_eq!(reattached.read_stripe(0).unwrap().0[0], vec![0xF1u8; 4096]);
+    assert_eq!(reattached.read_stripe(1).unwrap().0[0], vec![0xF2u8; 4096]);
+    assert_eq!(reattached.read_stripe(5).unwrap().0[0], vec![15u8; 4096]);
+}
+
+#[test]
+fn obr2_adaptive_wide_stripe_coalescing_sha256_checksums_and_physical_trim() {
+    use openbeyondraid::ChecksumAlgo;
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 5]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+    pool.set_adaptive_striping(true).unwrap();
+    pool.set_checksum_algo(ChecksumAlgo::Sha256).unwrap();
+
+    // Write 16 KiB sequential aligned payload -> MUST coalesce into a wide CauchyRs(4, 1) stripe!
+    let mut payload = vec![0u8; 16 * 1024];
+    for (i, b) in payload.iter_mut().enumerate() {
+        *b = ((i * 13) ^ (i >> 5)) as u8;
+    }
+    pool.write_bytes(0, &payload).unwrap();
+    let lay = pool.layout_info();
+    assert!(
+        lay.cauchy_rs_stripes >= 1,
+        "adaptive striping must coalesce 16 KiB sequential write into wide CauchyRs stripe: {lay:?}"
+    );
+    assert_eq!(pool.read_bytes(0, 16 * 1024).unwrap(), payload);
+
+    // Partial unaligned read & RMW write inside the wide stripe!
+    let patch = vec![0x7Eu8; 512];
+    pool.write_bytes(5000, &patch).unwrap();
+    payload[5000..5512].copy_from_slice(&patch);
+    assert_eq!(pool.read_bytes(0, 16 * 1024).unwrap(), payload);
+
+    // Logical TRIM + Physical Member Hole-Punch TRIM
+    assert!(pool.trim_bytes(0, 16 * 1024).unwrap() >= 4);
+    let trim_rep = pool.reclaim_free_space_trim(Some(64)).unwrap();
+    assert!(trim_rep.free_chunks_scanned > 0);
+    #[cfg(target_os = "linux")]
+    assert!(trim_rep.os_supported);
+}
+
+#[test]
+fn obr2_multi_vdev_declarative_apply_forensic_rescue_policy_smart_pr_and_soak_suite() {
+    use openbeyondraid::{
+        apply_declarative_spec, evaluate_smart_health, forensic_rescue_pool, run_soak_chaos_suite,
+        ChecksumAlgo, CompressionCodec, DeclarativeDatasetSpec, DeclarativePoolSpec,
+        DeclarativeVdevSpec, DiskTier, PoolPolicyConfig, ReservationManager, SmartVerdict,
+        VdevKind, WriteCachePolicy,
+    };
+
+    let td = tempfile::tempdir().unwrap();
+    let disks = make_disks(td.path(), &[512; 5]);
+    let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(128 * 1024), false).unwrap();
+
+    // 1. Declarative desired-state apply (multi-vdev + dataset + policy + compression + checksum)
+    let spec = DeclarativePoolSpec {
+        profile: None,
+        compression: Some(CompressionCodec::ZstdFast),
+        checksum: Some(ChecksumAlgo::Sha256),
+        dedup_enabled: Some(false),
+        adaptive_striping: Some(true),
+        write_cache_policy: Some(WriteCachePolicy::SlogAccelerated),
+        verify_reads: Some(false),
+        policy: Some(PoolPolicyConfig {
+            auto_scrub_every_gens: 1,
+            auto_rebalance_skew_pct: 0,
+            max_background_mbps: 0,
+            auto_heal_on_missing: true,
+            auto_trim_free_chunks: true,
+            async_replication_target: None,
+        }),
+        vdevs: vec![
+            DeclarativeVdevSpec {
+                name: "nvme-mirror".into(),
+                kind: VdevKind::Mirror,
+                disk_slots: vec![0, 1],
+                tier: DiskTier::FastSsd,
+            },
+            DeclarativeVdevSpec {
+                name: "hdd-rs".into(),
+                kind: VdevKind::CauchyRs { redundancy: 1 },
+                disk_slots: vec![2, 3, 4],
+                tier: DiskTier::CapacityHdd,
+            },
+        ],
+        datasets: vec![DeclarativeDatasetSpec {
+            name: "fast-db".into(),
+            virtual_size: 32 * 1024,
+            redundancy: Some(1),
+            compression: Some(CompressionCodec::ZstdFast),
+            checksum: Some(ChecksumAlgo::Sha256),
+            intent: None,
+            quota_bytes: Some(16 * 1024),
+            refquota_bytes: None,
+            reservation_bytes: 0,
+            read_only: false,
+            vdev_group: Some("nvme-mirror".into()),
+            qos: Default::default(),
+        }],
+    };
+    let apply_rep = apply_declarative_spec(&mut pool, &spec).unwrap();
+    assert_eq!(apply_rep.vdevs_configured, 2);
+    assert_eq!(apply_rep.datasets_created, 1);
+    assert_eq!(pool.vdev_status().vdevs.len(), 2);
+
+    // Write data into root + vdev-pinned dataset
+    let root_blk = vec![0x33u8; 4096];
+    pool.write_stripe(0, &[&root_blk]).unwrap();
+    pool.write_dataset_bytes("fast-db", 0, &vec![0x99u8; 4096])
+        .unwrap();
+
+    // 2. Autonomous policy tick (auto-scrub + auto-trim!)
+    let tick = pool.run_policy_tick().unwrap();
+    assert!(tick.scrubbed_stripes >= 1);
+
+    // 3. SMART predictive failure analytics
+    let fleet = pool.smart_fleet_health();
+    assert_eq!(fleet.overall_verdict, SmartVerdict::Healthy);
+    let failing = evaluate_smart_health(
+        "dead-disk",
+        Some("/dev/sdz".into()),
+        "smartctl",
+        Some(63),
+        32,
+        2,
+        1,
+        10,
+        Some(98),
+        Some(42_000),
+    );
+    assert_eq!(failing.verdict, SmartVerdict::PredictiveFailure);
+    assert!(failing.recommended_action.contains("hot-replace"));
+    drop(pool);
+
+    // 4. Strictly read-only partial-pool forensic rescue (`obr rescue`) with disk 0 missing!
+    let rescued_path = td.path().join("rescued.img");
+    let rescue = forensic_rescue_pool(&disks[1..5], Some(&rescued_path), None).unwrap();
+    assert_eq!(rescue.stripes_recovered, 1);
+    assert_eq!(rescue.stripes_unrecoverable, 0);
+    let rescued_bytes = std::fs::read(&rescued_path).unwrap();
+    assert_eq!(&rescued_bytes[0..4096], &root_blk[..]);
+
+    // 5. SCSI-3 Persistent Reservation HA multipath fencing (`ReservationManager`)
+    let pr = ReservationManager::new();
+    pr.register(0x1111);
+    pr.register(0x2222);
+    assert!(pr.reserve(0x1111, 1));
+    assert!(pr.check_write_allowed(Some(0x1111)));
+    assert!(!pr.check_write_allowed(Some(0x2222)));
+    assert!(pr.preempt(0x2222, 0x1111, 1));
+    assert!(pr.check_write_allowed(Some(0x2222)));
+    assert!(!pr.check_write_allowed(Some(0x1111)));
+
+    // 6. Full automated soak & chaos proof suite!
+    let soak_dir = td.path().join("soak");
+    let soak = run_soak_chaos_suite(&soak_dir, 4).unwrap();
+    assert!(soak.all_checks_passed, "soak suite failed: {soak:?}");
+    assert!(soak.to_markdown().contains("PASS (100% Verified)"));
+}
+
+#[test]
+fn obr2_btrfs_parity_dataset_send_defrag_dedup_sweep_filtered_balance_reflink_and_usage() {
+    use openbeyondraid::{
+        CompressionCodec, DatasetCreateConfig, EncryptionCipher, KeyMaterial,
+    };
+
+    // 1. Per-Dataset Full & Incremental `send` / `receive` across different geometries (3-disk SDR -> 4-disk DDR)
+    {
+        let td = tempfile::tempdir().unwrap();
+        let src_dir = td.path().join("ds_src");
+        let dst_dir = td.path().join("ds_dst");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        let src_disks = make_disks(&src_dir, &[512; 3]);
+        let dst_disks = make_disks(&dst_dir, &[512; 4]);
+
+        let mut src = Obr2Pool::create(&src_disks, 1, 4096, Some(256 * 1024), false).unwrap();
+        let mut dst = Obr2Pool::create(&dst_disks, 2, 4096, Some(256 * 1024), false).unwrap();
+
+        src.create_dataset(DatasetCreateConfig::simple("db-prod", 64 * 1024))
+            .unwrap();
+        let b0 = vec![0x11u8; 4096];
+        let b1 = vec![0x22u8; 4096];
+        let b2 = vec![0x33u8; 4096];
+        src.write_dataset_bytes("db-prod", 0, &b0).unwrap();
+        src.write_dataset_bytes("db-prod", 4096, &b1).unwrap();
+        src.write_dataset_bytes("db-prod", 8192, &b2).unwrap();
+        src.create_dataset_snapshot("db-prod", "s1").unwrap();
+
+        // Full send + tamper check + receive (auto-creates `db-prod` on `dst`!)
+        let mut full_stream = Vec::new();
+        let srep = src
+            .send_dataset_snapshot("db-prod", "s1", None, &mut full_stream)
+            .unwrap();
+        assert_eq!(srep.stripes_sent, 3);
+        assert_eq!(srep.stripes_deleted, 0);
+
+        let mut tampered = full_stream.clone();
+        let mid = tampered.len() / 2;
+        tampered[mid] ^= 0xFF;
+        assert!(dst.receive_dataset_snapshot(&tampered[..], None).is_err());
+        assert!(dst.get_dataset_summary("db-prod").is_none());
+
+        let rrep = dst
+            .receive_dataset_snapshot(&full_stream[..], None)
+            .unwrap();
+        assert_eq!(rrep.stripes_written, 3);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 0, 4096).unwrap(), b0);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 4096, 4096).unwrap(), b1);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 8192, 4096).unwrap(), b2);
+
+        // Incremental send: modify block 1, trim block 2, add block 3
+        let b1_new = vec![0x29u8; 4096];
+        let b3 = vec![0x44u8; 4096];
+        src.write_dataset_bytes("db-prod", 4096, &b1_new).unwrap();
+        src.trim_dataset_bytes("db-prod", 8192, 4096).unwrap();
+        src.write_dataset_bytes("db-prod", 12288, &b3).unwrap();
+        src.create_dataset_snapshot("db-prod", "s2").unwrap();
+
+        let mut inc_stream = Vec::new();
+        let srep2 = src
+            .send_dataset_snapshot("db-prod", "s2", Some("s1"), &mut inc_stream)
+            .unwrap();
+        assert_eq!(srep2.stripes_sent, 2);
+        assert_eq!(srep2.stripes_deleted, 1);
+
+        let rrep2 = dst
+            .receive_dataset_snapshot(&inc_stream[..], None)
+            .unwrap();
+        assert_eq!(rrep2.stripes_written, 2);
+        assert_eq!(rrep2.stripes_deleted, 1);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 0, 4096).unwrap(), b0);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 4096, 4096).unwrap(), b1_new);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 8192, 4096).unwrap(), vec![0u8; 4096]);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 12288, 4096).unwrap(), b3);
+
+        // Rolling back `dst` dataset to `s1` proves base snapshot remained intact!
+        dst.rollback_dataset_snapshot("db-prod", "s1").unwrap();
+        assert_eq!(dst.read_dataset_bytes("db-prod", 4096, 4096).unwrap(), b1);
+        assert_eq!(dst.read_dataset_bytes("db-prod", 8192, 4096).unwrap(), b2);
+    }
+
+    // 2. CoW Defragmentation + Retroactive Re-Compression + Wide-Stripe Coalescing + Filtered Balance
+    {
+        let td = tempfile::tempdir().unwrap();
+        let disks = make_disks(td.path(), &[512; 5]);
+        let mut pool = Obr2Pool::create(&disks, 1, 4096, Some(256 * 1024), false).unwrap();
+
+        let mut expected = Vec::with_capacity(16 * 1024);
+        for s in 0..4u64 {
+            let blk = format!("OBR2-DEFRAG-RECOMPRESS-STRIPE-{s}-")
+                .as_bytes()
+                .repeat(160)[..4096]
+                .to_vec();
+            pool.write_stripe(s, &[&blk]).unwrap();
+            expected.extend_from_slice(&blk);
+        }
+        assert_eq!(pool.layout_info().cauchy_rs_stripes, 0);
+
+        // Enable zstd-balanced & adaptive wide striping retroactively, then defrag + recompress + coalesce!
+        pool.set_compression(CompressionCodec::ZstdBalanced).unwrap();
+        pool.set_adaptive_striping(true).unwrap();
+        let defrag = pool.defragment_pool(true, true).unwrap();
+        assert_eq!(defrag.stripes_defragged, 4);
+        assert_eq!(defrag.extents_coalesced, 1);
+        assert_eq!(defrag.blocks_recompressed, 4);
+        assert!(defrag.bytes_saved_recompression > 10_000);
+        assert_eq!(pool.layout_info().cauchy_rs_stripes, 1);
+        assert_eq!(pool.read_bytes(0, 16 * 1024).unwrap(), expected);
+
+        // Write 3 more standalone stripes and verify filtered/capped balance moves EXACTLY `max_stripes = 2`!
+        for s in 10..13u64 {
+            pool.write_stripe(s, &[&vec![s as u8; 4096]]).unwrap();
+        }
+        let bal = pool
+            .rebalance_filtered(Some(0), Some(2), None, None)
+            .unwrap();
+        assert_eq!(bal.stripes_evaluated, 4); // 1 coalesced + 3 standalone
+        assert_eq!(bal.stripes_moved, 2);
+        assert_eq!(bal.stripes_skipped, 2);
+        assert!(bal.bytes_moved > 0);
+        assert_eq!(pool.read_bytes(0, 16 * 1024).unwrap(), expected);
+    }
+
+    // 3. Out-of-Band `dedup_sweep()` + Server-Side O(1) `reflink_copy_range()` + `space_usage_report()`
+    //    (all tested on an AES-256-GCM ENCRYPTED pool + reopened from disk to verify `validate_obr2_state`!)
+    {
+        let td = tempfile::tempdir().unwrap();
+        let disks = make_disks(td.path(), &[512; 3]);
+        let key = KeyMaterial::Passphrase("obr2-btrfs-parity-secret".into());
+
+        let dup_blk = b"OUT-OF-BAND-DEDUP-SWEEP-BLOCK---".repeat(128);
+        let uniq_blk = vec![0x9Au8; 4096];
+        let overwritten = vec![0x5Fu8; 4096];
+        let ds_blk0 = vec![0xA1u8; 4096];
+        let ds_blk1 = vec![0xB2u8; 4096];
+        let ds_blk0_new = vec![0xC3u8; 4096];
+
+        {
+            let mut pool = Obr2Pool::create_encrypted(
+                &disks,
+                1,
+                4096,
+                Some(256 * 1024),
+                false,
+                EncryptionCipher::Aes256Gcm,
+                &key,
+                Some(1_000),
+            )
+            .unwrap();
+
+            // Inline dedup is OFF: write 3 identical blocks + 1 unique block
+            pool.write_stripe(0, &[&dup_blk]).unwrap();
+            pool.write_stripe(1, &[&dup_blk]).unwrap();
+            pool.write_stripe(2, &[&dup_blk]).unwrap();
+            pool.write_stripe(3, &[&uniq_blk]).unwrap();
+
+            // Out-of-band SHA-256 sweep collapses stripes 1 & 2 onto stripe 0's encrypted chunks!
+            let sw = pool.dedup_sweep().unwrap();
+            assert_eq!(sw.stripes_scanned, 4);
+            assert_eq!(sw.unique_hashes, 2);
+            assert_eq!(sw.duplicate_stripes_collapsed, 2);
+            assert_eq!(sw.physical_chunks_freed, 4);
+            assert_eq!(sw.bytes_reclaimed, 4 * 4096);
+
+            // Overwriting canonical stripe 0 must NOT break dedup aliases 1 & 2!
+            pool.write_stripe(0, &[&overwritten]).unwrap();
+            assert_eq!(pool.read_stripe(0).unwrap().0[0], overwritten);
+            assert_eq!(pool.read_stripe(1).unwrap().0[0], dup_blk);
+            assert_eq!(pool.read_stripe(2).unwrap().0[0], dup_blk);
+
+            // Server-side O(1) reflink: cross-dataset (`ds-a` -> `ds-b`) AND root (`1` -> `5`)!
+            pool.create_dataset(DatasetCreateConfig::simple("ds-a", 64 * 1024))
+                .unwrap();
+            pool.create_dataset(DatasetCreateConfig::simple("ds-b", 64 * 1024))
+                .unwrap();
+            pool.write_dataset_bytes("ds-a", 0, &ds_blk0).unwrap();
+            pool.write_dataset_bytes("ds-a", 4096, &ds_blk1).unwrap();
+
+            let rf_ds = pool
+                .reflink_copy_range(Some("ds-a"), 0, Some("ds-b"), 2, 2)
+                .unwrap();
+            assert_eq!(rf_ds.blocks_reflinked, 2);
+            assert_eq!(rf_ds.physical_chunks_allocated, 0);
+
+            // Mutate source `ds-a` block 0 -> destination `ds-b` block 2 stays untouched!
+            pool.write_dataset_bytes("ds-a", 0, &ds_blk0_new).unwrap();
+            assert_eq!(pool.read_dataset_bytes("ds-a", 0, 4096).unwrap(), ds_blk0_new);
+            assert_eq!(pool.read_dataset_bytes("ds-b", 8192, 4096).unwrap(), ds_blk0);
+            assert_eq!(pool.read_dataset_bytes("ds-b", 12288, 4096).unwrap(), ds_blk1);
+
+            let rf_root = pool.reflink_copy_range(None, 1, None, 5, 1).unwrap();
+            assert_eq!(rf_root.blocks_reflinked, 1);
+            assert_eq!(rf_root.physical_chunks_allocated, 0);
+            assert_eq!(pool.read_stripe(5).unwrap().0[0], dup_blk);
+
+            // Detailed `btrfs fi usage`-style space & fragmentation report
+            let usage = pool.space_usage_report();
+            assert!(usage.raw_capacity_bytes > 0);
+            assert!(usage.usable_capacity_bytes > 0);
+            assert!(usage.allocated_physical_bytes > 0);
+            assert_eq!(usage.datasets_count, 2);
+            assert!(usage.dedup_saved_bytes > 0);
+        }
+
+        // Reopen encrypted pool from disk -> proves `validate_obr2_state` accepts out-of-band dedup + reflink!
+        let reopened = Obr2Pool::open(
+            &disks,
+            Obr2OpenOptions::read_only().with_encryption_key(key),
+        )
+        .unwrap();
+        assert_eq!(reopened.read_stripe(0).unwrap().0[0], overwritten);
+        assert_eq!(reopened.read_stripe(1).unwrap().0[0], dup_blk);
+        assert_eq!(reopened.read_stripe(2).unwrap().0[0], dup_blk);
+        assert_eq!(reopened.read_stripe(3).unwrap().0[0], uniq_blk);
+        assert_eq!(reopened.read_stripe(5).unwrap().0[0], dup_blk);
+        assert_eq!(reopened.read_dataset_bytes("ds-a", 0, 4096).unwrap(), ds_blk0_new);
+        assert_eq!(reopened.read_dataset_bytes("ds-b", 8192, 4096).unwrap(), ds_blk0);
+        assert_eq!(reopened.read_dataset_bytes("ds-b", 12288, 4096).unwrap(), ds_blk1);
+    }
+}

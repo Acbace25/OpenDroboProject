@@ -27,7 +27,24 @@ All four foundational BeyondRAID patents are archived directly inside `docs/lega
 
 ---
 
-## 3. Open-Source Preservation Goals
+## 3. Broader Drobo / Data Robotics US Patent Landscape (`US 8,215,727` – `US 11,182,258`) & `OBR2` Clean-Room Analysis
+
+Beyond the four foundational BeyondRAID patents archived in `docs/legal/patents/`, Data Robotics / Drobo, Inc. obtained ~40 follow-on US utility patents between 2012 and 2021 (`US 8,215,727` through `US 11,182,258`) across six technical families. Because **OpenBeyondRAID v2 (`OBR2`)** is a **100% clean-room storage engine** built strictly on textbook computer science and open standards, none of Drobo's proprietary/unexpired mechanisms are used:
+
+| Patent Family (Representative Grants) | Core Proprietary Drobo Claim Scope | How `OBR2` Clean-Room Design Avoids All Unexpired Claims |
+|---|---|---|
+| **Foundational Heterogeneous Zone-RAID (`US 7,814,272`, `US 7,814,273`, `US 8,156,303`)** | Mixed-size drive mirroring/striping, dynamic relayout on disk swap, bay condition LEDs | **Expired (Nov 2025 – Jan 2026)** (20-year utility term from Nov 2005 priority). |
+| **Host Filesystem Peeking / Bitmap Scraping (`US 7,873,782`, `US 8,380,944`, `US 8,775,747`)** | Reaching inside guest NTFS `$Bitmap` / HFS+ allocation files / ext4 bitmaps (`BLT`/`BBUB`/`DST`) from a block array | **Explicitly NOT implemented in `OBR2`!** `OBR2` uses standard OS `TRIM` / `UNMAP` / `DISCARD` and pure block-layer CoW allocation only. |
+| **Dual-Redundancy RDP / Diagonal Parity Layouts (`US 8,244,965`, `US 8,650,432`)** | Drobo's specific `DRStripe` Row-Diagonal Parity (`RDP`) zone-packing layout | **`OBR2` uses standard textbook Cauchy Reed-Solomon (`GF(2^8)`, `t = 1..4`)** and **Locally Repairable Codes (`LRC`)**, completely distinct from RDP. |
+| **Proprietary mSATA Hot-Data Tiering & Battery-Backed Write-Cache (`US 8,510,515`, `US 9,141,547`, `US 9,465,541`)** | Drobo's `BFC` mSATA accelerator & 18650 battery-backed NVRAM commit window | **`OBR2` uses strict Copy-on-Write (`CoW`) generation barriers** (zero battery required!) and standard RAM ARC/L2ARC + optional WAL/SLOG intent logging. |
+| **DroboDR / Cloud / Mobile Dashboard Relay (`US 9,535,771`, `US 10,209,908`, `US 11,182,258`)** | Proprietary Drobo cloud relay (`myDrobo`), DroboDR block-diff appliance pairing, chassis-bound sync | **`OBR2` uses standard self-hosted ZFS-style `send`/`receive` snapshot streams**, standard **NBD / iSCSI / S3**, and **zero cloud relays**. |
+| **Physical Enclosure / Carrierless Bay Latch & Magnetic Faceplate (`US 8,215,727`, `US 8,593,799`, `US 9,207,722`)** | Mechanical drive-bay latch geometry, magnetic bezel, and hardware chassis airflow | Purely mechanical hardware patents — irrelevant to open-source software engines (`OBR1`/`OBR2`). |
+
+*(Informational engineering summary for clean-room hygiene; not formal legal advice.)*
+
+---
+
+## 4. Open-Source Preservation Goals
 
 1. **Interoperability & Hardware-Free Data Recovery (Active Focus):** Openly document BeyondRAID and publish free, GPL-3.0 recovery tools so owners of dead Drobo hardware can recover their own data without proprietary hardware or steep commercial license fees.
-2. **Clean-Room Open Engine (Future Phase 4):** Build an open-source heterogeneous zone-RAID engine cleanly from scratch using expired foundational concepts + modern open storage design (CoW versioned metadata, standard `TRIM`/`DISCARD`, standard Reed-Solomon/XOR).
+2. **Clean-Room Open Engine (`OBR2`, Shipped in `rust/openbeyondraid`):** Build an open-source heterogeneous zone-RAID engine cleanly from scratch using expired foundational concepts + modern open storage design (CoW versioned metadata, standard `TRIM`/`DISCARD`, standard Cauchy Reed-Solomon `t=1..4` & LRC, AEAD encryption, snapshots, and standard NBD/iSCSI/S3).

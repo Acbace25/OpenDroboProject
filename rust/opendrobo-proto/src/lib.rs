@@ -330,6 +330,140 @@ pub struct ActionResponse {
     pub snapshot: BenchSnapshotResponse,
 }
 
+// ---------------------------------------------------------------------------
+// Unified OBR2 Platform Wire DTOs (shared by opendrobo-daemon & opendrobo-app)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2SnapshotRequest {
+    pub pool_index: usize,
+    pub op: String,
+    pub name: String,
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2ServicesRequest {
+    pub pool_index: usize,
+    #[serde(default)]
+    pub compression: Option<String>,
+    #[serde(default)]
+    pub dedup: Option<bool>,
+    #[serde(default)]
+    pub queue_depth: Option<u16>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2DatasetRequest {
+    pub pool_index: usize,
+    pub op: String,
+    pub name: String,
+    #[serde(default)]
+    pub virtual_size: Option<u64>,
+    #[serde(default)]
+    pub redundancy: Option<usize>,
+    #[serde(default)]
+    pub quota_bytes: Option<u64>,
+    #[serde(default)]
+    pub snap: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2PoolIndexRequest {
+    pub pool_index: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2DefragRequest {
+    pub pool_index: usize,
+    #[serde(default)]
+    pub recompress: bool,
+    #[serde(default)]
+    pub coalesce_wide: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2PlanRequest {
+    pub disk_sizes_bytes: Vec<u64>,
+    #[serde(default)]
+    pub desired_usable_bytes: Option<u64>,
+    #[serde(default)]
+    pub max_simultaneous_failures: Option<usize>,
+    #[serde(default)]
+    pub block_size: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2OptimizeRequest {
+    pub pool_index: usize,
+    pub profile: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Lifecycle state of an asynchronous background maintenance job on `opendrobo-daemon`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Obr2JobState {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+}
+
+/// `POST /api/v1/obr2/jobs` request to run long-running ops (`scrub`, `defrag`, `dedup_sweep`,
+/// `policy_tick`, `trim`) asynchronously without hitting HTTP request deadlines.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2JobRequest {
+    pub pool_index: usize,
+    pub job_kind: String,
+    #[serde(default)]
+    pub recompress: bool,
+    #[serde(default)]
+    pub coalesce_wide: bool,
+}
+
+/// Live status of an async `OBR2` background job (`GET /api/v1/obr2/jobs/<id>`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2JobStatus {
+    pub job_id: u64,
+    pub pool_index: usize,
+    pub job_kind: String,
+    pub state: Obr2JobState,
+    #[serde(default)]
+    pub result_json: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// `POST /api/v1/obr2/unlock` request to unlock & mount an encrypted `OBR2` pool at runtime.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Obr2UnlockRequest {
+    pub disks: Vec<String>,
+    #[serde(default)]
+    pub passphrase: Option<String>,
+    #[serde(default)]
+    pub key_file: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+/// `POST /api/v1/obr2/unlock` response.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Obr2UnlockResponse {
+    pub ok: bool,
+    pub pool_index: usize,
+    pub pool_uuid: String,
+    pub name: String,
+}
+
 pub fn redundancy_name(t: usize) -> &'static str {
     match t {
         1 => "SDR",

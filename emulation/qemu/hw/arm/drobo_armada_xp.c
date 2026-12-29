@@ -35,18 +35,29 @@
  * QEMU's stock `cortex-a9` lacks these Marvell-specific registers and traps with UNDEF
  * unless registered here.
  */
-static uint64_t pj4b_aux_regs[16] = {
-    [8] = 0x00030000ULL, /* PJ4B cp15,1,c15,c12,0 bits[19:16]=3 -> ARMv7 mode (checked by LXKI 3.2.96) */
+/* Per-CPU PJ4B CP15 vendor registers (4 Armada XP cores) so AMP Core 0 (VxWorks)
+ * and Cores 1-3 (Linux) never clobber each other's AUX/SMP/L2 control bits! */
+static uint64_t pj4b_aux_regs[4][16] = {
+    [0] = { [8] = 0x00030000ULL }, /* cp15,1,c15,c12,0 bits[19:16]=3 -> ARMv7 mode */
+    [1] = { [8] = 0x00030000ULL },
+    [2] = { [8] = 0x00030000ULL },
+    [3] = { [8] = 0x00030000ULL },
 };
 
 static uint64_t pj4b_cp_read(CPUARMState *env, const ARMCPRegInfo *ri)
 {
-    return pj4b_aux_regs[ri->opaque ? (uintptr_t)ri->opaque & 15 : 0];
+    CPUState *cs = env_cpu(env);
+    unsigned cpu = cs ? ((unsigned)cs->cpu_index & 3u) : 0u;
+    unsigned idx = ri->opaque ? ((uintptr_t)ri->opaque & 15u) : 0u;
+    return pj4b_aux_regs[cpu][idx];
 }
 
 static void pj4b_cp_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t val)
 {
-    pj4b_aux_regs[ri->opaque ? (uintptr_t)ri->opaque & 15 : 0] = val;
+    CPUState *cs = env_cpu(env);
+    unsigned cpu = cs ? ((unsigned)cs->cpu_index & 3u) : 0u;
+    unsigned idx = ri->opaque ? ((uintptr_t)ri->opaque & 15u) : 0u;
+    pj4b_aux_regs[cpu][idx] = val;
 }
 
 static const ARMCPRegInfo marvell_pj4b_cp_reginfo[] = {
@@ -86,13 +97,14 @@ static const ARMCPRegInfo marvell_pj4b_cp_reginfo[] = {
  *   - `MCR p15, 1, Rd, c15, c9/c10/c11, *`: Feroceon L2 Cache Clean / Invalidate / Barrier ops
  */
 static bool feroceon_single_cpu_is_core1;
-static uint64_t feroceon_extra_feat = 0x00400000ULL;
+static uint64_t feroceon_extra_feat[2] = { 0x00400000ULL, 0x00400000ULL };
 
 static uint64_t feroceon_feat_read(CPUARMState *env, const ARMCPRegInfo *ri)
 {
     CPUState *cs = env_cpu(env);
-    uint64_t v = feroceon_extra_feat;
-    if ((cs != NULL && cs->cpu_index == 1) || feroceon_single_cpu_is_core1) {
+    unsigned cpu = (cs != NULL && cs->cpu_index == 1) ? 1u : 0u;
+    uint64_t v = feroceon_extra_feat[cpu];
+    if (cpu == 1u || feroceon_single_cpu_is_core1) {
         v |= (1ULL << 14); /* whoAmI() == 1 (CPU 1 Linux) */
     } else {
         v &= ~(1ULL << 14); /* whoAmI() == 0 (CPU 0 VxWorks / U-Boot) */
@@ -102,7 +114,9 @@ static uint64_t feroceon_feat_read(CPUARMState *env, const ARMCPRegInfo *ri)
 
 static void feroceon_feat_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t val)
 {
-    feroceon_extra_feat = val;
+    CPUState *cs = env_cpu(env);
+    unsigned cpu = (cs != NULL && cs->cpu_index == 1) ? 1u : 0u;
+    feroceon_extra_feat[cpu] = val;
 }
 
 static uint64_t feroceon_nop_read(CPUARMState *env, const ARMCPRegInfo *ri)

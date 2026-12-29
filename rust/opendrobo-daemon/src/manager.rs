@@ -1770,9 +1770,398 @@ impl LiveBenchManager {
                         "obr2_pool_compression_saved_bytes{{{labels}}} {}\n",
                         svc.compression_saved_bytes
                     ));
+                    let arc = obr2.arc_stats();
+                    let smart = obr2.smart_fleet_health();
+                    s.push_str(&format!(
+                        "obr2_pool_arc_hits_total{{{labels}}} {}\n",
+                        arc.hits
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_arc_misses_total{{{labels}}} {}\n",
+                        arc.misses
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_datasets{{{labels}}} {}\n",
+                        obr2.list_datasets().len()
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_wib_dirty_stripes{{{labels}}} {}\n",
+                        obr2.write_intent_bitmap().total_dirty_entries()
+                    ));
+                    s.push_str(&format!(
+                        "obr2_pool_smart_failing_disks{{{labels}}} {}\n",
+                        smart.failing_disks
+                    ));
+                    let usage = obr2.space_usage_report();
+                    s.push_str(&format!(
+                        "obr2_pool_fragmentation_percent_x10{{{labels}}} {}\n",
+                        usage.fragmentation_percent_x10
+                    ));
                 }
             }
         }
         s
+    }
+
+    /// List all datasets across mounted `OBR2` pools.
+    pub fn obr2_datasets(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "datasets": obr2.list_datasets(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Execute a dataset lifecycle op (`create`, `delete`, `snapshot`, `rollback`, `clone`, `recursive_snapshot`).
+    pub fn obr2_dataset_op(
+        &mut self,
+        pool_index: usize,
+        op: &str,
+        name: &str,
+        virtual_size: Option<u64>,
+        redundancy: Option<usize>,
+        quota_bytes: Option<u64>,
+        snap: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked dataset op: physical Drobo 5D provider is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() {
+                    return Err(ObrError::ReadOnly(
+                        "Cannot mutate datasets on a read-only pool".into(),
+                    ));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument(
+                        "Target pool is not an OBR2 pool".into(),
+                    ));
+                };
+                let val = match op {
+                    "create" => {
+                        let mut cfg = openbeyondraid::DatasetCreateConfig::simple(
+                            name,
+                            virtual_size.unwrap_or(128 * 1024),
+                        );
+                        cfg.redundancy = redundancy;
+                        cfg.quota_bytes = quota_bytes;
+                        serde_json::to_value(obr2.create_dataset(cfg)?)?
+                    }
+                    "delete" => serde_json::json!({ "deleted": obr2.delete_dataset(name)? }),
+                    "snapshot" => serde_json::to_value(obr2.create_dataset_snapshot(
+                        name,
+                        snap.unwrap_or("snap"),
+                    )?)?,
+                    "rollback" => serde_json::to_value(obr2.rollback_dataset_snapshot(
+                        name,
+                        snap.unwrap_or("snap"),
+                    )?)?,
+                    "clone" => serde_json::to_value(obr2.clone_dataset(
+                        source.unwrap_or(name),
+                        snap.unwrap_or("snap"),
+                        name,
+                    )?)?,
+                    "recursive_snapshot" => {
+                        serde_json::to_value(obr2.create_recursive_snapshot(name)?)?
+                    }
+                    other => {
+                        return Err(ObrError::InvalidArgument(format!(
+                            "Unknown dataset op '{other}'"
+                        )));
+                    }
+                };
+                pool.summary = obr2.summary();
+                self.revision = self.revision.saturating_add(1);
+                Ok(val)
+            }
+        }
+    }
+
+    pub fn obr2_arc_and_vdevs(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "arc": obr2.arc_stats(),
+                        "vdevs": obr2.vdev_status(),
+                        "wib_dirty_stripes": obr2.write_intent_bitmap().total_dirty_entries(),
+                        "policy": obr2.policy_config(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn obr2_smart_reports(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "smart": obr2.smart_fleet_health(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn obr2_policy_tick(&mut self, pool_index: usize) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked policy tick: physical Drobo 5D is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() {
+                    return Err(ObrError::ReadOnly("Cannot run policy tick on RO pool".into()));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument("Not an OBR2 pool".into()));
+                };
+                let rep = obr2.run_policy_tick()?;
+                pool.summary = obr2.summary();
+                self.revision = self.revision.saturating_add(1);
+                Ok(serde_json::to_value(rep)?)
+            }
+        }
+    }
+
+    pub fn obr2_physical_trim(&mut self, pool_index: usize) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked physical TRIM: physical Drobo 5D is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() {
+                    return Err(ObrError::ReadOnly("Cannot TRIM a read-only pool".into()));
+                }
+                let Some(LiveHandle::Obr2(ref obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument("Not an OBR2 pool".into()));
+                };
+                Ok(serde_json::to_value(obr2.reclaim_free_space_trim(Some(256))?)?)
+            }
+        }
+    }
+
+    pub fn obr2_usage_reports(&self) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        for (idx, target) in self.pools.iter().enumerate() {
+            if let BenchTarget::Obr(pool) = target {
+                if let Some(LiveHandle::Obr2(ref obr2)) = pool.handle {
+                    out.push(serde_json::json!({
+                        "pool_index": idx,
+                        "name": pool.name,
+                        "usage": obr2.space_usage_report(),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn obr2_defrag(
+        &mut self,
+        pool_index: usize,
+        recompress: bool,
+        coalesce_wide: bool,
+    ) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked defrag: physical Drobo 5D is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() {
+                    return Err(ObrError::ReadOnly("Cannot defrag a read-only pool".into()));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument("Not an OBR2 pool".into()));
+                };
+                let rep = obr2.defragment_pool(recompress, coalesce_wide)?;
+                pool.summary = obr2.summary();
+                self.revision = self.revision.saturating_add(1);
+                Ok(serde_json::to_value(rep)?)
+            }
+        }
+    }
+
+    pub fn obr2_dedup_sweep(&mut self, pool_index: usize) -> Result<serde_json::Value> {
+        let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+        })?;
+        match target {
+            BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                "Blocked dedup sweep: physical Drobo 5D is strictly read-only.".into(),
+            )),
+            BenchTarget::Obr(pool) => {
+                if pool.mode.is_read_only() {
+                    return Err(ObrError::ReadOnly("Cannot dedup sweep a read-only pool".into()));
+                }
+                let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                    return Err(ObrError::InvalidArgument("Not an OBR2 pool".into()));
+                };
+                let rep = obr2.dedup_sweep()?;
+                pool.summary = obr2.summary();
+                self.revision = self.revision.saturating_add(1);
+                Ok(serde_json::to_value(rep)?)
+            }
+        }
+    }
+
+    /// Unlock and attach an encrypted (or standard) `OBR2` pool at runtime via `POST /api/v1/obr2/unlock`.
+    pub fn attach_encrypted_obr2_pool(
+        &mut self,
+        disk_paths: &[PathBuf],
+        key: Option<openbeyondraid::KeyMaterial>,
+        name: Option<String>,
+        read_only: bool,
+    ) -> Result<(usize, String, String)> {
+        if disk_paths.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "At least one disk path is required to unlock an OBR2 pool".into(),
+            ));
+        }
+        let mut opts = Obr2OpenOptions::default();
+        opts.read_only = read_only;
+        opts.encryption_key = key;
+        let obr2 = Obr2Pool::open(disk_paths, opts)?;
+        let summary = obr2.summary();
+        let pool_uuid = summary.pool_uuid.clone();
+        let display_name = name.unwrap_or_else(|| format!("OBR2 Encrypted ({})", short_id(&pool_uuid, 8)));
+
+        let mut bays = Vec::new();
+        for (i, d) in obr2.layout_info().disks.iter().enumerate() {
+            let p = d.path.as_ref().map(PathBuf::from);
+            let size_bytes = p
+                .as_ref()
+                .and_then(|pp| fs::metadata(pp).ok().map(|m| m.len()))
+                .unwrap_or(d.total_chunks * u64::from(summary.block_size));
+            bays.push(BayBacking {
+                slot: BaySlot {
+                    index: i,
+                    disk_uuid: Some(d.disk_uuid.clone()),
+                    drive_model: Some(format!("Bay {} Disk", i + 1)),
+                    size_bytes,
+                    status: if d.present { BayStatus::Healthy } else { BayStatus::Pulled },
+                    used_chunks: summary.per_disk_used_chunks.get(&d.disk_uuid).copied().unwrap_or(0),
+                    total_chunks: d.total_chunks,
+                    bitrot_chunks: 0,
+                    healed_chunks: 0,
+                },
+                path: p,
+            });
+        }
+
+        let chassis = match bays.len() {
+            0..=4 => ChassisKind::FourBay,
+            5 => ChassisKind::FiveBay,
+            6..=8 => ChassisKind::EightBay,
+            _ => ChassisKind::TwelveBay,
+        };
+        let dir = disk_paths[0]
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.sandbox_root.clone());
+        let mode = if read_only {
+            PoolMode::ReadOnly
+        } else {
+            PoolMode::Obr2Native
+        };
+        let live = LiveBenchPool {
+            name: display_name.clone(),
+            model_name: "OpenBeyondRAID v2 (Unlocked)".into(),
+            pmu_name: "Software CoW + AEAD".into(),
+            chassis,
+            mode,
+            format: PoolFormat::Obr2,
+            dir,
+            is_sandbox: false,
+            durable: true,
+            bays,
+            summary,
+            last_scrub_chunks: 0,
+            total_rot_detected: 0,
+            total_rot_healed: 0,
+            last_op_ms: None,
+            events: vec![LogEvent {
+                time: "now".into(),
+                tag: "OBR2".into(),
+                level: LogLevel::Ok,
+                message: format!("Unlocked & attached OBR2 pool {}", short_id(&pool_uuid, 8)),
+            }],
+            handle: Some(LiveHandle::Obr2(obr2)),
+            next_stripe_id: 1,
+            next_bay_seq: 100,
+        };
+        let idx = self.pools.len();
+        self.pools.push(BenchTarget::Obr(live));
+        self.revision = self.revision.saturating_add(1);
+        Ok((idx, pool_uuid, display_name))
+    }
+
+    /// Execute one background maintenance job step (`scrub`, `defrag`, `dedup_sweep`, `policy_tick`, `trim`).
+    pub fn obr2_execute_job(
+        &mut self,
+        pool_index: usize,
+        job_kind: &str,
+        recompress: bool,
+        coalesce_wide: bool,
+    ) -> Result<serde_json::Value> {
+        match job_kind {
+            "scrub" => {
+                let target = self.pools.get_mut(pool_index).ok_or_else(|| {
+                    ObrError::InvalidArgument(format!("Invalid pool_index {pool_index}"))
+                })?;
+                match target {
+                    BenchTarget::Physical5d(_) => Err(ObrError::PolicyBlocked(
+                        "Physical Drobo 5D is strictly read-only".into(),
+                    )),
+                    BenchTarget::Obr(pool) => {
+                        let repair = !pool.mode.is_read_only();
+                        let Some(LiveHandle::Obr2(ref mut obr2)) = pool.handle else {
+                            return Err(ObrError::InvalidArgument("Not an OBR2 pool".into()));
+                        };
+                        let rep = obr2.scrub_detailed(repair, None, None, None, None)?;
+                        pool.summary = obr2.summary();
+                        self.revision = self.revision.saturating_add(1);
+                        Ok(serde_json::to_value(rep)?)
+                    }
+                }
+            }
+            "defrag" => self.obr2_defrag(pool_index, recompress, coalesce_wide),
+            "dedup_sweep" => self.obr2_dedup_sweep(pool_index),
+            "policy_tick" => self.obr2_policy_tick(pool_index),
+            "trim" => self.obr2_physical_trim(pool_index),
+            other => Err(ObrError::InvalidArgument(format!(
+                "Unknown OBR2 background job_kind '{other}' (expected scrub|defrag|dedup_sweep|policy_tick|trim)"
+            ))),
+        }
     }
 }

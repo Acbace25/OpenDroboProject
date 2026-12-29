@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::block_pool::BlockPool;
 use crate::error::Result;
+use crate::topology::ReservationManager;
 
 const SECTOR_SIZE: u64 = 512;
 
@@ -45,6 +46,8 @@ const SCSI_WRITE_10: u8 = 0x2A;
 const SCSI_SYNCHRONIZE_CACHE_10: u8 = 0x35;
 const SCSI_UNMAP: u8 = 0x42;
 const SCSI_MODE_SENSE_10: u8 = 0x5A;
+const SCSI_PERSISTENT_RESERVE_IN: u8 = 0x5E;
+const SCSI_PERSISTENT_RESERVE_OUT: u8 = 0x5F;
 const SCSI_READ_16: u8 = 0x88;
 const SCSI_WRITE_16: u8 = 0x8A;
 const SCSI_SERVICE_ACTION_IN_16: u8 = 0x9E;
@@ -52,13 +55,28 @@ const SCSI_REPORT_LUNS: u8 = 0xA0;
 
 const SCSI_GOOD: u8 = 0x00;
 const SCSI_CHECK_CONDITION: u8 = 0x02;
+const SCSI_RESERVATION_CONFLICT: u8 = 0x18;
 
-/// Pure-Rust RFC 3720 iSCSI Target wrapping any `BlockPool` (`OBR1` or `OBR2`).
+/// Pure-Rust RFC 3720 iSCSI Target wrapping any `BlockPool` (`OBR1`, `OBR2`, or [`crate::DatasetBlockPool`]),
+/// with SCSI-3 Persistent Reservation HA multipath fencing (`PR-IN 0x5E` / `PR-OUT 0x5F`).
 pub struct IscsiTargetServer<P: BlockPool + Send + 'static> {
     pool: Arc<Mutex<P>>,
     target_iqn: String,
     portal_addr: String,
     read_only: bool,
+    reservations: Arc<ReservationManager>,
+}
+
+impl<P: BlockPool + Send + 'static> Clone for IscsiTargetServer<P> {
+    fn clone(&self) -> Self {
+        Self {
+            pool: Arc::clone(&self.pool),
+            target_iqn: self.target_iqn.clone(),
+            portal_addr: self.portal_addr.clone(),
+            read_only: self.read_only,
+            reservations: Arc::clone(&self.reservations),
+        }
+    }
 }
 
 impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
@@ -73,16 +91,25 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
             target_iqn: target_iqn.into(),
             portal_addr: portal_addr.into(),
             read_only,
+            reservations: Arc::new(ReservationManager::new()),
         }
     }
 
-    /// Bind TCP listener (default standard iSCSI port `3260`) and serve initiators sequentially.
+    pub fn reservations(&self) -> Arc<ReservationManager> {
+        Arc::clone(&self.reservations)
+    }
+
+    /// Bind TCP listener (default standard iSCSI port `3260`) and serve concurrent initiators
+    /// (one OS thread per TCP session so multi-host HA initiators never head-of-line block).
     pub fn serve_tcp(&self, bind_addr: &str) -> Result<()> {
         let listener = TcpListener::bind(bind_addr)?;
         for stream in listener.incoming() {
             let mut s = stream?;
             let _ = s.set_nodelay(true);
-            let _ = self.handle_stream(&mut s);
+            let worker = self.clone();
+            std::thread::spawn(move || {
+                let _ = worker.handle_stream(&mut s);
+            });
         }
         Ok(())
     }
@@ -92,6 +119,7 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
         let mut stat_sn: u32 = 1;
         let mut exp_cmd_sn: u32 = 0;
         let mut tsi_h: u16 = 1;
+        let mut session_pr_key: Option<u64> = None;
         let mut pending_write: Option<(u32, u64, usize, Vec<u8>)> = None; // (itt, byte_off, total_len, buf)
 
         loop {
@@ -200,7 +228,11 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
                             wbuf.extend_from_slice(&data);
                             let is_final = (bhs[1] & 0x80) != 0;
                             if is_final || wbuf.len() >= total {
-                                let status = self.commit_write(off, &wbuf[..total.min(wbuf.len())]);
+                                let status = self.commit_write(
+                                    off,
+                                    &wbuf[..total.min(wbuf.len())],
+                                    session_pr_key,
+                                );
                                 send_scsi_resp(stream, itt, status, stat_sn, exp_cmd_sn)?;
                                 stat_sn = stat_sn.wrapping_add(1);
                             } else {
@@ -232,7 +264,7 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
                         let total = (blocks * SECTOR_SIZE) as usize;
                         let off = lba * SECTOR_SIZE;
                         if is_final && data.len() >= total {
-                            let status = self.commit_write(off, &data[..total]);
+                            let status = self.commit_write(off, &data[..total], session_pr_key);
                             send_scsi_resp(stream, itt, status, stat_sn, exp_cmd_sn)?;
                             stat_sn = stat_sn.wrapping_add(1);
                         } else {
@@ -241,7 +273,8 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
                         continue;
                     }
 
-                    let (status, reply_data) = self.execute_cdb(cdb, &data, expected_len);
+                    let (status, reply_data) =
+                        self.execute_cdb(cdb, &data, expected_len, &mut session_pr_key);
                     if !reply_data.is_empty() && status == SCSI_GOOD {
                         send_scsi_data_in(stream, itt, &reply_data, stat_sn, exp_cmd_sn)?;
                     } else {
@@ -258,7 +291,10 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
         Ok(())
     }
 
-    fn commit_write(&self, offset: u64, data: &[u8]) -> u8 {
+    fn commit_write(&self, offset: u64, data: &[u8], session_pr_key: Option<u64>) -> u8 {
+        if !self.reservations.check_write_allowed(session_pr_key) {
+            return SCSI_RESERVATION_CONFLICT;
+        }
         if self.read_only {
             return SCSI_CHECK_CONDITION;
         }
@@ -274,7 +310,13 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
         }
     }
 
-    fn execute_cdb(&self, cdb: &[u8], data_out: &[u8], alloc_hint: usize) -> (u8, Vec<u8>) {
+    fn execute_cdb(
+        &self,
+        cdb: &[u8],
+        data_out: &[u8],
+        alloc_hint: usize,
+        session_pr_key: &mut Option<u64>,
+    ) -> (u8, Vec<u8>) {
         let op = cdb[0];
         let Ok(mut pool) = self.pool.lock() else {
             return (SCSI_CHECK_CONDITION, Vec::new());
@@ -381,7 +423,58 @@ impl<P: BlockPool + Send + 'static> IscsiTargetServer<P> {
                     Err(_) => (SCSI_CHECK_CONDITION, Vec::new()),
                 }
             }
+            SCSI_PERSISTENT_RESERVE_IN => {
+                let sa = cdb[1] & 0x1F;
+                let data = match sa {
+                    0x00 => self.reservations.encode_pr_in_keys(),
+                    0x01 => self.reservations.encode_pr_in_reservation(),
+                    _ => return (SCSI_CHECK_CONDITION, Vec::new()),
+                };
+                let alloc = u16::from_be_bytes([cdb[7], cdb[8]]) as usize;
+                let limit = if alloc > 0 { alloc } else { data.len() };
+                (SCSI_GOOD, data[..data.len().min(limit)].to_vec())
+            }
+            SCSI_PERSISTENT_RESERVE_OUT => {
+                let sa = cdb[1] & 0x1F;
+                let res_type = cdb[2] & 0x0F;
+                if data_out.len() < 16 {
+                    return (SCSI_CHECK_CONDITION, Vec::new());
+                }
+                let rk = u64::from_be_bytes(data_out[0..8].try_into().unwrap());
+                let sark = u64::from_be_bytes(data_out[8..16].try_into().unwrap());
+                let ok = match sa {
+                    0x00 | 0x06 => {
+                        let _ = self.reservations.register(sark);
+                        *session_pr_key = if sark == 0 { None } else { Some(sark) };
+                        true
+                    }
+                    0x01 => {
+                        let ok = self.reservations.reserve(rk, res_type);
+                        if ok {
+                            *session_pr_key = Some(rk);
+                        }
+                        ok
+                    }
+                    0x02 => self.reservations.release(rk),
+                    0x04 | 0x05 => {
+                        let ok = self.reservations.preempt(rk, sark, res_type);
+                        if ok {
+                            *session_pr_key = Some(rk);
+                        }
+                        ok
+                    }
+                    _ => false,
+                };
+                if ok {
+                    (SCSI_GOOD, Vec::new())
+                } else {
+                    (SCSI_RESERVATION_CONFLICT, Vec::new())
+                }
+            }
             SCSI_UNMAP => {
+                if !self.reservations.check_write_allowed(*session_pr_key) {
+                    return (SCSI_RESERVATION_CONFLICT, Vec::new());
+                }
                 if self.read_only || pool.is_read_only() {
                     return (SCSI_CHECK_CONDITION, Vec::new());
                 }

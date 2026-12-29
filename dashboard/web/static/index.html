@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenDrobo Web Dashboard v2.1 — Multi-Drobo Fleet Control Center</title>
+<title>OpenDrobo Web Dashboard v2.2 — Multi-Drobo Fleet &amp; OBR2 Control Center</title>
 <style>
   :root {
     --bg: #070a10;
@@ -284,7 +284,7 @@
     <div class="brand">
       <div class="brand-mark">OD</div>
       <div>
-        <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v2.1</span></h1>
+        <h1>OpenDrobo Web Dashboard <span style="font-size:11px;color:var(--blue);font-weight:700;">v2.2</span></h1>
         <small>Self-Hosted Multi-Drobo Fleet Control Center (5N / 5N2 / 5D / B800fs / B810n / B1200i / DroboShare / Virtual) • DroboDR • Deep FW Audit • Zero Cloud</small>
       </div>
       <span id="hdr-tier-pill" class="pill pill-stock">Not Connected</span>
@@ -416,6 +416,7 @@
       <button class="tab-btn" data-tab="drobodr" onclick="switchTab('drobodr')">DroboDR Sync</button>
       <button class="tab-btn" data-tab="lifetime" onclick="switchTab('lifetime')">Lifetime Stats</button>
       <button class="tab-btn" data-tab="playground" onclick="switchTab('playground'); loadVirtualPlayground();">Virtual / OBR1 Playground</button>
+      <button class="tab-btn" data-tab="obr2" onclick="switchTab('obr2'); loadObr2Pools();">OBR2 Pools</button>
     </nav>
 
     <!-- TAB 1: OVERVIEW, STORAGE, DRIVES, SPARKLINES, NETWORK, SHARES, APPS -->
@@ -961,6 +962,29 @@
         <div id="pg-console-out" class="term" style="min-height:130px;color:#93c5fd;">Launch Virtual Drobo locally (<code>python emulation/virtual_drobo.py --dir ./my_virtual_drobo --nbd-port 10810</code>) or dead-chassis read-only mode (<code>python emulation/virtual_drobo.py --legacy-auto --nbd-port 10809</code>), then connect to <code>127.0.0.1</code>!</div>
       </section>
     </div>
+
+    <!-- TAB 10: OPENBEYONDRAID v2 (OBR2) RUST DAEMON CONTROL CENTER -->
+    <div id="tab-obr2" class="tab-pane">
+      <section class="card">
+        <h2>
+          <span>OpenBeyondRAID v2 (<code>OBR2</code>) Rust Daemon Pools</span>
+          <span id="obr2-conn-pill" class="pill pill-stock">Not Connected</span>
+        </h2>
+        <p class="sub" style="margin:0 0 12px;">
+          Connect directly to your local or Tailscale <code>opendrobo-daemon</code> (<code>cargo run -p opendrobo-daemon -- --bind 127.0.0.1:9085</code>) to monitor <code>t=1..4</code> Cauchy RS / LRC pools, datasets, CoW snapshots, ARC cache, and run non-blocking background jobs (Scrub, Defrag, Dedup Sweep, TRIM).
+        </p>
+        <div class="row-wrap" style="margin-bottom:12px;">
+          <input id="obr2-url" class="in" style="min-width:220px;" value="http://127.0.0.1:9085" placeholder="http://127.0.0.1:9085">
+          <input id="obr2-token" class="in" type="password" style="min-width:200px;" placeholder="Daemon Bearer Token (if remote)">
+          <button class="btn btn-primary btn-sm" onclick="loadObr2Pools()">Refresh OBR2 Pools</button>
+          <button class="btn btn-sm" onclick="runObr2Job(0, 'scrub')">Async Scrub Pool 0</button>
+          <button class="btn btn-sm" onclick="runObr2Job(0, 'defrag')">Async Defrag</button>
+          <button class="btn btn-sm" onclick="runObr2Job(0, 'dedup_sweep')">Dedup Sweep</button>
+          <button class="btn btn-sm" onclick="runObr2Job(0, 'trim')">Physical TRIM</button>
+        </div>
+        <div id="obr2-summary" class="term" style="min-height:180px;color:#cbd5e1;">Click "Refresh OBR2 Pools" to query opendrobo-daemon (/api/v1/obr2/status, /datasets, /jobs)...</div>
+      </section>
+    </div>
   </main>
 </div>
 
@@ -1045,6 +1069,41 @@ function initBlueStrip() {
 function switchTab(id) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + id));
+}
+
+async function loadObr2Pools() {
+  const url = (document.getElementById('obr2-url')?.value || 'http://127.0.0.1:9085').trim();
+  const token = (document.getElementById('obr2-token')?.value || '').trim();
+  const pill = document.getElementById('obr2-conn-pill');
+  const out = document.getElementById('obr2-summary');
+  if (!out) return;
+  try {
+    const [st, ds, jobs] = await Promise.all([
+      apiPost('/api/obr2/proxy', { daemon_url: url, token, endpoint: '/api/v1/obr2/status', method: 'GET' }),
+      apiPost('/api/obr2/proxy', { daemon_url: url, token, endpoint: '/api/v1/obr2/datasets', method: 'GET' }),
+      apiPost('/api/obr2/proxy', { daemon_url: url, token, endpoint: '/api/v1/obr2/jobs', method: 'GET' }),
+    ]);
+    if (pill) { pill.textContent = 'Connected'; pill.className = 'pill pill-v2f'; }
+    out.textContent = JSON.stringify({ status: st.data, datasets: ds.data, jobs: jobs.data }, null, 2);
+  } catch (e) {
+    if (pill) { pill.textContent = 'Offline'; pill.className = 'pill pill-stock'; }
+    out.textContent = 'OBR2 daemon unreachable: ' + e.message + '\nStart it with: cargo run -p opendrobo-daemon -- --bind 127.0.0.1:9085';
+  }
+}
+
+async function runObr2Job(poolIndex, jobKind) {
+  const url = (document.getElementById('obr2-url')?.value || 'http://127.0.0.1:9085').trim();
+  const token = (document.getElementById('obr2-token')?.value || '').trim();
+  try {
+    const res = await apiPost('/api/obr2/proxy', {
+      daemon_url: url, token, endpoint: '/api/v1/obr2/jobs', method: 'POST',
+      payload: { pool_index: poolIndex, job_kind: jobKind }
+    });
+    toast(`Queued OBR2 job #${res.data?.job_id ?? '?'} (${jobKind})`, 'ok');
+    setTimeout(loadObr2Pools, 500);
+  } catch (e) {
+    toast('OBR2 job failed: ' + e.message, 'err');
+  }
 }
 
 function tierPillClass(tier) {

@@ -13,18 +13,28 @@
 //! - [`ublk`]: Linux `ublk` io_uring device geometry & command dispatcher.
 
 pub mod block_pool;
+pub mod btree;
+pub mod btrfs_ops;
+pub mod cache;
 pub mod crypto;
+pub mod datasets;
 pub mod disk;
 pub mod error;
 pub mod iscsi;
+pub mod legacy_ro;
+pub mod lrc;
 pub mod nbd;
 pub mod obr1;
 pub mod obr2;
 pub mod obr2_ops;
 pub mod parity;
 pub mod perf;
+pub mod policy;
 pub mod replication;
+pub mod s3;
+pub mod topology;
 pub mod ublk;
+pub mod wal;
 
 use std::fs::File;
 use std::path::Path;
@@ -34,13 +44,40 @@ pub use block_pool::{
     DetailedScrubReport, DiskTier, DiskTierEntry, EncryptionStatusReport, EvacuateReport,
     ExpandPlan, ExpandReport, FailureSurvivalPoint, LunIntent, MembershipDiskEntry, MembershipMap,
     MembershipVerifyReport, MigrationReport, Obr2HealthReport, Obr2LunHint, Obr2OpAudit,
-    Obr2Profile, Obr2ReadPolicy, Obr2WritePolicy, OptimizePlan, OptimizeProfileReport, PoolFormat,
-    PoolHealthState, PoolSummary, ProfileRecommendation, RebalanceReport, RebuildReport,
-    RelayoutReport, ReplaceReport, ScenarioPlan, ScrubReport, ShrinkPlan, ShrinkReport,
-    SnapshotDiffReport, SnapshotRollbackReport, SnapshotSummary, TierMigrationReport,
-    TierStatsReport, VirtualExpandReport, VirtualShrinkReport, WhatIfRemoval,
+    Obr2Profile, Obr2ReadPolicy, Obr2WritePolicy, OptimizePlan, OptimizeProfileReport,
+    PhysicalTrimReport, PoolFormat, PoolHealthState, PoolSummary, ProfileRecommendation,
+    RebalanceReport, RebuildReport, RelayoutReport, ReplaceReport, ScenarioPlan, ScrubReport,
+    ShrinkPlan, ShrinkReport, SnapshotDiffReport, SnapshotRollbackReport, SnapshotSummary,
+    TierMigrationReport, TierStatsReport, VirtualExpandReport, VirtualShrinkReport, WhatIfRemoval,
+};
+pub use btree::{
+    ExtentRun, MerkleBTreeStore, MerkleDiffEntry, MerkleNode, MerkleVerifyReport, NodeHash,
+    OBR2_BTREE_MAGIC,
+};
+pub use btrfs_ops::{
+    DedupSweepReport, DefragReport, FilteredBalanceReport, ReflinkReport, SpaceUsageReport,
+};
+pub use legacy_ro::{
+    LegacyBeyondRaidReadOnlyPool, LegacyDisInfo, LegacyZoneDescriptor, LegacyZoneLayout,
+    LEGACY_DIS_MAGIC, LEGACY_DIS_OFFSET,
+};
+pub use lrc::{
+    lrc_encode, lrc_recover, plan_cold_archive_spindown, ColdArchiveGroupPlan, LrcEncoded,
+    LrcGeometry, LrcRecoveryStats,
+};
+pub use s3::{ContinuousSyncState, Obr2S3Gateway};
+pub use wal::{
+    Obr2WalRing, TxgBatcher, TxgFlushReport, WalOpKind, WalRecord, WalRecoveryReport,
+    OBR2_WAL_MAGIC,
+};
+pub use cache::{
+    ArcCacheStats, ArcReadCache, WibResilverReport, WriteCachePolicy, WriteIntentBitmap,
 };
 pub use crypto::{EncryptionCipher, KeyMaterial, PoolCryptoContext, PoolEncryptionMetadata};
+pub use datasets::{
+    ChecksumAlgo, DatasetBlockPool, DatasetCloneReport, DatasetCreateConfig, DatasetQos,
+    DatasetSnapshot, DatasetSummary, IoPriority, Obr2Dataset, RecursiveSnapshotReport,
+};
 pub use disk::{WriteHook, WriteKind};
 pub use error::{ObrError, Result};
 pub use iscsi::{generate_share_config, IscsiTargetServer};
@@ -54,9 +91,18 @@ pub use perf::{
     encode_stripes_parallel, recover_stripes_parallel, run_mixed_workload_benchmark,
     BenchmarkReport, IoSchedulerConfig, PoolTelemetry, PoolTelemetrySnapshot,
 };
+pub use policy::{
+    evaluate_smart_health, run_soak_chaos_suite, PolicyTickReport, PoolPolicyConfig,
+    SmartDiskHealth, SmartFleetReport, SmartVerdict, SoakChaosReport,
+};
 pub use replication::{
     receive_snapshot_stream, send_snapshot_stream, ReceiveStreamReport, ReplicationHeader,
     SendStreamReport,
+};
+pub use topology::{
+    apply_declarative_spec, forensic_rescue_pool, ApplySpecReport, DeclarativeDatasetSpec,
+    DeclarativePoolSpec, DeclarativeVdevSpec, ForensicDiskScan, ForensicRescueReport,
+    ReservationManager, VdevGroup, VdevKind, VdevStatusEntry, VdevStatusReport,
 };
 
 /// Detect whether a member disk image is formatted as `OBR1` or `OBR2`.

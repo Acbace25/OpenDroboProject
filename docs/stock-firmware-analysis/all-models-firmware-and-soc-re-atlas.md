@@ -13,13 +13,13 @@ Ground-truth binary reverse-engineering reference compiled directly from inspect
 | Model | Serial Hex ID | Official Transport | `TDIH` Header Codename | `imageKey` | SoC Silicon Family | OS & Kernel Entry Point | MSP430 PMU Family & Range | `understandLayout`? |
 |---|---:|---|---|---|---|---|---|---|
 | **Drobo Gen 2** | `002` | USB/FW DAS (`0x3A`) | `Drobbie` (`TDIH v1` `0x1E4`) | Legacy v1 | Marvell Orion `88F5182`/`5281` | VxWorks (`ARMv5`) | None | ✅ Yes |
-| **DroboPro** | `004` | USB/iSCSI (`3260`) | `DroboPro` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux + VxWorks `6.3` | None | ✅ Yes |
-| **Drobo S** | `005` / `00A` | USB/eSATA/FW DAS | `Drobo3` (`FPGA` 763K + `VXIM`) | `0x18812005` | Marvell `MV78100`/`MV78200` | VxWorks `6.3` + FPGA | None | ✅ Yes |
-| **Drobo FS** | `007` | **LAN `DRINASD`** | `DroboNAS` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux + VxWorks `6.3` | None | ✅ Yes |
-| **DroboPro FS** | `009` | **LAN `DRINASD`** | `Fugitoid` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux + VxWorks `6.3` | None | ✅ Yes |
-| **Drobo B800i / Elite** | `00B` / `008` | iSCSI SAN (`3260`) | `Voltron` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux + VxWorks `6.3` | None | ✅ Yes |
-| **Drobo B800fs** | `00C` | **LAN `DRINASD`** | `Fugitoid` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux + VxWorks `6.3` | None | ✅ Yes |
-| **Drobo B1200i** | `010` | iSCSI SAN (`3260`) | `Drobo B1200i` | `0x18812005` | Cavium OCTEON (`CN30xx`/`CN5xxx`) | WR Linux `2.6.34` (`MIPS64-BE @ 0xFFFFFFFF81105CB0`) | None (BMC/IPMI) | Linux-only |
+| **DroboPro** | `004` | USB/iSCSI (`3260`) | `DroboPro` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux `2.6.22.18` + VxWorks `6.3` | **`MSP430F2132`** (`0xE000..0xF526`) | ✅ Yes |
+| **Drobo S** | `005` / `00A` | USB/eSATA/FW DAS | `Drobo3` (`FPGA` 781K + `VXIM`) | `0x18812005` | Marvell `MV78100`/`MV78200` | VxWorks `6.3` + Xilinx Virtex-5 FPGA | **`MSP430F2132`** (`0xE000..0xF600`) | ✅ Yes |
+| **Drobo FS** | `007` | **LAN `DRINASD`** | `DroboNAS` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux `2.6.22.18` + VxWorks `6.3` | **`MSP430F2132`** (`0xE000..0xF600`) | ✅ Yes |
+| **DroboPro FS** | `009` | **LAN `DRINASD`** | `Fugitoid` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux `2.6.22.18` + VxWorks `6.3` | **`MSP430F2132`** (`0xE000..0xF5FE`) | ✅ Yes |
+| **Drobo B800i / Elite** | `00B` / `008` | iSCSI SAN (`3260`) | `Voltron` | `0x18812005` | Marvell `MV78100`/`MV78200` | Linux `2.6.22.18` + VxWorks `6.3` | **`MSP430F2132`** (`0xE000..0xF51C`) | ✅ Yes |
+| **Drobo B800fs** | `00C` | **LAN `DRINASD`** | `Fugitoid` | `0x18812005` | Marvell `MV78200` | Linux `2.6.22.18` + VxWorks `6.3` | **`MSP430F2132`** (`U47`, `0xE000..0xF5FE`) | ✅ Yes |
+| **Drobo B1200i** | `010` | iSCSI SAN (`3260`) | `Drobo B1200i` | `0x18812005` | Cavium OCTEON (`CN5650`) | WR Linux `2.6.34` + `/vxWorks` MIPS32 BE (`82,480`-sym `runesa.vxe`) | None (Dual PSU / SES-2) | ✅ Yes (`3/1`, `3/2`) |
 | **Drobo 5D** | `017` | USB3/TB DAS (`0x3A`) | `5D/Mini` (`VXIM`) | `0x18812005` | Marvell Armada XP (`MV78130`–`460`) | VxWorks `6.8` (`ARM32-LE @ 0x02000000`) | **Family A** `MSP430F2252` (`0xC000..0xE7FE`) | ✅ Yes |
 | **Drobo Mini** | `019` | USB3/TB DAS (`0x3A`) | `5D/Mini` (`UBBB`+`UBWH`+`VXIM`) | `0x18812005` | Marvell Armada XP (`MV78130`+) | VxWorks `6.8` (`ARM32-LE @ 0x02000000`) | **Family A-Mini** `MSP430F2252` (`0xC000..0xE7FE`) | ✅ Yes |
 | **Drobo 5N** | `01A` | **LAN `DRINASD`** | `5N` (`VXI2`+`RTPI`+`LXKI`+`LXFS`) | `0x18812005` | Marvell Armada XP `MV78460` | VxWorks `6.8` (`0x01000000`) + Linux `3.2.96` | **Family A** `MSP430F2252` (`0xC000..0xE7FE`) | ✅ Yes |
@@ -32,7 +32,7 @@ Ground-truth binary reverse-engineering reference compiled directly from inspect
 | **Drobo 8N** | `024` | **LAN `DRINASD`** | Unreleased (`DDService.exe` `024`) | — | Marvell Armada XP (est.) | NAS Dual-OS (est.) | Family A/B (est.) | — |
 | **Drobo 5D3** | `026` | TB3/USB3 DAS (`0x3A`) | `Marvin` (`VXIM`) | `0x18812005` | Marvell Armada XP (`MV78xxx`) | VxWorks `6.8` (`ARM32-LE @ 0x01000000`) | **Family A** `MSP430F2252` (`0xC000..0xE7FE`) | ✅ Yes |
 | **Drobo B820n** | `027` | **LAN `DRINASD`** | Unreleased (`DDService.exe` `027`) | — | Marvell Armada XP (est.) | NAS Dual-OS (est.) | Family B (est.) | — |
-| **DroboShare** | `TDA` | Binary `sledd` v1.1.2 | `DSIH` v1 (`0x118` hdr + `rootfs.tar.gz` + `uImage`) | None (unsigned!) | Marvell Orion `88F5182-A2` | Linux `2.6` (`ARMv5TE`, `64 MiB` DDR, `16 MiB` NOR) | None (zero brick risk!) | N/A (USB bridge) |
+| **DroboShare** | `TDA` | Binary `sledd` v1.1.2 | `DSIH` v1 (`0x118` hdr + `rootfs.tar.gz` + `uImage`) | None (unsigned!) | Marvell Orion `88F5182-A2` | Linux `2.6.12.6-arm1` (`ARMv5TE`, **`128 MiB` DDR = `2×64 MiB`**, `16 MiB` NOR) | None (zero brick risk!) | N/A (USB bridge) |
 
 ---
 
@@ -55,10 +55,10 @@ Verified directly from unstripped `VXI2` (`sysHwInit @ 0x01069F70`, `vxbArmadaXp
 | Offset from Base | Size | Subsystem | Emulated in Tier 4 Python (`tier4_armada_xp.py`) | Emulated in QEMU 9.2.0 (`emulation/qemu/hw/arm/`) |
 |---|---|---|---|---|
 | `+0x001400` | `0x200` | DDR3 SDRAM Controller | ✅ `sdram_regs` | ✅ `armada_xp_gpio_soc.c` (Region 1) |
-| `+0x011000` | `0x100` | `TWSI0` I²C → `PCA9555 @ 0x21` (5 Bay R/G + Power LEDs) | ✅ `VirtualPca9555Twsi` | ✅ `armada_xp_twsi.c` (IRQ 31) |
-| `+0x011100` | `0x100` | `TWSI1` I²C → `PCA9555 @ 0x20` (10 Blue Capacity LEDs) | ✅ `VirtualPca9555Twsi` | ✅ `armada_xp_twsi.c` (IRQ 32) |
+| `+0x011000` | `0x100` | `TWSI0` I²C → `PCA9555 @ 0x21` (**10 Blue Capacity LEDs**, `bspBlueLedMap`) | ✅ `VirtualPca9555Twsi` | ✅ `armada_xp_twsi.c` (IRQ 31) |
+| `+0x011100` | `0x100` | `TWSI1` I²C → `PCA9555 @ 0x20` (**5 Bay R/G LEDs**, `U13`) + `0x23` (Bay Power/Detect, `U15`) | ✅ `VirtualPca9555Twsi` | ✅ `armada_xp_twsi.c` (IRQ 32) |
 | `+0x012000` | `0x100` | `UART0` 16550A Debug Console (`115200 8N1`, `JP3`/`J3`) | ✅ `Uart16550Channel` | ✅ `serial_mm_init` (IRQ 41) |
-| `+0x012200` | `0x100` | `UART2` 16550A → **TI MSP430 PMU** (`19200 8N1`) | ✅ Live Dual-CPU Tier 1 Bridge | ✅ `serial_mm_init` → `pmu_uart2_bridge.py` (IRQ 43) |
+| `+0x012200` | `0x100` | `UART2` 16550A → **TI MSP430 PMU** (`38400 8N1`) | ✅ Live Dual-CPU Tier 1 Bridge | ✅ `serial_mm_init` → `pmu_uart2_bridge.py` (IRQ 43) |
 | `+0x018000` | `0x100` | MPP Multi-Purpose Pin Mux | ✅ `mpp_regs` | ✅ `armada_xp_gpio_soc.c` (Region 0) |
 | `+0x018100` | `0x040` | `GPIO0` (`GPIO 26` Activity LED, `GPIO 28` PWM) | ✅ `gpio0_out`/`oe`/`in` | ✅ `armada_xp_gpio_soc.c` |
 | `+0x018140` | `0x040` | `GPIO1` (`GPIO 40` Active-Low Power Button, `GPIO 35`) | ✅ `set_power_button()` | ✅ `armada_xp_gpio_soc.c` |

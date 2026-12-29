@@ -74,7 +74,7 @@ Strict slot parity is enforced on open: **Slot A (`0x1000`) MUST have `(generati
 | Field | Type | Description |
 |---|---|---|
 | `redundancy` | `u8` | Current pool redundancy `t` (`1=SDR`, `2=DDR`, `3=TDR`, `4=QDR`) |
-| `flags` | `u8` | Backward-compatible bitflags (`0` on legacy pools): `0x01` = `FROZEN` (maintenance freeze), `0x02` = `PROFILE_PINNED`, `0x04` = `VERIFY_READS` (`VerifyAllShards` read policy) |
+| `flags` | `u8` | Backward-compatible bitflags (`0` on legacy pools): `0x01` = `FROZEN` (maintenance freeze), `0x02` = `PROFILE_PINNED`, `0x04` = `VERIFY_READS` (`VerifyAllShards` read policy), `0x08` = `ENCRYPTED` (fail-closed native AEAD encryption; `open()` refuses without valid key material!) |
 | `pinned_profile` | `u8` | Admin-pinned profile when `0x02` is set (`0=None`, `1=MaxSpeed`, `2=Balanced`, `3=MaxProtection`) |
 | `reserved` | `u8` | Zero-filled |
 | `virtual_size` | `u64 LE` | Thin-provisioned virtual block device size in bytes |
@@ -125,7 +125,7 @@ Concatenating all decoded metadata pages (truncated to `meta_compressed_bytes`),
 | `stripe_count` | `u64 LE` | Total stripe records (`S`) |
 | `stripes[S]` | variable | `{ stripe_id: u64, mode: u8 (1=Mirror, 2=CauchyRs), t: u8 (1..=4), k: u16, col_cnt: u16, cols[col_cnt] }` |
 | `col` | `16 B` | `{ shard_idx: u16, disk_slot: u16, chunk: u64, crc32c: u32 }` |
-| `ext_len` + `ext_json` | *(only in `OBR2MET2`)* | `u32 LE` byte length + UTF-8 JSON `Obr2ExtMeta` storing zero-copy **CoW Snapshots**, **Hot-Spare slots + reserved free-chunk budget**, **Per-LUN Intent/QoS hints**, and **Persistent Op Audit** (`last_scrub_gen`, `last_optimize_gen`, `last_expand_gen`, `last_shrink_gen`, `last_replace_gen`, `recent_events[..32]`). |
+| `ext_len` + `ext_json` | *(only in `OBR2MET2`)* | `u32 LE` byte length + UTF-8 JSON `Obr2ExtMeta` storing zero-copy **CoW Snapshots**, **Hot-Spare slots + reserved free-chunk budget**, **Per-LUN Intent/QoS hints**, **AEAD Encryption Key Wrapping & Per-Block Auth Tags**, **Compression & Dedup Tables** (`zstd` compressed lengths + `SHA-256` dedup/reflink entries), **Optional Cryptographic `SHA-256` Checksums**, **SSD Disk Tiers & Multi-Vdev Groups**, **Independent `Obr2Dataset` Virtual Volumes** (quotas/refquotas/reservations, per-dataset snapshots, writable clones, QoS), **Write-Intent Bitmap (`WIB`) & WriteCachePolicy**, **IoSchedulerConfig & Autonomous Policy**, and **Persistent Op Audit** (`last_scrub_gen`, `last_optimize_gen`, `last_expand_gen`, `last_shrink_gen`, `last_replace_gen`, `recent_events[..32]`). |
 
 - **`Mirror` (`mode = 1`):** `k = 1`, `col_cnt = t + 1` identical copies across `t + 1` distinct disks.
 - **`CauchyRs` (`mode = 2`):** `k >= 2`, `col_cnt = k + t` (`shard_idx 0..k` = systematic data blocks; `shard_idx k..k+t` = Cauchy RS parity shards across `k + t` distinct disks).
@@ -170,7 +170,21 @@ Concatenating all decoded metadata pages (truncated to `meta_compressed_bytes`),
    - **Per-LUN Intent / QoS Hints (`define_lun`, `list_luns`, `remove_lun`):** Named virtual LUN ranges (`SequentialMedia`, `RandomDb`, `General`, `BackupArchive`) over one unified physical RS pool.
    - **Pool Health Model (`health_status`), Maintenance Freeze/Thaw (`freeze`/`thaw`), Emergency Unlocked RO Open (`--read-only-force`), & Portable Membership Maps (`export_membership_map` / `verify_membership_map`).**
    - **Block-Size Policy & Verified Migrations (`migrate_block_size`, `migrate_obr1_to_obr2`):** Pool block size stays clean and fixed per pool; changing block size runs a full byte-verified rewrite onto target disks (`migrate-block-size`), and `migrate-obr1` safely reads any `OBR1` pool strictly read-only, heals bit-rot during transfer, and verifies every stripe byte-for-byte in `OBR2`!
-   - **Daemon HTTP API Hooks (`opendrobo-daemon`):** Exposes `GET /api/v1/obr2/status`, `POST /api/v1/obr2/plan`, and `POST /api/v1/obr2/optimize` (dry-run & live, fenced against read-only / physical 5D targets) for the GPUI Hardware Bench and Web Dashboard!
+   - **Daemon HTTP API, Prometheus Metrics & Embedded Management Web UI (`opendrobo-daemon`):** Exposes authenticated `/api/v1/obr2/{status,plan,optimize,snapshots,datasets,tiers,services,arc,vdevs,smart,policy/tick,trim,usage,defrag,dedup/sweep,telemetry}` endpoints (fenced against read-only / physical 5D targets), OpenMetrics `GET /metrics`, and a zero-dependency interactive Management Web UI at `GET /`.
+
+### 5.1 ZFS- & Btrfs-Class Platform Extensions (`OBR2MET2` + `OBR2SEND` v1)
+
+1. **Native Pool-Level AEAD Encryption (`src/crypto.rs`):** Supports `AES-256-GCM` and `ChaCha20-Poly1305` (`ring`) with `PBKDF2-HMAC-SHA256` passphrase derivation or 256-bit raw keyfile wrapping a random 256-bit Data Encryption Key (DEK). `OBR2_FLAG_ENCRYPTED = 0x08` enforces fail-closed opening; `rotate_encryption_key()` re-wraps the DEK in O(1); raw ciphertext chunks can be scrubbed/migrated/rebuilt without plaintext exposure; dedup/reflink aliases bind canonical `aad_stripe_id` so CoW overwrites never break AEAD authentication!
+2. **Transparent Compression, Inline & Out-of-Band Deduplication (`src/obr2.rs`, `src/btrfs_ops.rs`):** Pre-encryption `zstd` (`zstd-fast` / `zstd-balanced` / `zstd-max`) automatically skips incompressible payloads; opt-in inline `SHA-256` dedup OR zero-overhead out-of-band `dedup_sweep()` (`obr dedup sweep`, like Btrfs `bees`/`duperemove`) collapses identical `k=1` stripes onto shared physical chunks (100% CoW-safe & encryption-safe).
+3. **ZFS-Style Independent Datasets & Virtual Volumes (`src/datasets.rs`):** Multiple isolated virtual volumes inside one shared RS pool, each with independent redundancy (`t = 1..=4`), compression, `CRC32C` vs. cryptographic `SHA-256` checksums, `quota` (live + snapshot-pinned) / `refquota` (live only) / `reservation`, per-dataset snapshots & rollback, atomic **recursive snapshots**, **writable zero-copy clones**, QoS priority, and `DatasetBlockPool` iSCSI/NBD export.
+4. **Full & Incremental Replication (`OBR2SEND` v1 — `src/replication.rs`, `src/btrfs_ops.rs`):** Self-describing wire stream (`"OBR2SEND"` magic + `u32` version `1` + JSON `ReplicationHeader` with optional `dataset_name` + `REC_WRITE_STRIPE (0x01)` with per-record `CRC32C` + `REC_DELETE_STRIPE (0x02)` + `REC_TRAILER (0xFF)` with whole-stream `SHA-256`). Replicates both pool-level and per-dataset snapshots across completely different disk counts and redundancies (e.g. 3-disk SDR → 5-disk DDR).
+5. **Adaptive ARC Read Cache, Write-Intent Bitmap (`WIB`) & SLOG/BBU Policy (`src/cache.rs`):** In-memory Megiddo-Modha ARC (`T1`/`T2`/`B1`/`B2`), offline-disk dirty stripe tracking (`WIB`) enabling `fast_resilver_with_wib()` to rebuild only modified stripes on transient drive return, and explicit `WriteCachePolicy` (`StrictFsync` / `SlogAccelerated` / `BatteryBackedWriteBack`).
+6. **Btrfs-Class Maintenance & Space Efficiency (`src/btrfs_ops.rs`):**
+   - **CoW Defragmentation + Retroactive Re-Compression + Wide-Stripe Coalescing (`defragment_pool`):** Rewrites fragmented extents contiguously, retroactively applies active `zstd` compression, and optionally coalesces contiguous `k=1` Mirror runs into wide `CauchyRs(k, t)` stripes in ONE atomic generation.
+   - **Filtered / Capped Balance (`rebalance_filtered`):** Moves only stripes touching disks above a usage threshold (or matching a redundancy level), capped by `max_stripes` and optional bandwidth pacing.
+   - **Server-Side O(1) Reflink (`reflink_copy_range`):** Zero-copy block-range clone within/across datasets or root (`physical_chunks_allocated == 0`) with full CoW & AEAD safety.
+   - **Detailed Space & Fragmentation Report (`space_usage_report`):** `btrfs fi usage`-style breakdown of raw, usable, allocated, unallocated, mirror vs. Cauchy data, parity overhead, metadata replicas, snapshot-unique bytes, datasets logical bytes, compression/dedup savings, fragmentation %, and disk skew %.
+7. **Multi-Vdev Topologies, Declarative Convergence, SMART Health, Forensic Rescue & HA iSCSI (`src/topology.rs`, `src/policy.rs`, `src/iscsi.rs`):** Named `VdevGroup` tiers, declarative `apply_declarative_spec()` (`obr apply -f spec.json`), host `smartctl` predictive failure analytics, autonomous `run_policy_tick()`, strictly read-only `forensic_rescue_pool()` (`obr rescue`), pure-Rust RFC 3720 iSCSI target with SCSI-3 Persistent Reservations (`PR-IN 0x5E` / `PR-OUT 0x5F`), Linux `fallocate(FALLOC_FL_PUNCH_HOLE)` physical TRIM, and automated chaos/power-fail `run_soak_chaos_suite()`.
 
 ---
 
@@ -180,44 +194,59 @@ Concatenating all decoded metadata pages (truncated to `meta_compressed_bytes`),
 # 1. Capacity, survival (1-4 dead drives) & "what-if remove" planner
 obr plan --sizes 2TB,4TB,8TB,12TB,16TB --desired-usable 12TB --max-failures 2
 
-# 2. Create a pool from a profile (or explicit --redundancy 1..4) & inspect unified health status
+# 2. Create a pool (plain or native AES-256-GCM / ChaCha20-Poly1305 encrypted) & inspect health/usage
 obr create --profile max-protection d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr status d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr inspect --verbose d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
+OBR2_PASSPHRASE="secret" obr create --redundancy 2 --encrypt aes-256-gcm d0.img d1.img d2.img d3.img
+obr status d0.img d1.img d2.img d3.img
+obr usage d0.img d1.img d2.img d3.img
+obr inspect --verbose d0.img d1.img d2.img d3.img
 
-# 3. Constrained profile optimization & admin pinning
-obr pin-profile --profile balanced d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr optimize --profile max-protection --dry-run d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr optimize --profile balanced --max-bandwidth-mbps 200 d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
+# 3. Constrained profile optimization, admin pinning & filtered balance
+obr pin-profile --profile balanced d0.img d1.img d2.img d3.img
+obr optimize --profile max-protection --dry-run d0.img d1.img d2.img d3.img
+obr rebalance --overloaded-pct 75 --max-stripes 500 --max-bandwidth-mbps 200 d0.img d1.img d2.img d3.img
 
 # 4. Live Expand & Live Shrink (physical multi-disk + thin virtual LUN!)
-obr expand-plan --disk d8.img --rebalance d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr expand --disk d8.img --rebalance d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr expand-virtual --virtual-size 64TB d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img d8.img
-obr shrink-plan --disk d0.img --disk d1.img d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img d8.img
-obr shrink --disk d0.img --disk d1.img d0.img d1.img d2.img d3.img d4.img d5.img d6.img d7.img d8.img
-obr shrink-virtual --virtual-size 16TB d2.img d3.img d4.img d5.img d6.img d7.img d8.img
+obr expand-plan --disk d4.img --rebalance d0.img d1.img d2.img d3.img
+obr expand --disk d4.img --rebalance d0.img d1.img d2.img d3.img
+obr expand-virtual --virtual-size 64TB d0.img d1.img d2.img d3.img d4.img
+obr shrink-plan --disk d0.img d0.img d1.img d2.img d3.img d4.img
+obr shrink --disk d0.img d0.img d1.img d2.img d3.img d4.img
+obr shrink-virtual --virtual-size 16TB d1.img d2.img d3.img d4.img
 
-# 5. Failed-drive replacement, hot-spares & bit-rot attribution scrub
-obr replace --old-uuid <DEAD_UUID> --new-disk replacement.img d2.img d3.img d4.img d5.img d6.img d7.img
-obr spare set --uuid <SPARE_UUID> d2.img d3.img d4.img d5.img d6.img d7.img replacement.img
-obr scrub --repair --max-bandwidth-mbps 150 d2.img d3.img d4.img d5.img d6.img d7.img replacement.img
+# 5. Failed-drive replacement, hot-spares, auto-heal, WIB fast re-silver & bit-rot scrub
+obr replace --old-uuid <DEAD_UUID> --new-disk replacement.img d1.img d2.img d3.img
+obr hot-replace --old-uuid <AGING_UUID> --new-disk fresh.img d1.img d2.img d3.img replacement.img
+obr spare auto-heal d1.img d2.img d3.img replacement.img
+obr wib-resilver d1.img d2.img d3.img replacement.img
+obr scrub --repair --max-bandwidth-mbps 150 d1.img d2.img d3.img replacement.img
 
-# 6. Zero-copy CoW snapshots, LUN hints, maintenance freeze/thaw & portable membership maps
-obr snapshot create --name pre-upgrade d2.img d3.img d4.img d5.img d6.img d7.img
-obr snapshot list d2.img d3.img d4.img d5.img d6.img d7.img
-obr lun add --name media --offset 0 --length 4TB --intent media d2.img d3.img d4.img d5.img d6.img d7.img
-obr freeze d2.img d3.img d4.img d5.img d6.img d7.img
-obr thaw d2.img d3.img d4.img d5.img d6.img d7.img
-obr membership export d2.img d3.img d4.img d5.img d6.img d7.img > pool-map.json
-obr membership verify --map pool-map.json d2.img d3.img d4.img d5.img d6.img d7.img
+# 6. Independent Datasets, Quotas, Recursive Snapshots, Writable Clones, Reflink & Send/Receive
+obr dataset create --name db-prod --virtual-size 1TB --redundancy 2 --checksum sha256 --quota 512GB d0.img d1.img d2.img d3.img
+obr snapshot-recursive --name nightly-01 d0.img d1.img d2.img d3.img
+obr dataset clone --source db-prod --snapshot nightly-01 --dest db-staging d0.img d1.img d2.img d3.img
+obr reflink --src-dataset db-prod --src-block 0 --dst-dataset db-staging --dst-block 100 --count 64 d0.img d1.img d2.img d3.img
+obr dataset send --dataset db-prod --snapshot nightly-01 --out db-prod.obr2send d0.img d1.img d2.img d3.img
+obr dataset receive --in db-prod.obr2send dst0.img dst1.img dst2.img dst3.img
 
-# 7. One-shot verified OBR1 -> OBR2 migration & pool-wide block-size migration
-obr migrate-obr1 --target-disk new0.img --target-disk new1.img --target-disk new2.img --profile balanced old0.img old1.img old2.img
-obr migrate-block-size --block-size 65536 --target-disk fast0.img --target-disk fast1.img --target-disk fast2.img new0.img new1.img new2.img
+# 7. Compression, Inline & Out-of-Band Dedup Sweep, CoW Defrag + Wide-Stripe Coalescing & Physical TRIM
+obr compression --codec zstd-balanced d0.img d1.img d2.img d3.img
+obr adaptive --enable d0.img d1.img d2.img d3.img
+obr defrag --recompress --coalesce-wide d0.img d1.img d2.img d3.img
+obr dedup sweep d0.img d1.img d2.img d3.img
+obr trim d0.img d1.img d2.img d3.img
 
-# 8. Serve over hardened NBD or run hardware CRC32C / Cauchy RS / 10k-stripe benchmark
-obr serve-nbd --addr 127.0.0.1:10810 --export obr2 d2.img d3.img d4.img d5.img d6.img d7.img
+# 8. Multi-Vdev, Declarative Apply, SMART, Autonomous Policy, Forensic Rescue & Chaos Proof Suite
+obr apply --file pool-spec.json d0.img d1.img d2.img d3.img
+obr smart d0.img d1.img d2.img d3.img
+obr policy tick d0.img d1.img d2.img d3.img
+obr rescue --out recovered.img d1.img d2.img d3.img
+obr soak-test --cycles 10 --markdown
+
+# 9. Serve over RFC 3720 iSCSI (pool or per-dataset LUN!), R/W NBD, Share Configs & Benchmark
+obr serve-iscsi --addr 127.0.0.1:3260 --iqn iqn.2026-01.org.opendrobo:db --dataset db-prod d0.img d1.img d2.img d3.img
+obr serve-nbd --addr 127.0.0.1:10810 --export obr2 d0.img d1.img d2.img d3.img
+obr share-config --protocol nfs --name media --path /mnt/obr2 --network 10.0.0.0/24
 obr bench
 ```
 

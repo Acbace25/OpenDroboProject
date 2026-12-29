@@ -1,16 +1,13 @@
-# Drobo 5D Custom Firmware `v3` — PAUSED (Real-Life Post-Mortem & Active PMU Rescue)
+# Drobo 5D Custom Lighting (`tODShow`) — PAUSED R&D Archive & Historical Post-Mortem
 
-> [!CAUTION]
-> **STATUS: PAUSED / EXPERIMENTAL — DO NOT FLASH YET!**
-> The initial pre-built `custom_5d_423_v3.tdf` has been **removed from this repository** and the 5D custom `.tdf` builder is safety-locked after our live hardware test on **2026-12-04** exposed two critical engineering findings documented transparently below:
-> 1. **RTP Relocation Bug (`0xCF101000`):** Our injected `tODShow` Boot Cylon literal pool assumed `runesa.vxe` loaded at `0x00000000`, whereas VxWorks 6.8 relocates `/romfs/runesa.vxe` to **`0xCF101000`** at load time via `.rela.text` → instant `SIGSEGV` Data Abort inside `LEDMan::Initialize()`.
-> 2. **Real-World Hardware Proof of Drobo's Fatal MSP430 PMU Lockup (With Battery Removed!):** Because the 5D's internal 18650 battery had been unplugged for safety during testing, the repeated crash-reboots/power cycle triggered stock `App_v122`'s unguarded MSP430 flash-write bug (`writeInfoC` @ `0xDD78`, zero `SVSCTL` check) — locking the 5D motherboard into the **exact same *"no front lights, full-speed fan, intermittent blinking rear green LED, unresponsive power button"* MSP430 Failsafe state** already seen on Acbace25's **3 other dead Drobo motherboards (`1× 5N + 2× 5N2`)**!
+> [!NOTE]
+> **Current Status (`2026-12-27` Update):** All 4 dead motherboards (`1× 5D + 1× 5N + 2× 5N2`) were **successfully revived**, our **Immortal PMU `v124`** is live-verified, AND clean **no-lighting** [`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](../5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) (with live USB 3.0 `SYSOP 0x0A` console & PMU telemetry) is **shipped and live-verified!**
 >
-> **Current #1 Project Priority:** Reviving all **4 dead motherboards (`1× 5D + 1× 5N + 2× 5N2`)** with our **`TI MSP-FET430UIF`** programmer + **`MSP-TS430DA38 Rev 1.3`** socket board, dumping the corrupted `MSP430F2252` flash for forensic proof, and building a permanent **brownout-proof "Immortal PMU" patch** before resuming 5D Custom FW `v3` (rewritten 100% PC-relative and tested live over UART0!).
+> Only the **experimental 5D custom LED animation (`--experimental-led-show`)** remains paused offline for R&D (see §2 below for the 4 findings from our `2026-12-27` live 5D hardware bench run — we will fix `LEDMan::SetCapacityLeds`, `SystemPolicy::SetLEDState()` restore, `ledtest bays`, and single-command firmware-native shows before unparking!).
 
 ---
 
-## 1. Real-Life Incident Forensic Post-Mortem (`2026-12-04`)
+## 1. Historical Incident Forensic Post-Mortem (`2026-12-04`, Resolved)
 
 We are documenting this failure openly because **real-world hardware logs are pure gold** for saving Drobo units worldwide:
 
@@ -76,3 +73,21 @@ Combined with our physical teardown & continuity confirmation that Drobo 5D `U30
 > | **4. Live USB 3.0 `SysOp 0x0A` multi-frame LED shows hit `WinError 121` / slow effect switching** | Live 5D `DebugProxy::passData` requires **`2048 B` (`0x800`) chunks** and can take up to `~5.4s` on busy USB frames; firing rapid per-frame SCSI `0xEA` `SysOp 0x0A` calls can stall `m_debugProxy` behind Windows USB host timeouts (individual CLI commands `help`, `ledman`, `showBattState`, `showPMUTemps`, `ledLevel`, `ledtest power`, `ledseq capacity` work cleanly in `~0.15s` each!). | Keep rapid animations **firmware-native** inside `runesa.vxe` (triggered by a single `SysOp 0x0A` command!) rather than streaming 10+ SCSI `0xEA` commands per second over USB 3.0! |
 >
 > *(Bonus finding from `2026-12-27` live bench:* **Starting the boot light show immediately while the disk pack is loading** looked awesome — so we removed the ~60s startup wait loop across **all 6 shipped Drobo 5N & 5N2 custom `.tdf` firmwares**, where the 17-LED Cylon + clean `restore_leds()` already works 100%!)
+
+---
+
+## 4. Verified Drobo 5D `4.2.3` `runesa.vxe` Symbol Blueprint (Offline R&D Roadmap)
+
+To prevent USB 3.0 `SysOp 0x0A` frame-streaming timeouts (`WinError 121`) AND achieve clean stock status handback when we resume 5D lighting offline, all LED choreography must run **firmware-natively** inside `runesa.vxe` triggered by a single `ledtest` command, using these byte-verified `4.2.3` `.symtab` addresses (all reachable via 100% PC-relative `BL`, zero `.rela.text` entries):
+
+| Verified VA (`runesa.vxe` `4.2.3`) | Size | Symbol | Role in Offline Firmware-Native 5D Show |
+|---|---:|---|---|
+| `0x004F04E0` | 96 B | `LEDMan::GetInstance()` | Obtain singleton `LEDMan*` from any CLI / worker task |
+| `0x004F03D0` | 52 B | `LEDMan::SetLEDSeqDefault(int, int)` | Drive the 10-LED horizontal blue capacity bar natively (`0..10` mask) |
+| `0x004F1D08` | 448 B | `LEDMan::SetSlotLed(uchar, uchar, uchar)` | Drive the 5 vertical drive bay LEDs (`slot 0..4`, `color`, `blink`) |
+| `0x004F1B5C` | 428 B | `LEDMan::SetPowerLed(uchar, uchar)` | Drive the front green/amber/red power LED |
+| `0x001E9458` | 3,128 B | `SystemPolicy::SetLEDState()` | **Clean exit handback** — immediately restores genuine BeyondRAID bay colors (fixes frozen yellow bays!) |
+| `0x001E7258` | 256 B | `SystemPolicy::SetCapacityLEDcolorByPolicy()` | Restores genuine thin-provisioned blue capacity bar |
+| `0x004F1604` | 512 B | `ledTestCommandHandler(int, char**, ostream&)` | Hook point for single-command `ledtest show <preset>` / `ledtest bays <hex14>` |
+
+> **Important:** The shipped [`5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS.tdf`](../5D-ODP-CF-IMMORTAL_PMU+SUPERCOMPATIBLE+EXTRAS/README.md) remains intentionally **stock-LED-only** until this firmware-native engine passes full live-bench verification!

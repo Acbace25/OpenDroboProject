@@ -68,23 +68,30 @@ class TdfHeader:
 
 
 def parse_tdf_header(data: bytes) -> TdfHeader:
-    if len(data) < 556:
-        raise ValueError(f"File too small ({len(data)} bytes) for TDIH header")
+    if len(data) < 0x1E4:
+        raise ValueError(f"File too small ({len(data)} bytes) for TDIH v4/v5 header")
     header_size, version = struct.unpack_from(">II", data, 0x000)
     magic = data[0x008:0x00C].decode("ascii", errors="replace")
     if magic != "TDIH":
         raise ValueError(f"Expected magic 'TDIH' at 0x08, found {magic!r}")
+    if header_size not in (0x1E4, 0x22C) or len(data) < header_size:
+        raise ValueError(f"Unsupported or truncated TDIH header_size=0x{header_size:x}")
     build_tag = struct.unpack_from(">I", data, 0x00C)[0]
-    model = data[0x010:0x020].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+    model = data[0x010:0x02C].split(b"\x00", 1)[0].decode("ascii", errors="replace")
     desc = data[0x034:0x074].split(b"\x00", 1)[0].decode("ascii", errors="replace")
-    seg_count = struct.unpack_from(">I", data, 0x168)[0]
 
     segments: list[TdfSegment] = []
-    for i in range(seg_count):
-        off = 0x16C + i * 24
-        tag_bytes, rel_off, size, flags, seg_build_tag, crc = struct.unpack_from(">4sIIIII", data, off)
-        tag = tag_bytes.decode("ascii", errors="replace")
-        segments.append(TdfSegment(tag, rel_off, size, flags, seg_build_tag, crc))
+    if header_size == 0x1E4:
+        # TDIH v4 (Drobo Gen 1 'RaptorM' & Gen 2 'Drobbie'): single monolithic VXIM uImage payload
+        pay_size, pay_crc = struct.unpack_from(">II", data, 0x02C)
+        segments.append(TdfSegment("VXIM", 0, pay_size, 0, build_tag, pay_crc))
+    else:
+        seg_count = struct.unpack_from(">I", data, 0x168)[0]
+        for i in range(seg_count):
+            off = 0x16C + i * 24
+            tag_bytes, rel_off, size, flags, seg_build_tag, crc = struct.unpack_from(">4sIIIII", data, off)
+            tag = tag_bytes.decode("ascii", errors="replace")
+            segments.append(TdfSegment(tag, rel_off, size, flags, seg_build_tag, crc))
 
     return TdfHeader(header_size, version, magic, build_tag, model, desc, segments)
 

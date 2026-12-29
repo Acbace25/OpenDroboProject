@@ -100,20 +100,27 @@ class TestDroboLegacyService(unittest.TestCase):
         svc = LegacyDroboService("5n", allow_live_hardware=False, http_port=0, enable_drobo_protocol=False)
         port = svc.start(run_cylon=False)
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=3) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            import http.client as _hc
+
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", "/api/status")
+            resp = conn.getresponse()
+            data = json.loads(resp.read().decode("utf-8"))
+            conn.close()
             self.assertEqual(data["hardware"]["model"], "5n")
             self.assertEqual(data["supported_models_count"], len(LEGACY_DROBO_MODELS))
 
             # POST /api/leds
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/leds",
-                data=json.dumps({"bay_colors": ["green", "green", "off", "off", "off"], "blue_lit_count": 4, "brightness_pwm": 28}).encode("utf-8"),
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request(
+                "POST",
+                "/api/leds",
+                body=json.dumps({"bay_colors": ["green", "green", "off", "off", "off"], "blue_lit_count": 4, "brightness_pwm": 28}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
-                method="POST",
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                hw = json.loads(resp.read().decode("utf-8"))
+            resp = conn.getresponse()
+            hw = json.loads(resp.read().decode("utf-8"))
+            conn.close()
             self.assertEqual(hw["blue_lit_count"], 4)
             self.assertEqual(hw["brightness_pwm"], 28)
 
@@ -146,6 +153,56 @@ class TestDroboLegacyService(unittest.TestCase):
                 self.assertGreaterEqual(hal.state.blue_lit_count, 1)
             finally:
                 host.close()
+
+    def test_security_csrf_body_limit_and_bearer_auth(self) -> None:
+        import http.client as _hc
+
+        svc = LegacyDroboService("5n", allow_live_hardware=False, http_port=0, auth_token="secret-42")
+        port = svc.start(run_cylon=False)
+        try:
+            # Missing token -> 401
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", "/api/status")
+            resp = conn.getresponse()
+            _ = resp.read()
+            self.assertEqual(resp.status, 401)
+            conn.close()
+
+            # Valid token + evil Origin -> 403 CSRF
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request(
+                "POST",
+                "/api/pmu",
+                body=b'{"cmd":"V"}',
+                headers={
+                    "Authorization": "Bearer secret-42",
+                    "Origin": "https://evil.example",
+                    "Content-Type": "application/json",
+                },
+            )
+            resp = conn.getresponse()
+            _ = resp.read()
+            self.assertEqual(resp.status, 403)
+            conn.close()
+
+            # Valid token + clean POST succeeds -> 200
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request(
+                "POST",
+                "/api/pmu",
+                body=b'{"cmd":"V"}',
+                headers={
+                    "Authorization": "Bearer secret-42",
+                    "Content-Type": "application/json",
+                },
+            )
+            resp = conn.getresponse()
+            body = resp.read()
+            self.assertEqual(resp.status, 200)
+            self.assertIn("reply", json.loads(body.decode("utf-8")))
+            conn.close()
+        finally:
+            svc.stop()
 
 
 if __name__ == "__main__":

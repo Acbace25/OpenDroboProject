@@ -501,10 +501,58 @@ fn daemon_obr2_plan_status_and_optimize_endpoints() {
     assert_eq!(mst, 200);
     assert!(metrics.contains("obr2_pool_usable_bytes{"));
     assert!(metrics.contains("obr2_pool_snapshots{"));
+    assert!(metrics.contains("obr2_pool_arc_hits_total{"));
+    assert!(metrics.contains("obr2_pool_datasets{"));
+    assert!(metrics.contains("obr2_pool_smart_failing_disks{"));
+    assert!(metrics.contains("obr2_pool_fragmentation_percent_x10{"));
+
+    // 7. Datasets + ARC + SMART + Policy Tick + Physical TRIM + Btrfs-class Usage/Defrag/Dedup Sweep REST endpoints!
+    let ds_create = format!(
+        r#"{{"pool_index":{obr2_idx},"op":"create","name":"api-ds","virtual_size":65536,"quota_bytes":32768}}"#
+    );
+    let (dst1, dsv) = http_json("POST", "/api/v1/obr2/datasets", Some(&ds_create));
+    assert_eq!(dst1, 200);
+    assert_eq!(dsv["name"], "api-ds");
+
+    let (dst2, dslist) = http_json("GET", "/api/v1/obr2/datasets", None);
+    assert_eq!(dst2, 200);
+    assert_eq!(dslist["pools"][0]["datasets"].as_array().unwrap().len(), 1);
+
+    let (ast, arc_info) = http_json("GET", "/api/v1/obr2/arc", None);
+    assert_eq!(ast, 200);
+    assert!(arc_info["pools"][0]["arc"]["capacity"].as_u64().unwrap() > 0);
+
+    let (sst, smart_info) = http_json("GET", "/api/v1/obr2/smart", None);
+    assert_eq!(sst, 200);
+    assert_eq!(smart_info["pools"][0]["smart"]["overall_verdict"], "Healthy");
+
+    let tick_body = format!(r#"{{"pool_index":{obr2_idx}}}"#);
+    let (tst, _) = http_json("POST", "/api/v1/obr2/policy/tick", Some(&tick_body));
+    assert_eq!(tst, 200);
+    let (trst, trim_v) = http_json("POST", "/api/v1/obr2/trim", Some(&tick_body));
+    assert_eq!(trst, 200);
+    assert!(trim_v["free_chunks_scanned"].as_u64().unwrap() > 0);
+
+    let (usg_st, usg_v) = http_json("GET", "/api/v1/obr2/usage", None);
+    assert_eq!(usg_st, 200);
+    assert!(usg_v["pools"][0]["usage"]["raw_capacity_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(usg_v["pools"][0]["usage"]["datasets_count"], 1);
+
+    let defrag_body = format!(r#"{{"pool_index":{obr2_idx},"recompress":true,"coalesce_wide":true}}"#);
+    let (df_st, df_v) = http_json("POST", "/api/v1/obr2/defrag", Some(&defrag_body));
+    assert_eq!(df_st, 200);
+    assert!(df_v["generation"].as_u64().unwrap() >= 1);
+
+    let (dd_st, dd_v) = http_json("POST", "/api/v1/obr2/dedup/sweep", Some(&tick_body));
+    assert_eq!(dd_st, 200);
+    assert!(dd_v["stripes_scanned"].is_u64());
 
     let (ust, ui_html) = http_text("/", false);
     assert_eq!(ust, 200);
     assert!(ui_html.contains("OpenBeyondRAID v2 (OBR2) Management Console"));
+    assert!(ui_html.contains("+ Dataset"));
+    assert!(ui_html.contains("Defrag+Recompress"));
+    assert!(ui_html.contains("Dedup Sweep"));
 
     daemon.shutdown();
 }

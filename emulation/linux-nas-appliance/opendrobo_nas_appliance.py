@@ -168,14 +168,17 @@ def find_rust_obr_binary() -> Path | None:
     on_path = shutil.which("obr")
     if on_path:
         return Path(on_path)
+    exe_names = ("obr.exe", "obr") if platform.system() == "Windows" else ("obr",)
     candidates = [
-        _REPO_ROOT / "beyondraid" / "open_beyondraid" / "OBR2" / "rust" / "target" / "release" / "obr",
-        _REPO_ROOT / "beyondraid" / "open_beyondraid" / "OBR2" / "rust" / "target" / "debug" / "obr",
+        _REPO_ROOT / "rust" / "target" / profile / exe
+        for profile in ("release", "debug")
+        for exe in exe_names
+    ] + [
         Path("/usr/local/bin/obr"),
         Path("/opt/opendrobo/bin/obr"),
     ]
     for c in candidates:
-        if c.is_file() and os.access(c, os.X_OK):
+        if c.is_file() and (platform.system() == "Windows" or os.access(c, os.X_OK)):
             return c
     return None
 
@@ -272,7 +275,12 @@ def probe_disk_headers(paths: list[Path]) -> list[dict[str, Any]]:
                 entry["format"] = "obr1"
             elif head[:8] == OBR2_DISK_MAGIC:
                 entry["format"] = "obr2"
-            elif b"DRI-DIS" in head[:512] or b"DRI-DIS" in head[4096:4608]:
+            elif (
+                head[:4] == b"\xef\xbe\xed\xfe"
+                or head[4096:4100] == b"\xef\xbe\xed\xfe"
+                or head[:4] == b"\xfe\xed\xbe\xef"
+                or head[4096:4100] == b"\xfe\xed\xbe\xef"
+            ):
                 entry["format"] = "legacy-beyondraid"
             else:
                 entry["format"] = "unformatted-or-other"
@@ -383,8 +391,9 @@ class LinuxNasAppliance:
     def start(self) -> dict[str, int]:
         if self.mode == "legacy-ro":
             if not self.disks:
-                found = scan_live_beyondraid_disks()
-                self.disks = [Path(d.path) for d in found]
+                report = scan_live_beyondraid_disks()
+                if report.packs:
+                    self.disks = [Path(p) for p in report.packs[0].all_disk_paths]
             if not self.disks:
                 raise RuntimeError(
                     "No Legacy BeyondRAID disks found. Plug in your dead Drobo's drives or pass --disks <paths...>."
@@ -541,8 +550,19 @@ def main(argv: list[str] | None = None) -> int:
             res = probe_disk_headers([Path(d) for d in args.disks])
             print(json.dumps(res, indent=2))
         else:
-            found = scan_live_beyondraid_disks()
-            print(json.dumps([{"path": str(d.path), "size_bytes": d.size_bytes} for d in found], indent=2))
+            report = scan_live_beyondraid_disks()
+            out = [
+                {
+                    "pack_id": pack.pack_id,
+                    "model": pack.model,
+                    "disks": [
+                        {"path": d.device_path, "size_bytes": d.size_bytes, "role": d.role}
+                        for d in pack.disks
+                    ],
+                }
+                for pack in report.packs
+            ]
+            print(json.dumps(out, indent=2))
         return 0
 
     if args.cmd == "emit-systemd":
@@ -627,9 +647,11 @@ def main(argv: list[str] | None = None) -> int:
         web_srv = None
         if args.web_port and args.web_port > 0:
             try:
-                from dashboard.web.opendrobo_web import start_embedded_web_dashboard  # type: ignore
-                web_srv = start_embedded_web_dashboard(host="0.0.0.0", port=args.web_port)
-                print(f"[WEB] OpenDrobo Web Dashboard listening on http://0.0.0.0:{args.web_port}/", flush=True)
+                from dashboard.web.opendrobo_web import create_server as _create_web_server  # type: ignore
+
+                web_srv = _create_web_server(bind=args.host, port=args.web_port)
+                threading.Thread(target=web_srv.serve_forever, name="OpenDrobo-Web", daemon=True).start()
+                print(f"[WEB] OpenDrobo Web Dashboard listening on http://{args.host}:{web_srv.server_address[1]}/", flush=True)
             except Exception as exc:
                 print(f"[WARN] Could not auto-host OpenDrobo Web Dashboard: {exc}", flush=True)
 

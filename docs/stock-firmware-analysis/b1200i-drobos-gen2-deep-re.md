@@ -88,7 +88,7 @@ bool DiskPackManager::understandLayout() const {
     return ok;
 }
 ```
-- **Why this matters:** B1200i uses **Layout Major `3`** (`3/1`, `3/2`), whereas ARM NAS models use Major `2` (`2/18`, `2/19`) and DAS models use Major `1` (`1/13`, `1/14`).
+- **Why this matters:** B1200i uses **Layout Major `3`** (`3/1`, `3/2`), whereas ARM NAS models use Major `2` (`2/18`, `2/19`, `2/21`), ARM iSCSI SAN models use Major `1` (`1/13`, `1/30`), and ARM DAS models use Major `0` (`0/24`, `0/34..38`).
 - **Why `Gort` SES LEDs are unique:** `ControlGortSesLED.c` (`gortSesLEDInit @ 0xc1a50a58`, `bspSetDriveLEDColor @ 0xc1860178`, `bspSetExpCylonLED @ 0xc185ff9c`, `expCycleDrivePower @ 0xc1a523d0`) drives all 12 bays through a SAS Expander SES-2 backplane rather than I²C PCA9555 expanders — AND even has a built-in hardware Cylon LED command (`expEnableCylonLED @ 0xc1a51970`)!
 
 ---

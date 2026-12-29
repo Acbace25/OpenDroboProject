@@ -43,7 +43,7 @@ Used on both TCP 5000 and TCP 5001:
 
 ---
 
-## 4. Verified `CmdID`s (More to Be Mapped in Phase 5)
+## 4. Verified `CmdID`s (All 104 Mapped in `droboapps-and-dashboard-catalog.md`)
 
 | `CmdID` | Name | Extra XML `<Params>` | Response |
 |---:|---|---|---|
@@ -66,9 +66,9 @@ From each slot's `<mSlotsExp>` entry in `<ESATMUpdate>`:
    - `3` → **Failed**
    *(Upper bits of `mDiskState` are non-label status flags.)*
 
-### Model Identification via Serial Number (`More DroboPro FS fun`)
-Drobo Dashboard identifies the hardware model via the **5th-from-last character** of the device serial number (`ESAID`):
-`0=Drobo`, `1=Drobo S`, `2=5D`, `3=Mini`, `4=DroboPro`, `5=B800i`, `6=DroboElite`, `7=Drobo FS`, **`8=5N`**, `9=B800fs`, `A=DroboPro FS`, `B=B1200i`.
+### Model Identification via Serial Number (`DDService.exe` `0x004afcf0` Switch Table)
+Official Drobo Dashboard (`DDService.exe`) identifies the exact hardware model by parsing the **3-digit hex model code at `serial[7:10]`** (`strtol(serial[7:10], NULL, 16)`):
+e.g., `001=Gen1`, `002=Gen2`, `004=DroboPro`, `005/00A=Drobo S`, `007=Drobo FS`, `009=ProFS`, `00B=B800i`, `00C=B800fs`, `010=B1200i`, `017=5D`, `019=Mini`, **`01A=5N`**, `01C=B810i`, `01D=Gen3`, `020=B810n`, `021=5C`, `022=8D`, **`023=5N2`**, `026=5D3` (`TDA...` = DroboShare). *(See [`all-models-firmware-and-soc-re-atlas.md`](../stock-firmware-analysis/all-models-firmware-and-soc-re-atlas.md) for the complete 21-model table.)*
 
 ---
 
@@ -88,4 +88,4 @@ Static inspection of Drobo Dashboard `3.5.0` (`DDService.exe`, C++ RTTI & string
 ## 7. Complete `<CmdID>` Table, SCSI Mode Pages & Phase 5 Roadmap
 
 - [x] **Decoded All 104 `<CmdID>` Values (`0..103`), All 21 SCSI Mode Page `0x3A` (`0x7A`) Subpages, All 29 `ESA_SYSOPID` Operations, `Ctrl+Alt+Shift+R` Read-Only Mode, All 52 DroboApps, and the UDP 4999 Built-In SSH Recovery Trigger!** See the full reference in [**`droboapps-and-dashboard-catalog.md`**](droboapps-and-dashboard-catalog.md).
-- [x] **Implemented full open-source Dashboard apps under [`dashboard/`](../../dashboard/README.md)!** Zero-dependency **Web Dashboard `v2.0`** ([`dashboard/web/`](../../dashboard/web/README.md)) covering BOTH LAN (`TCP 5000–5001`) and USB/Thunderbolt SCSI Mode Pages (`0x5A`/`0x55`/`0xEA`) + Multi-Drobo Fleet Switcher + DroboDR Generator + Lifetime Stats, plus native **Android App `v2.1`** ([`dashboard/android/`](../../dashboard/android/README.md)) with auto-built GitHub Releases `.apk`!
+- [x] **Implemented full open-source Dashboard apps under [`dashboard/`](../../dashboard/README.md)!** Zero-dependency **Web Dashboard `v2.1`** ([`dashboard/web/`](../../dashboard/web/README.md)) covering LAN (`TCP 5000–5001`, 36-op binary `B800fs`/`FS`, `DroboShare` OTA) and USB/Thunderbolt SCSI Mode Pages (`0x5A`/`0x55`/`0xEA`, `0x35` SMART) + Multi-Drobo Fleet Switcher + DroboDR Generator + Lifetime Stats, plus native **Android App `v2.4`** ([`dashboard/android/`](../../dashboard/android/README.md)) with Fleet tab & auto-built GitHub Releases `.apk`!

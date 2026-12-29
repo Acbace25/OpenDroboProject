@@ -66,6 +66,16 @@ pub struct NbdServer<P: BlockPool> {
     read_only: bool,
 }
 
+impl<P: BlockPool> Clone for NbdServer<P> {
+    fn clone(&self) -> Self {
+        Self {
+            pool: Arc::clone(&self.pool),
+            export_name: self.export_name.clone(),
+            read_only: self.read_only,
+        }
+    }
+}
+
 impl<P: BlockPool + 'static> NbdServer<P> {
     pub fn new(pool: Arc<Mutex<P>>, export_name: impl Into<String>, read_only: bool) -> Self {
         Self {
@@ -370,20 +380,26 @@ impl<P: BlockPool + 'static> NbdServer<P> {
         Ok(())
     }
 
-    /// Listen on `addr` (e.g. `"127.0.0.1:10810"`) and serve NBD clients over TCP.
+    fn handle_tcp_client(&self, stream: TcpStream) -> Result<()> {
+        let reader = stream.try_clone()?;
+        self.handle_stream(reader, stream)
+    }
+}
+
+impl<P: BlockPool + Send + 'static> NbdServer<P> {
+    /// Listen on `addr` (e.g. `"127.0.0.1:10810"`) and serve concurrent NBD clients over TCP.
     pub fn serve_tcp(&self, addr: &str) -> Result<()> {
         let listener = TcpListener::bind(addr)?;
         for incoming in listener.incoming() {
             if let Ok(stream) = incoming {
-                let _ = self.handle_tcp_client(stream);
+                let _ = stream.set_nodelay(true);
+                let worker = self.clone();
+                std::thread::spawn(move || {
+                    let _ = worker.handle_tcp_client(stream);
+                });
             }
         }
         Ok(())
-    }
-
-    fn handle_tcp_client(&self, stream: TcpStream) -> Result<()> {
-        let reader = stream.try_clone()?;
-        self.handle_stream(reader, stream)
     }
 }
 

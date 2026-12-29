@@ -300,6 +300,39 @@ class Ext4Volume:
     def read_file(self, inode: Ext4Inode) -> bytes:
         return b"".join(self.iter_file_chunks(inode))
 
+    def read_file_range(self, inode: Ext4Inode, start: int, length: int) -> bytes:
+        """Read `[start, start + length)` directly via extent seeking (zero wasted reads before `start`)."""
+        if length <= 0 or start >= inode.size:
+            return b""
+        if start < 0:
+            raise ValueError("start must be non-negative")
+        want = min(length, inode.size - start)
+        end = start + want
+        if inode.is_symlink and inode.size <= 60 and not inode.uses_extents:
+            return inode.block_raw[start:end]
+
+        bs = self.block_size
+        out = bytearray(want)
+        for lblk, ext_len, pblk, uninit in self._iter_extents(inode):
+            ext_start = lblk * bs
+            ext_end = (lblk + ext_len) * bs
+            if ext_end <= start:
+                continue
+            if ext_start >= end:
+                break
+            if uninit:
+                continue
+            ov_start = max(start, ext_start)
+            ov_end = min(end, ext_end)
+            first_rel_blk = (ov_start - ext_start) // bs
+            last_rel_blk = (ov_end - ext_start - 1) // bs
+            blk_cnt = last_rel_blk - first_rel_blk + 1
+            raw = self.read_block(pblk + first_rel_blk, blk_cnt)
+            in_off = (ov_start - ext_start) - first_rel_blk * bs
+            span = ov_end - ov_start
+            out[ov_start - start : ov_end - start] = raw[in_off : in_off + span]
+        return bytes(out)
+
     def read_dir(self, ino_num: int) -> list[Ext4DirEntry]:
         inode = self.read_inode(ino_num)
         if not inode.is_dir:

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use opendrobo_proto::{
     ActionRequest, ActionResponse, BenchAction, BenchSnapshotResponse, HealthResponse,
+    Obr2JobRequest, Obr2JobStatus, Obr2UnlockRequest, Obr2UnlockResponse,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -149,6 +150,40 @@ impl RemoteBenchClient {
         }
         serde_json::from_slice(&body)
             .map_err(|e| format!("HTTP {status} invalid action response ({e}): {}", String::from_utf8_lossy(&body)))
+    }
+
+    pub fn obr2_status(&self) -> Result<serde_json::Value, String> {
+        let (status, body) = self.request("GET", "/api/v1/obr2/status", None)?;
+        if status != 200 {
+            return Err(format!("obr2 status HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("bad obr2 status JSON: {e}"))
+    }
+
+    pub fn obr2_submit_job(&self, req: &Obr2JobRequest) -> Result<Obr2JobStatus, String> {
+        let payload = serde_json::to_vec(req).map_err(|e| format!("encode job: {e}"))?;
+        let (status, body) = self.request("POST", "/api/v1/obr2/jobs", Some(&payload))?;
+        if status != 202 && status != 200 {
+            return Err(format!("obr2 job HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("bad job JSON: {e}"))
+    }
+
+    pub fn obr2_get_job(&self, job_id: u64) -> Result<Obr2JobStatus, String> {
+        let (status, body) = self.request("GET", &format!("/api/v1/obr2/jobs/{job_id}"), None)?;
+        if status != 200 {
+            return Err(format!("obr2 get job HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("bad job JSON: {e}"))
+    }
+
+    pub fn obr2_unlock_pool(&self, req: &Obr2UnlockRequest) -> Result<Obr2UnlockResponse, String> {
+        let payload = serde_json::to_vec(req).map_err(|e| format!("encode unlock: {e}"))?;
+        let (status, body) = self.request("POST", "/api/v1/obr2/unlock", Some(&payload))?;
+        if status != 200 {
+            return Err(format!("obr2 unlock HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("bad unlock JSON: {e}"))
     }
 
     fn request(

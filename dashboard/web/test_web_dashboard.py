@@ -116,7 +116,8 @@ class TestOpenDroboWebV2(unittest.TestCase):
 
     def test_index_html_has_v21_fleet_drobodr_issue9_and_dynamic_bays_ui(self) -> None:
         html_txt = (WEB_DIR / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("OpenDrobo Web Dashboard v2.1", html_txt)
+        self.assertIn("OpenDrobo Web Dashboard v2.2", html_txt)
+        self.assertIn("tab-obr2", html_txt)
         self.assertIn('id="fleet-bar"', html_txt)
         self.assertIn('id="tab-drobodr"', html_txt)
         self.assertIn('id="tab-lifetime"', html_txt)
@@ -469,6 +470,53 @@ class TestOpenDroboWebV2(unittest.TestCase):
         self.assertEqual(cli.chassis_serial(), "DRB123401700001")
         subpage_15_reply = OSError("Subpage 0x15 unsupported")
         self.assertEqual(cli.chassis_serial(), "D0B123401700001")
+
+    def test_http_server_security_csrf_bearer_auth_and_body_cap(self) -> None:
+        import http.client as _hc
+        import json as _json
+        import threading as _th
+
+        srv = web.create_server(bind="127.0.0.1", port=0, auth_token="web-secret-99")
+        port = srv.server_address[1]
+        t = _th.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1. Missing Bearer token on /api/info -> 401
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", "/api/info")
+            resp = conn.getresponse()
+            _ = resp.read()
+            self.assertEqual(resp.status, 401)
+            conn.close()
+
+            # 2. Cross-origin Origin header on POST -> 403 CSRF
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request(
+                "POST",
+                "/api/status",
+                body=b'{"host":"demo-v3"}',
+                headers={
+                    "Authorization": "Bearer web-secret-99",
+                    "Origin": "https://evil.example",
+                    "Content-Type": "application/json",
+                },
+            )
+            resp = conn.getresponse()
+            _ = resp.read()
+            self.assertEqual(resp.status, 403)
+            conn.close()
+
+            # 3. Authorized GET /api/info -> 200
+            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", "/api/info", headers={"Authorization": "Bearer web-secret-99"})
+            resp = conn.getresponse()
+            body = resp.read()
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(_json.loads(body.decode("utf-8"))["ok"])
+            conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

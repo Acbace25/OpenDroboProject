@@ -17,6 +17,8 @@ from typing import Callable, Iterator
 
 from .pack import BeyondRaidError, BeyondRaidPack
 
+import zlib
+
 HFS_PLUS_SIG = b"H+"
 HFSX_SIG = b"HX"
 HFS_WRAPPER_SIG = b"BD"
@@ -58,6 +60,7 @@ class HfsPlusInode:
     size: int
     mode: int
     inline_extents: tuple[HfsExtent, ...]
+    mtime: int = 0
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,46 @@ class HfsPlusDirEntry:
     ino: int
     name: str
     is_dir: bool
+
+
+def decompress_decmpfs_payload(xattr_blob: bytes, resource_fork: bytes = b"") -> bytes:
+    """Decompress a macOS HFS+ `com.apple.decmpfs` compressed file payload (Type 3 inline & Type 4 resource fork).
+
+    Header layout (`16 B` LE): `magic = b"fpmc"` (`0x636D7066`), `comp_type: u32`, `uncompressed_size: u64`.
+    """
+    if len(xattr_blob) < 16 or xattr_blob[:4] != b"fpmc":
+        raise BeyondRaidError(f"Invalid macOS decmpfs header magic: {xattr_blob[:4]!r}")
+    comp_type, uncomp_size = struct.unpack_from("<IQ", xattr_blob, 4)
+    payload = xattr_blob[16:]
+    if comp_type == 3:
+        # Inline zlib stream OR literal raw bytes prefixed by 0xFF
+        if not payload:
+            return b""
+        if payload[0] == 0xFF:
+            return payload[1 : 1 + uncomp_size]
+        return zlib.decompress(payload)[:uncomp_size]
+    if comp_type == 4:
+        # Resource-fork chunked 64 KiB zlib blocks (standard Apple CMPF block table)
+        if len(resource_fork) < 16:
+            raise BeyondRaidError("HFS+ decmpfs Type 4 requires resource_fork data")
+        rsrc_data_off = struct.unpack_from(">I", resource_fork, 0)[0]
+        if rsrc_data_off + 8 > len(resource_fork):
+            raise BeyondRaidError("Truncated HFS+ decmpfs Type 4 resource fork header")
+        # Resource fork entry starts with 4-byte length, followed by LE table: [blk_count:u32, (off:u32, len:u32)*]
+        table_base = rsrc_data_off + 4
+        blk_count = struct.unpack_from("<I", resource_fork, table_base)[0]
+        out = bytearray()
+        for i in range(blk_count):
+            off_i, len_i = struct.unpack_from("<II", resource_fork, table_base + 4 + i * 8)
+            chunk = resource_fork[table_base + off_i : table_base + off_i + len_i]
+            if not chunk:
+                continue
+            if chunk[0] == 0xFF:
+                out.extend(chunk[1:])
+            else:
+                out.extend(zlib.decompress(chunk))
+        return bytes(out[:uncomp_size])
+    raise BeyondRaidError(f"Unsupported macOS decmpfs compression type {comp_type}")
 
 
 def _parse_fork_data(buf: bytes, off: int) -> tuple[int, int, tuple[HfsExtent, ...]]:
@@ -323,6 +366,8 @@ class HfsPlusVolume:
                     self.warnings.append("Skipped truncated HFS+ Catalog file record")
                     continue
                 file_id = struct.unpack_from(">I", rec, data_off + 8)[0]
+                raw_mtime = struct.unpack_from(">I", rec, data_off + 16)[0]
+                unix_mtime = max(0, raw_mtime - 2082844800) if raw_mtime else 0
                 file_mode = struct.unpack_from(">H", rec, data_off + 42)[0]
                 is_symlink = (file_mode & 0xF000) == 0xA000
                 data_size, _total_blks, inline_exts = _parse_fork_data(rec, data_off + 88)
@@ -336,6 +381,7 @@ class HfsPlusVolume:
                     size=data_size,
                     mode=file_mode or 0o100644,
                     inline_extents=inline_exts,
+                    mtime=unix_mtime,
                 )
                 self._inodes_by_id[file_id] = inode
                 if name:
@@ -482,6 +528,33 @@ class HfsPlusVolume:
 
     def read_file_bytes(self, inode: HfsPlusInode) -> bytes:
         return b"".join(self.iter_file_chunks(inode))
+
+    def read_file_range(self, inode: HfsPlusInode, start: int, length: int) -> bytes:
+        """Read `[start, start + length)` directly via extent seeking (zero wasted reads before `start`)."""
+        if length <= 0 or start >= inode.size:
+            return b""
+        if start < 0:
+            raise ValueError("start must be non-negative")
+        want = min(length, inode.size - start)
+        end = start + want
+        extents = self._expand_fork(inode.ino, inode.inline_extents, inode.size)
+        out = bytearray(want)
+        pos = 0
+        for ext in extents:
+            ext_bytes = ext.block_count * self.block_size
+            ext_end = pos + ext_bytes
+            if ext_end <= start:
+                pos = ext_end
+                continue
+            if pos >= end:
+                break
+            ov_start = max(start, pos)
+            ov_end = min(end, ext_end)
+            phys_off = self.part_off + ext.start_block * self.block_size + (ov_start - pos)
+            data = self.pack.read_lun(phys_off, ov_end - ov_start, lun_index=self.lun_index)
+            out[ov_start - start : ov_start - start + len(data)] = data
+            pos = ext_end
+        return bytes(out)
 
     def walk(self, path: str = "/") -> Iterator[tuple[str, HfsPlusInode]]:
         norm = posixpath.normpath("/" + path.strip().replace("\\", "/").lstrip("/"))

@@ -210,6 +210,161 @@ impl ScsiReadOnlyTransport for LinuxSgIoReadOnly {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Windows `IOCTL_SCSI_PASS_THROUGH_DIRECT` Strictly Read-Only Transport
+// (`GENERIC_READ | GENERIC_WRITE` required by Win32 SPTD IOCTL, hardcoded `SCSI_IOCTL_DATA_IN = 1`,
+// and strictly gated to `ReadOnlyScsiCmd` (`0x12` INQUIRY + `0x5A` MODE SENSE 0x3A) ONLY!)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "windows")]
+pub struct WindowsSptdReadOnly {
+    device_path: String,
+    timeout_sec: u32,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsSptdReadOnly {
+    pub fn new(device_path: impl Into<String>) -> Self {
+        Self {
+            device_path: device_path.into(),
+            timeout_sec: 5,
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct ScsiPassThroughDirectWithSense {
+    length: u16,
+    scsi_status: u8,
+    path_id: u8,
+    target_id: u8,
+    lun: u8,
+    cdb_length: u8,
+    sense_info_length: u8,
+    data_in: u8,
+    _pad1: [u8; 3],
+    data_transfer_length: u32,
+    time_out_value: u32,
+    data_buffer: *mut std::ffi::c_void,
+    sense_info_offset: u32,
+    cdb: [u8; 16],
+    sense: [u8; 32],
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" {
+    fn CreateFileW(
+        lpFileName: *const u16,
+        dwDesiredAccess: u32,
+        dwShareMode: u32,
+        lpSecurityAttributes: *mut std::ffi::c_void,
+        dwCreationDisposition: u32,
+        dwFlagsAndAttributes: u32,
+        hTemplateFile: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn DeviceIoControl(
+        hDevice: *mut std::ffi::c_void,
+        dwIoControlCode: u32,
+        lpInBuffer: *mut std::ffi::c_void,
+        nInBufferSize: u32,
+        lpOutBuffer: *mut std::ffi::c_void,
+        nOutBufferSize: u32,
+        lpBytesReturned: *mut u32,
+        lpOverlapped: *mut std::ffi::c_void,
+    ) -> i32;
+    fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+impl ScsiReadOnlyTransport for WindowsSptdReadOnly {
+    fn device_label(&self) -> &str {
+        &self.device_path
+    }
+
+    fn execute(&self, cmd: ReadOnlyScsiCmd) -> io::Result<Vec<u8>> {
+        use std::os::windows::ffi::OsStrExt;
+        const GENERIC_READ: u32 = 0x8000_0000;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const OPEN_EXISTING: u32 = 3;
+        const IOCTL_SCSI_PASS_THROUGH_DIRECT: u32 = 0x0004_D014;
+        const SCSI_IOCTL_DATA_IN: u8 = 1;
+        const INVALID_HANDLE_VALUE: *mut std::ffi::c_void = (-1isize) as *mut std::ffi::c_void;
+
+        let (cdb10, cdb_len, alloc_len) = cmd.to_cdb_and_len();
+        debug_assert!(cdb10[0] == SCSI_OP_INQUIRY || cdb10[0] == SCSI_OP_MODE_SENSE_10);
+
+        let wide: Vec<u16> = std::ffi::OsStr::new(&self.device_path)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut data_buf = vec![0u8; alloc_len];
+        let mut sptd = ScsiPassThroughDirectWithSense {
+            length: (std::mem::size_of::<ScsiPassThroughDirectWithSense>() - 32) as u16,
+            scsi_status: 0,
+            path_id: 0,
+            target_id: 0,
+            lun: 0,
+            cdb_length: cdb_len,
+            sense_info_length: 32,
+            data_in: SCSI_IOCTL_DATA_IN,
+            _pad1: [0; 3],
+            data_transfer_length: data_buf.len() as u32,
+            time_out_value: self.timeout_sec,
+            data_buffer: data_buf.as_mut_ptr().cast(),
+            sense_info_offset: (std::mem::size_of::<ScsiPassThroughDirectWithSense>() - 32) as u32,
+            cdb: [0; 16],
+            sense: [0; 32],
+        };
+        sptd.cdb[..10].copy_from_slice(&cdb10);
+
+        let mut bytes_ret = 0u32;
+        let ok = unsafe {
+            DeviceIoControl(
+                handle,
+                IOCTL_SCSI_PASS_THROUGH_DIRECT,
+                (&mut sptd as *mut ScsiPassThroughDirectWithSense).cast(),
+                std::mem::size_of::<ScsiPassThroughDirectWithSense>() as u32,
+                (&mut sptd as *mut ScsiPassThroughDirectWithSense).cast(),
+                std::mem::size_of::<ScsiPassThroughDirectWithSense>() as u32,
+                &mut bytes_ret,
+                std::ptr::null_mut(),
+            )
+        };
+        unsafe {
+            CloseHandle(handle);
+        }
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if sptd.scsi_status != 0 {
+            return Err(io::Error::other(format!(
+                "Windows SPTD SCSI status=0x{:02X} for {cmd:?}",
+                sptd.scsi_status
+            )));
+        }
+        data_buf.truncate((sptd.data_transfer_length as usize).min(alloc_len));
+        Ok(data_buf)
+    }
+}
+
 /// Discovered Drobo SCSI generic (`/dev/sg*`) candidate from read-only sysfs inspection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredDroboSg {

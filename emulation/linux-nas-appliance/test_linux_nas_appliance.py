@@ -154,6 +154,13 @@ class TestLinuxNasAppliance(unittest.TestCase):
             res = synthesize_legacy_pack(root, profile_key="5n")
             disk_paths = [Path(p) for p in res["disk_paths"]]
 
+            # Verify probe_disk_headers detects real BeyondRAID DIS magic (0xFEEDBEEF)!
+            probed = nas.probe_disk_headers(disk_paths)
+            self.assertTrue(
+                all(h["format"] == "legacy-beyondraid" for h in probed),
+                f"Expected legacy-beyondraid for synthesized DIS disks, got: {probed}",
+            )
+
             with nas.LinuxNasAppliance(
                 mode="legacy-ro",
                 disks=disk_paths,

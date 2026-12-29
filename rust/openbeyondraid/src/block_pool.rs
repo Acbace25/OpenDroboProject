@@ -296,8 +296,9 @@ pub struct ScenarioPlan {
 }
 
 /// Per-LUN workload hint stored in `OBR2MET2` (physical pool stays unified).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LunIntent {
+    #[default]
     General,
     SequentialMedia,
     RandomDb,
@@ -658,6 +659,16 @@ pub struct AutoHealReport {
     pub spares_available: usize,
     pub replacements: Vec<ReplaceReport>,
     pub remaining_missing_uuids: Vec<String>,
+}
+
+/// Result of propagating physical TRIM / hole-punch (`FALLOC_FL_PUNCH_HOLE`) across free chunks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhysicalTrimReport {
+    pub disks_trimmed: usize,
+    pub free_chunks_scanned: u64,
+    pub chunks_punched: u64,
+    pub bytes_reclaimed: u64,
+    pub os_supported: bool,
 }
 
 /// Unified byte-addressable block device interface implemented by both `Obr1Pool` and `Obr2Pool`.

@@ -35,6 +35,8 @@ const REC_TRAILER: u8 = 0xFF;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplicationHeader {
     pub source_pool_uuid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset_name: Option<String>,
     pub snapshot_name: String,
     pub incremental_base: Option<String>,
     pub source_generation: u64,
@@ -190,6 +192,7 @@ pub fn send_snapshot_stream<W: Write>(
 
     let hdr = ReplicationHeader {
         source_pool_uuid: pool.pool_uuid().to_string(),
+        dataset_name: None,
         snapshot_name: target.name.clone(),
         incremental_base: incremental_base.map(str::to_string),
         source_generation: target.generation,

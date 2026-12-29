@@ -315,6 +315,49 @@ class ExFatVolume:
     def read_file_bytes(self, inode: ExFatInode) -> bytes:
         return b"".join(self.iter_file_chunks(inode))
 
+    def read_file_range(self, inode: ExFatInode, start: int, length: int) -> bytes:
+        """Read `[start, start + length)` directly (O(1) seek on contiguous files; skips cluster reads before `start`)."""
+        if length <= 0 or start >= inode.size:
+            return b""
+        if start < 0:
+            raise ValueError("start must be non-negative")
+        want = min(length, inode.size - start)
+        end = start + want
+        out = bytearray(want)
+        valid_end = min(end, inode.valid_data_length)
+        if valid_end <= start:
+            return bytes(out)
+
+        csz = self.cluster_size
+        if inode.no_fat_chain:
+            first_idx = start // csz
+            last_idx = (valid_end - 1) // csz
+            for idx in range(first_idx, last_idx + 1):
+                c_start = idx * csz
+                c_end = c_start + csz
+                ov_start = max(start, c_start)
+                ov_end = min(valid_end, c_end)
+                phys = self._cluster_phys_offset(inode.first_cluster + idx) + (ov_start - c_start)
+                data = self.pack.read_lun(phys, ov_end - ov_start, lun_index=self.lun_index)
+                out[ov_start - start : ov_start - start + len(data)] = data
+            return bytes(out)
+
+        pos = 0
+        for cluster in self._iter_clusters(inode.first_cluster, valid_end, False):
+            c_end = pos + csz
+            if c_end <= start:
+                pos = c_end
+                continue
+            if pos >= valid_end:
+                break
+            ov_start = max(start, pos)
+            ov_end = min(valid_end, c_end)
+            phys = self._cluster_phys_offset(cluster) + (ov_start - pos)
+            data = self.pack.read_lun(phys, ov_end - ov_start, lun_index=self.lun_index)
+            out[ov_start - start : ov_start - start + len(data)] = data
+            pos = c_end
+        return bytes(out)
+
     def walk(self, path: str = "/") -> Iterator[tuple[str, ExFatInode]]:
         norm = posixpath.normpath("/" + path.strip().replace("\\", "/").lstrip("/"))
         root = self.resolve_path(norm)

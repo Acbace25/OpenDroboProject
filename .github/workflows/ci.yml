@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test-and-audit:
     name: Tests & Audit (${{ matrix.os }} / Python ${{ matrix.python-version }})
@@ -13,12 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-15 ]
+        os: [ ubuntu-latest, windows-latest ]
         python-version: [ "3.11", "3.13" ]
-        exclude:
-          # Keep 1 macOS runner per push to stay fast and avoid macos-15-intel queue contention
-          - os: macos-15
-            python-version: "3.11"
 
     steps:
       - name: Checkout repository
@@ -35,17 +35,23 @@ jobs:
       - name: Run Tools, Firmware Preflight Ship-Gate (All 14 Custom .tdf/.tds), Emulation & Healer tests
         run: python -W error -m unittest discover -s tools -p "test_*.py" -v
 
-      - name: Run OpenDrobo Web Dashboard v2.0 API unit tests
+      - name: Run Modern Protocol Kit WebDAV Bridge tests
+        run: python -W error -m unittest discover -s tools/modern-protocol-kit -p "test_*.py" -v
+
+      - name: Run OpenDrobo Web Dashboard v2.2 API & Security tests
         run: python -W error -m unittest discover -s dashboard/web -p "test_*.py" -v
 
       - name: Run OpenDrobo Classic / Legacy Drobo Service tests (emulation/drobo-service/)
         run: python -W error -m unittest discover -s emulation/drobo-service -p "test_*.py" -v
 
+      - name: Run Universal Linux NAS Appliance tests (emulation/linux-nas-appliance/)
+        run: python -W error -m unittest discover -s emulation/linux-nas-appliance -p "test_*.py" -v
+
       - name: Run repository hygiene & Markdown link audit
         run: python tools/ci_audit.py
 
-      - name: Verify Linux & macOS launcher bash syntax
-        if: runner.os == 'Linux' || runner.os == 'macOS'
+      - name: Verify Linux launcher bash syntax
+        if: runner.os == 'Linux'
         run: |
           bash -n beyondraid/recovery/launchers/recover_linux.sh
           bash -n beyondraid/recovery/launchers/recover_macos.sh
@@ -57,6 +63,8 @@ jobs:
           bash -n emulation/drobo-service/launchers/launch_linux.sh
           bash -n emulation/drobo-service/launchers/launch_macos.command
           bash -n emulation/drobo-service/systemd/install_debian_drobo5n.sh
+          bash -n emulation/linux-nas-appliance/install_linux_nas.sh
+          bash -n tools/modern-protocol-kit/build_modern_dropbear_arm.sh
           bash -n rust/opendrobo-app/macos/package.sh
 
   rust-workspace-tests:
@@ -65,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-15 ]
+        os: [ ubuntu-latest, windows-latest ]
 
     steps:
       - name: Checkout repository
@@ -83,7 +91,7 @@ jobs:
         working-directory: rust
         env:
           RUSTUP_TOOLCHAIN: stable
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Verify Linux daemon build and systemd/udev files
         if: runner.os == 'Linux'
@@ -105,3 +113,36 @@ jobs:
             awk -v bin="$PWD/target/debug/" '{gsub("/usr/local/bin/", bin); print}' "opendrobo-daemon/systemd/$file" > "$out"
             systemd-analyze verify "$unit"
           done
+
+  # Single combined macOS runner job (runs Python 3.13 + Rust workspace sequentially on 1 macos-15 VM)
+  # to eliminate GitHub hosted macOS runner concurrency/acquisition 15-minute cancellations!
+  macos-tests:
+    name: macOS Combined Tests (Python 3.13 + Rust Workspace)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Run Python Test Suites & Repo Audit (macOS)
+        run: |
+          python -W error -m unittest discover -s beyondraid/tests -p "test_*.py"
+          python -W error -m unittest discover -s tools -p "test_*.py"
+          python -W error -m unittest discover -s tools/modern-protocol-kit -p "test_*.py"
+          python -W error -m unittest discover -s dashboard/web -p "test_*.py"
+          python -W error -m unittest discover -s emulation/drobo-service -p "test_*.py"
+          python -W error -m unittest discover -s emulation/linux-nas-appliance -p "test_*.py"
+          python tools/ci_audit.py
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+
+      - name: Run Rust workspace unit & integration tests (macOS arm64 / NEON)
+        working-directory: rust
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo test --workspace --locked --no-fail-fast

@@ -445,6 +445,56 @@ impl LockedMember {
         self.file.sync_all()?;
         Ok(())
     }
+
+    /// Propagate physical TRIM / hole-punch (`FALLOC_FL_PUNCH_HOLE` on Linux) for a freed chunk
+    /// so sparse backing files and SSDs reclaim space cleanly without changing file length.
+    pub fn punch_hole_chunk(&self, chunk: u64) -> Result<bool> {
+        if self.read_only {
+            return Err(ObrError::ReadOnly(format!(
+                "Cannot TRIM/punch hole on read-only disk {}",
+                self.path.display()
+            )));
+        }
+        if chunk >= self.total_chunks {
+            return Err(ObrError::InvalidArgument(format!(
+                "Chunk {chunk} out of range (total_chunks={})",
+                self.total_chunks
+            )));
+        }
+        let off = self
+            .data_arena_offset
+            .checked_add(chunk.saturating_mul(u64::from(self.block_size)))
+            .ok_or_else(|| ObrError::InvalidArgument("chunk offset overflow".into()))?;
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `self.file.as_raw_fd()` is an open writable file descriptor owned by `self`.
+            let rc = unsafe {
+                libc::fallocate(
+                    self.file.as_raw_fd(),
+                    libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE,
+                    off as libc::off_t,
+                    self.block_size as libc::off_t,
+                )
+            };
+            if rc == 0 {
+                return Ok(true);
+            }
+            let err = io::Error::last_os_error();
+            // Filesystems that don't support hole-punching return EOPNOTSUPP/ENOSYS — treat gracefully!
+            if matches!(
+                err.raw_os_error(),
+                Some(libc::EOPNOTSUPP) | Some(libc::ENOSYS) | Some(libc::EINVAL)
+            ) {
+                return Ok(false);
+            }
+            return Err(ObrError::Io(err));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = off;
+            Ok(false)
+        }
+    }
 }
 
 impl Drop for LockedMember {

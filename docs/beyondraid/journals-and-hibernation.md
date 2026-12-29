@@ -198,3 +198,19 @@ For primary/backup `RMMD` generation selection, `ZoneTabl` (`ZIS`) multi-replica
 
 - [x] **Live battery-less mid-write AC power-cut DOM & disk capture (`2026-12-08`):** Captured full `982 MiB` DOM (`/bd0/hibHdr` + `J1`/`J2`) + 3× HDDs + mSATA on Acbace25's Immortal-PMU Drobo 5D — live-verified `HibHdr.parse()`, `discover_hib_dir()` fail-closed guard, and **4/4 `J2IdentBlock` (`B10C` @ LBA `512`) CRCs** across HDDs + mSATA! See [`features-and-quirks.md §6`](features-and-quirks.md#6-live-bench-proof--battery-less-dirty-power-cut-capture-drobo-5d-423--app_immortal_v124-2026-12-08).
 - [x] **mSATA Accelerator Cache (`BFC-rmrh` / `BFC-Z0IT`) Proof (`2026-12-10`):** Disassembled all `1,777` `BFC` symbols in `runesa.vxe` ([`msata-bfc-cache.md`](msata-bfc-cache.md)), proving `BFC` is strictly read-accelerating / write-invalidated and never strands dirty user data exclusively on the mSATA SSD!
+
+---
+
+## 7. Byte-Verified Forensic Decode: `8 MiB` `/bd0/AMIT` & `5D` `RTPCORE1.z`
+
+### `/bd0/AMIT` (`8,388,608 B` = `8 MiB` Persistent Crash/Hibernate Ring)
+Inspected directly from an active Drobo 5N eUSB DOM (`Unit1/USB-DOM/UBSW/AMIT`, `xsrf/Drobo5N` archive) alongside `amitLog` (`1 B` per boot: `o` = normal boot, `.` = clean poweroff, `=` = crash reboot, `_` = AC/PMU event):
+- **Offset `0x0000` (`4 B` LE):** Magic **`0xAB1EFEED`** (`ed fe 1e ab`) — header validity signature for the fixed `8 MiB` pre-allocated ring file.
+- **Offset `0x0004..0x000F` (`12 B`):** `96`-bit active-slot bitmap (observed `ff ff ff ff ff ff ff ff ff ff f7 ff` — bit `83` cleared, indicating an active ring entry).
+- **Offset `0x0010` & `0x0020` (`2 × 16 B`):** Twin mirrored slot headers tagged with **`0x4AFACADE`** (`de ca fa 4a`) followed by `12 B` of CRC/state metadata, guarding against torn writes during sudden battery-fail shutdowns.
+- **Payload (`0x0030..0x7FFFFF`):** Fixed-stride ring body (`2,048 × 4 KiB` pages, obfuscated/scrambled in place when initialized). **Recovery implication:** `/bd0/AMIT` holds strictly chassis-internal VxWorks runtime/diagnostic state — **zero BeyondRAID user data or zone-table mappings live exclusively inside `AMIT`**, so a lost or wiped eUSB DOM NEVER prevents offline data recovery from the SATA drives!
+
+### Drobo 5D `RTPCORE1.txt` / `/bd0/rtpcore1.z` Core Dump Anatomy
+Captured live from our physical Drobo 5D (`4.2.3`) DOM during `SysOp 0x07` (`getDiag`) crash diagnostics:
+- **`/bd0/RTPCORE1.txt`:** Plain-text VxWorks 6.8 RTP core header recording compressed core path (`/bd0/rtpcore1.z`, `~4.2 MiB` zlib-compressed ELF core), failing task (`"tMgmt"`), RTP process (`"/romfs/runesa.vxe"`), ARM exception number (`0x10` = abort / `0x11` = SIGSEGV), and relocated `PC` / `FP` / `SP` (`0xCFxxxxxx` RTP relocation window, `+0xCF101000` above `runesa.vxe` link addresses!).
+- **Diagnostic rule:** Subtracting the RTP base (`0xCF101000` on 5D `4.2.3`) from `Program counter` in `RTPCORE1.txt` maps directly back to the exact unstripped `.symtab` function in `runesa.vxe`!

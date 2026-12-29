@@ -13,7 +13,7 @@ All custom firmwares below are built cleanly from the final official stock **Dro
 | Build Folder | Included Features | Best For | Size & SHA-256 |
 |---|---|---|---|
 | [**`DS-ODP-CF-SSH+HARDENED`**](DS-ODP-CF-SSH+HARDENED/README.md) | Hardened Stock `v1.1.2` + Persistent Admin SSH (`root` / `opendrobo`) + Zero Phone-Home `/etc/hosts` + Locked empty `user` account | Stock Gen1/Gen2 DroboShare owners wanting safe SSH access & flash-dumping capability without modifying `sledd` | `8,623,877 B` · `c0cc2b6b...29f16d17` |
-| [**`DS-ODP-CF-SSH+UNIVERSAL_DAS`**](DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) | Everything above **PLUS 4-byte Universal Drobo DAS patch** (`usr/sbin/sledd` @ `0x4E410` `bne → NOP`) unlocking **all `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) | Testing or running a Drobo 5D / Mini / Gen3 / 5C / 5D3 / S / Pro on DroboShare over USB 2.0 + Gigabit Ethernet! | `8,623,866 B` · `0a0af3b1...777bf20a` |
+| [**`DS-ODP-CF-SSH+UNIVERSAL_DAS`**](DS-ODP-CF-SSH+UNIVERSAL_DAS/README.md) | Everything above **PLUS 2-spot Universal Drobo DAS patch** (`usr/sbin/sledd` @ `0x4E410` `bne → NOP` + `0x92BD4` `"drobo\0" → "robo\0\0"`) unlocking **all `19b9:*` USB Drobo DAS models** (`5D`, `5D3`, `5C`, `Gen3`, `Mini`, `8D`, `S`, `Pro`, `Gen2`, `Gen1`) — **LIVE-VERIFIED on Drobo 5D `64 TiB` NTFS!** | Running a Drobo 5D / Mini / Gen3 / 5C / 5D3 / S / Pro on DroboShare over USB 2.0 + Gigabit Ethernet! | `8,623,878 B` · `5480b820...1cd013cb` |
 
 ---
 

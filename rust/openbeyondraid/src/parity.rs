@@ -109,7 +109,8 @@ pub fn xor_into(dst: &mut [u8], src: &[u8]) {
 }
 
 /// Multiply-accumulate in GF(2^8): `dst[i] ^= gf_mul(coeff, src[i])`.
-/// Uses runtime-detected x86_64 SSSE3 `pshufb` SIMD (16 bytes/op) when available.
+/// Uses runtime-detected x86_64 AVX2 (32 bytes/op) -> SSSE3 (16 bytes/op),
+/// or aarch64 NEON `vqtbl1q_u8` (16 bytes/op) when available.
 pub fn gf_mul_add_slice(dst: &mut [u8], src: &[u8], coeff: u8) {
     assert_eq!(dst.len(), src.len());
     if coeff == 0 {
@@ -124,6 +125,13 @@ pub fn gf_mul_add_slice(dst: &mut [u8], src: &[u8], coeff: u8) {
 
     #[cfg(target_arch = "x86_64")]
     {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 feature presence verified dynamically above; slices have equal length.
+            unsafe {
+                gf_mul_add_avx2(dst, src, lo, hi);
+            }
+            return;
+        }
         if std::arch::is_x86_feature_detected!("ssse3") {
             // SAFETY: SSSE3 feature presence verified dynamically above; slices have equal length.
             unsafe {
@@ -133,7 +141,83 @@ pub fn gf_mul_add_slice(dst: &mut [u8], src: &[u8], coeff: u8) {
         }
     }
 
+    #[cfg(target_arch = "aarch64")]
+    {
+        if std::arch::is_aarch64_feature_detected!("neon") {
+            // SAFETY: NEON is mandatory on aarch64 & verified above; slices have equal length.
+            unsafe {
+                gf_mul_add_neon(dst, src, lo, hi);
+            }
+            return;
+        }
+    }
+
     for (d, &b) in dst.iter_mut().zip(src.iter()) {
+        *d ^= lo[(b & 0x0F) as usize] ^ hi[(b >> 4) as usize];
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn gf_mul_add_avx2(dst: &mut [u8], src: &[u8], lo: &[u8; 16], hi: &[u8; 16]) {
+    use std::arch::x86_64::*;
+
+    // SAFETY: Caller verified AVX2 support and `dst.len() == src.len() == n`.
+    // Loop bounds `i + 32 <= n` guarantee all 32-byte unaligned loads/stores are in bounds.
+    let n = dst.len();
+    let mut i = 0usize;
+    unsafe {
+        let lo128 = _mm_loadu_si128(lo.as_ptr() as *const __m128i);
+        let hi128 = _mm_loadu_si128(hi.as_ptr() as *const __m128i);
+        let lo_tbl = _mm256_broadcastsi128_si256(lo128);
+        let hi_tbl = _mm256_broadcastsi128_si256(hi128);
+        let mask_0f = _mm256_set1_epi8(0x0F);
+
+        while i + 32 <= n {
+            let v = _mm256_loadu_si256(src.as_ptr().add(i) as *const __m256i);
+            let cur = _mm256_loadu_si256(dst.as_ptr().add(i) as *const __m256i);
+            let v_lo = _mm256_and_si256(v, mask_0f);
+            let v_hi = _mm256_and_si256(_mm256_srli_epi16(v, 4), mask_0f);
+            let prod = _mm256_xor_si256(
+                _mm256_shuffle_epi8(lo_tbl, v_lo),
+                _mm256_shuffle_epi8(hi_tbl, v_hi),
+            );
+            let out = _mm256_xor_si256(cur, prod);
+            _mm256_storeu_si256(dst.as_mut_ptr().add(i) as *mut __m256i, out);
+            i += 32;
+        }
+    }
+    for (d, &b) in dst[i..].iter_mut().zip(&src[i..]) {
+        *d ^= lo[(b & 0x0F) as usize] ^ hi[(b >> 4) as usize];
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn gf_mul_add_neon(dst: &mut [u8], src: &[u8], lo: &[u8; 16], hi: &[u8; 16]) {
+    use std::arch::aarch64::*;
+
+    // SAFETY: Caller verified NEON support and `dst.len() == src.len() == n`.
+    // Loop bounds `i + 16 <= n` guarantee all 16-byte loads/stores are in bounds.
+    let n = dst.len();
+    let mut i = 0usize;
+    unsafe {
+        let lo_tbl = vld1q_u8(lo.as_ptr());
+        let hi_tbl = vld1q_u8(hi.as_ptr());
+        let mask_0f = vdupq_n_u8(0x0F);
+
+        while i + 16 <= n {
+            let v = vld1q_u8(src.as_ptr().add(i));
+            let cur = vld1q_u8(dst.as_ptr().add(i));
+            let v_lo = vandq_u8(v, mask_0f);
+            let v_hi = vshrq_n_u8(v, 4);
+            let prod = veorq_u8(vqtbl1q_u8(lo_tbl, v_lo), vqtbl1q_u8(hi_tbl, v_hi));
+            let out = veorq_u8(cur, prod);
+            vst1q_u8(dst.as_mut_ptr().add(i), out);
+            i += 16;
+        }
+    }
+    for (d, &b) in dst[i..].iter_mut().zip(&src[i..]) {
         *d ^= lo[(b & 0x0F) as usize] ^ hi[(b >> 4) as usize];
     }
 }
@@ -175,7 +259,7 @@ unsafe fn gf_mul_add_ssse3(dst: &mut [u8], src: &[u8], lo: &[u8; 16], hi: &[u8; 
     }
 }
 
-/// Scale `src` by `coeff` in GF(2^8) into a newly allocated vector.
+/// Scale `src` by `coeff` in GF(2^8) into a newly allocated vector (SIMD-accelerated!).
 pub fn gf_scale_vec(src: &[u8], coeff: u8) -> Vec<u8> {
     if coeff == 0 {
         return vec![0u8; src.len()];
@@ -183,11 +267,29 @@ pub fn gf_scale_vec(src: &[u8], coeff: u8) -> Vec<u8> {
     if coeff == 1 {
         return src.to_vec();
     }
-    let lo = &GF.mul_lo[coeff as usize];
-    let hi = &GF.mul_hi[coeff as usize];
-    src.iter()
-        .map(|&b| lo[(b & 0x0F) as usize] ^ hi[(b >> 4) as usize])
-        .collect()
+    let mut out = vec![0u8; src.len()];
+    gf_mul_add_slice(&mut out, src, coeff);
+    out
+}
+
+/// Report the active hardware SIMD backend selected at runtime for `GF(2^8)` parity math.
+pub fn active_simd_backend() -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return "x86_64-avx2-256bit";
+        }
+        if std::arch::is_x86_feature_detected!("ssse3") {
+            return "x86_64-ssse3-128bit";
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if std::arch::is_aarch64_feature_detected!("neon") {
+            return "aarch64-neon-128bit";
+        }
+    }
+    "scalar-nibble-lut"
 }
 
 // =========================================================================

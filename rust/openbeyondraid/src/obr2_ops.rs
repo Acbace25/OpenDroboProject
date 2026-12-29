@@ -14,13 +14,18 @@ use uuid::Uuid;
 use crate::block_pool::{
     AutoHealReport, BlockPool, BlockSizeMigrationReport, CompressionCodec, DataServicesReport,
     DetailedScrubReport, DiskTier, DiskTierEntry, EncryptionStatusReport, ExpandPlan, ExpandReport,
-    FailureSurvivalPoint, MembershipDiskEntry, MembershipMap, MembershipVerifyReport,
+    FailureSurvivalPoint, LunIntent, MembershipDiskEntry, MembershipMap, MembershipVerifyReport,
     MigrationReport, Obr2HealthReport, Obr2LunHint, Obr2Profile, OptimizePlan,
-    OptimizeProfileReport, PoolFormat, PoolHealthState, ReplaceReport, ScenarioPlan,
-    SnapshotDiffReport, SnapshotRollbackReport, SnapshotSummary, TierMigrationReport,
-    TierStatsReport, VirtualExpandReport, WhatIfRemoval,
+    OptimizeProfileReport, PhysicalTrimReport, PoolFormat, PoolHealthState, ReplaceReport,
+    ScenarioPlan, SnapshotDiffReport, SnapshotRollbackReport, SnapshotSummary,
+    TierMigrationReport, TierStatsReport, VirtualExpandReport, WhatIfRemoval,
 };
+use crate::cache::{ArcCacheStats, WibResilverReport, WriteCachePolicy, WriteIntentBitmap};
 use crate::crypto::KeyMaterial;
+use crate::datasets::{
+    ChecksumAlgo, DatasetCloneReport, DatasetCreateConfig, DatasetSnapshot, DatasetSummary,
+    Obr2Dataset, RecursiveSnapshotReport,
+};
 use crate::disk::{
     calc_usable_chunks, read_exact_file_at, short_id, write_all_file_at, BlockRangeIter,
     LockedMember, WriteKind,
@@ -35,9 +40,14 @@ use crate::obr2::{
 };
 use crate::parity::{cauchy_encode, crc32c};
 use crate::perf::{IoSchedulerConfig, PoolTelemetrySnapshot};
+use crate::policy::{
+    evaluate_smart_health, try_probe_smartctl, PolicyTickReport, PoolPolicyConfig,
+    SmartFleetReport, SmartVerdict,
+};
 use crate::replication::{
     receive_snapshot_stream, send_snapshot_stream, ReceiveStreamReport, SendStreamReport,
 };
+use crate::topology::{VdevGroup, VdevStatusEntry, VdevStatusReport};
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -838,10 +848,17 @@ impl Obr2Pool {
             stripes_rebuilt += 1;
         }
 
-        // Also rebuild any CoW snapshot stripes that lived on `old_slot`!
+        // Also rebuild any CoW snapshot, dataset, and dataset-snapshot stripes that lived on `old_slot`!
         let mut next_ext = self.ext_meta.clone();
         next_ext.spare_slots.remove(&old_slot);
         next_ext.disk_tiers.remove(&old_slot);
+        for vg in next_ext.vdev_groups.values_mut() {
+            for s in &mut vg.disk_slots {
+                if *s == old_slot {
+                    *s = new_slot;
+                }
+            }
+        }
         for snap in next_ext.snapshots.values_mut() {
             let sids: Vec<u64> = snap.stripes.keys().copied().collect();
             for sid in sids {
@@ -857,6 +874,50 @@ impl Obr2Pool {
                     &joining_refs,
                 )?;
                 snap.stripes.insert(sid, staged);
+                stripes_rebuilt += 1;
+            }
+        }
+        let ds_names: Vec<String> = next_ext.datasets.keys().cloned().collect();
+        for ds_name in ds_names {
+            let ds_red = next_ext.datasets[&ds_name].redundancy;
+            let ds_ids: Vec<u64> = next_ext.datasets[&ds_name].stripes.keys().copied().collect();
+            for sid in ds_ids {
+                let entry = next_ext.datasets[&ds_name].stripes[&sid].clone();
+                if !entry.cols.iter().any(|c| c.disk_slot == old_slot) {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc_many(
+                    &refs,
+                    ds_red,
+                    &mut alloc,
+                    &joining_refs,
+                )?;
+                bytes_rebuilt = bytes_rebuilt.saturating_add((staged.cols.len() as u64).saturating_mul(bs));
+                next_ext.datasets.get_mut(&ds_name).unwrap().stripes.insert(sid, staged);
+                stripes_rebuilt += 1;
+            }
+            let s_names: Vec<String> = next_ext.datasets[&ds_name].snapshots.keys().cloned().collect();
+            for sname in s_names {
+                let sids: Vec<u64> = next_ext.datasets[&ds_name].snapshots[&sname].stripes.keys().copied().collect();
+                for sid in sids {
+                    let entry = next_ext.datasets[&ds_name].snapshots[&sname].stripes[&sid].clone();
+                    if !entry.cols.iter().any(|c| c.disk_slot == old_slot) {
+                        continue;
+                    }
+                    let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                    let staged = self.stage_stripe_with_alloc_many(
+                        &refs,
+                        ds_red,
+                        &mut alloc,
+                        &joining_refs,
+                    )?;
+                    bytes_rebuilt = bytes_rebuilt.saturating_add((staged.cols.len() as u64).saturating_mul(bs));
+                    next_ext.datasets.get_mut(&ds_name).unwrap().snapshots.get_mut(&sname).unwrap().stripes.insert(sid, staged);
+                    stripes_rebuilt += 1;
+                }
             }
         }
 
@@ -1078,6 +1139,86 @@ impl Obr2Pool {
             }
         }
 
+        // 2b. Verify & auto-heal every dataset's live stripes too!
+        if !rep.cancelled {
+            let ds_names: Vec<String> = self.ext_meta.datasets.keys().cloned().collect();
+            'ds_scrub: for ds_name in ds_names {
+                let ds_entries: Vec<(u64, crate::obr2::Obr2Stripe)> = self.ext_meta.datasets[&ds_name]
+                    .stripes
+                    .iter()
+                    .map(|(&id, e)| (id, e.clone()))
+                    .collect();
+                for (id, entry) in ds_entries {
+                    if check_not_paused(pause_flag) {
+                        rep.cancelled = true;
+                        break 'ds_scrub;
+                    }
+                    rep.stripes_checked += 1;
+                    let mut corrupt = Vec::new();
+                    for col in &entry.cols {
+                        rep.chunks_checked += 1;
+                        if let Some(ref mut p) = pacer {
+                            p.account(bs);
+                        }
+                        let Some(disk) = self.disks.get(&col.disk_slot) else {
+                            rep.missing_cols += 1;
+                            continue;
+                        };
+                        match disk.read_chunk(col.chunk) {
+                            Err(_) => {
+                                rep.read_errors += 1;
+                                record_bad(&self.disk_table, &mut rep.per_disk_bad_chunks, col.disk_slot);
+                                corrupt.push(col.clone());
+                            }
+                            Ok(raw) if crc32c(&raw) != col.crc => {
+                                rep.bitrot_detected += 1;
+                                record_bad(&self.disk_table, &mut rep.per_disk_bad_chunks, col.disk_slot);
+                                corrupt.push(col.clone());
+                            }
+                            Ok(_) => {}
+                        }
+                    }
+                    if !corrupt.is_empty() {
+                        match self.read_stripe_raw_entry(id, &entry) {
+                            Err(_) => {
+                                rep.unrecoverable_stripes += 1;
+                            }
+                            Ok((data_blocks, _)) if repair => {
+                                let parity_blocks = if entry.mode == Obr2StripeMode::CauchyRs {
+                                    let refs: Vec<&[u8]> = data_blocks.iter().map(|b| b.as_slice()).collect();
+                                    cauchy_encode(&refs, entry.t as usize)?
+                                } else {
+                                    Vec::new()
+                                };
+                                for col in &corrupt {
+                                    let good: &[u8] = if entry.mode == Obr2StripeMode::Mirror {
+                                        &data_blocks[0]
+                                    } else if (col.shard_idx as usize) < entry.k as usize {
+                                        &data_blocks[col.shard_idx as usize]
+                                    } else {
+                                        &parity_blocks[col.shard_idx as usize - entry.k as usize]
+                                    };
+                                    if crc32c(good) != col.crc {
+                                        rep.unrecoverable_stripes += 1;
+                                        continue;
+                                    }
+                                    self.write_chunk_checked(
+                                        WriteKind::Chunk,
+                                        col.disk_slot,
+                                        col.chunk,
+                                        good,
+                                        None,
+                                    )?;
+                                    rep.silent_corrections += 1;
+                                }
+                            }
+                            Ok(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+
         if repair && !rep.cancelled {
             let mut next_ext = self.ext_meta.clone();
             next_ext.audit.last_scrub_gen = Some(self.generation + 1);
@@ -1166,6 +1307,48 @@ impl Obr2Pool {
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
                 next_stripes.insert(id, staged);
+            }
+            // Evacuate snapshots, datasets, and dataset-snapshots off the new hot-spare too!
+            for snap in next_ext.snapshots.values_mut() {
+                let sids: Vec<u64> = snap.stripes.keys().copied().collect();
+                for sid in sids {
+                    if !snap.stripes[&sid].cols.iter().any(|c| c.disk_slot == slot) {
+                        continue;
+                    }
+                    let (blocks, _) = self.read_stripe_raw_entry(sid, &snap.stripes[&sid])?;
+                    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                    let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+                    snap.stripes.insert(sid, staged);
+                }
+            }
+            let ds_names: Vec<String> = next_ext.datasets.keys().cloned().collect();
+            for ds_name in ds_names {
+                let ds_red = next_ext.datasets[&ds_name].redundancy;
+                let ds_ids: Vec<u64> = next_ext.datasets[&ds_name].stripes.keys().copied().collect();
+                for sid in ds_ids {
+                    let entry = next_ext.datasets[&ds_name].stripes[&sid].clone();
+                    if !entry.cols.iter().any(|c| c.disk_slot == slot) {
+                        continue;
+                    }
+                    let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                    let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                    next_ext.datasets.get_mut(&ds_name).unwrap().stripes.insert(sid, staged);
+                }
+                let s_names: Vec<String> = next_ext.datasets[&ds_name].snapshots.keys().cloned().collect();
+                for sname in s_names {
+                    let sids: Vec<u64> = next_ext.datasets[&ds_name].snapshots[&sname].stripes.keys().copied().collect();
+                    for sid in sids {
+                        let entry = next_ext.datasets[&ds_name].snapshots[&sname].stripes[&sid].clone();
+                        if !entry.cols.iter().any(|c| c.disk_slot == slot) {
+                            continue;
+                        }
+                        let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                        let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                        let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                        next_ext.datasets.get_mut(&ds_name).unwrap().snapshots.get_mut(&sname).unwrap().stripes.insert(sid, staged);
+                    }
+                }
             }
             next_ext.spare_slots.insert(slot);
         } else {
@@ -1288,6 +1471,13 @@ impl Obr2Pool {
         next_ext.spare_slots.remove(&spare_slot);
         next_ext.spare_slots.remove(&old_slot);
         next_ext.disk_tiers.remove(&old_slot);
+        for vg in next_ext.vdev_groups.values_mut() {
+            for s in &mut vg.disk_slots {
+                if *s == old_slot {
+                    *s = spare_slot;
+                }
+            }
+        }
         for snap in next_ext.snapshots.values_mut() {
             let sids: Vec<u64> = snap.stripes.keys().copied().collect();
             for sid in sids {
@@ -1298,6 +1488,40 @@ impl Obr2Pool {
                 let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
                 let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
                 snap.stripes.insert(sid, staged);
+                stripes_rebuilt += 1;
+            }
+        }
+        let ds_names: Vec<String> = next_ext.datasets.keys().cloned().collect();
+        for ds_name in ds_names {
+            let ds_red = next_ext.datasets[&ds_name].redundancy;
+            let ds_ids: Vec<u64> = next_ext.datasets[&ds_name].stripes.keys().copied().collect();
+            for sid in ds_ids {
+                let entry = next_ext.datasets[&ds_name].stripes[&sid].clone();
+                if !entry.cols.iter().any(|c| c.disk_slot == old_slot) {
+                    continue;
+                }
+                let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                bytes_rebuilt = bytes_rebuilt.saturating_add((staged.cols.len() as u64).saturating_mul(bs));
+                next_ext.datasets.get_mut(&ds_name).unwrap().stripes.insert(sid, staged);
+                stripes_rebuilt += 1;
+            }
+            let s_names: Vec<String> = next_ext.datasets[&ds_name].snapshots.keys().cloned().collect();
+            for sname in s_names {
+                let sids: Vec<u64> = next_ext.datasets[&ds_name].snapshots[&sname].stripes.keys().copied().collect();
+                for sid in sids {
+                    let entry = next_ext.datasets[&ds_name].snapshots[&sname].stripes[&sid].clone();
+                    if !entry.cols.iter().any(|c| c.disk_slot == old_slot) {
+                        continue;
+                    }
+                    let (blocks, _) = self.read_stripe_raw_entry(sid, &entry)?;
+                    let refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+                    let staged = self.stage_stripe_with_alloc(&refs, ds_red, &mut alloc)?;
+                    bytes_rebuilt = bytes_rebuilt.saturating_add((staged.cols.len() as u64).saturating_mul(bs));
+                    next_ext.datasets.get_mut(&ds_name).unwrap().snapshots.get_mut(&sname).unwrap().stripes.insert(sid, staged);
+                    stripes_rebuilt += 1;
+                }
             }
         }
         let mut next_table = self.disk_table.clone();
@@ -1378,6 +1602,7 @@ impl Obr2Pool {
             stripes: self.stripes.clone(),
             stripe_auth_tags: self.ext_meta.stripe_auth_tags.clone(),
             compressed_blocks: self.ext_meta.compressed_blocks.clone(),
+            block_sha256: self.ext_meta.block_sha256.clone(),
         };
         let mut next_ext = self.ext_meta.clone();
         next_ext.snapshots.insert(trimmed.to_string(), snap);
@@ -1511,15 +1736,27 @@ impl Obr2Pool {
         let zero_blk = vec![0u8; bs];
         let mut out = Vec::with_capacity(length);
         for slice in iter {
-            if let Some(entry) = snap.stripes.get(&slice.block_idx) {
+            // Support BOTH single-block stripes AND wide Cauchy stripes (`k > 1`)!
+            let covering = snap
+                .stripes
+                .range(..=slice.block_idx)
+                .next_back()
+                .and_then(|(&sid, entry)| {
+                    if slice.block_idx < sid.saturating_add(u64::from(entry.k)) {
+                        Some((sid, (slice.block_idx - sid) as usize, entry))
+                    } else {
+                        None
+                    }
+                });
+            if let Some((sid, sub_idx, entry)) = covering {
                 let (blks, _) = self.read_stripe_entry_with_meta(
-                    slice.block_idx,
+                    sid,
                     entry,
                     &snap.stripe_auth_tags,
                     &snap.compressed_blocks,
                 )?;
                 out.extend_from_slice(
-                    &blks[0][slice.in_block_offset..slice.in_block_offset + slice.len],
+                    &blks[sub_idx][slice.in_block_offset..slice.in_block_offset + slice.len],
                 );
             } else {
                 out.extend_from_slice(
@@ -1598,6 +1835,7 @@ impl Obr2Pool {
         let mut next_ext = self.ext_meta.clone();
         next_ext.stripe_auth_tags = snap.stripe_auth_tags.clone();
         next_ext.compressed_blocks = snap.compressed_blocks.clone();
+        next_ext.block_sha256 = snap.block_sha256.clone();
         push_audit_event(
             &mut next_ext.audit.recent_events,
             format!(
@@ -1620,6 +1858,7 @@ impl Obr2Pool {
             None,
             false,
         )?;
+        self.arc_cache.clear();
         Ok(SnapshotRollbackReport {
             snapshot_name: snap.name,
             rolled_back_to_generation: snap.generation,
@@ -2142,6 +2381,1133 @@ impl Obr2Pool {
             None,
             false,
         )
+    }
+
+    // -----------------------------------------------------------------------
+    // 24. Independent ZFS-Style Datasets / Virtual Volumes (`obr dataset`)
+    // -----------------------------------------------------------------------
+
+    fn summarize_dataset(&self, ds: &Obr2Dataset) -> DatasetSummary {
+        let bs = u64::from(self.block_size);
+        let referenced_bytes = ds.stripes.values().fold(0u64, |acc, st| {
+            acc.saturating_add(u64::from(st.k).saturating_mul(bs))
+        });
+        let mut live_chunks: BTreeSet<(u16, u64)> = BTreeSet::new();
+        for st in ds.stripes.values() {
+            for c in &st.cols {
+                live_chunks.insert((c.disk_slot, c.chunk));
+            }
+        }
+        let mut snap_only_stripes = 0u64;
+        for snap in ds.snapshots.values() {
+            for st in snap.stripes.values() {
+                if st
+                    .cols
+                    .iter()
+                    .any(|c| !live_chunks.contains(&(c.disk_slot, c.chunk)))
+                {
+                    snap_only_stripes += u64::from(st.k);
+                }
+            }
+        }
+        let used_logical_bytes =
+            referenced_bytes.saturating_add(snap_only_stripes.saturating_mul(bs));
+        DatasetSummary {
+            name: ds.name.clone(),
+            virtual_size: ds.virtual_size,
+            used_logical_bytes,
+            referenced_bytes,
+            redundancy: ds.redundancy,
+            compression: ds.compression,
+            checksum: ds.checksum,
+            intent: ds.intent,
+            quota_bytes: ds.quota_bytes,
+            refquota_bytes: ds.refquota_bytes,
+            reservation_bytes: ds.reservation_bytes,
+            read_only: ds.read_only,
+            vdev_group: ds.vdev_group.clone(),
+            qos: ds.qos.clone(),
+            cloned_from: ds.cloned_from.clone(),
+            stripe_count: ds.stripes.len(),
+            snapshot_count: ds.snapshots.len(),
+            snapshot_names: ds.snapshots.keys().cloned().collect(),
+        }
+    }
+
+    /// Create an independent virtual volume / dataset with its own redundancy, compression,
+    /// checksum algorithm, quota/refquota/reservation, QoS, and optional vdev group!
+    pub fn create_dataset(&mut self, cfg: DatasetCreateConfig) -> Result<DatasetSummary> {
+        self.require_writable()?;
+        let name = cfg.name.trim().to_string();
+        if name.is_empty() || name.len() > 64 {
+            return Err(ObrError::InvalidArgument(
+                "Dataset name must be 1..=64 characters".into(),
+            ));
+        }
+        if self.ext_meta.datasets.contains_key(&name) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Dataset '{name}' already exists"
+            )));
+        }
+        let bs = u64::from(self.block_size);
+        if cfg.virtual_size < bs || (cfg.virtual_size % bs) != 0 {
+            return Err(ObrError::InvalidArgument(format!(
+                "Dataset virtual_size ({}) must be a non-zero multiple of block_size ({bs})",
+                cfg.virtual_size
+            )));
+        }
+        let red = cfg.redundancy.unwrap_or(self.redundancy);
+        if red == 0 || red > MAX_REDUNDANCY {
+            return Err(ObrError::InvalidArgument(format!(
+                "Dataset redundancy must be 1..={MAX_REDUNDANCY} (got {red})"
+            )));
+        }
+        if let Some(ref vg) = cfg.vdev_group {
+            if !self.ext_meta.vdev_groups.contains_key(vg) {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Unknown vdev_group '{vg}'"
+                )));
+            }
+        }
+        let existing_res: u64 = self
+            .ext_meta
+            .datasets
+            .values()
+            .map(|d| d.reservation_bytes)
+            .sum();
+        if cfg.reservation_bytes > 0
+            && existing_res.saturating_add(cfg.reservation_bytes) > self.usable_capacity_bytes()
+        {
+            return Err(ObrError::NoSpace(format!(
+                "Dataset reservation {} B exceeds remaining pool usable capacity ({} B)",
+                cfg.reservation_bytes,
+                self.usable_capacity_bytes().saturating_sub(existing_res)
+            )));
+        }
+        let ds = Obr2Dataset {
+            name: name.clone(),
+            virtual_size: cfg.virtual_size,
+            redundancy: red,
+            compression: cfg.compression.unwrap_or(self.ext_meta.compression),
+            checksum: cfg.checksum.unwrap_or(self.ext_meta.checksum_algo),
+            intent: cfg.intent.unwrap_or(LunIntent::General),
+            quota_bytes: cfg.quota_bytes,
+            refquota_bytes: cfg.refquota_bytes,
+            reservation_bytes: cfg.reservation_bytes,
+            read_only: cfg.read_only,
+            vdev_group: cfg.vdev_group,
+            qos: cfg.qos,
+            cloned_from: None,
+            stripes: BTreeMap::new(),
+            stripe_auth_tags: BTreeMap::new(),
+            compressed_blocks: BTreeMap::new(),
+            block_sha256: BTreeMap::new(),
+            snapshots: BTreeMap::new(),
+        };
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.datasets.insert(name.clone(), ds);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: created dataset '{name}' (vsize={}, t={red})",
+                self.generation + 1,
+                cfg.virtual_size
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(self.get_dataset_summary(&name).unwrap())
+    }
+
+    pub fn delete_dataset(&mut self, name: &str) -> Result<bool> {
+        self.require_writable()?;
+        if !self.ext_meta.datasets.contains_key(name) {
+            return Ok(false);
+        }
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.datasets.remove(name);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: deleted dataset '{name}'", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        self.arc_cache.clear();
+        Ok(true)
+    }
+
+    pub fn list_datasets(&self) -> Vec<DatasetSummary> {
+        self.ext_meta
+            .datasets
+            .values()
+            .map(|ds| self.summarize_dataset(ds))
+            .collect()
+    }
+
+    pub fn get_dataset_summary(&self, name: &str) -> Option<DatasetSummary> {
+        self.ext_meta
+            .datasets
+            .get(name)
+            .map(|ds| self.summarize_dataset(ds))
+    }
+
+    /// Read arbitrary bytes from an independent [`Obr2Dataset`] (uses ARC read cache!).
+    pub fn read_dataset_bytes(&self, dataset_name: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        let ds = self.ext_meta.datasets.get(dataset_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Dataset '{dataset_name}' not found"))
+        })?;
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let iter = BlockRangeIter::new(offset, length, self.block_size, ds.virtual_size)
+            .map_err(|e| match e {
+                ObrError::NoSpace(msg) => ObrError::InvalidArgument(msg),
+                other => other,
+            })?;
+        let bs = self.block_size as usize;
+        let zero_blk = vec![0u8; bs];
+        let mut out = Vec::with_capacity(length);
+        for slice in iter {
+            if let Some(entry) = ds.stripes.get(&slice.block_idx) {
+                let blks = if !self.verify_reads {
+                    if let Some(cached) = self.arc_cache.get(Some(dataset_name), slice.block_idx) {
+                        cached
+                    } else {
+                        let (b, _) = self.read_stripe_entry_with_meta(
+                            slice.block_idx,
+                            entry,
+                            &ds.stripe_auth_tags,
+                            &ds.compressed_blocks,
+                        )?;
+                        Self::verify_block_sha256_map(slice.block_idx, &b, &ds.block_sha256)?;
+                        self.arc_cache.insert(Some(dataset_name), slice.block_idx, b.clone());
+                        b
+                    }
+                } else {
+                    let (b, _) = self.read_stripe_entry_with_meta(
+                        slice.block_idx,
+                        entry,
+                        &ds.stripe_auth_tags,
+                        &ds.compressed_blocks,
+                    )?;
+                    Self::verify_block_sha256_map(slice.block_idx, &b, &ds.block_sha256)?;
+                    b
+                };
+                out.extend_from_slice(
+                    &blks[0][slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
+            } else {
+                out.extend_from_slice(
+                    &zero_blk[slice.in_block_offset..slice.in_block_offset + slice.len],
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    /// Write arbitrary bytes into an independent [`Obr2Dataset`], enforcing dataset `read_only`,
+    /// `quota_bytes`, `refquota_bytes`, per-dataset redundancy/compression/checksum, and optional `vdev_group`!
+    pub fn write_dataset_bytes(
+        &mut self,
+        dataset_name: &str,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<()> {
+        self.require_writable()?;
+        if data.is_empty() {
+            return Ok(());
+        }
+        let ds_ro = self
+            .ext_meta
+            .datasets
+            .get(dataset_name)
+            .ok_or_else(|| ObrError::InvalidArgument(format!("Dataset '{dataset_name}' not found")))?;
+        if ds_ro.read_only {
+            return Err(ObrError::ReadOnly(format!(
+                "Dataset '{dataset_name}' is read-only"
+            )));
+        }
+        let vsize = ds_ro.virtual_size;
+        let ds_red = ds_ro.redundancy;
+        let ds_comp = ds_ro.compression;
+        let ds_cksum = ds_ro.checksum;
+        let prefer_fast = match ds_ro.intent {
+            LunIntent::RandomDb => Some(true),
+            LunIntent::SequentialMedia | LunIntent::BackupArchive => Some(false),
+            LunIntent::General => None,
+        };
+        let (vdev_excl, effective_ds_red): (BTreeSet<u16>, usize) =
+            if let Some(ref vg_name) = ds_ro.vdev_group {
+                let vg = self.ext_meta.vdev_groups.get(vg_name).ok_or_else(|| {
+                    ObrError::InvalidArgument(format!("Dataset references unknown vdev '{vg_name}'"))
+                })?;
+                let allowed: BTreeSet<u16> = vg.disk_slots.iter().copied().collect();
+                let excl = self
+                    .disks
+                    .keys()
+                    .copied()
+                    .filter(|s| !allowed.contains(s))
+                    .collect();
+                let eff_red = match vg.kind {
+                    crate::topology::VdevKind::Mirror => ds_red.min(vg.disk_slots.len().saturating_sub(1)).max(1),
+                    crate::topology::VdevKind::CauchyRs { redundancy } => {
+                        usize::from(redundancy).clamp(1, 4)
+                    }
+                    crate::topology::VdevKind::Mixed => ds_red,
+                };
+                (excl, eff_red)
+            } else {
+                (BTreeSet::new(), ds_red)
+            };
+
+        let iter = BlockRangeIter::new(offset, data.len(), self.block_size, vsize)?;
+        let bs = self.block_size as usize;
+        let mut alloc = SlotAllocator::from_pool_with_opts(self, &[], &vdev_excl, true);
+        let mut next_ext = self.ext_meta.clone();
+        let mut nonce = next_ext.nonce_counter;
+        let mut invalidated = Vec::new();
+
+        let ds_mut = next_ext.datasets.get_mut(dataset_name).unwrap();
+        for slice in iter {
+            let piece = &data[slice.buf_offset..slice.buf_offset + slice.len];
+            let block_buf = if slice.in_block_offset == 0 && slice.len == bs {
+                piece.to_vec()
+            } else {
+                let mut cur = if ds_mut.stripes.contains_key(&slice.block_idx) {
+                    let e = &ds_mut.stripes[&slice.block_idx];
+                    self.read_stripe_entry_with_meta(
+                        slice.block_idx,
+                        e,
+                        &ds_mut.stripe_auth_tags,
+                        &ds_mut.compressed_blocks,
+                    )?
+                    .0
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                } else {
+                    vec![0u8; bs]
+                };
+                cur[slice.in_block_offset..slice.in_block_offset + slice.len]
+                    .copy_from_slice(piece);
+                cur
+            };
+            let staged = self.stage_transformed_blocks_generic(
+                slice.block_idx,
+                &[&block_buf],
+                effective_ds_red,
+                ds_comp,
+                ds_cksum,
+                prefer_fast,
+                &mut alloc,
+                &mut nonce,
+                &mut ds_mut.stripe_auth_tags,
+                &mut ds_mut.compressed_blocks,
+                &mut ds_mut.block_sha256,
+            )?;
+            ds_mut.stripes.insert(slice.block_idx, staged);
+            invalidated.push(slice.block_idx);
+        }
+        next_ext.nonce_counter = nonce;
+
+        let projected_sum = self.summarize_dataset(&next_ext.datasets[dataset_name]);
+        if let Some(rq) = projected_sum.refquota_bytes {
+            if projected_sum.referenced_bytes > rq {
+                return Err(ObrError::NoSpace(format!(
+                    "Dataset '{dataset_name}' refquota exceeded ({} B > {rq} B)",
+                    projected_sum.referenced_bytes
+                )));
+            }
+        }
+        if let Some(q) = projected_sum.quota_bytes {
+            if projected_sum.used_logical_bytes > q {
+                return Err(ObrError::NoSpace(format!(
+                    "Dataset '{dataset_name}' quota exceeded ({} B > {q} B)",
+                    projected_sum.used_logical_bytes
+                )));
+            }
+        }
+
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        for sid in invalidated {
+            self.arc_cache.invalidate(Some(dataset_name), sid);
+        }
+        Ok(())
+    }
+
+    pub fn trim_dataset_bytes(
+        &mut self,
+        dataset_name: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<usize> {
+        self.require_writable()?;
+        let ds_ro = self.ext_meta.datasets.get(dataset_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Dataset '{dataset_name}' not found"))
+        })?;
+        if ds_ro.read_only {
+            return Err(ObrError::ReadOnly(format!(
+                "Dataset '{dataset_name}' is read-only"
+            )));
+        }
+        let end = offset
+            .checked_add(length)
+            .ok_or_else(|| ObrError::InvalidArgument("offset + length overflow".into()))?;
+        if end > ds_ro.virtual_size {
+            return Err(ObrError::InvalidArgument(
+                "Dataset TRIM beyond virtual_size".into(),
+            ));
+        }
+        let bs = u64::from(self.block_size);
+        let start_blk = offset.div_ceil(bs);
+        let end_blk = end / bs;
+        let mut next_ext = self.ext_meta.clone();
+        let ds_mut = next_ext.datasets.get_mut(dataset_name).unwrap();
+        let mut trimmed = 0usize;
+        let mut removed = Vec::new();
+        for blk in start_blk..end_blk {
+            if let Some(old) = ds_mut.stripes.remove(&blk) {
+                for i in 0..old.k {
+                    let key = format!("{blk}:{i}");
+                    ds_mut.stripe_auth_tags.remove(&key);
+                    ds_mut.compressed_blocks.remove(&key);
+                    ds_mut.block_sha256.remove(&key);
+                }
+                removed.push(blk);
+                trimmed += 1;
+            }
+        }
+        if trimmed > 0 {
+            self.commit_generation_full(
+                self.generation + 1,
+                self.stripes.clone(),
+                self.redundancy,
+                self.disk_table.clone(),
+                &[],
+                &BTreeSet::new(),
+                None,
+                Some(next_ext),
+                None,
+                false,
+            )?;
+            for sid in removed {
+                self.arc_cache.invalidate(Some(dataset_name), sid);
+            }
+        }
+        Ok(trimmed)
+    }
+
+    pub fn create_dataset_snapshot(&mut self, dataset_name: &str, snap_name: &str) -> Result<DatasetSummary> {
+        self.require_writable()?;
+        let trimmed = snap_name.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 {
+            return Err(ObrError::InvalidArgument("Invalid snapshot name".into()));
+        }
+        let mut next_ext = self.ext_meta.clone();
+        let ds = next_ext.datasets.get_mut(dataset_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Dataset '{dataset_name}' not found"))
+        })?;
+        if ds.snapshots.contains_key(trimmed) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Snapshot '{trimmed}' already exists on dataset '{dataset_name}'"
+            )));
+        }
+        ds.snapshots.insert(
+            trimmed.to_string(),
+            DatasetSnapshot {
+                name: trimmed.to_string(),
+                generation: self.generation,
+                created_unix: unix_now(),
+                virtual_size: ds.virtual_size,
+                stripes: ds.stripes.clone(),
+                stripe_auth_tags: ds.stripe_auth_tags.clone(),
+                compressed_blocks: ds.compressed_blocks.clone(),
+                block_sha256: ds.block_sha256.clone(),
+            },
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(self.get_dataset_summary(dataset_name).unwrap())
+    }
+
+    pub fn rollback_dataset_snapshot(
+        &mut self,
+        dataset_name: &str,
+        snap_name: &str,
+    ) -> Result<DatasetSummary> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        let ds = next_ext.datasets.get_mut(dataset_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Dataset '{dataset_name}' not found"))
+        })?;
+        let snap = ds.snapshots.get(snap_name).cloned().ok_or_else(|| {
+            ObrError::InvalidArgument(format!(
+                "Snapshot '{snap_name}' not found on dataset '{dataset_name}'"
+            ))
+        })?;
+        ds.virtual_size = snap.virtual_size;
+        ds.stripes = snap.stripes;
+        ds.stripe_auth_tags = snap.stripe_auth_tags;
+        ds.compressed_blocks = snap.compressed_blocks;
+        ds.block_sha256 = snap.block_sha256;
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        self.arc_cache.clear();
+        Ok(self.get_dataset_summary(dataset_name).unwrap())
+    }
+
+    pub fn create_recursive_snapshot(&mut self, snap_name: &str) -> Result<RecursiveSnapshotReport> {
+        self.require_writable()?;
+        let trimmed = snap_name.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 {
+            return Err(ObrError::InvalidArgument("Invalid snapshot name".into()));
+        }
+        if self.ext_meta.snapshots.contains_key(trimmed) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Root snapshot '{trimmed}' already exists"
+            )));
+        }
+        let now = unix_now();
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.snapshots.insert(
+            trimmed.to_string(),
+            Obr2Snapshot {
+                name: trimmed.to_string(),
+                generation: self.generation,
+                created_unix: now,
+                virtual_size: self.virtual_size,
+                stripe_count: self.stripes.len() as u64,
+                stripes: self.stripes.clone(),
+                stripe_auth_tags: self.ext_meta.stripe_auth_tags.clone(),
+                compressed_blocks: self.ext_meta.compressed_blocks.clone(),
+                block_sha256: self.ext_meta.block_sha256.clone(),
+            },
+        );
+        let mut ds_names = Vec::new();
+        for (dname, ds) in next_ext.datasets.iter_mut() {
+            ds.snapshots.insert(
+                trimmed.to_string(),
+                DatasetSnapshot {
+                    name: trimmed.to_string(),
+                    generation: self.generation,
+                    created_unix: now,
+                    virtual_size: ds.virtual_size,
+                    stripes: ds.stripes.clone(),
+                    stripe_auth_tags: ds.stripe_auth_tags.clone(),
+                    compressed_blocks: ds.compressed_blocks.clone(),
+                    block_sha256: ds.block_sha256.clone(),
+                },
+            );
+            ds_names.push(dname.clone());
+        }
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: created recursive CoW snapshot '{trimmed}' across root + {} dataset(s)",
+                self.generation + 1,
+                ds_names.len()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(RecursiveSnapshotReport {
+            snapshot_name: trimmed.to_string(),
+            root_included: true,
+            datasets_snapshotted: ds_names,
+            generation: self.generation,
+        })
+    }
+
+    pub fn clone_dataset(
+        &mut self,
+        source_dataset: &str,
+        snapshot_name: &str,
+        clone_name: &str,
+    ) -> Result<DatasetCloneReport> {
+        self.require_writable()?;
+        let cname = clone_name.trim();
+        if cname.is_empty() || cname.len() > 64 {
+            return Err(ObrError::InvalidArgument("Invalid clone dataset name".into()));
+        }
+        if self.ext_meta.datasets.contains_key(cname) {
+            return Err(ObrError::InvalidArgument(format!(
+                "Dataset '{cname}' already exists"
+            )));
+        }
+        let src = self.ext_meta.datasets.get(source_dataset).ok_or_else(|| {
+            ObrError::InvalidArgument(format!("Source dataset '{source_dataset}' not found"))
+        })?;
+        let snap = src.snapshots.get(snapshot_name).ok_or_else(|| {
+            ObrError::InvalidArgument(format!(
+                "Snapshot '{snapshot_name}' not found on dataset '{source_dataset}'"
+            ))
+        })?;
+        let inherited = snap.stripes.len();
+        let cloned = Obr2Dataset {
+            name: cname.to_string(),
+            virtual_size: snap.virtual_size,
+            redundancy: src.redundancy,
+            compression: src.compression,
+            checksum: src.checksum,
+            intent: src.intent,
+            quota_bytes: src.quota_bytes,
+            refquota_bytes: src.refquota_bytes,
+            reservation_bytes: 0,
+            read_only: false,
+            vdev_group: src.vdev_group.clone(),
+            qos: src.qos.clone(),
+            cloned_from: Some(format!("{source_dataset}@{snapshot_name}")),
+            stripes: snap.stripes.clone(),
+            stripe_auth_tags: snap.stripe_auth_tags.clone(),
+            compressed_blocks: snap.compressed_blocks.clone(),
+            block_sha256: snap.block_sha256.clone(),
+            snapshots: BTreeMap::new(),
+        };
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.datasets.insert(cname.to_string(), cloned);
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: zero-copy cloned {source_dataset}@{snapshot_name} -> '{cname}' ({inherited} stripes)",
+                self.generation + 1
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(DatasetCloneReport {
+            source_dataset: source_dataset.to_string(),
+            source_snapshot: snapshot_name.to_string(),
+            clone_name: cname.to_string(),
+            inherited_stripes: inherited,
+            generation: self.generation,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 25. ARC Read Cache, Write-Intent Bitmap Fast Re-Silver & Write-Cache Policy
+    // -----------------------------------------------------------------------
+
+    pub fn arc_stats(&self) -> ArcCacheStats {
+        self.arc_cache.stats()
+    }
+
+    pub fn set_arc_capacity(&self, max_entries: usize) {
+        self.arc_cache.resize(max_entries);
+    }
+
+    pub fn set_write_cache_policy(&mut self, policy: WriteCachePolicy) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.write_cache_policy = policy;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: write_cache_policy -> {}",
+                self.generation + 1,
+                policy.display_name()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    pub fn write_intent_bitmap(&self) -> &WriteIntentBitmap {
+        &self.ext_meta.write_intent_bitmap
+    }
+
+    pub fn fast_resilver_with_wib(&mut self) -> Result<WibResilverReport> {
+        self.require_writable()?;
+        let returning_slots: Vec<u16> = self
+            .ext_meta
+            .write_intent_bitmap
+            .dirty_by_slot
+            .keys()
+            .copied()
+            .filter(|s| self.disks.contains_key(s))
+            .collect();
+        if returning_slots.is_empty() {
+            return Ok(WibResilverReport {
+                slots_resilvered: Vec::new(),
+                dirty_stripes_processed: 0,
+                stripes_rebuilt: 0,
+                clean_stripes_skipped: self.stripes.len(),
+                generation: self.generation,
+            });
+        }
+        let mut dirty_union: BTreeSet<u64> = BTreeSet::new();
+        for &slot in &returning_slots {
+            dirty_union.extend(self.ext_meta.write_intent_bitmap.dirty_for_slot(slot));
+        }
+
+        let mut alloc = SlotAllocator::from_pool(self, None);
+        let mut next_stripes = self.stripes.clone();
+        let mut rebuilt = 0usize;
+        for &sid in &dirty_union {
+            let Some(entry) = self.stripes.get(&sid) else {
+                continue;
+            };
+            let (raw_blocks, _) = self.read_stripe_raw_entry(sid, entry)?;
+            let refs: Vec<&[u8]> = raw_blocks.iter().map(Vec::as_slice).collect();
+            let staged = self.stage_stripe_with_alloc(&refs, self.redundancy, &mut alloc)?;
+            next_stripes.insert(sid, staged);
+            rebuilt += 1;
+        }
+
+        let mut next_ext = self.ext_meta.clone();
+        for &slot in &returning_slots {
+            next_ext.write_intent_bitmap.clear_slot(slot);
+        }
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: WIB fast re-silver rebuilt {} dirty stripe(s) across {} returning slot(s)",
+                self.generation + 1,
+                rebuilt,
+                returning_slots.len()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            next_stripes,
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(WibResilverReport {
+            slots_resilvered: returning_slots,
+            dirty_stripes_processed: dirty_union.len(),
+            stripes_rebuilt: rebuilt,
+            clean_stripes_skipped: self.stripes.len().saturating_sub(rebuilt),
+            generation: self.generation,
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // 26. Configurable Checksum Mode & Adaptive Wide-Stripe Coalescing
+    // -----------------------------------------------------------------------
+
+    pub fn set_checksum_algo(&mut self, algo: ChecksumAlgo) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.checksum_algo = algo;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!(
+                "gen {}: checksum_algo -> {}",
+                self.generation + 1,
+                algo.display_name()
+            ),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    pub fn set_adaptive_striping(&mut self, enabled: bool) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.adaptive_striping = enabled;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: adaptive_striping={enabled}", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // 27. Physical Member Disk TRIM / Hole-Punch Propagation (`obr trim`)
+    // -----------------------------------------------------------------------
+
+    pub fn reclaim_free_space_trim(&self, max_chunks_per_disk: Option<u64>) -> Result<PhysicalTrimReport> {
+        self.require_writable()?;
+        let used = self.used_chunks_per_slot();
+        let bs = u64::from(self.block_size);
+        let mut rep = PhysicalTrimReport {
+            os_supported: cfg!(target_os = "linux"),
+            ..PhysicalTrimReport::default()
+        };
+        for (&slot, member) in &self.disks {
+            let used_set = used.get(&slot);
+            let mut punched_here = 0u64;
+            let limit = max_chunks_per_disk.unwrap_or(member.total_chunks);
+            let mut scanned = 0u64;
+            for ch in 0..member.total_chunks {
+                if used_set.is_some_and(|u| u.contains(&ch)) {
+                    continue;
+                }
+                if scanned >= limit {
+                    break;
+                }
+                scanned += 1;
+                rep.free_chunks_scanned += 1;
+                if member.punch_hole_chunk(ch)? {
+                    rep.chunks_punched += 1;
+                    rep.bytes_reclaimed = rep.bytes_reclaimed.saturating_add(bs);
+                    punched_here += 1;
+                }
+            }
+            if punched_here > 0 {
+                rep.disks_trimmed += 1;
+            }
+        }
+        Ok(rep)
+    }
+
+    // -----------------------------------------------------------------------
+    // 28. Nested / Multi-Vdev Topologies (`obr vdev`)
+    // -----------------------------------------------------------------------
+
+    pub fn define_vdev_group(&mut self, group: VdevGroup) -> Result<VdevStatusReport> {
+        self.require_writable()?;
+        if group.name.trim().is_empty() || group.disk_slots.is_empty() {
+            return Err(ObrError::InvalidArgument(
+                "Vdev group requires non-empty name and at least 1 disk slot".into(),
+            ));
+        }
+        for &slot in &group.disk_slots {
+            if !self.disk_table.contains_key(&slot) {
+                return Err(ObrError::InvalidArgument(format!(
+                    "Vdev '{}' references unknown disk slot {slot}",
+                    group.name
+                )));
+            }
+        }
+        let mut next_ext = self.ext_meta.clone();
+        for &slot in &group.disk_slots {
+            if group.tier != DiskTier::CapacityHdd {
+                next_ext.disk_tiers.insert(slot, group.tier);
+            }
+        }
+        next_ext.vdev_groups.insert(group.name.clone(), group);
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(self.vdev_status())
+    }
+
+    pub fn remove_vdev_group(&mut self, name: &str) -> Result<bool> {
+        self.require_writable()?;
+        if !self.ext_meta.vdev_groups.contains_key(name) {
+            return Ok(false);
+        }
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.vdev_groups.remove(name);
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )?;
+        Ok(true)
+    }
+
+    pub fn vdev_status(&self) -> VdevStatusReport {
+        let used = self.used_chunks_per_slot();
+        let mut assigned = BTreeSet::new();
+        let mut vdevs = Vec::new();
+        for vg in self.ext_meta.vdev_groups.values() {
+            let mut present = 0usize;
+            let mut total_c = 0u64;
+            let mut free_c = 0u64;
+            for &slot in &vg.disk_slots {
+                assigned.insert(slot);
+                if let Some(entry) = self.disk_table.get(&slot) {
+                    total_c = total_c.saturating_add(entry.total_chunks);
+                    if self.disks.contains_key(&slot) {
+                        present += 1;
+                        let u = used.get(&slot).map_or(0, BTreeSet::len) as u64;
+                        free_c = free_c.saturating_add(entry.total_chunks.saturating_sub(u));
+                    }
+                }
+            }
+            vdevs.push(VdevStatusEntry {
+                name: vg.name.clone(),
+                kind: vg.kind,
+                tier: vg.tier,
+                disk_slots: vg.disk_slots.clone(),
+                present_disks: present,
+                total_disks: vg.disk_slots.len(),
+                free_chunks: free_c,
+                total_chunks: total_c,
+            });
+        }
+        let unassigned_slots = self
+            .disk_table
+            .keys()
+            .copied()
+            .filter(|s| !assigned.contains(s))
+            .collect();
+        VdevStatusReport {
+            vdevs,
+            unassigned_slots,
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 29. Autonomous Policy Engine & Host SMART Predictive Health
+    // -----------------------------------------------------------------------
+
+    pub fn policy_config(&self) -> &PoolPolicyConfig {
+        &self.ext_meta.policy
+    }
+
+    pub fn set_policy(&mut self, policy: PoolPolicyConfig) -> Result<()> {
+        self.require_writable()?;
+        let mut next_ext = self.ext_meta.clone();
+        next_ext.policy = policy;
+        push_audit_event(
+            &mut next_ext.audit.recent_events,
+            format!("gen {}: updated autonomous pool policy", self.generation + 1),
+        );
+        self.commit_generation_full(
+            self.generation + 1,
+            self.stripes.clone(),
+            self.redundancy,
+            self.disk_table.clone(),
+            &[],
+            &BTreeSet::new(),
+            None,
+            Some(next_ext),
+            None,
+            false,
+        )
+    }
+
+    pub fn run_policy_tick(&mut self) -> Result<PolicyTickReport> {
+        self.require_writable()?;
+        let pol = self.ext_meta.policy.clone();
+        let mut rep = PolicyTickReport::default();
+
+        if pol.auto_heal_on_missing {
+            let heal = self.auto_heal_with_spares()?;
+            if !heal.replacements.is_empty() {
+                rep.healed_missing_disks = heal.replacements.len();
+                rep.actions_taken.push(format!(
+                    "auto-healed {} missing disk(s) via hot-spare",
+                    heal.replacements.len()
+                ));
+            }
+        }
+
+        if !self.ext_meta.write_intent_bitmap.is_empty() {
+            let wib = self.fast_resilver_with_wib()?;
+            if wib.stripes_rebuilt > 0 {
+                rep.actions_taken.push(format!(
+                    "WIB fast re-silvered {} dirty stripe(s)",
+                    wib.stripes_rebuilt
+                ));
+            }
+        }
+
+        if pol.auto_rebalance_skew_pct > 0 {
+            let skew_pct = self.health_status().rebalance_skew_percent_x10 / 10;
+            if skew_pct >= pol.auto_rebalance_skew_pct {
+                let rb = self.rebalance()?;
+                rep.rebalanced_stripes = rb.moved;
+                rep.actions_taken.push(format!(
+                    "auto-rebalanced {} stripe(s) (skew {}% >= {}%)",
+                    rb.moved, skew_pct, pol.auto_rebalance_skew_pct
+                ));
+            }
+        }
+
+        if pol.auto_scrub_every_gens > 0 {
+            let last = self.ext_meta.audit.last_scrub_gen.unwrap_or(0);
+            if self.generation.saturating_sub(last) >= pol.auto_scrub_every_gens {
+                let bw = (pol.max_background_mbps > 0).then_some(pol.max_background_mbps);
+                let sc = self.scrub_detailed(true, None, None, bw, None)?;
+                rep.scrubbed_stripes = sc.stripes_checked;
+                rep.bitrot_healed = sc.silent_corrections;
+                rep.actions_taken.push(format!(
+                    "auto-scrubbed {} stripe(s) ({} healed)",
+                    sc.stripes_checked, sc.silent_corrections
+                ));
+            }
+        }
+
+        if pol.auto_trim_free_chunks {
+            let tr = self.reclaim_free_space_trim(Some(256))?;
+            rep.trimmed_physical_chunks = tr.chunks_punched;
+            if tr.chunks_punched > 0 {
+                rep.actions_taken.push(format!(
+                    "physical TRIM reclaimed {} chunk(s)",
+                    tr.chunks_punched
+                ));
+            }
+        }
+
+        rep.final_generation = self.generation;
+        Ok(rep)
+    }
+
+    pub fn smart_fleet_health(&self) -> SmartFleetReport {
+        let mut disks = Vec::with_capacity(self.disk_table.len());
+        let mut healthy = 0usize;
+        let mut warning = 0usize;
+        let mut failing = 0usize;
+        for (&slot, entry) in &self.disk_table {
+            let path = self.disks.get(&slot).map(|m| m.path.clone());
+            let (source, temp, realloc, pending, uncorr, crc, poh) = match &path {
+                Some(p) => match try_probe_smartctl(p) {
+                    Some((t, r, pe, u, c, po)) => ("smartctl".to_string(), t, r, pe, u, c, po),
+                    None => ("pool-telemetry".to_string(), None, 0, 0, 0, 0, None),
+                },
+                None => ("offline".to_string(), None, 0, 0, 1, 0, None),
+            };
+            let h = evaluate_smart_health(
+                entry.disk_uuid.clone(),
+                path.map(|p| p.display().to_string()),
+                source,
+                temp,
+                realloc,
+                pending,
+                uncorr,
+                crc,
+                None,
+                poh,
+            );
+            match h.verdict {
+                SmartVerdict::Healthy => healthy += 1,
+                SmartVerdict::Warning => warning += 1,
+                SmartVerdict::PredictiveFailure => failing += 1,
+            }
+            disks.push(h);
+        }
+        let overall = if failing > 0 {
+            SmartVerdict::PredictiveFailure
+        } else if warning > 0 {
+            SmartVerdict::Warning
+        } else {
+            SmartVerdict::Healthy
+        };
+        SmartFleetReport {
+            overall_verdict: overall,
+            healthy_disks: healthy,
+            warning_disks: warning,
+            failing_disks: failing,
+            disks,
+        }
     }
 
     // -----------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Unowned-Models Experimental Lab & QEMU Driver Verification Report
 
-Complete experimental findings, reproducible methods, and verified bug fixes discovered by running our **4-tier emulation stack, Ghidra `12.2` headless decompiler, Clean-Room Legacy BeyondRAID Pack Synthesizer, and GCC-compiled QEMU `9.2.0` C drivers** against all **17 Drobo models we do NOT physically own** (`Gen2`, `Drobo S`, `DroboPro`, `Drobo FS`, `ProFS`, `B800fs`, `B800i`, `B1200i`, `Mini`, `Gen3`, `5C`, `5D3`, `8D`, `B810n`, `B810i`, `8N`, `B820n`).
+Complete experimental findings, reproducible methods, and verified bug fixes discovered by running our **4-tier emulation stack, Ghidra `12.2` headless decompiler, Clean-Room Legacy BeyondRAID Pack Synthesizer, and GCC-compiled QEMU `9.2.0` C drivers** against **unowned & pre-bench Drobo models** (`Gen2`, `Drobo S`, `DroboPro`, `Drobo FS`, `ProFS`, `B800i`, `B1200i`, `Mini`, `Gen3`, `5C`, `5D3`, `8D`, `B810n`, `B810i`, `8N`, `B820n` — note: Acbace25 subsequently acquired and live-tested a physical **`Drobo B800fs`** & **`DroboShare`**!).
 
 ---
 
@@ -11,9 +11,9 @@ Decompiling `_ZNK15DiskPackManager16understandLayoutEv` in unowned **`B810n` (`4
 
 | Model (`RTPI` ELF) | `rtpGetBoardType()` | Layout Major | Exact Stock Accepted `(Major/Minor)` Whitelist (`.rodata`) | Practical Consequence |
 |---|---|---:|---|---|
-| **Drobo B810n (`4.2.2`, `Kryten`)** | `0x0B` *(primary)* | **`2`** | `2/13`, `2/14`, `2/15`, `2/16`, `2/17`, `2/18`, `2/19`, **`2/21`** (`@ 0x5B8DD8`) | Stock `B810n` natively accepts **BOTH** `5N`/`5N2` (`2/19`) AND `5D`/`5D3`/`8D` (`2/18`) packs, AND introduced Layout **`2/21`**! |
+| **Drobo B810n (`4.2.2`, `Kryten`)** | `0x0B` *(primary)* | **`2`** | `2/13`, `2/14`, `2/15`, `2/16`, `2/17`, `2/18`, `2/19`, **`2/21`** (`@ 0x5B8DD8`) | Stock `B810n` natively accepts **BOTH** `5N` (`2/18`) AND `5N2` (`2/19`) NAS packs (plus legacy `FS`/`B800fs`), AND introduced Layout **`2/21`**! *(DAS `5D`/`5D3`/`8D` packs use Layout Major `0`, `0/34..38`.)* |
 | **Drobo B810n *(secondary board)*** | `!= 0x0B` | **`2`** | `2/13`, `2/17` (`@ 0x5B8DF8`) | Secondary board-type fallback whitelist inside the same firmware binary. |
-| **Drobo B810i (`2.0.1`, `Heatwave`)** | `0x0D` *(primary)* | **`1`** | **`1/0`** (`@ 0x5C24BC`) | **iSCSI SAN uses Layout Major `1`!** Stock `B810i` rejects every NAS (`2/19`) and DAS (`2/18`) pack unless patched with OpenDrobo `SuperCompatible`! |
+| **Drobo B810i (`2.0.1`, `Heatwave`)** | `0x0D` *(primary)* | **`1`** | **`1/0`** (`@ 0x5C24BC`) | **iSCSI SAN uses Layout Major `1`!** Stock `B810i` rejects every NAS (`2/18`, `2/19`) and DAS (`0/34..38`) pack unless patched with OpenDrobo `SuperCompatible`! |
 | **Drobo B810i *(secondary board)*** | `!= 0x0D` | **`1`** | `1/3`, `1/5`, `1/6` (`@ 0x5C24C0`) | Legacy SAN migration compatibility (`DroboPro` / `B800i` Layout Major `1` packs). |
 
 ### B. Real Bugs Caught & Fixed by Running Full-Fleet Emulation!

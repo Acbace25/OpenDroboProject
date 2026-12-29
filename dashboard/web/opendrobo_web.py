@@ -28,12 +28,14 @@ from __future__ import annotations
 import argparse
 import base64
 import concurrent.futures
+import hmac
 import html
 import ipaddress
 import json
 import mimetypes
 import os
 import re
+import secrets
 import socket
 import struct
 import sys
@@ -2361,6 +2363,15 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
             arg=str(data.get("arg", "")).strip(),
         )
 
+    if path == "/api/obr2/proxy":
+        return proxy_obr2_daemon_request(
+            daemon_url=str(data.get("daemon_url", "http://127.0.0.1:9085")).strip(),
+            endpoint=str(data.get("endpoint", "/api/v1/obr2/status")).strip(),
+            method=str(data.get("method", "GET")).strip().upper(),
+            token=str(data.get("token", "")).strip(),
+            payload=data.get("payload"),
+        )
+
     if path == "/api/nas/tune":
         return 200, build_nas_tuning_plan(
             host=host or "demo",
@@ -2376,6 +2387,59 @@ def _handle_api_post(path: str, data: dict[str, Any]) -> tuple[int, dict[str, An
         )
 
     return 404, {"ok": False, "error": f"Unknown API endpoint: {path}"}
+
+
+_ALLOWED_OBR2_PREFIXES = (
+    "/api/v1/health",
+    "/api/v1/obr2/",
+)
+
+
+def proxy_obr2_daemon_request(
+    *,
+    daemon_url: str,
+    endpoint: str,
+    method: str = "GET",
+    token: str = "",
+    payload: object = None,
+) -> tuple[int, dict[str, object]]:
+    """Safe, allow-listed HTTP proxy from Web Dashboard to local/Tailscale `opendrobo-daemon`."""
+    import http.client
+    from urllib.parse import urlparse
+
+    if not endpoint.startswith(_ALLOWED_OBR2_PREFIXES) or ".." in endpoint or "\r" in endpoint or "\n" in endpoint:
+        return 400, {"ok": False, "error": f"Disallowed OBR2 daemon endpoint: {endpoint!r}"}
+    if method not in ("GET", "POST"):
+        return 405, {"ok": False, "error": f"Unsupported method {method}"}
+    parsed = urlparse(daemon_url if "://" in daemon_url else f"http://{daemon_url}")
+    if parsed.scheme != "http" or not parsed.hostname:
+        return 400, {"ok": False, "error": "Invalid opendrobo-daemon URL (expected http://host:port)"}
+    port = parsed.port or 9085
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    body_bytes = b""
+    if method == "POST":
+        body_bytes = json.dumps(payload if payload is not None else {}).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    conn = http.client.HTTPConnection(parsed.hostname, port, timeout=6)
+    try:
+        conn.request(method, endpoint, body=body_bytes if method == "POST" else None, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read(2 * 1024 * 1024)
+        try:
+            parsed_json = json.loads(raw.decode("utf-8", errors="replace"))
+        except Exception:
+            parsed_json = {"raw": raw.decode("utf-8", errors="replace")}
+        return (200 if resp.status < 400 else resp.status), {
+            "ok": resp.status < 400,
+            "daemon_status": resp.status,
+            "data": parsed_json,
+        }
+    except OSError as exc:
+        return 502, {"ok": False, "error": f"Cannot reach opendrobo-daemon at {parsed.hostname}:{port}: {exc}"}
+    finally:
+        conn.close()
 
 
 _ALLOWED_BOOT_PRESETS = frozenset({"cylon", "knight", "pulse", "solid", "off"})
@@ -2774,6 +2838,23 @@ def make_demo_lifetime_stats() -> dict[str, Any]:
     }
 
 
+_WEB_MAX_BODY_BYTES = 16 * 1024 * 1024       # 16 MiB default JSON cap
+_WEB_MAX_UPLOAD_BYTES = 128 * 1024 * 1024    # 128 MiB cap for lifetime-stats ZIP uploads
+_WEB_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+
+def _is_loopback_host(host_hdr: str) -> bool:
+    if not host_hdr:
+        return False
+    h = host_hdr.strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        h = h[: end + 1] if end != -1 else h
+    elif ":" in h:
+        h = h.rsplit(":", 1)[0]
+    return h in _WEB_LOOPBACK_HOSTS
+
+
 class OpenDroboHandler(BaseHTTPRequestHandler):
     server_version = "OpenDroboWeb/2.1"
 
@@ -2790,8 +2871,46 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _check_security(self, *, is_post: bool, is_api: bool) -> bool:
+        auth_token: str | None = getattr(self.server, "auth_token", None)
+        bind_addr: str = getattr(self.server, "bind_addr", "127.0.0.1")
+
+        # 1. DNS rebinding guard on unauthenticated loopback
+        if not auth_token and _is_loopback_host(bind_addr):
+            host_hdr = self.headers.get("Host", "")
+            if host_hdr and not _is_loopback_host(host_hdr):
+                self._send_json(403, {"ok": False, "error": "Forbidden: non-loopback Host header rejected"})
+                return False
+
+        # 2. Optional Bearer token guard for API routes (auto-enabled on --lan unless --no-auth)
+        if auth_token and is_api:
+            auth_hdr = self.headers.get("Authorization", "")
+            supplied = (
+                auth_hdr[7:].strip()
+                if auth_hdr.startswith("Bearer ")
+                else self.headers.get("X-OpenDrobo-Token", "").strip()
+            )
+            if not supplied or not hmac.compare_digest(supplied, auth_token):
+                self._send_json(401, {"ok": False, "error": "Unauthorized: valid Bearer token required"})
+                return False
+
+        # 3. Cross-origin browser CSRF guard on POST
+        if is_post:
+            origin = self.headers.get("Origin", "").strip()
+            if origin:
+                ohost = urlparse(origin).hostname or ""
+                req_host = self.headers.get("Host", "")
+                req_hostname = req_host.split(":", 1)[0].lower() if req_host else ""
+                if not _is_loopback_host(ohost) and (not req_hostname or ohost.lower() != req_hostname):
+                    self._send_json(403, {"ok": False, "error": "Forbidden: cross-origin POST rejected (CSRF guard)"})
+                    return False
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        is_api = parsed.path.startswith("/api/")
+        if not self._check_security(is_post=False, is_api=is_api):
+            return
         if parsed.path == "/api/info":
             self._send_json(
                 200,
@@ -2830,6 +2949,21 @@ class OpenDroboHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         try:
             length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_json(400, {"ok": False, "error": "Invalid Content-Length header"})
+            return
+        max_len = _WEB_MAX_UPLOAD_BYTES if parsed.path == "/api/lifetime-stats" else _WEB_MAX_BODY_BYTES
+        if length < 0 or length > max_len:
+            self._send_json(413, {"ok": False, "error": f"Request body exceeds {max_len} byte limit"})
+            return
+        if not self._check_security(is_post=True, is_api=True):
+            if 0 < length <= 65536:
+                try:
+                    _ = self.rfile.read(length)
+                except OSError:
+                    pass
+            return
+        try:
             raw = self.rfile.read(length) if length > 0 else b"{}"
             data = json.loads(raw.decode("utf-8")) if raw else {}
             if not isinstance(data, dict):
@@ -2853,8 +2987,16 @@ def _lan_ip_hint() -> str:
         s.close()
 
 
-def create_server(bind: str = "127.0.0.1", port: int = 8085) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((bind, port), OpenDroboHandler)
+def create_server(
+    bind: str = "127.0.0.1",
+    port: int = 8085,
+    *,
+    auth_token: str | None = None,
+) -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer((bind, port), OpenDroboHandler)
+    srv.bind_addr = bind  # type: ignore[attr-defined]
+    srv.auth_token = auth_token  # type: ignore[attr-defined]
+    return srv
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2865,19 +3007,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bind", default="127.0.0.1", help="Bind address (default: 127.0.0.1; use --lan for 0.0.0.0)")
     parser.add_argument("--lan", action="store_true", help="Bind 0.0.0.0 so phones/tablets on your private Wi-Fi can open it")
     parser.add_argument("--port", type=int, default=8085, help="HTTP port (default: 8085)")
+    parser.add_argument("--token", default=os.environ.get("OPENDROBO_WEB_TOKEN"), help="Bearer token for /api/* auth (auto-generated with --lan unless --no-auth)")
+    parser.add_argument("--no-auth", action="store_true", help="Disable automatic Bearer token on --lan (trusted private LAN only)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open the web browser on startup")
     args = parser.parse_args(argv)
 
     bind_addr = "0.0.0.0" if args.lan else args.bind
-    srv = create_server(bind=bind_addr, port=args.port)
+    auth_token = args.token
+    if not auth_token and not args.no_auth and not _is_loopback_host(bind_addr):
+        auth_token = secrets.token_hex(16)
+    srv = create_server(bind=bind_addr, port=args.port, auth_token=auth_token)
     actual_port = srv.server_address[1]
     local_url = f"http://127.0.0.1:{actual_port}"
     print("=" * 70)
-    print("  OpenDrobo Web Dashboard (v2.1 — Dynamic 4/5/8/12-Bay, Deep FW Audit & DroboDR)")
+    print("  OpenDrobo Web Dashboard (v2.2 — Dynamic 4/5/8/12-Bay, OBR2 Pools, Deep FW Audit & DroboDR)")
     print("=" * 70)
     print(f"  Local URL : {local_url}")
     if bind_addr == "0.0.0.0":
         print(f"  Phone/LAN : http://{_lan_ip_hint()}:{actual_port}  (trusted private Wi-Fi only!)")
+    if auth_token:
+        print(f"  API Token : {auth_token}  (pass via Authorization: Bearer <token> or X-OpenDrobo-Token)")
     print("  Tip       : Click 'Scan LAN', enter your 5N IP, or test Demo Stock/v1/v2!")
     print("  Stop      : Press Ctrl+C to stop server cleanly")
     print("=" * 70)

@@ -118,6 +118,15 @@ class RedundancyType(IntEnum):
         )
 
     @property
+    def is_vstripe(self) -> bool:
+        return self in (
+            RedundancyType.VSTRIPE3,
+            RedundancyType.VSTRIPE4,
+            RedundancyType.VSTRIPE5,
+            RedundancyType.VSTRIPE7,
+        )
+
+    @property
     def is_hstripe(self) -> bool:
         return self in (
             RedundancyType.HSTRIPE3,
@@ -200,6 +209,10 @@ _STRIPE_WIDTH: dict[RedundancyType, int] = {
     RedundancyType.NONE: 1,
     RedundancyType.SELF_MIRRORED: 2,
     RedundancyType.MIRRORED: 2,
+    RedundancyType.VSTRIPE3: 3,
+    RedundancyType.VSTRIPE4: 4,
+    RedundancyType.VSTRIPE5: 5,
+    RedundancyType.VSTRIPE7: 7,
     RedundancyType.HSTRIPE3: 3,
     RedundancyType.HSTRIPE4: 4,
     RedundancyType.HSTRIPE5: 5,
@@ -229,6 +242,10 @@ _DATA_WIDTH: dict[RedundancyType, int] = {
     RedundancyType.NONE: 1,
     RedundancyType.SELF_MIRRORED: 1,
     RedundancyType.MIRRORED: 1,
+    RedundancyType.VSTRIPE3: 2,
+    RedundancyType.VSTRIPE4: 3,
+    RedundancyType.VSTRIPE5: 4,
+    RedundancyType.VSTRIPE7: 6,
     RedundancyType.HSTRIPE3: 2,
     RedundancyType.HSTRIPE4: 3,
     RedundancyType.HSTRIPE5: 4,

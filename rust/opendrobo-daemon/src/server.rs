@@ -1,14 +1,31 @@
 //! Minimal, hardened stdlib HTTP/1.1 JSON server exposing `LiveBenchManager` over loopback or Tailscale.
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use openbeyondraid::ObrError;
-use opendrobo_proto::{ActionRequest, ActionResponse, HealthResponse};
+use openbeyondraid::{KeyMaterial, ObrError};
+use opendrobo_proto::{
+    ActionRequest, ActionResponse, HealthResponse, Obr2DatasetRequest, Obr2DefragRequest,
+    Obr2JobRequest, Obr2JobState, Obr2JobStatus, Obr2OptimizeRequest, Obr2PlanRequest,
+    Obr2PoolIndexRequest, Obr2ServicesRequest, Obr2SnapshotRequest, Obr2UnlockRequest,
+    Obr2UnlockResponse,
+};
+
+fn global_jobs() -> &'static Mutex<BTreeMap<u64, Obr2JobStatus>> {
+    static JOBS: OnceLock<Mutex<BTreeMap<u64, Obr2JobStatus>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn next_job_id() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
 
 use crate::manager::LiveBenchManager;
 
@@ -512,15 +529,7 @@ fn handle_connection(
             }
         }
         ("POST", "/api/v1/obr2/snapshots") => {
-            #[derive(serde::Deserialize)]
-            struct SnapReq {
-                pool_index: usize,
-                op: String,
-                name: String,
-                #[serde(default)]
-                to: Option<String>,
-            }
-            let req: SnapReq = match serde_json::from_slice(&body) {
+            let req: Obr2SnapshotRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => {
                     return write_json(
@@ -562,17 +571,7 @@ fn handle_connection(
             write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": svcs }))
         }
         ("POST", "/api/v1/obr2/services") => {
-            #[derive(serde::Deserialize)]
-            struct SvcReq {
-                pool_index: usize,
-                #[serde(default)]
-                compression: Option<String>,
-                #[serde(default)]
-                dedup: Option<bool>,
-                #[serde(default)]
-                queue_depth: Option<u16>,
-            }
-            let req: SvcReq = match serde_json::from_slice(&body) {
+            let req: Obr2ServicesRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => {
                     return write_json(
@@ -620,6 +619,127 @@ fn handle_connection(
             };
             write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": tel }))
         }
+        ("GET", "/api/v1/obr2/datasets") => {
+            let ds = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_datasets()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": ds }))
+        }
+        ("POST", "/api/v1/obr2/datasets") => {
+            let req: Obr2DatasetRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid dataset JSON: {e}")}),
+                    );
+                }
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_dataset_op(
+                    req.pool_index,
+                    &req.op,
+                    &req.name,
+                    req.virtual_size,
+                    req.redundancy,
+                    req.quota_bytes,
+                    req.snap.as_deref(),
+                    req.source.as_deref(),
+                )
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => {
+                    let (code, reason) = match &err {
+                        ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => (403, "Forbidden"),
+                        ObrError::InvalidArgument(_) => (400, "Bad Request"),
+                        _ => (500, "Internal Server Error"),
+                    };
+                    write_json(&mut stream, code, reason, &serde_json::json!({"error": err.to_string()}))
+                }
+            }
+        }
+        ("GET", "/api/v1/obr2/arc") | ("GET", "/api/v1/obr2/vdevs") => {
+            let info = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_arc_and_vdevs()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": info }))
+        }
+        ("GET", "/api/v1/obr2/smart") => {
+            let sm = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_smart_reports()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": sm }))
+        }
+        ("POST", "/api/v1/obr2/policy/tick") => {
+            let req: Obr2PoolIndexRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => return write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": format!("invalid policy tick JSON: {e}")})),
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_policy_tick(req.pool_index)
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": err.to_string()})),
+            }
+        }
+        ("POST", "/api/v1/obr2/trim") => {
+            let req: Obr2PoolIndexRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => return write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": format!("invalid trim JSON: {e}")})),
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_physical_trim(req.pool_index)
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": err.to_string()})),
+            }
+        }
+        ("GET", "/api/v1/obr2/usage") => {
+            let u = {
+                let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_usage_reports()
+            };
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "pools": u }))
+        }
+        ("POST", "/api/v1/obr2/defrag") => {
+            let req: Obr2DefragRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => return write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": format!("invalid defrag JSON: {e}")})),
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_defrag(req.pool_index, req.recompress, req.coalesce_wide)
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": err.to_string()})),
+            }
+        }
+        ("POST", "/api/v1/obr2/dedup/sweep") => {
+            let req: Obr2PoolIndexRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => return write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": format!("invalid sweep JSON: {e}")})),
+            };
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.obr2_dedup_sweep(req.pool_index)
+            };
+            match res {
+                Ok(v) => write_json(&mut stream, 200, "OK", &v),
+                Err(err) => write_json(&mut stream, 400, "Bad Request", &serde_json::json!({"error": err.to_string()})),
+            }
+        }
         ("GET", "/api/v1/obr2/status") => {
             let reports = {
                 let mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
@@ -633,17 +753,7 @@ fn handle_connection(
             )
         }
         ("POST", "/api/v1/obr2/plan") => {
-            #[derive(serde::Deserialize)]
-            struct PlanReq {
-                disk_sizes_bytes: Vec<u64>,
-                #[serde(default)]
-                desired_usable_bytes: Option<u64>,
-                #[serde(default)]
-                max_simultaneous_failures: Option<usize>,
-                #[serde(default)]
-                block_size: Option<u32>,
-            }
-            let req: PlanReq = match serde_json::from_slice(&body) {
+            let req: Obr2PlanRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => {
                     return write_json(
@@ -670,16 +780,7 @@ fn handle_connection(
             }
         }
         ("POST", "/api/v1/obr2/optimize") => {
-            #[derive(serde::Deserialize)]
-            struct OptReq {
-                pool_index: usize,
-                profile: String,
-                #[serde(default)]
-                dry_run: bool,
-                #[serde(default)]
-                force: bool,
-            }
-            let req: OptReq = match serde_json::from_slice(&body) {
+            let req: Obr2OptimizeRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => {
                     return write_json(
@@ -707,6 +808,161 @@ fn handle_connection(
                 Err(err) => {
                     let (code, reason) = match &err {
                         ObrError::ReadOnly(_) | ObrError::PolicyBlocked(_) => (403, "Forbidden"),
+                        ObrError::InvalidArgument(_) => (400, "Bad Request"),
+                        _ => (500, "Internal Server Error"),
+                    };
+                    write_json(
+                        &mut stream,
+                        code,
+                        reason,
+                        &serde_json::json!({"error": err.to_string()}),
+                    )
+                }
+            }
+        }
+        ("GET", "/api/v1/obr2/jobs") => {
+            let jobs: Vec<Obr2JobStatus> = global_jobs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .cloned()
+                .collect();
+            write_json(&mut stream, 200, "OK", &serde_json::json!({ "jobs": jobs }))
+        }
+        ("GET", p) if p.starts_with("/api/v1/obr2/jobs/") => {
+            let id_str = &p["/api/v1/obr2/jobs/".len()..];
+            let Ok(job_id) = id_str.parse::<u64>() else {
+                return write_json(
+                    &mut stream,
+                    400,
+                    "Bad Request",
+                    &serde_json::json!({"error": "invalid job id"}),
+                );
+            };
+            let found = global_jobs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&job_id)
+                .cloned();
+            match found {
+                Some(j) => write_json(&mut stream, 200, "OK", &j),
+                None => write_json(
+                    &mut stream,
+                    404,
+                    "Not Found",
+                    &serde_json::json!({"error": format!("job {job_id} not found")}),
+                ),
+            }
+        }
+        ("POST", "/api/v1/obr2/jobs") => {
+            let req: Obr2JobRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid job JSON: {e}")}),
+                    );
+                }
+            };
+            let job_id = next_job_id();
+            let initial = Obr2JobStatus {
+                job_id,
+                pool_index: req.pool_index,
+                job_kind: req.job_kind.clone(),
+                state: Obr2JobState::Queued,
+                result_json: None,
+                error: None,
+            };
+            global_jobs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(job_id, initial.clone());
+            let mgr_bg = Arc::clone(manager);
+            thread::spawn(move || {
+                if let Some(j) = global_jobs()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&job_id)
+                {
+                    j.state = Obr2JobState::Running;
+                }
+                let outcome = {
+                    let mut mgr = mgr_bg.lock().unwrap_or_else(|e| e.into_inner());
+                    mgr.obr2_execute_job(
+                        req.pool_index,
+                        &req.job_kind,
+                        req.recompress,
+                        req.coalesce_wide,
+                    )
+                };
+                if let Some(j) = global_jobs()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&job_id)
+                {
+                    match outcome {
+                        Ok(val) => {
+                            j.state = Obr2JobState::Completed;
+                            j.result_json = serde_json::to_string(&val).ok();
+                        }
+                        Err(err) => {
+                            j.state = Obr2JobState::Failed;
+                            j.error = Some(err.to_string());
+                        }
+                    }
+                }
+            });
+            write_json(&mut stream, 202, "Accepted", &initial)
+        }
+        ("POST", "/api/v1/obr2/unlock") => {
+            let req: Obr2UnlockRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    return write_json(
+                        &mut stream,
+                        400,
+                        "Bad Request",
+                        &serde_json::json!({"error": format!("invalid unlock JSON: {e}")}),
+                    );
+                }
+            };
+            let key = if let Some(ref kf) = req.key_file {
+                match KeyMaterial::from_key_file(std::path::Path::new(kf)) {
+                    Ok(k) => Some(k),
+                    Err(e) => {
+                        return write_json(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            &serde_json::json!({"error": e.to_string()}),
+                        );
+                    }
+                }
+            } else {
+                req.passphrase.map(KeyMaterial::Passphrase)
+            };
+            let paths: Vec<PathBuf> = req.disks.iter().map(PathBuf::from).collect();
+            let res = {
+                let mut mgr = manager.lock().unwrap_or_else(|e| e.into_inner());
+                mgr.attach_encrypted_obr2_pool(&paths, key, req.name, req.read_only)
+            };
+            match res {
+                Ok((pool_index, pool_uuid, name)) => write_json(
+                    &mut stream,
+                    200,
+                    "OK",
+                    &Obr2UnlockResponse {
+                        ok: true,
+                        pool_index,
+                        pool_uuid,
+                        name,
+                    },
+                ),
+                Err(err) => {
+                    let (code, reason) = match &err {
+                        ObrError::PolicyBlocked(_) => (403, "Forbidden"),
                         ObrError::InvalidArgument(_) => (400, "Bad Request"),
                         _ => (500, "Internal Server Error"),
                     };
@@ -802,38 +1058,51 @@ const EMBEDDED_OBR2_WEB_UI: &str = r#"<!doctype html>
   :root{--bg:#0b1020;--card:#131b30;--border:#24304d;--fg:#e5ecff;--muted:#8fa2c9;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--accent:#38bdf8}
   body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,Segoe UI,sans-serif;padding:20px}
   h1{margin:0 0 6px;font-size:20px;display:flex;align-items:center;gap:10px}
-  .sub{color:var(--muted);margin-bottom:18px;font-size:13px}
-  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-  input,button,select{background:#0f172a;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit}
+  .sub{color:var(--muted);margin-bottom:16px;font-size:13px}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  input,button,select{background:#0f172a;color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font:inherit}
   button{background:#1d4ed8;border-color:#2563eb;cursor:pointer;font-weight:600}
+  button.sec{background:#1e293b;border-color:#334155}
   button:hover{filter:brightness(1.12)}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(370px,1fr));gap:14px}
   .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px}
-  .card h2{margin:0 0 8px;font-size:15px;color:var(--accent)}
+  .card h2{margin:0 0 8px;font-size:15px;color:var(--accent);display:flex;justify-content:space-between}
   .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:#1e293b}
   .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
-  pre{background:#0a0f1d;border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;max-height:220px;font-size:12px}
+  .actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+  pre{background:#0a0f1d;border:1px solid var(--border);border-radius:8px;padding:10px;overflow:auto;max-height:200px;font-size:12px}
 </style>
 </head>
 <body>
 <h1>OpenBeyondRAID v2 (OBR2) Management Console</h1>
-<div class="sub">CoW Snapshots &bull; AEAD Encryption &bull; Tiered Storage &bull; Compression/Dedup &bull; Prometheus <code>/metrics</code></div>
+<div class="sub">Datasets &amp; Quotas &bull; ARC Read Cache &bull; CoW Snapshots &amp; Clones &bull; AEAD Encryption &bull; SMART Predictive Health &bull; Multi-Vdev &bull; Prometheus <code>/metrics</code></div>
 <div class="bar">
-  <input id="tok" type="password" placeholder="Optional Bearer Token" style="min-width:240px">
-  <button onclick="refreshAll()">Refresh Telemetry</button>
-  <a href="/metrics" target="_blank" style="color:var(--accent);align-self:center;margin-left:8px">Open Prometheus /metrics &rarr;</a>
+  <input id="tok" type="password" placeholder="Optional Bearer Token" style="min-width:220px">
+  <button onclick="refreshAll()">Refresh All</button>
+  <a href="/metrics" target="_blank" style="color:var(--accent);align-self:center;margin-left:8px">Prometheus /metrics &rarr;</a>
 </div>
 <div id="status" class="sub">Loading...</div>
 <div class="grid" id="grid"></div>
 <script>
-function hdrs(){const t=document.getElementById('tok').value.trim();return t?{'Authorization':'Bearer '+t}:{};}
-async function getJson(u){const r=await fetch(u,{headers:hdrs()});if(!r.ok)throw new Error(u+': HTTP '+r.status);return r.json();}
+function hdrs(json){const t=document.getElementById('tok').value.trim();const h={};if(t)h['Authorization']='Bearer '+t;if(json)h['Content-Type']='application/json';return h;}
+async function getJson(u){const r=await fetch(u,{headers:hdrs(false)});if(!r.ok)throw new Error(u+': HTTP '+r.status);return r.json();}
+async function postJson(u,b){const r=await fetch(u,{method:'POST',headers:hdrs(true),body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j;}
+async function uiAction(fn){const st=document.getElementById('status');try{const msg=await fn();st.textContent=msg;await refreshAll();}catch(e){st.textContent='Action failed: '+e.message;}}
+async function createSnap(idx){const n=prompt('Snapshot name:','snap-'+Date.now());if(!n)return;await uiAction(async()=>{await postJson('/api/v1/obr2/snapshots',{pool_index:idx,op:'create',name:n});return 'Created snapshot '+n;});}
+async function createDs(idx){const n=prompt('New dataset name:','vol-'+Date.now());if(!n)return;await uiAction(async()=>{await postJson('/api/v1/obr2/datasets',{pool_index:idx,op:'create',name:n,virtual_size:131072});return 'Created dataset '+n;});}
+async function toggleComp(idx,cur){const next=cur==='None'?'zstd-balanced':'none';await uiAction(async()=>{await postJson('/api/v1/obr2/services',{pool_index:idx,compression:next});return 'Compression -> '+next;});}
+async function runTick(idx){await uiAction(async()=>{const r=await postJson('/api/v1/obr2/policy/tick',{pool_index:idx});return 'Policy tick complete (gen '+r.final_generation+')';});}
+async function runTrim(idx){await uiAction(async()=>{const r=await postJson('/api/v1/obr2/trim',{pool_index:idx});return 'Physical TRIM scanned '+r.free_chunks_scanned+' chunks ('+r.chunks_punched+' punched)';});}
+async function runDefrag(idx){await uiAction(async()=>{const r=await postJson('/api/v1/obr2/defrag',{pool_index:idx,recompress:true,coalesce_wide:true});return 'Defrag moved '+r.stripes_defragged+' stripes (recompressed '+r.blocks_recompressed+')';});}
+async function runSweep(idx){await uiAction(async()=>{const r=await postJson('/api/v1/obr2/dedup/sweep',{pool_index:idx});return 'Dedup sweep collapsed '+r.duplicate_stripes_collapsed+' stripes ('+r.bytes_reclaimed+' B freed)';});}
 async function refreshAll(){
   const st=document.getElementById('status'), g=document.getElementById('grid');
   try{
-    const [status,snaps,svcs,tiers,tel]=await Promise.all([
+    const [status,snaps,svcs,tiers,tel,ds,arc,smart]=await Promise.all([
       getJson('/api/v1/obr2/status'),getJson('/api/v1/obr2/snapshots'),
-      getJson('/api/v1/obr2/services'),getJson('/api/v1/obr2/tiers'),getJson('/api/v1/obr2/telemetry')
+      getJson('/api/v1/obr2/services'),getJson('/api/v1/obr2/tiers'),
+      getJson('/api/v1/obr2/telemetry'),getJson('/api/v1/obr2/datasets'),
+      getJson('/api/v1/obr2/arc'),getJson('/api/v1/obr2/smart')
     ]);
     st.textContent='Connected — '+status.obr2_pools.length+' OBR2 pool(s) online';
     g.innerHTML=status.obr2_pools.map((p,i)=>{
@@ -841,13 +1110,26 @@ async function refreshAll(){
       const sv=(svcs.pools[i]||{}).services||{};
       const tl=(tel.pools[i]||{}).telemetry||{};
       const tr=(tiers.pools[i]||{}).tiers||{};
+      const dsl=(ds.pools[i]||{}).datasets||[];
+      const ar=(arc.pools[i]||{}).arc||{};
+      const sm=(smart.pools[i]||{}).smart||{};
       const cls=p.health.state==='Healthy'?'ok':(p.health.state==='Degraded'?'warn':'bad');
-      return `<div class="card"><h2>${p.name} <span class="pill ${cls}">${p.health.state}</span></h2>
-        <div>Gen <b>${p.health.generation}</b> &bull; Redundancy <b>t=${p.health.configured_redundancy}</b> (eff ${p.health.effective_redundancy}) &bull; Disks <b>${p.health.present_disks}/${p.health.known_disks}</b></div>
+      const scls=sm.overall_verdict==='Healthy'?'ok':(sm.overall_verdict==='Warning'?'warn':'bad');
+      return `<div class="card"><h2><span>${p.name}</span><span class="pill ${cls}">${p.health.state}</span></h2>
+        <div>Gen <b>${p.health.generation}</b> &bull; Redundancy <b>t=${p.health.configured_redundancy}</b> &bull; Disks <b>${p.health.present_disks}/${p.health.known_disks}</b> &bull; SMART <b class="${scls}">${sm.overall_verdict||'Healthy'}</b></div>
         <div>Compression: <b>${sv.compression||'None'}</b> &bull; Dedup: <b>${sv.dedup_enabled?'ON':'OFF'}</b> &bull; Encrypted: <b>${sv.encrypted?(sv.encryption_cipher||'YES'):'NO'}</b></div>
-        <div>Snapshots: <b>${sn.length}</b> &bull; Fast/Cap Stripes: <b>${tr.fast_tier_stripes||0}/${tr.capacity_tier_stripes||0}</b></div>
-        <div>Ops (R/W): <b>${tl.read_ops||0}/${tl.write_ops||0}</b> &bull; Read p99: <b>${tl.read_latency_p99_us||0} &micro;s</b></div>
-        <pre>${JSON.stringify({snapshots:sn.map(x=>x.name),services:sv},null,2)}</pre></div>`;
+        <div>Datasets: <b>${dsl.length}</b> &bull; Snapshots: <b>${sn.length}</b> &bull; ARC Hit: <b>${((ar.hit_ratio_percent_x10||0)/10).toFixed(1)}%</b> (${ar.hits||0}/${(ar.hits||0)+(ar.misses||0)})</div>
+        <div>Ops (R/W): <b>${tl.read_ops||0}/${tl.write_ops||0}</b> &bull; Read p99: <b>${tl.read_latency_p99_us||0} &micro;s</b> &bull; Fast/Cap: <b>${tr.fast_tier_stripes||0}/${tr.capacity_tier_stripes||0}</b></div>
+        <div class="actions">
+          <button onclick="createSnap(${p.pool_index})">+ Snapshot</button>
+          <button onclick="createDs(${p.pool_index})">+ Dataset</button>
+          <button class="sec" onclick="toggleComp(${p.pool_index},'${sv.compression||'None'}')">Toggle zstd</button>
+          <button class="sec" onclick="runTick(${p.pool_index})">Policy Tick</button>
+          <button class="sec" onclick="runTrim(${p.pool_index})">Physical TRIM</button>
+          <button class="sec" onclick="runDefrag(${p.pool_index})">Defrag+Recompress</button>
+          <button class="sec" onclick="runSweep(${p.pool_index})">Dedup Sweep</button>
+        </div>
+        <pre>${JSON.stringify({datasets:dsl.map(x=>x.name),snapshots:sn.map(x=>x.name),arc:ar},null,2)}</pre></div>`;
     }).join('');
   }catch(e){st.textContent='Auth required or error: '+e.message;}
 }
@@ -880,4 +1162,83 @@ fn write_json<T: serde::Serialize>(
     stream.write_all(header.as_bytes())?;
     stream.write_all(&body)?;
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::RemoteBenchClient;
+    use openbeyondraid::{EncryptionCipher, KeyMaterial, Obr2Pool};
+    use std::fs::File;
+
+    #[test]
+    fn async_job_queue_and_encrypted_pool_unlock_work_over_http() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sandbox_dir = tmp.path().join("sandbox");
+        let mgr = LiveBenchManager::open_sandbox(&sandbox_dir, true).unwrap();
+        let shared = Arc::new(Mutex::new(mgr));
+        let mut daemon = spawn_daemon("127.0.0.1:0", shared, Some("test-secret".into())).unwrap();
+        let client = RemoteBenchClient::new(&daemon.base_url(), Some("test-secret".into())).unwrap();
+
+        // 1. Submit async background scrub job on sandbox OBR2 pool (index 0) -> 202 Accepted
+        let job = client
+            .obr2_submit_job(&Obr2JobRequest {
+                pool_index: 0,
+                job_kind: "scrub".into(),
+                recompress: false,
+                coalesce_wide: false,
+            })
+            .unwrap();
+        assert!(job.job_id >= 1);
+        let mut final_state = job.state;
+        for _ in 0..50 {
+            let st = client.obr2_get_job(job.job_id).unwrap();
+            final_state = st.state;
+            if matches!(final_state, Obr2JobState::Completed | Obr2JobState::Failed) {
+                assert_eq!(st.error, None);
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(final_state, Obr2JobState::Completed);
+
+        // 2. Create an encrypted OBR2 pool on disk and unlock it at runtime over HTTP!
+        let enc_dir = tempfile::tempdir().unwrap();
+        let disks: Vec<PathBuf> = (0..3)
+            .map(|i| {
+                let p = enc_dir.path().join(format!("enc{i}.img"));
+                let f = File::create(&p).unwrap();
+                f.set_len(8 * 1024 * 1024).unwrap();
+                p
+            })
+            .collect();
+        let p = Obr2Pool::create_encrypted(
+            &disks,
+            1,
+            4096,
+            Some(1024 * 1024),
+            false,
+            EncryptionCipher::Aes256Gcm,
+            &KeyMaterial::Passphrase("top-secret-42".into()),
+            None,
+        )
+        .unwrap();
+        let expected_uuid = p.pool_uuid().to_string();
+        drop(p);
+
+        let unlocked = client
+            .obr2_unlock_pool(&Obr2UnlockRequest {
+                disks: disks.iter().map(|d| d.display().to_string()).collect(),
+                passphrase: Some("top-secret-42".into()),
+                key_file: None,
+                name: Some("Vault Pool".into()),
+                read_only: false,
+            })
+            .unwrap();
+        assert!(unlocked.ok);
+        assert_eq!(unlocked.pool_uuid, expected_uuid);
+        assert_eq!(unlocked.name, "Vault Pool");
+
+        daemon.shutdown();
+    }
 }
