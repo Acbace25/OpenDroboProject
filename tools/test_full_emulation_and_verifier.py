@@ -304,7 +304,7 @@ class FullEmulationAndVerifierTests(unittest.TestCase):
         self.assertTrue(report["all_pass"])
         self.assertEqual(report["total_experiments"], 8)
         self.assertEqual(report["passed"], 8)
-        self.assertEqual(report["experiments"][0]["models_tested"], 21)
+        self.assertEqual(report["experiments"][0]["models_tested"], 22)
 
     def test_virtual_drobo_full_tmcmd_hardware_parity_and_ro_guards(self) -> None:
         from beyondraid.open_beyondraid import OpenBeyondRaidPool

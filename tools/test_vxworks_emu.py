@@ -54,14 +54,15 @@ class VxWorksAndAllModelsTests(unittest.TestCase):
         self.assertIn("FCTL3_unlocks=0", pmu_out)
         self.assertIn("PCA9555", sh.execute("ledman"))
 
-    def test_all_21_drobo_models_ddservice_hex_ids_and_virtual_file_share_http(self) -> None:
+    def test_all_22_drobo_models_ddservice_hex_ids_and_virtual_file_share_http(self) -> None:
         expected_models = {
             "5n", "5n2", "b810n", "b800fs", "fs", "profs", "8n", "b820n",
             "5d", "5d3", "mini", "5c", "gen3", "8d", "b810i", "b800i", "b1200i",
-            "pro", "s", "gen2", "droboshare",
+            "pro", "s", "gen2", "gen1", "droboshare",
         }
         self.assertEqual(set(MODEL_PROFILES.keys()), expected_models)
         # Verify exact DDService.exe 0x004cf0e0 hex product IDs (no mislabeled models!)
+        self.assertEqual(MODEL_PROFILES["gen1"]["default_serial"][7:10], "001")
         self.assertEqual(MODEL_PROFILES["5n"]["default_serial"][7:10], "01A")
         self.assertEqual(MODEL_PROFILES["5n2"]["default_serial"][7:10], "023")
         self.assertEqual(MODEL_PROFILES["b810n"]["default_serial"][7:10], "020")
